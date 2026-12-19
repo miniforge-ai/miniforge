@@ -57,6 +57,9 @@
   store/ConfirmEntry
   (confirm-entry! [_ key row] (store/confirm-entry! delegate key row)))
 
+(defn- ^{:stratum 0} no-reapply! [& _]
+  (throw (AssertionError. "Proof read must not dispatch a new cancellation")))
+
 (defn- ^{:stratum 0} fail-publication-and-undo [receipt-path publish!]
   (let [placed? (atom false)
         refusal (anomaly/anomaly :unavailable "fixture receipt sync lost" {})]
@@ -151,12 +154,15 @@
             retry-authority (model/hosted-authority authority-options)
             closing-before (first ((:pending-placements retry-authority)))
             retry-ports (callbacks retry-authority (->ReceiptWriteFault (ledger/file-ledger receipt-path))
-                                   (fn [_ apply!] (apply! handoff)))
-            closing-proof ((:read-control-proof! retry-ports) binding)
+                                   no-reapply!)
+            closing-proof (with-redefs [env/cancel! no-reapply!
+                                        env/release! (constantly {:call/outcome :outcome/uncertain})]
+                            ((:read-control-proof! retry-ports) binding))
             closing-after (placement-evidence/read-attachment environment id)
             interrupted? (atom false)
-            failed (with-redefs [durability/publish-bytes! (fail-phase-ack ":placement/state :settled" interrupted? durability/publish-bytes!)]
-                     ((:apply-provider-control! retry-ports) binding))]
+            failed (with-redefs [env/cancel! no-reapply!
+                                  durability/publish-bytes! (fail-phase-ack ":placement/state :settled" interrupted? durability/publish-bytes!)]
+                     ((:read-control-proof! retry-ports) binding))]
         (is (= :pending (:placement/state pending)))
         (is (= lease (:placement/lease pending)))
         (is (nil? initial-proof))
@@ -166,7 +172,7 @@
         (is @closing-interrupted?)
         (is (anomaly/anomaly? closing-failed))
         (is (contains? (:placement/unresolved closing-before) :closing))
-        (is (nil? closing-proof))
+        (is (anomaly/anomaly? closing-proof))
         (is (= {:placement/state :pending :placement/closing? true} (select-keys closing-after [:placement/state :placement/closing?])))
         (is (anomaly/anomaly? failed))
         (is @interrupted?)
@@ -176,12 +182,12 @@
         (is (= :settled (:placement/state (placement-evidence/read-attachment environment id))))
         (let [peer (model/hosted-authority authority-options)
               peer-ports (callbacks peer (ledger/file-ledger receipt-path)
-                                    (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
+                                    no-reapply!)
               failed-publication (with-redefs [durability/publish-bytes! (fail-publication-and-undo receipt-path durability/publish-bytes!)]
                                    ((:read-control-proof! peer-ports) binding))
               reopened (ledger/file-ledger receipt-path)
               unconfirmed (get-in (first (store/entries reopened)) [:ledger/entry :cancel/proof])
-              final-ports (callbacks peer reopened (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
+              final-ports (callbacks peer reopened no-reapply!)
               failed-confirmation (with-redefs [durability/confirm! (fail-record-confirmation receipt-path durability/confirm!)]
                                     ((:read-control-proof! final-ports) binding))
               proof ((:read-control-proof! final-ports) binding)]

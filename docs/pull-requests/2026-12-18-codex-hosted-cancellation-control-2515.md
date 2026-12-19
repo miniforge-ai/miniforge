@@ -46,7 +46,8 @@ Receipt stores support exact entry confirmation. Existing rows are reconfirmed a
 they can authorize dispatch or supply a proof. The integration test also exercises a post-rename publication failure,
 failed rollback, and a fresh reader that cannot confirm the visible proof. It also interrupts acknowledgement of the
 closing and settled placement markers. A read resumes only the already recorded matching closing or settled
-publication before using acknowledged settlement evidence.
+publication before using acknowledged settlement evidence. A durably closing placement can reconcile the same
+fenced cleanup after execution becomes terminal, including when a provider outage postponed release.
 Live provider qualification remains under #2515.
 
 ## Related issues and PRs
