@@ -14,7 +14,7 @@ on:
         description: Refresh the catalog or record a review decision
       card_key:
         type: string
-        description: Card key for a decision
+        description: Card key for a decision or optional inspection focus on refresh
       decision:
         type: choice
         options: [table, adopt, reopen]
@@ -98,6 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
           CATALOG_ACTION: ${{ inputs.action || 'refresh' }}
+          OSS_DISCOVERY_TARGET: ${{ github.sha }}
         run: python3 eval/oss-adoption/discovery/catalog.py .oss-state --action "$CATALOG_ACTION"
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         if: ${{ !cancelled() && steps.state.outcome == 'success' }}

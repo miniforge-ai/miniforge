@@ -27,6 +27,12 @@ Marking adoption records intent. It does not change product code.
 ## Continuous operation
 
 The weekly job runs Tuesday at 09:23 UTC. A manual `refresh` uses the same loop.
+Hosted assessments use the exact main commit that started the run. To revisit
+one undecided card, supply its `card_key` with `refresh`. This reserves a place
+in the batch of 16 and selects its lexical matches and connected definitions
+first. They may use all six shared file slots, leaving less evidence for other
+cards. The same ranking and citation requirements apply to every card.
+Inspection leaves review decisions and implementation settings unchanged.
 The first run inspects the eight validation sources. Later runs rotate up to two
 new sources from GitHub metadata searches with previously admitted sources.
 Search topics rotate across workflow engines, developer tools, ETL, and agents.
@@ -84,6 +90,11 @@ Matches guide inspection. They cannot establish a missing capability.
 Each assessment records which matches were inspected, ruled out or unresolved.
 To rule out an unselected match, the assessor must give a reason specific to
 that idea and path. Any unresolved match keeps the idea out of the review queue.
+The product adapter also uses `capability-traces.json` to locate related code.
+Each trace requires a term from every group in the title or mechanism and
+names the definitions to inspect together. A missing, renamed or uninspected
+definition blocks a recommendation. Check `unresolved_definitions` and update
+the paths and names when moving those definitions.
 Selected Clojure files share a per-file character budget across matching
 definitions and references. Other supported files, including EDN registries,
 remain available for inspection. Citation checks use each complete selected file.
