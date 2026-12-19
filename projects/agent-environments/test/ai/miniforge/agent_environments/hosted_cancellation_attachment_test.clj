@@ -23,6 +23,7 @@
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-runner-environment.interface :as hosted-runner]
    [ai.miniforge.job-runner-environment.interface.cancellation :as cancellation]
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.interface :as service]
@@ -57,27 +58,46 @@
                     members)]
     {:material/caller-id "app-a" :material/principal-id owner}))
 
-(defn- ^{:stratum 0} attached-service [options authority environment receipt-store receipt-pin]
-  (anomaly/let-ok [composed (composition/attach options {:cancellation-ports! cancellation/ports
+(defn- ^{:stratum 0} attached-service [options authority environment receipt-store receipt-pin & [factory]]
+  (anomaly/let-ok [composed (composition/attach options {:cancellation-ports! (or factory cancellation/ports)
                                                         :authority authority :environment environment
                                                         :receipt-store receipt-store :receipt-store-pin receipt-pin})
                    store (job-store/ledger-backed-store (:ledger composed))
                    svc (service/service (assoc (:service-ports composed) :store store))]
     {:svc svc :reconcile! (partial (get-in composed [:recovery :reconcile-control!]) svc)}))
 
+(defn- ^{:stratum 0} runtime [root]
+  (let [pin (select-keys (grant/open-admission-store! root) [:store/id :store/backend :store/lock-domain])
+        environment (env/create-controller {:provider (env/fake-provider) :clock #(Instant/now)
+                                            :emit! (constantly nil) :persist! (constantly nil)
+                                            :ledger (env/file-ledger (str root "/leases"))
+                                            :model-grant-directory root :model-authority-pin pin})
+        authority-options {:environment environment :generate! (constantly nil) :credential-ttl-seconds 60}
+        authority (model/hosted-authority authority-options)]
+    (is (true? ((:placement-ready? authority))))
+    {:environment environment :authority authority :authority-options authority-options}))
+
+(defn- ^{:stratum 0} admit! [svc owner job-store]
+  (let [submitted (service/submit! svc owner "fixture"
+                                   (contract/write-value contract/SubmitRequest
+                                                         {:api-version "1.0" :workflow {:id "implement" :version "1.0.0"} :inputs {}}))
+        run-id (get-in submitted [:job-service/job :run-id])
+        scope (:job-store/scope (job-store/read-run job-store run-id))
+        control-id (random-uuid)
+        request (contract/write-value contract/ControlRequest
+                                      {:api-version "1.0" :control-id control-id :kind :cancel
+                                       :payload {} :expected {:job-revision 1}})]
+    (is (uuid? run-id))
+    (is (= 1 (get-in (job-store/append-event! job-store run-id 0 {:event/dimension :execution :event/to :running :event/at (Instant/now)})
+                     [:job-store/run :run/revision])))
+    {:run-id run-id :scope scope :control-id control-id :request request}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} supervised-service-recovers-a-lost-cancellation-receipt
   (fixture/with-root
     (fn [root]
-      (let [pin (select-keys (grant/open-admission-store! root) [:store/id :store/backend :store/lock-domain])
-            environment (env/create-controller {:provider (env/fake-provider) :clock #(Instant/now)
-                                                :emit! (constantly nil) :persist! (constantly nil)
-                                                :ledger (env/file-ledger (str root "/leases"))
-                                                :model-grant-directory root :model-authority-pin pin})
-            authority-options {:environment environment :generate! (constantly nil) :credential-ttl-seconds 60}
-            authority (model/hosted-authority authority-options)
-            _ (is (true? ((:placement-ready? authority))))
+      (let [{:keys [environment authority authority-options]} (runtime root)
             job-ledger (ledger/file-ledger (str root "/jobs"))
             job-store (job-store/ledger-backed-store job-ledger)
             receipt-path (str root "/receipts")
@@ -86,19 +106,7 @@
             options (service-options job-ledger)
             owner (fixture-owner)
             {:keys [svc reconcile!]} (attached-service options authority environment (fixture/->ReceiptWriteFault receipt-store) receipt-pin)
-            submitted (service/submit! svc owner "fixture"
-                                       (contract/write-value contract/SubmitRequest
-                                                             {:api-version "1.0" :workflow {:id "implement" :version "1.0.0"} :inputs {}}))
-            run-id (get-in submitted [:job-service/job :run-id])
-            scope (:job-store/scope (job-store/read-run job-store run-id))
-            now (Instant/now)
-            control-id (random-uuid)
-            request (contract/write-value contract/ControlRequest
-                                          {:api-version "1.0" :control-id control-id :kind :cancel
-                                           :payload {} :expected {:job-revision 1}})]
-        (is (uuid? run-id))
-        (is (= 1 (get-in (job-store/append-event! job-store run-id 0 {:event/dimension :execution :event/to :running :event/at now})
-                         [:job-store/run :run/revision])))
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)]
         (let [{:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})
               {:placement/keys [id lease acting binding]} handoff
               credential ((:issue-turn-credential! authority) id acting binding fixture/profile)]
@@ -116,3 +124,37 @@
               (is (= :verified (:state (reconcile! scope run-id control-id)))))
             (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))
             (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting binding fixture/profile (:credential/id credential))))))))))
+
+(deftest ^{:stratum 1} terminal-outcome-racing-confirmed-cancellation-cannot-dispatch-a-native-stop
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment authority]} (runtime root)
+            job-ledger (ledger/file-ledger (str root "/jobs"))
+            job-store (job-store/ledger-backed-store job-ledger)
+            receipt-store (ledger/file-ledger (str root "/receipts"))
+            receipt-pin (store/store-identity! receipt-store true)
+            owner (fixture-owner)
+            factory (fn [{:keys [with-current-placement!] :as options}]
+                      (cancellation/ports
+                       (assoc options :with-current-placement!
+                              (fn [binding effect!]
+                                (with-current-placement! binding
+                                  (fn [{:placement/keys [id request] :as handoff}]
+                                    ;; The supervised runner publishes terminal only after verified cleanup.
+                                    (is (true? ((:record-placement-outcome! authority) id :completed)))
+                                    (is (true? (hosted-runner/recover-placement! environment authority handoff)))
+                                    (is (= 3 (get-in (job-store/append-event! job-store (:environment/run-id request) 2
+                                                                            {:event/dimension :execution :event/to :completed
+                                                                             :event/at (Instant/now)})
+                                                     [:job-store/run :run/revision])))
+                                    (effect! handoff)))))))
+            {:keys [svc reconcile!]} (attached-service (service-options job-ledger) authority environment receipt-store receipt-pin factory)
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)
+            {:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})]
+        (is (= :queued (:state (service/queue-control! svc owner run-id request))))
+        (with-redefs [env/cancel! fixture/no-reapply!]
+          (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
+          (is (= :applied (:state (reconcile! scope run-id control-id))))
+          (is (= :verified (:state (reconcile! scope run-id control-id)))))
+        (is (= :completed (get-in (service/inspect svc owner run-id) [:execution :state])))
+        (is (true? (env/placement-deleted? environment (:placement/acting handoff) (:placement/lease handoff))))))))

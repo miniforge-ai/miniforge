@@ -20,17 +20,20 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 ## Changes in detail
 
 - Recheck the queued intent, owner scope, current attempt and policy before dispatch to the attached lease.
-- Refuse absent, unresolved or differently scoped placements and stale job revisions.
+- Refuse absent, unresolved or differently scoped placements without blocking unrelated recovery candidates.
+- Fence provider-proof reads that may complete cleanup against deployment ownership.
 - Route the durable cancellation proof and recovery to the cancellation adapter. Delegate other provider
   control kinds to their existing ports, or refuse unsupported kinds before queueing.
 
 ## Testing plan
 
 - Focused job-service tests cover missing and mismatched attachments, stale policy, revision changes
-  inside the write fence, separate applied/verified transitions, and other-control delegation.
+  inside the write fence, separate applied/verified transitions, acceptance recovery and other-control delegation.
 - The agent-environments project integration test uses a file-backed job ledger, real supervised
   placement index, pinned receipt store, fake environment provider and issued credential. It loses
   the final receipt, reopens the authority and reconciles without a second cancellation.
+  It also publishes a terminal job outcome after the cancellation's final revision check, following
+  verified supervised cleanup, and proves no native stop occurs and the completed outcome survives.
 
 ## Deployment plan
 

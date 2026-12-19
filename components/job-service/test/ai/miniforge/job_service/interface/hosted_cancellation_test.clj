@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
+   [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-service.interface.hosted-cancellation :as hosted]
@@ -34,6 +35,10 @@
                       :acting/principal-id (parse-uuid (second scope))}
    :placement/request {:environment/run-id run-id}
    :placement/lease :fixture-lease :placement/binding :fixture-binding})
+
+(defn- ^{:stratum 0} on-second-fence [f]
+  (let [calls (atom 0)]
+    #(when (= 2 (swap! calls inc)) (f))))
 
 (defn- ^{:stratum 0} adapter [proof effects]
   (fn [{:keys [with-current-placement!]}]
@@ -84,15 +89,15 @@
         id (random-uuid) original @lookup]
     (is (= :queued (:state (queue! :cancel id))))
     (reset! lookup {:placement/absent? true})
-    (is (= :not-write-ready (f/error-code (reconcile! id))))
+    (is (= :anomalies.job-service/hosted-placement-unavailable (anomaly/subtype (reconcile! id))))
     (reset! lookup (attached (assoc scope 0 (str (random-uuid))) run-id 1))
-    (is (= :not-write-ready (f/error-code (reconcile! id))))
+    (is (= :anomalies.job-service/hosted-placement-unavailable (anomaly/subtype (reconcile! id))))
     (reset! lookup (assoc original :placement/attempt 2))
-    (is (= :not-write-ready (f/error-code (reconcile! id))))
+    (is (= :anomalies.job-service/hosted-placement-unavailable (anomaly/subtype (reconcile! id))))
     (reset! lookup (assoc original :placement/unresolved #{:lease}))
-    (is (= :not-write-ready (f/error-code (reconcile! id))))
+    (is (= :anomalies.job-service/hosted-placement-unavailable (anomaly/subtype (reconcile! id))))
     (reset! lookup original)
-    (reset! on-fence #(reset! policy "r2"))
+    (reset! on-fence (on-second-fence #(reset! policy "r2")))
     (is (= :stale (f/error-code (reconcile! id))))
     (is (empty? @effects))
     (reset! on-fence (constantly nil))
@@ -107,7 +112,7 @@
   (let [{:keys [store run-id queue! reconcile! effects on-fence]} (fixture {})
         id (random-uuid)]
     (is (= :queued (:state (queue! :cancel id))))
-    (reset! on-fence #(store/append-event! store run-id 2 (nth f/walk 2)))
+    (reset! on-fence (on-second-fence #(store/append-event! store run-id 2 (nth f/walk 2))))
     (is (= :stale (f/error-code (reconcile! id))))
     (is (empty? @effects))))
 
@@ -145,5 +150,29 @@
     (is (= :applied (:state (reconcile! id))))
     (is (= :verified (:state (reconcile! id))))
     (is (= :not-found (f/error-code (reconcile! (random-uuid)))))))
+
+(deftest ^{:stratum 2} acceptance-recovery-defaults-to-the-configured-adapter
+  (let [proof (atom nil)
+        {:keys [svc store run-id acting reconcile!]}
+        (fixture {:read-acceptance-proof! (fn [_] @proof)
+                  :apply-acceptance! (fn [{:acceptance/keys [run-id intent]}]
+                                       (let [request (:intent/request intent)]
+                                         (reset! proof {:proof/receipt-id (random-uuid)
+                                                        :proof/run-id run-id :proof/control-id (:control-id request)
+                                                        :proof/policy-revision (get-in request [:expected :policy-revision])
+                                                        :proof/candidate-hash (get-in request [:expected :candidate-hash])
+                                                        :proof/decision (get-in request [:payload :decision])
+                                                        :proof/sha256 (apply str (repeat 64 "a"))})))})
+        id (random-uuid)]
+    (f/walked store run-id 1 4)
+    (let [{:keys [revision domain policy-revision]} (service/inspect svc acting run-id)
+          request (contract/write-value contract/ControlRequest
+                                        {:api-version "1.0" :control-id id :kind :acceptance-decision
+                                         :payload {:decision :approve}
+                                         :expected {:job-revision revision :policy-revision policy-revision
+                                                    :candidate-hash (:candidate-hash domain)}})]
+      (is (= :queued (:state (service/queue-control! svc acting run-id request))))
+      (is (= :applied (:state (reconcile! id))))
+      (is (= :verified (:state (reconcile! id)))))))
 
 (comment (fixture {}))

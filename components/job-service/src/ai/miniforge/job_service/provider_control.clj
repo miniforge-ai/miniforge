@@ -56,7 +56,7 @@
   (let [binding (binding-for stored entry)]
     (anomaly/let-ok [_ (write/require-ready svc)
                      at (injected/now svc)
-                     proof (injected/called :control-proof (:read-control-proof! svc) binding)]
+                     proof (write/commit! svc #(injected/called :control-proof (:read-control-proof! svc) binding))]
       (case state
         :queued (anomaly/let-ok [answer (if (nil? proof) (authority/apply-effect! svc stored binding at) proof)]
                   (if (nil? answer)

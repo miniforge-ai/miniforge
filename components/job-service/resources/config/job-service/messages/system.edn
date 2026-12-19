@@ -34,6 +34,7 @@
   :anomalies.job-service/unknown-control "No control with this id is visible to the caller"
   :anomalies.job-service/control-id-conflict "The control id is already bound to another request or authority"
   :anomalies.job-service/stale-control "The control's target or authorization changed"
+  :anomalies.job-service/hosted-placement-unavailable "The exact hosted placement is not ready for cancellation"
   :anomalies.job-service/no-evidence "No evidence is visible for this request"
   :anomalies.job-service/invalid-evidence "The evidence reader returned an invalid reference"
   :anomalies.job-service/artifact-content-unavailable "Artifact downloads are disabled or this artifact exceeds the download limit"

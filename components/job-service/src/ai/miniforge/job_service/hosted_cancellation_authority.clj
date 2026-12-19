@@ -32,6 +32,9 @@
 (defn ^{:stratum 0} unavailable []
   (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {}))
 
+(defn- ^{:stratum 0} placement-unavailable []
+  (refusal/refusal :unavailable :anomalies.job-service/hosted-placement-unavailable {}))
+
 (defn- ^{:stratum 0} stale []
   (refusal/error :conflict :anomalies.job-service/stale-control :stale {}))
 
@@ -74,7 +77,7 @@
   ;; The service invokes apply under its deployment write fence. The index is
   ;; immutable for the attempt; no run-execution lock is acquired here.
   (anomaly/let-ok [handoff (injected/called :supervised-placement lookup! (:control/run-id binding) (:control/attempt binding))
-                   _ (when-not (attached? binding handoff) (unavailable))
+                   _ (when-not (attached? binding handoff) (placement-unavailable))
                    stored (control/supervisor-run svc (:control/run-id binding))
                    _ (confirm-current! svc binding stored)]
     (effect! handoff)))

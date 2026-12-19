@@ -99,6 +99,10 @@
     (is (= 3 (get-in (store/append-event! ledger run-id 2 (nth f/walk 2)) [:job-store/run :run/revision])))
     (is (anomaly/anomaly? (reconcile!)))
     (reset! cleanup-ready? true)
+    (is (= :not-write-ready
+           (f/error-code (service/reconcile-provider-control! (assoc svc :write-fence! (fn [_ refused] refused))
+                                                              scope run-id control-id))))
+    (is (nil? @published))
     (is (= :applied (:state (reconcile!))))
     (is (= :verified (:state (reconcile!))))
     (is (= @retained @published))
