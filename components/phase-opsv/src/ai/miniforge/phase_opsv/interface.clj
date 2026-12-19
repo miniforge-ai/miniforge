@@ -77,6 +77,7 @@
    [ai.miniforge.phase-opsv.boundary.measurement :as measurement]
    [ai.miniforge.phase-opsv.boundary.prometheus-client :as prometheus]
    [ai.miniforge.phase-opsv.boundary.prometheus-criteria :as prometheus-criteria]
+   [ai.miniforge.phase-opsv.experiment-context :as experiment-context]
    [ai.miniforge.phase-opsv.run-control :as run-control]
    [ai.miniforge.phase-opsv.run-control-boundary :as control-boundary]
    [ai.miniforge.phase-opsv.run-control-state :as control-state]
@@ -496,6 +497,15 @@
 (defn ^{:stratum 0} create-run-supervisor
   "Create a host-owned OPSV stop domain. Stopping it cannot be reversed."
   [] (control-state/create))
+
+(def ^{:stratum 0} create-experiment-context
+  "Class 1: create one trusted context source for this run. Put :current-context
+   in the host runtime and keep :update-context! with the policy publisher.
+   Publish all changes through that port using a pure update function. Calling
+   the reader with no arguments returns a snapshot. With a callback, it holds
+   publication through one synchronous handoff, never through response I/O.
+   Neither port grants consent, authenticates operators or replaces durable fencing."
+  experiment-context/create)
 
 (defn ^{:stratum 0} register-run-control!
   "Register a run before execution. Returns runtime control/fence handles or an anomaly.

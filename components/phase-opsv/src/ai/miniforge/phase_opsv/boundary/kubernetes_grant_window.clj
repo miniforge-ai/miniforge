@@ -13,14 +13,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} unchanged-and-live? [runtime current record]
+(defn- ^{:stratum 1} live? [start ^Duration lifetime]
+  (let [elapsed (Duration/ofNanos (unchecked-subtract (monotonic-nanos) start))]
+    (pos? (.compareTo lifetime elapsed))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} live-check! [runtime current record]
   ;; Charge clock and storage latency against launch authority, never the response timeout.
   (let [start (monotonic-nanos)
         now ((:clock runtime))]
-    (and (allowed? current record now)
-         (= current (grant/current (:authority-directory runtime) (:grant/id current)))
-         (let [lifetime (Duration/between now (:grant/expires-at current))
-               elapsed (Duration/ofNanos (unchecked-subtract (monotonic-nanos) start))]
-           (pos? (.compareTo lifetime elapsed))))))
+    (when (and (allowed? current record now)
+               (= current (grant/current (:authority-directory runtime) (:grant/id current))))
+      (partial live? start (Duration/between now (:grant/expires-at current))))))
 
 (comment ::launch-time-only-never-a-response-timeout)

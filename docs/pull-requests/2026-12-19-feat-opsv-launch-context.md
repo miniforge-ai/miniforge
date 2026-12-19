@@ -1,0 +1,41 @@
+# Order experiment context updates with synchronous launch
+
+## Overview
+
+Give the trusted host one place to publish policy changes and read current
+experiment state. The host can hold that state stable for a single transport
+handoff. It releases the permit before waiting for a response.
+
+## Motivation
+
+An earlier approval cannot prove policy is still current after a storage read.
+The final handoff needs a stable snapshot and a fresh grant lifetime check.
+
+## Changes in detail
+
+- Keep the context private. Give the host a reader and a separate update function.
+- Serialize publication and the synchronous handoff on the same monitor.
+- Keep durable grant reads outside the monitor. Return a monotonic lifetime
+  check so the sender can account for the time it spends waiting.
+- Use the host publisher in the mocked experiment fixtures.
+
+## Testing plan
+
+Check publication order with a pending response. Exercise both runtime suites
+for launch, restoration and load. Check expiry during storage reads and
+revocation during a clock read.
+
+## Deployment plan
+
+Keep execution off by default. Use one context source for the run. Route all
+policy changes through the update function. Never accept either function as
+workflow input. No live cluster access is needed.
+
+## Related PRs
+
+This prepares the launch boundary for PR #3065 and follows PR #3135.
+
+## Checklist
+
+- [ ] Confirm both runtimes and hosted CI.
+- [ ] Confirm both reviews on the signed head before merge.

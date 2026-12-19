@@ -29,9 +29,7 @@
   (let [id (get-in (first (forward/dispositions fixture)) [:opsv/governed-effect :evidence/grant-id])]
     (grant/current (:authority-directory runtime) id)))
 
-(defn ^{:stratum 0} disabled [fixture]
-  (swap! (:host/context fixture) update :execution/opts dissoc :opsv/experiment-execution)
-  fixture)
+(def ^{:stratum 0} disabled forward/disabled)
 
 (defn- ^{:stratum 0} stop! [fixture]
   (phase/stop-supervised-runs! (:host/supervisor fixture) clock/now))
