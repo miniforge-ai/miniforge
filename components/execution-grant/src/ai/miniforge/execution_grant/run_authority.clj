@@ -11,6 +11,14 @@
 
 (defn- ^{:stratum 0} stopped? [record] (= :full-stop (:authority/state record)))
 
+(defn- ^{:stratum 0} tombstone [request {:authority/keys [attempt]}]
+  (codec/normalize (cond-> (assoc request :authority/state :full-stop)
+                     attempt (assoc :authority/fenced-attempt attempt))))
+
+(defn- ^{:stratum 0} new-attempt [generation]
+  {:workflow/attempt-id (random-uuid)
+   :authority/fence-generation (inc generation)})
+
 (defn- ^{:stratum 0} acknowledged [record status content reply]
   (if (and (= status (:record/status reply)) (= content (:record/content reply)))
     record
@@ -37,13 +45,23 @@
                   record (exact-identity id digest retained)]
     (if (stopped? record) (storage/failure id :unauthorized :run/stopped) record)))
 
-(defn- ^{:stratum 1} stop-at! [root request observed]
-  (let [record (codec/normalize (assoc request :authority/state :full-stop))
-        id (:workflow-run/id request)
-        expected (get observed :record/checksum :absent)]
+(defn- ^{:stratum 1} publish! [root record observed]
+  (let [id (:workflow-run/id record)
+        expected (get observed :record/checksum :absent)
+        operation (if (stopped? record) :compare-and-write :compare-bound)]
     (anomaly/let-ok [content (storage/encode record)
-                    reply (storage/compare-and-write! root id expected content)]
+                    reply (storage/compare-and-write! root id expected content operation)]
       (acknowledged record :written content reply))))
+
+(defn- ^{:stratum 1} successor [id record expected]
+  (let [owner (get record :authority/attempt :authority/unowned)
+        generation (get owner :authority/fence-generation 0)]
+    (cond
+      (nil? record) (storage/failure id :unauthorized :run/not-registered)
+      (stopped? record) (storage/failure id :unauthorized :run/stopped)
+      (not= owner expected) (storage/failure id :conflict :run/attempt-mismatch)
+      (= Long/MAX_VALUE generation) (storage/failure id :fault :run/generation-exhausted)
+      :else (assoc record :authority/attempt (new-attempt generation)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -57,9 +75,17 @@
         :reserved (storage/failure id :unauthorized :run/not-registered)
         (storage/failure id :fault :run/write-failed)))))
 
+(defn ^{:stratum 2} transfer! [root id digest expected]
+  (anomaly/let-ok [observed (storage/observe! root id)
+                   record (exact-identity id digest (:authority/record observed))
+                   next-record (successor id record expected)]
+    (publish! root next-record observed)))
+
 (defn ^{:stratum 2} stop! [root {:keys [workflow-run/id workflow/identity-digest] :as request}]
   (anomaly/let-ok [observed (storage/observe! root id)
                   record (exact-identity id identity-digest (:authority/record observed))]
-    (if (stopped? record) record (stop-at! root request observed))))
+    (if (stopped? record)
+      record
+      (publish! root (tombstone request record) observed))))
 
 (comment (stopped? nil))
