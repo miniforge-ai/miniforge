@@ -39,6 +39,8 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
   It also publishes a competing terminal outcome after the final job revision check and proves no native
   stop or cancellation receipt occurs and the completed outcome survives. The HTTP recovery test
   verifies progress to a later candidate and cursor after an unavailable attachment.
+  A terminal job without a placement refuses its queued cancellation only after receipt and index
+  absence are confirmed; both read faults preserve the queued control.
 
 ## Deployment plan
 
