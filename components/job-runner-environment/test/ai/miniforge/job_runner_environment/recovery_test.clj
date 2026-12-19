@@ -260,7 +260,13 @@
                             (probe [_ request] (provider/probe provider request))
                             (provision! [_ target request]
                               (when provider-created? (provider/provision! provider target request))
-                              (throw (ex-info "Fixture host loss" {}))))]
+                              (throw (ex-info "Fixture host loss" {})))
+                            (observe [_ target] (provider/observe provider target))
+                            (exec! [_ target command] (provider/exec! provider target command))
+                            (write-file! [_ target path contents] (provider/write-file! provider target path contents))
+                            (read-file [_ target path] (provider/read-file provider target path))
+                            (cancel! [_ target] (provider/cancel! provider target))
+                            (deprovision! [_ target] (provider/deprovision! provider target)))]
           (is (thrown? Exception
                        (env/acquire! (assoc environment :controller/provider interrupted) acting provision-grant tagged)))
           (is (nil? (env/placement-lease environment acting tagged)))
@@ -316,6 +322,8 @@
         (is (empty? (launches commands)))
         (let [peer (authority-for options)
               runtime (assoc options :authority peer :recover-plan! (fn [& _] plan))]
+          (is (anomaly/anomaly? ((:reconcile-launch! peer) binding fixture/profile "https://other.invalid")))
+          (is (anomaly/anomaly? ((:launch-recorded? peer) binding)))
           (is (= :completed (supervisor/recover! runtime (partial hosted/resume-placement! options)
                                                  (partial hosted/recover-placement! environment peer)
                                                  (constantly :fixture) run-id {} {} 1)))

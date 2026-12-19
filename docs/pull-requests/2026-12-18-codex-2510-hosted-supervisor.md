@@ -65,7 +65,7 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, job-service execution and JobRunner port suites
-  passed 37 tests and 392 assertions after the review fixes.
+  passed 37 tests and 394 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 50 tests and 182 assertions.
