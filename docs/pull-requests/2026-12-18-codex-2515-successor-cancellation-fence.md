@@ -21,9 +21,11 @@ replacement placement.
 ## Changes in detail
 
 - Add a nested worker-model cancellation-fence interface that resolves and
-  retains the root scope, root job attempt, exact leaf ID, worker attempt and
-  attachment digest. Read confirms existing matching evidence.
-- Claim an active leaf's cancelled placement outcome under the same lock as terminal outcome publication.
+  retains the root scope, root job attempt, winning control ID, intent hash,
+  exact leaf ID, worker attempt and attachment digest. Read confirms matching
+  evidence and distinguishes newly admitted stops from replay.
+- Claim an active leaf's cancelled placement outcome and exact control marker in one durable row
+  under the same lock as terminal outcome publication.
   A completed placement cannot be newly fenced; an already failed and deleted source with an accepted
   checkpoint can be fenced against continuation.
 - Refuse reservations after a leaf fence, including unresolved fence publication. A durable cancelled
@@ -37,15 +39,15 @@ Synthetic durable authority tests exercise competing reservation while the stop
 marker is being published, exact successor selection, wrong tenant refusal,
 refusal before attachment, and retained evidence after settlement. Interrupt
 marker publication and confirm that reservation remains fenced while the exact
-marker is recovered.
+marker is recovered. A direct root cancellation test retains the winning control
+and proves another control cannot claim its receipt or replay the native stop.
 
 ## Deployment plan
 
-The fence is an application prerequisite to successor-aware cancellation. The
-cancellation adapter must still use the existing fenced environment cancellation,
-credential withdrawal and verified deletion path for the returned leaf. Keep
-checkpoint continuation disabled in service composition until the successor-aware
-adapter and composition land.
+The single-root cancellation adapter opts into exact outcome admission and
+native-stop deduplication. The fence is also the prerequisite to successor-aware
+cancellation. Keep checkpoint continuation disabled in service composition until
+the successor-aware adapter and composition land.
 
 ## Related issues and PRs
 

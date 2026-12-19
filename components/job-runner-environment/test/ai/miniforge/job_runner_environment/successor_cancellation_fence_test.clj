@@ -25,6 +25,9 @@
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.interface :as hosted]
+   [ai.miniforge.job-runner-environment.interface.cancellation :as cancellation]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.interface.cancellation-fence :as fence]
    [ai.miniforge.worker-model.interface.checkpoint-acceptance :as acceptance]
@@ -75,6 +78,15 @@
   {:prompt (:prompt plan) :profile fixture/profile :gateway-url (:gateway-url options)})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} control-binding [plan]
+  (let [{:stop/keys [scope run-id job-attempt control-id]} (root-for plan)
+        intent {:intent/tenant-id (parse-uuid (first scope)) :intent/principal-id (parse-uuid (second scope))
+                :intent/policy-revision "r1"
+                :intent/request {:kind :cancel :control-id control-id :api-version "1.0"
+                                 :expected {:job-revision 1} :payload {}}}]
+    {:control/scope scope :control/run-id run-id :control/attempt job-attempt
+     :control/intent intent :control/intent-hash (hash/content-hash intent) :control/observed-job-revision 2}))
 
 (defn- ^{:stratum 1} root-placement! [authority plan options]
   (let [{:keys [acting request attempt config spend-grant]} plan]
@@ -228,3 +240,35 @@
         (is (anomaly/anomaly? (fence/fence! environment job)))
         (is (nil? (fence/read-fence! environment job)))
         (is (= :completed ((:reconcile-placement-outcome! authority) (:placement/id source))))))))
+
+(deftest ^{:stratum 2} exact-root-control-wins-once-and-replay-only-cleans-up
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            source (attach! environment authority plan (root-placement! authority plan options))
+            first-control (control-binding plan) other-control (control-binding plan)
+            receipt-store (ledger/file-ledger (str root "/cancel-receipts"))
+            receipt-pin (store/store-identity! receipt-store true)
+            ports (cancellation/ports {:environment environment :authority authority :receipt-store receipt-store
+                                       :receipt-store-pin receipt-pin :supervised-outcome-fencing? true
+                                       :with-current-placement! (fn [binding apply!]
+                                                                  (apply! ((:supervised-placement! authority) (:control/run-id binding) 1)))})
+            apply! (:apply-provider-control! ports) read! (:read-control-proof! ports)
+            dispatched (atom 0)]
+        (with-redefs [env/cancel! (fn [& _]
+                                   (swap! dispatched inc)
+                                   (throw (ex-info "Fixture lost native stop reply" {})))]
+          (is (thrown? clojure.lang.ExceptionInfo (apply! first-control))))
+        (is (= 1 @dispatched))
+        (is (true? ((:record-placement-outcome! authority) (:placement/id source) :cancelled)))
+        (is (= :anomalies.job-control/not-dispatched (anomaly/subtype (apply! other-control))))
+        (is (= :anomalies.job-control/not-dispatched (anomaly/subtype (read! other-control))))
+        (with-redefs [env/cancel! (fn [& _] (throw (AssertionError. "Replayed native stop")))]
+          (let [proof (apply! first-control)]
+            (is (uuid? (:proof/receipt-id proof)))
+            (is (= proof (read! first-control)))
+            (is (= 1 (count (store/entries receipt-store))))
+            (is (true? (env/placement-deleted? environment (:placement/acting source) (:placement/lease source))))))))))
