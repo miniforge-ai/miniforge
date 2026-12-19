@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.file-durability.boundary.record-lock-binding
   "Retain the original lock identity separately from the replaceable pathname.
-   Only a publication worker reserving a new UUID may create this receipt."
+   Only the first publisher for an unreserved UUID may create this receipt."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.descriptor-receipt :as receipt]
             [ai.miniforge.file-durability.boundary.record-file :as file]
@@ -12,26 +12,21 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} binding-suffix ".identity")
+(defn ^{:stratum 0} receipt-file [path]
+  (io/file (str path layout/lock-identity-suffix)))
 
 (def ^{:stratum 0 :private true} no-links
   (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check! [target expected]
-  (file/protected! target)
-  (let [stream (Files/newInputStream (.toPath ^java.io.File target) no-links)
+(defn ^{:stratum 1} require-match! [path expected]
+  (let [target (file/protected! (receipt-file path))
+        stream (Files/newInputStream (.toPath ^java.io.File target) no-links)
         stored (receipt/decode (receipt/read! stream))]
     (when-not (and stored (= expected stored)) (boundary/refuse-directory! target))))
 
-(defn ^{:stratum 1} receipt-file [path]
-  (io/file (str path binding-suffix)))
-
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} require-match! [path expected]
-  (check! (receipt-file path) expected))
 
 (defn ^{:stratum 2} verify-worker! [id path expected operation]
   (let [target (receipt-file path)
@@ -41,7 +36,7 @@
         fresh? (file/absent? (.getParentFile ^java.io.File record))]
     (cond
       (not (file/absent? target))
-      (check! target expected)
+      (require-match! path expected)
 
       ;; Legacy records can be inspected and fenced by the host's stop CAS.
       ;; Never turn an existing reservation into a trusted launch binding.
@@ -51,4 +46,4 @@
       (and fresh? (not= :read operation))
       (file/write! target (receipt/encode expected) false))))
 
-(comment binding-suffix)
+(comment layout/lock-identity-suffix)
