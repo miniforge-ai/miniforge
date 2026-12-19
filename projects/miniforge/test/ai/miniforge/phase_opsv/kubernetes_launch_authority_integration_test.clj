@@ -24,7 +24,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} expiry-during-the-final-durable-read-refuses-the-patch
+(deftest ^{:stratum 1} test-expiry-during-the-final-durable-read-refuses-the-patch
   (trial/with-executable check-expiry!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-launch-authority-integration-test))
