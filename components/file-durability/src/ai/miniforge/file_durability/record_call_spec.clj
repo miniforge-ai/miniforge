@@ -11,6 +11,7 @@
 (def ^{:stratum 0} Budget
   [:map {:closed true}
    [:record/limit-bytes record/RecordByteLimit]
+   [:record/startup-timeout-ms {:optional true} lock/Milliseconds]
    [:record/timeout-ms lock/Milliseconds]
    [:record/exit-timeout-ms lock/Milliseconds]])
 
