@@ -182,3 +182,43 @@
           (is (= job (get-in recovered [:placement/stop-fence :stop/root])))
           (is (= recovered (fence/read-fence! environment job))))
         (is (anomaly/anomaly? (reserve! authority source next-plan options)))))))
+
+(deftest ^{:stratum 2} interrupted-outcome-claim-recovers-before-marker-publication
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            source (attach! environment authority plan (root-placement! authority plan options))
+            interrupted? (atom false)
+            publish! durability/publish-bytes!
+            outage (anomaly/anomaly :unavailable "fixture outcome publication interrupted" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (cond
+                                                   @interrupted? outage
+                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":placement/outcome :cancelled")
+                                                   (do (reset! interrupted? true) outage)
+                                                   :else (publish! tmp bytes place!)))]
+          (is (anomaly/anomaly? (fence/fence! environment job))))
+        (is @interrupted?)
+        (let [recovered (fence/read-fence! environment job)]
+          (is (= (:placement/id source) (:placement/id recovered)))
+          (is (= :cancelled-outcome (get-in recovered [:placement/stop-fence :stop/admission])))
+          (is (= :cancelled ((:reconcile-placement-outcome! authority) (:placement/id source))))
+          (is (anomaly/anomaly? ((:record-placement-outcome! authority) (:placement/id source) :completed))))))))
+
+(deftest ^{:stratum 2} completed-placement-wins-before-a-fresh-cancellation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            source (attach! environment authority plan (root-placement! authority plan options))]
+        (is (true? ((:record-placement-outcome! authority) (:placement/id source) :completed)))
+        (is (anomaly/anomaly? (fence/fence! environment job)))
+        (is (nil? (fence/read-fence! environment job)))
+        (is (= :completed ((:reconcile-placement-outcome! authority) (:placement/id source))))))))
