@@ -15,19 +15,27 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} call! [observation request budget]
+(defn- ^{:stratum 0} call! [observation ready! budget]
   (let [until (deadline/after-ms (or (:record/startup-timeout-ms budget) (:record/timeout-ms budget)))
         child (process/start! observation budget)
         path (:storage/root observation)
-        operation (partial exchange/await! until observation request budget child)
+        operation (partial exchange/await! until observation ready! budget child)
         release (partial descriptor/release-when-reaped! path (:record/exit-timeout-ms budget) child)]
     (cleanup/finish! path operation release)))
 
+(defn ^{:stratum 0} snapshot! [exchange! id]
+  (exchange! {:record/operation :snapshot :record/id id}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} operate! [root request budget]
+(defn ^{:stratum 1} with-ready! [root budget ready!]
   (anomaly/let-ok [observation (qualified/checked-observation root)
-                  result (call! observation request budget)]
+                  result (call! observation ready! budget)]
     (if (lease/live? root) result (boundary/released-root (:storage/root observation)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} operate! [root request budget]
+  (with-ready! root budget (fn [exchange!] (exchange! request))))
 
 (comment (deadline/live? (System/nanoTime)))

@@ -25,7 +25,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} read-at! [{:record/keys [id]} limit-bytes]
+(defn- ^{:stratum 1} read-at! [{:record/keys [id operation]} limit-bytes]
+  (when (= :snapshot operation) (lock/verify-snapshot! id))
   (let [bytes (read-current! id limit-bytes)]
     (reply/snapshot (if bytes :observed :missing) bytes)))
 
@@ -40,12 +41,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} perform! [{:record/keys [id operation] :as request} limit-bytes]
-  (if (paths/open-runs! (not= :read operation))
-    (let [handler (case operation
-                    :read read-at!
-                    :reserve reserve-at!
-                    :compare-and-write compare-at!)]
-      (lock/call! id operation (partial handler request limit-bytes)))
-    (reply/snapshot :missing nil)))
+  (let [create? (contains? #{:reserve :compare-and-write} operation)
+        handler (case operation
+                  (:read :snapshot) read-at!
+                  :reserve reserve-at!
+                  :compare-and-write compare-at!)]
+    (cond
+      (not (paths/open-runs! create?)) (reply/snapshot :missing nil)
+      (= :snapshot operation) (read-at! request limit-bytes)
+      :else (lock/call! id operation (partial handler request limit-bytes)))))
 
 (comment (perform! {:record/id "00000000-0000-0000-0000-000000000000" :record/operation :read} 4096))

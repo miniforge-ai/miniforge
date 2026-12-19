@@ -32,6 +32,21 @@
     (core/operate-record! root request budget)
     (boundary/invalid-input :record-operation)))
 
+(def ^{:stratum 0} LaunchStopFlag
+  "One host-owned boolean ref per run. Once stopped, never reset it for a new attempt."
+  record-call/LaunchStopFlag)
+
+(defn ^{:stratum 0} with-current-record!
+  "Queue a guarded read with the host's shared per-run stop ref. The trusted
+   prepare! checks current authority and returns a zero-argument synchronous
+   handoff or an anomaly. Never wait for a provider response in this turn.
+   Call outside transactions and agent actions. Keep the root live until cleanup;
+   an uncertain result does not establish non-submission."
+  [root id budget stopped? prepare!]
+  (if (m/validate record-call/GuardArguments [root id budget stopped? prepare!])
+    (core/with-current-record! root id budget stopped? prepare!)
+    (boundary/invalid-input :guard-record)))
+
 (defn ^{:stratum 0} prepare-protected-directory!
   "Return a resolved Path or anomaly. New POSIX directories are 0700; refuse
    unsafe owners or writable ancestry without chmod. Native providers retain
