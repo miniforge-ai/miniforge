@@ -1,3 +1,4 @@
 {:paths ["src"]
- :deps {ai.miniforge/runtime-signing {:local/root "../runtime-signing"}}
+ :deps {ai.miniforge/ledger-store {:local/root "../ledger-store"}
+        ai.miniforge/runtime-signing {:local/root "../runtime-signing"}}
  :aliases {:test {:extra-paths ["test"]}}}
