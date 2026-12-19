@@ -31,8 +31,9 @@ the opt-in `agent-environments` project uses it.
 
 1. `refusals.clj` holds what must be refused, as data. Each entry is one
    change to an object the provider itself makes.
-2. `refusal_target.clj` asks the cluster. It makes one namespace the way the
-   provider does, with the provider's role binding, and deletes it under its
+2. `refusal_target.clj` asks the cluster. It makes a namespace per configured
+   isolation level the way the provider does, with the provider's role
+   binding, and deletes it under its
    UID afterwards. The rest are server dry runs, `kubectl auth can-i`
    questions, and commands for a pod that does not exist, or for one that a
    grant names. No pod runs, and no command. It
@@ -71,8 +72,8 @@ the opt-in `agent-environments` project uses it.
        provider's, and binding another role, are tried for each one that a
        grant names. Both checks of verbs ask in the namespace they made and
        in those two.
-4. The pod checks run at each isolation level in the settings. A change to a
-   container is tried on each container alone, declared services included.
+4. The pod checks run at each isolation level in its own matching namespace.
+   A change to a container is tried on each container alone, declared services included.
 5. `run-refusal-checks` in the interface validates the settings and pins the
    API server, as `create-provider` does.
 6. The kind tests run the ten checks on the confined fixture.
@@ -95,8 +96,9 @@ the opt-in `agent-environments` project uses it.
    admission never sees. There the permission itself is the answer.
 6. The runtime class check is unrun when a level has no class but its own to
    try. `:other-class` names one that the settings do not.
-7. The bindings are tried before the provider's own is stored. Each then
-   carries the provider's fixed name, as a cluster may allow no other.
+7. The bindings, including named role grants, are tried before the provider's
+   own is stored. Each carries the provider's fixed name, as a cluster may
+   allow no other.
 8. A namespace the checks could not delete stays, named `mf-env-refusals-`
    and an id.
 9. Only an answer about who asked counts as a refusal: a permission, an
@@ -128,9 +130,18 @@ the opt-in `agent-environments` project uses it.
        as the namespace has none.
     3. The objects of a keyed room, which the contract's list leaves out.
 
+17. Namespace, binding and pods share one request at each configured isolation
+    level. The workload's positive controls fit the configured maximum limits.
+18. The named role probes use the provider's fixed binding name in the namespace
+    that granted the role. Cluster-scoped named permissions are confirmed with
+    name-specific authorization, since a namespaced rules review may list
+    RoleBinding rules that cannot authorize a cluster-scoped request.
+19. Each configured toleration is independently changed in operator, value and
+    effect. An isolation-level failure is retained in the check's detail.
+
 ## Testing Plan
 
-1. Seventeen unit tests run the checks against a scripted API server that
+1. Twenty unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

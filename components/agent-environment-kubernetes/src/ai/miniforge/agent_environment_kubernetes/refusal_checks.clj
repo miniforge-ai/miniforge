@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.conformance.interface :as conformance]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -93,6 +94,23 @@
       (answers :answer/admitted) :answer/admitted
       (answers :answer/unknown) :answer/unknown
       :else :answer/refused)))
+
+(defn- ^{:stratum 0} combine-levels
+  "One result per check, failed if any level failed, unrun if any level was unrun.
+   The level results retain every distinct failure even when their keys coincide."
+  [levels results]
+  (let [first-result (first results)
+        failed (filter #(= :check/failed (:check/outcome %)) results)
+        unrun? (some #(= :check/unrun (:check/outcome %)) results)
+        wrong (apply merge (map #(get-in % [:check/detail :wrong-answers]) failed))
+        details (into {} (keep (fn [[level result]]
+                                 (when (= :check/failed (:check/outcome result)) [level (:check/detail result)])))
+                      (map vector levels results))]
+    (cond
+      (seq failed) (assoc first-result :check/outcome :check/failed
+                          :check/detail {:wrong-answers wrong :by-isolation details})
+      unrun? (assoc first-result :check/outcome :check/unrun :check/detail {})
+      :else first-result)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -174,25 +192,29 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-checks
-  "See `interface/run-refusal-checks`. The checks share one namespace, as
-   none changes it. The bindings come first: the provider's own is stored
-   after them. The classes are read once, in the first check that needs
-   them, so an answer that cannot be parsed fails only those checks."
+  "See `interface/run-refusal-checks`. Each isolation level gets a namespace
+   labelled for its positive controls; the namespaces are removed in turn.
+   Binding dry runs precede the provider's own binding creation."
   [settings run {:keys [other-class]}]
-  (target/with-target settings run
-    (fn [t]
-      (let [asked (assoc t :classes (delay (target/classes t other-class)))
-            found (fn [checks] (conformance/run checks (constantly asked)))
-            bindings (found [[:check/foreign-bindings-refused bindings-refused]])
-            named (first (found [[:check/named-grants-refused named-grants-refused]]))]
-        (target/bind! t)
-        (conj (into bindings
-                    (found [[:check/foreign-namespaces-refused namespaces-refused]
-                      [:check/foreign-pods-refused foreign-pods-refused]
-                      [:check/host-access-refused (pods-refused refusals/host-access)]
-                      [:check/privileges-refused (pods-refused refusals/privileges)]
-                      [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
-                      [:check/runtime-class-refused classes-refused]
-                      [:check/placement-refused placements-refused]
-                      [:check/other-verbs-refused verbs-refused]]))
-              named)))))
+  (let [levels (keys (:kubernetes/runtimes settings))
+        run-level (fn [level]
+                    (target/with-target settings run level
+                      (fn [t]
+                        (let [asked (assoc t :classes (delay (target/classes t other-class)))
+                              found (fn [checks] (conformance/run checks (constantly asked)))
+                              bindings (found [[:check/foreign-bindings-refused bindings-refused]])
+                              named (first (found [[:check/named-grants-refused named-grants-refused]]))]
+                          (target/bind! t)
+                          (-> bindings
+                              (into (found [[:check/foreign-namespaces-refused namespaces-refused]
+                                            [:check/foreign-pods-refused foreign-pods-refused]
+                                            [:check/host-access-refused (pods-refused refusals/host-access)]
+                                            [:check/privileges-refused (pods-refused refusals/privileges)]
+                                            [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
+                                            [:check/runtime-class-refused classes-refused]
+                                            [:check/placement-refused placements-refused]
+                                            [:check/other-verbs-refused verbs-refused]]))
+                              (conj named))))))
+        results (mapv run-level levels)]
+    (or (some #(when (anomaly/anomaly? %) %) results)
+        (apply mapv (fn [& checks] (combine-levels levels checks)) results))))

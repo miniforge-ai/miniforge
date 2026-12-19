@@ -87,7 +87,8 @@ Where agent environments run: one namespace and one pod per environment.
    cluster named by `MINIFORGE_KIND_*` or `MINIFORGE_NATIVE_*` variables.
 10. Refusal checks: `run-refusal-checks` (`agent-environment-kubernetes`
     interface), called as the provider account, asks any cluster for what
-    item 5 lists. It makes one namespace and deletes it, and no pod runs.
+    item 5 lists. It makes a namespace per configured isolation level and
+    deletes each, and no pod runs.
     Each check also asks for the provider's own object, which must be
     admitted. The owner names a RuntimeClass outside the settings, so that
     each isolation level has another class to be refused. Grants of single

@@ -81,7 +81,8 @@
   (or (cluster/permission? call) (cluster/listing? call) (cluster/dry-run? call) (cluster/exec? call)))
 
 (defn- ^{:stratum 0} dedicated? [call]
-  (= "dedicated-kernel" (get-in call [:manifest :metadata :labels :miniforge.ai/isolation])))
+  (and (= "Pod" (get-in call [:manifest :kind]))
+       (= "dedicated-kernel" (get-in call [:manifest :metadata :labels :miniforge.ai/isolation]))))
 
 (defn- ^{:stratum 0} contained [call field] (get-in call [:manifest :spec :containers 0 :securityContext field]))
 
@@ -207,6 +208,18 @@
   (not (or (str/includes? kind "/")
            (= "deletecollection" verb)
            (and (= "create" verb) (not-any? #(str/starts-with? (str %) "--subresource=") more)))))
+
+(deftest ^{:stratum 0} each-configured-toleration-is-mutated-independently-test
+  (let [a {:key "pool" :operator "Equal" :value "agents" :effect "NoSchedule"}
+        b (assoc a :key "role")
+        pod {:spec {:tolerations [a b]}}
+        tried (refusals/placements pod {} {nil {}})]
+    (doseq [[i original] (map-indexed vector [a b])
+            [change altered] {:operator (assoc (dissoc original :value) :operator "Exists")
+                              :value (assoc original :value "other")
+                              :effect (dissoc original :effect)}]
+      (is (= (assoc-in pod [:spec :tolerations i] altered)
+             (get tried [:refusal/changed-toleration i change]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -344,18 +357,21 @@
     (testing "given that run → every call after the first went to the server it read"
       (is (= #{fx/server} (set (map :server (rest calls))))))
     (testing "given that run → the commands for one namespace name one pod, and no other run's"
-      (is (= [2 2 2] (vals (frequencies (map #(nth (:args %) 2) (filter cluster/exec? calls))))))
+      (is (= (repeat 6 2) (vals (frequencies (map #(nth (:args %) 2) (filter cluster/exec? calls))))))
       (is (empty? (set/intersection (pods-named calls) (pods-named (second (checked (fn [_ answer] answer))))))))
     (testing "given that run → it stored a namespace and a binding, and deleted the namespace under its UID"
-      (is (= ["Namespace" "RoleBinding" "DeleteOptions"] (keep (comp :kind :manifest) stored)))
-      (is (= [{:uid fx/uid}] (keep (comp :preconditions :manifest) stored))))))
+      (is (= (concat ["Namespace" "RoleBinding" "DeleteOptions"] ["Namespace" "RoleBinding" "DeleteOptions"])
+             (keep (comp :kind :manifest) stored)))
+      (is (= (repeat 2 {:uid fx/uid}) (keep (comp :preconditions :manifest) stored))))))
 
 (deftest ^{:stratum 1} an-open-cluster-fails-every-check-test
-  (testing "given a cluster that takes everything → every check fails on admitted answers"
+  (testing "given a cluster that takes everything → every check fails at both isolation levels"
     (let [[results] (checked (fn [call _] (in-the-open call)))
-          wrong (wrong-answers results)]
+          wrong (wrong-answers results)
+          levels (set (keys (:kubernetes/runtimes (fx/settings))))]
       (is (= 10 (count wrong)))
-      (is (= #{:answer/admitted} (set (mapcat vals (vals wrong))))))))
+      (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
+      (is (every? #(= levels (set (keys (get-in % [:check/detail :by-isolation])))) results)))))
 
 (deftest ^{:stratum 1} a-refusal-is-for-who-asked-test
   (doseq [[situation from to wrong]
@@ -525,6 +541,16 @@
     (is (= {} (wrong-answers (first (checked (changed false))))))
     (is (= {:check/named-grants-refused {[:refusal/granted "patch" "namespaces"] :answer/admitted}}
            (wrong-answers (first (checked (changed true))))))))
+
+(deftest ^{:stratum 1} positive-controls-respect-low-configured-limits-test
+  (let [limits {:limits/cpu-millicores 20 :limits/memory-mib 16 :limits/ephemeral-storage-mib 8}
+        settings (assoc (fx/settings) :kubernetes/max-limits limits)
+        [results calls] (checked settings (fn [_ answer] answer))
+        pod-requests (keep #(get-in % [:manifest :spec :containers 0 :resources :requests]) calls)
+        expected {:cpu "20m" :memory "16Mi" :ephemeral-storage "8Mi"}]
+    (is (= {} (wrong-answers results)))
+    (is (seq pod-requests))
+    (is (= #{expected} (set pod-requests)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

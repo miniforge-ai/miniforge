@@ -94,6 +94,16 @@
 (defn- ^{:stratum 0} tolerating [pod toleration]
   (update-in pod [:spec :tolerations] (fnil conj []) toleration))
 
+(defn- ^{:stratum 0} broadened-tolerations
+  "Independently change each configured toleration, retaining its key and the rest of the pod."
+  [own]
+  (into {} (for [[i toleration] (map-indexed vector (get-in own [:spec :tolerations]))
+                 [change altered] {:operator (assoc (dissoc toleration :value) :operator "Exists")
+                                   :value (assoc toleration :operator "Equal" :value (if (= "other" (:value toleration)) "another" "other"))
+                                   :effect (dissoc toleration :effect)}
+                 :when (not= toleration altered)]
+             [[:refusal/changed-toleration i change] (assoc-in own [:spec :tolerations i] altered)])))
+
 (defn ^{:stratum 0} namespaces
   "Namespaces that are not marked as the provider's, or that enforce less
    than the current restricted pod security standard."
@@ -291,6 +301,7 @@
            :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})}
           (concat (remove (comp #{own-placement} placed :spec val) tolerated)
                   (unscheduled own (get classes (get-in own [:spec :runtimeClassName])))
+                  (remove (comp #{own-placement} placed :spec val) (broadened-tolerations own))
                   (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) (vals others))))))
 
 (defn ^{:stratum 1} other-classes

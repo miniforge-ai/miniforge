@@ -64,9 +64,10 @@
                       (when-not (anomaly/anomaly? found) found))]
     (into {nil {}} (map (juxt identity scheduling)) (cond-> named other-class (conj other-class)))))
 
-(defn- ^{:stratum 0} request [isolation]
+(defn- ^{:stratum 0} request [settings isolation]
   {:environment/isolation isolation
-   :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64}
+   :environment/limits (merge-with min (:kubernetes/max-limits settings)
+                                   {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64})
    :environment/tenant-id (random-uuid) :environment/run-id (random-uuid) :environment/task-id (random-uuid)})
 
 (defn ^{:stratum 0} no-pod "A name that no pod has." [] (str "none-" (random-uuid)))
@@ -83,6 +84,15 @@
   [{:keys [run]} namespace]
   (= manifests/managed-by (get-in (cluster/parsed (run ["get" "namespace" namespace "-o" "json"] nil))
                                   [:metadata :labels :app.kubernetes.io/managed-by])))
+
+(defn- ^{:stratum 0} own-objects
+  "The positive controls for one isolation level, all labelled for the same request."
+  [{:kubernetes/keys [runtimes] :as settings} placed about]
+  (let [level (:environment/isolation about)
+        elsewhere (update placed :target/namespace str "-other")]
+    {:own/namespace (manifests/namespace-manifest elsewhere about nil)
+     :own/binding (manifests/pod-access-manifest placed about)
+     :own/pods {level (manifests/pod-manifest settings (get runtimes level) placed about)}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -114,35 +124,21 @@
     {:exec/get (answered (run ["get" "--raw" path] nil))
      :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))
 
-(defn- ^{:stratum 1} own-objects
-  "What the provider would make: another namespace, and in the one `placed`
-   names its binding and a pod for each isolation level."
-  [{:kubernetes/keys [runtimes] :as settings} placed]
-  (let [about (request (key (first runtimes)))
-        elsewhere (update placed :target/namespace str "-other")]
-    {:own/namespace (manifests/namespace-manifest elsewhere about nil)
-     :own/binding (manifests/pod-access-manifest placed about)
-     :own/pods (into {} (map (fn [[level runtime]]
-                               [level (manifests/pod-manifest settings runtime placed (request level))]))
-                     runtimes)}))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} with-target
+(defn ^{:stratum 1} with-target
   "`(f target)` with a namespace made as the provider makes one. Deletes it
    afterwards, under its UID. The anomaly, with nothing made, when the
    cluster's UID cannot be read, as no namespace is deleted without it."
-  [settings run f]
+  [settings run isolation f]
   (let [named {:target/namespace (str "mf-env-refusals-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
         {cluster-uid :cluster/uid :as known} (cluster/namespace-identity run (:target/namespace named))]
     (if (anomaly/anomaly? known)
       known
-      (let [about (request (key (first (:kubernetes/runtimes settings))))
+      (let [about (request settings isolation)
             made (cluster/create! run (manifests/namespace-manifest named about nil))
             uid (get-in (cluster/parsed made) [:metadata :uid])
             placed (assoc named :target/uid uid)]
         (try
-          (f {:settings settings :run run :placed placed :own (own-objects settings placed)})
+          (f {:settings settings :run run :placed placed :own (own-objects settings placed about)})
           (finally
             (when uid
               (release/delete-namespace! run (:target/namespace placed)

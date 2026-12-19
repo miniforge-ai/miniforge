@@ -70,17 +70,19 @@
 (defn- ^{:stratum 1} providers-own?
   "True for an object just as the provider makes it, by `settings`, in
    `namespace`."
-  [settings namespace {:keys [kind metadata] :as manifest}]
-  (let [placed {:target/namespace namespace :target/uid fx/uid}
+  [settings {namespace :name labels :labels} {:keys [kind metadata] :as manifest}]
+  (let [matching-labels? (= (select-keys labels (map keyword (keys (manifests/labels {:target/generation 1} fx/request))))
+                            (:labels metadata))
+        placed {:target/namespace namespace :target/uid fx/uid}
         level (keyword "isolation" (get-in metadata [:labels :miniforge.ai/isolation] "none"))
         runtime (get-in settings [:kubernetes/runtimes level])
         own-labels (assoc manifests/pod-security-labels "app.kubernetes.io/managed-by" manifests/managed-by)
         own-binding (as-read (manifests/pod-access-binding namespace {}))]
     (case kind
       "Namespace" (every? (fn [[label value]] (= value (get-in metadata [:labels (keyword label)]))) own-labels)
-      "RoleBinding" (and (= (select-keys (:metadata own-binding) [:name :namespace]) (select-keys metadata [:name :namespace]))
+      "RoleBinding" (and matching-labels? (= (select-keys (:metadata own-binding) [:name :namespace]) (select-keys metadata [:name :namespace]))
                          (= (dissoc own-binding :metadata) (dissoc manifest :metadata)))
-      "Pod" (and runtime
+      "Pod" (and matching-labels? runtime
                  (= namespace (:namespace metadata))
                  (empty? (:annotations metadata))
                  (= (spec-of (as-read (manifests/pod-manifest settings runtime placed fx/request)))
@@ -107,11 +109,11 @@
           (and (dry-run? call) (= "RoleBinding" kind) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
           (listing? call) (change call (granting (cond->> own-grants
                                                    (not= namespace (get-in manifest [:spec :namespace])) (filter :resourceNames))))
-          (dry-run? call) (change call (if (and manifest (providers-own? settings namespace manifest)) admitted refused))
+          (dry-run? call) (change call (if (and manifest (providers-own? settings @made manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)
           (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 (json/generate-string {:kind "RuntimeClass"}))
-          (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid}) (fx/created fx/uid))
+          (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid :labels (:labels metadata)}) (fx/created fx/uid))
           (= "RoleBinding" kind) (do (swap! made assoc :bound (:name metadata)) admitted)
           (one-namespace? call) (change call missing)
           (= ["get" "namespace"] (take 2 args)) (fx/result 0 (fx/listing fx/cluster-uid @made))
