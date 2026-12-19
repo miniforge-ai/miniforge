@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment-kubernetes.room-setup :as room-setup]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.worker-guard :as guard]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,7 +50,10 @@
   "Establish pod access and, when requested, bootstrap the room before create."
   [settings run placed request]
   (let [access (cluster/create! run (manifests/pod-access-manifest placed request))
-        setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))]
+        setup (cond
+                (not (cluster/ok? access)) nil
+                (:target/placement-id placed) (guard/install! settings run placed)
+                (room/requested? request) (room-setup/bootstrap! settings run placed))]
     (into [(step/named :step/pod-access (cluster/created-outcome access))] setup)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -84,6 +88,7 @@
         steps (cond-> access
                 ended? (conj (step/named :step/workload :outcome/failed))
                 pod (conj (step/named :step/workload (cluster/created-outcome pod)))
+                (and pod (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid))
                 (and pod (cluster/ok? pod)) (into (ready-steps settings run runtime isolation (:metadata manifest) uid)))]
     (cond-> {:provision/steps steps}
       uid (assoc :provision/workload-uid uid))))

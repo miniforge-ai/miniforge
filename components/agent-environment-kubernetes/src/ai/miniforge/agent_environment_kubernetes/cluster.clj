@@ -125,6 +125,8 @@
            :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
            :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
            :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])}
+    (get-in metadata [:annotations :miniforge.ai/placement-id])
+    (assoc :namespace/placement-id (get-in metadata [:annotations :miniforge.ai/placement-id]))
     (:deletionTimestamp metadata) (assoc :namespace/terminating? true)))
 
 (defn- ^{:stratum 0} metadata-by-name
