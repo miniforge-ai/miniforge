@@ -26,6 +26,11 @@ jobs:
             minutes: 45
           - name: Linux ARM64 lock races
             runner: ubuntu-24.04-arm
+            platform: ARM64:aarch64
+            minutes: 15
+          - name: Linux x86-64 lock races
+            runner: ubuntu-24.04
+            platform: X64:x86_64
             minutes: 15
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
@@ -57,9 +62,8 @@ jobs:
         if: matrix.runner == 'macos-latest'
         run: bb test:darwin-storage
 
-      - name: Verify native ARM64 publication exclusion
-        if: matrix.runner == 'ubuntu-24.04-arm'
+      - name: Verify native Linux publication exclusion
+        if: matrix.platform
         run: |
-          test "$RUNNER_ARCH" = ARM64
-          test "$(uname -m)" = aarch64
+          test "$RUNNER_OS:$RUNNER_ARCH:$(uname -m)" = "Linux:${{ matrix.platform }}"
           bb test:storage-guard

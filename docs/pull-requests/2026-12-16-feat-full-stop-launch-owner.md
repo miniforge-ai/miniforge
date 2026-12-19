@@ -48,7 +48,9 @@ Retain substitution, alias, independent publication, missing receipt, legacy
 stop and released-root cases. Drop ownership during preparation and verify no
 handoff. Reject public snapshots and worker writes disguised as snapshots.
 Test capacity, interruption, expiry, stop, claim and lost replies. Verify on
-Java 21 and Babashka, including native ARM64 and the Darwin matrix.
+Java 21 and Babashka on Linux x86-64, Linux ARM64 and Darwin. Each
+Linux job checks both the runner and kernel architecture before the
+same storage suite. These checks do not qualify deployment storage.
 Throw structured data after claim. Require an uncertain outcome and a
 successful independent handoff on the same sender.
 

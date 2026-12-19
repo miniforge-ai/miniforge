@@ -14,10 +14,6 @@
 (defn- ^{:stratum 0} start! [turn]
   (when (ticket/claim! turn) (:id turn)))
 
-(defn- ^{:stratum 0} observe! [waiting await! turn]
-  (when (= :second (:id turn)) (deliver waiting true))
-  (await! turn))
-
 (defn- ^{:stratum 0} hold! [started release turn]
   (deliver started (:id turn))
   (fixture/await-signal release))
@@ -118,7 +114,7 @@
         first-run (future (coordinator/submit! turn (partial hold! started release)))]
     (try+
       (is (= :first (fixture/await-signal started)))
-      (with-redefs [ticket/await! (partial observe! waiting ticket/await!)]
+      (with-redefs [ticket/await! (partial fixture/observe-queue! :second waiting ticket/await!)]
         (check-waiting! waiting release))
       (is (= :done (fixture/await-signal first-run)))
       (finally (deliver release :done) (future-cancel first-run)))))

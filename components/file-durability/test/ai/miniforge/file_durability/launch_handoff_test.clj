@@ -18,10 +18,6 @@
 (defn- ^{:stratum 0} snapshot! [_root id _budget prepare! handoff!]
   (handoff! (prepare! id)))
 
-(defn- ^{:stratum 0} lose-reply! [sent]
-  (deliver sent true)
-  (throw (java.io.IOException.)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-local-stop-before-claim-prevents-the-handoff
@@ -32,19 +28,15 @@
       (is (= :withdrawn (outcome (core/with-current-record! :root :run fixture/budget flag prepare!))))
       (is (not (realized? launched))))))
 
-(deftest ^{:stratum 1} test-lost-handoff-reply-is-not-a-refusal
-  (let [sent (promise)
-        prepare! (constantly (partial lose-reply! sent))]
-    (with-redefs [guard/guard! snapshot!]
-      (is (= :uncertain (outcome (core/with-current-record! :root :run fixture/budget (ref false) prepare!))))
-      (is (realized? sent))
-      (is (= :invalid-input (:anomaly/type (core/with-current-record! :root :run fixture/budget
-                                                                     (ref false) (constantly nil))))))))
-
-(deftest ^{:stratum 1} test-thrown-data-does-not-disable-the-next-handoff
+(deftest ^{:stratum 1} test-lost-reply-neither-refuses-nor-disables-the-next-handoff
   (with-redefs [guard/guard! snapshot!]
     (let [launch! #(core/with-current-record! :root %1 fixture/budget (ref false) (constantly %2))]
-      (is (= :uncertain (outcome (launch! :first #(throw+ {:problem :unavailable})))))
-      (is (= :sent (launch! :second (constantly :sent)))))))
+      (is (= :invalid-input (:anomaly/type (launch! :invalid nil))))
+      (doseq [failure [(java.io.IOException.) {:problem :unavailable}]]
+        (let [sent (promise)
+              lose! #(do (deliver sent true) (throw+ failure))]
+          (is (= :uncertain (outcome (launch! :first lose!))))
+          (is (realized? sent))
+          (is (= :sent (launch! :second (constantly :sent)))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.launch-handoff-test))

@@ -21,10 +21,6 @@
     (is (= :created (:record/status (durability/operate-record! root request fixture/budget))))
     (partial durability/with-current-record! root id fixture/budget (ref false))))
 
-(defn- ^{:stratum 0} observe-queue! [other-id waiting await! turn]
-  (when (= other-id (:id turn)) (deliver waiting true))
-  (await! turn))
-
 (defn- ^{:stratum 0} hold! [entered release]
   (deliver entered true)
   (fixture/await-signal release))
@@ -52,7 +48,7 @@
         owner (future (first! (constantly (partial hold! entered release))))]
     (try+
       (is (= true (fixture/await-signal entered)))
-      (with-redefs [ticket/await! (partial observe-queue! other-id waiting ticket/await!)]
+      (with-redefs [ticket/await! (partial fixture/observe-queue! other-id waiting ticket/await!)]
         (check-next! second! waiting release))
       (is (= :released (fixture/await-signal owner)))
       (finally (deliver release :released) (future-cancel owner)))))

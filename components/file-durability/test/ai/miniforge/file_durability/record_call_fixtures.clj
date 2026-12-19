@@ -19,6 +19,10 @@
 (defn ^{:stratum 0} input [text]
   (ByteArrayInputStream. (.getBytes ^String text StandardCharsets/UTF_8)))
 
+(defn ^{:stratum 0} observe-queue! [expected-id waiting await! turn]
+  (when (= expected-id (:id turn)) (deliver waiting true))
+  (await! turn))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} await-signal [signal]
