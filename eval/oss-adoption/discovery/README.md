@@ -98,7 +98,10 @@ in the excerpt count. An unsupported reader prefix at the top level stops the
 scan conservatively. Check `unresolved_definitions` and update
 the paths and names when moving those definitions.
 Selected Clojure files share a per-file character budget across matching
-definitions and references. Other supported files, including EDN registries,
+definitions and references. Complete connected functions get space first.
+Each lexical hit requires its original source context, up to 64 characters
+before and 192 after the name. A bare name elsewhere cannot resolve a hit.
+Other supported files, including EDN registries,
 remain available for inspection. Citation checks use each complete selected file.
 The model inspects excerpts from at most six files and reassesses
 at most 16 recent, undecided cards per run. Older cards remain in the catalog.

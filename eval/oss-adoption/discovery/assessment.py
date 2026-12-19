@@ -18,6 +18,7 @@ from capabilities.interface import excerpts
 from capabilities.interface import indexable
 from capabilities.interface import search
 from capabilities.interface import snapshot
+from capabilities.interface import visible_context
 from collect import fetch
 from collect import path_sample
 from collect import require_sha
@@ -44,14 +45,14 @@ RATINGS = obj(assessments={"type": "array", "items": RATING})
 
 
 def lead_coverage(matches: list[Match], files: dict[str, str],
-                  exclusions: list[dict[str, str]]) -> list[dict[str, str]]:
+                  exclusions: list[dict[str, str]], shown: dict[str, str]) -> list[dict[str, str]]:
     """Account for each retrieved path using only this card's exclusions."""
     coverage = []
     for match in matches:
         path = match["path"]
         reasons = [entry["reason"].strip() for entry in exclusions if entry["path"] == path]
         if path in files:
-            complete = all(name in files[path] for name in match["symbols"])
+            complete = visible_context(files[path], match["symbols"], shown.get(path, ""))
             coverage.append(dict(path=path, status="inspected" if complete else "unresolved"))
         elif len(reasons) == 1 and reasons[0]:
             coverage.append(dict(path=path, status="irrelevant", reason=reasons[0]))
@@ -91,7 +92,8 @@ def resolve(rows: list[dict[str, Any]], cards: list[dict[str, Any]], files: dict
             verified.append(ref)
         row["evidence"] = verified
         row["source_evidence"] = upstream
-        coverage = lead_coverage(leads[row["id"]], files if shown is None else shown, row.pop("irrelevant_matches"))
+        coverage = lead_coverage(leads[row["id"]], files, row.pop("irrelevant_matches"),
+                                 files if shown is None else shown)
         row["lead_coverage"] = coverage
         unresolved = any(entry["status"] == "unresolved" for entry in coverage)
         actionable = (row["category"] not in {"unknown", "already_present"}

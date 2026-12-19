@@ -23,6 +23,8 @@ CLOJURE_SUFFIXES = (".clj", ".cljc", ".cljs")
 OMISSION = "\n…\n"
 MATCHES = 3
 SYMBOLS_PER_MATCH = 4
+CONTEXT_BEFORE = 64
+CONTEXT_AFTER = 192
 TITLE_WEIGHT = 3
 PHRASE_WEIGHT = 5
 VOCABULARY_SMOOTHING = 10
@@ -130,6 +132,19 @@ def _terms(text: str) -> set[str]:
 
 
 # Layer 1
+def visible_context(text: str, symbols: list[str], excerpt: str) -> bool:
+    """Require the original neighborhood of each lexical hit, clipped only at file boundaries."""
+    offsets = _locations(text)
+    for symbol in symbols:
+        hit = offsets.get(symbol)
+        if hit is None:
+            return False
+        context = text[max(0, hit - CONTEXT_BEFORE):hit + len(symbol) + CONTEXT_AFTER]
+        if context not in excerpt:
+            return False
+    return bool(symbols)
+
+
 def connected_definitions(files: Mapping[str, str], cards: Mapping[str, tuple[str, str]],
                           traces: list[Trace]) -> dict[str, list[Match]]:
     """Match product terms to implementation paths without consulting card identities or ratings."""

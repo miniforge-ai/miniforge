@@ -52,12 +52,25 @@ class AssessmentTest(unittest.TestCase):
             self.assertIn(function, shown)
         exact = assessment.excerpts(files, leads, len(form), trace)[path]
         self.assertEqual(form, exact)
-        coverage = assessment.lead_coverage(leads["card"], {path: exact}, [])
+        coverage = assessment.lead_coverage(leads["card"], files, [], {path: exact})
         self.assertEqual("unresolved", coverage[0]["status"])
-        self.assertEqual("inspected", assessment.lead_coverage(leads["card"], {path: shown}, [])[0]["status"])
+        seen = assessment.lead_coverage(leads["card"], files, [], {path: shown})
+        self.assertEqual("inspected", seen[0]["status"])
         short = assessment.excerpts(files, leads, len(form) - 1, trace)[path]
         self.assertLess(len(short), len(form))
         self.assertFalse(assessment.defined(source, "generate", short))
+
+    def test_incidental_mentions_do_not_resolve_an_unseen_alternative(self) -> None:
+        path = "components/demo/src/check.clj"
+        function = "(defn inspect-errors [xs] (remove nil? xs))"
+        mention = "(defn other [] (inspect-errors []))"
+        source = function + "\n" + "; other code\n" * 80 + mention
+        matches = [{"path": path, "symbols": ["inspect-errors"]}]
+        for shown in ("inspect-errors", mention, source[:100]):
+            coverage = assessment.lead_coverage(matches, {path: source}, [], {path: shown})
+            self.assertEqual("unresolved", coverage[0]["status"])
+        coverage = assessment.lead_coverage(matches, {path: source}, [], {path: source[:300]})
+        self.assertEqual("inspected", coverage[0]["status"])
 
     def test_trace_requires_the_complete_active_top_level_function(self) -> None:
         name = "format-gate-results-section"
