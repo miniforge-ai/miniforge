@@ -125,8 +125,8 @@
 (defn- ^{:stratum 0} reconciled-from
   "Reconcile `stale` only while it is still the key's exact entry: two
    controllers reconciling at once settle it once."
-  [stale environment existing]
-  (if (= stale existing) (lease/reconciled existing environment) existing))
+  [stale environment no-workload? expired? existing]
+  (if (= stale existing) (lease/reconciled existing environment no-workload? expired?) existing))
 
 (defn- ^{:stratum 0} decided
   "The acquire decision a claim change made, with the reserved generation
@@ -243,10 +243,11 @@
 
 (defn ^{:stratum 1} settle-reconciled!
   "Settle the stale reservation `stale` with what the provider holds for it."
-  [controller stale environment]
+  [controller stale environment no-workload?]
   (ledger/change! (:controller/ledger controller)
                   (lease/request-key (:entry/request stale))
-                  (partial reconciled-from stale environment)))
+                  (partial reconciled-from stale environment no-workload?
+                           (lease/expired? (:entry/request stale) ((:controller/clock controller))))))
 
 (defn ^{:stratum 1} settle-provision!
   "Record the provision outcome for the generation `claim!` reserved."

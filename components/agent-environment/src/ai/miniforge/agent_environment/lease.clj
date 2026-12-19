@@ -123,10 +123,14 @@
   "The entry a reconcile leaves: `environment`, what the provider holds for
    the reservation's generation, adopted; or, when it holds none, the
    reservation released so the next acquire takes a fresh generation."
-  [entry environment]
-  (if environment
-    (assoc entry :entry/state :state/provisioned :entry/environment environment :entry/claim nil)
-    (assoc entry :entry/state :state/released :entry/claim nil)))
+  ([entry environment] (reconciled entry environment false false))
+  ([entry environment no-workload? expired?]
+   (if environment
+     (assoc entry :entry/state :state/provisioned :entry/environment environment :entry/claim nil)
+     (let [id (get-in entry [:entry/request :environment/placement-id])]
+       (cond-> (assoc entry :entry/state :state/released :entry/claim nil)
+         (and no-workload? id) (assoc :entry/no-workload? true)
+         (and no-workload? id expired?) (assoc-in [:entry/abandoned-placements id] (:entry/request-digest entry)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -240,9 +244,9 @@
         digest (request-digest request)
         artifacts (:entry/artifacts entry)
         previous (:entry/released-placements entry)
-        no-workload (cond-> (or (:entry/no-workload-placements entry) #{})
-                      (and (:entry/no-workload? entry) (= :state/released (:entry/state entry)))
-                      (conj (:entry/request-digest entry)))
+        no-workload (disj (cond-> (or (:entry/no-workload-placements entry) #{})
+                            (and (:entry/no-workload? entry) (= :state/released (:entry/state entry)))
+                            (conj (:entry/request-digest entry))) digest)
         cleanup (:entry/cleanup entry)
         old-lease (current-lease entry)
         released (cond-> (or previous {})
@@ -263,7 +267,29 @@
              :entry/environment nil}
       (seq artifacts) (assoc :entry/artifacts artifacts)
       (seq released) (assoc :entry/released-placements released)
-      (seq no-workload) (assoc :entry/no-workload-placements no-workload))))
+      (seq no-workload) (assoc :entry/no-workload-placements no-workload)
+      (seq (:entry/abandoned-placements entry)) (assoc :entry/abandoned-placements (:entry/abandoned-placements entry)))))
+
+(defn ^{:stratum 2} abandon-expired
+  "Fence an expired placement with no possible workload under the key
+   used for acquisition. Retain the evidence alongside other generations."
+  [request now entry]
+  (let [id (:environment/placement-id request)
+        digest (request-digest request)
+        old-id (get-in entry [:entry/request :environment/placement-id])
+        released? (= :state/released (:entry/state entry))
+        known-absent? (or (and released? (= digest (:entry/request-digest entry)) (:entry/no-workload? entry))
+                          (contains? (:entry/no-workload-placements entry) digest))]
+    (if (and id (expired? request now) (not (contains? (:entry/abandoned-placements entry) id))
+             (or (nil? entry) known-absent?
+                 (and released? (not= id old-id)
+                      (not-any? #(= digest (:request-digest %)) (vals (:entry/released-placements entry))))))
+      (-> (or entry {:entry/state :state/released :entry/generation 0
+                     :entry/request request :entry/request-digest digest
+                     :entry/environment nil :entry/claim nil :entry/no-workload? true})
+          (assoc-in [:entry/abandoned-placements id] digest)
+          (update :entry/no-workload-placements (fnil conj #{}) digest))
+      entry)))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request
@@ -274,6 +300,8 @@
   [entry request now]
   (let [state (:entry/state entry)]
     (cond
+      (contains? (:entry/abandoned-placements entry) (:environment/placement-id request))
+      (decision :refuse :anomalies.agent-environment/environment-released)
       (or (nil? entry) (= :state/released state)) (decision :new)
       (not (same-request? entry request)) (decision :refuse :anomalies.agent-environment/conflicting-request)
       (= :state/provisioned state) (decision :duplicate)

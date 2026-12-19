@@ -28,6 +28,7 @@
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
+   [ai.miniforge.worker-model.hosted-placement-index :as placement-index]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
@@ -104,7 +105,11 @@
    :begin-placement! retains a cleanup intent before acquisition; the
    placement lease and credential ports attach immutable observations.
    :pending-placements lists outstanding handoffs for a trusted supervisor,
-   which calls :finish-placement! after verified withdrawal and release."
+   which calls :finish-placement! after verified withdrawal and release.
+   :begin-supervised-placement! retains a run/attempt index before creating
+   its placement intent. :supervised-placement! looks up that exact index,
+   including retained settled outcomes. :reconcile-placement-outcome!
+   confirms an interrupted matching outcome publication."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
@@ -120,6 +125,8 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :launch-matches? (partial workload/launch-matches? bound)
+       :launch-recorded? (partial workload/launch-recorded? bound)
+       :reconcile-launch! (partial workload/reconcile-launch! bound)
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
                           (fn []
@@ -147,10 +154,22 @@
        :renew-placement-credential! (fn [id acting binding profile digest]
                                       (workload/renew! bound id acting binding profile digest
                                                        (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)))
+       :renew-active-placement-credential! (fn [id acting binding profile]
+                                             (let [active! (partial (placement-port owner placements open-placement! placement/active-worker-credential) id binding)
+                                                   retained? (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)]
+                                               (anomaly/let-ok [digest (active!)]
+                                                 (workload/renew! bound id acting binding profile digest
+                                                                  (fn [candidate]
+                                                                    (anomaly/let-ok [active (active!)]
+                                                                      (when (= candidate active) (retained? candidate))))))))
        :with-worker-record! (placement-port owner placements open-placement! placement/with-worker-record!)
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)
        :pending-placements (placement-port owner placements open-placement! placement/pending)
+       :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
+       :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
+       :reconcile-placement-outcome! (placement-port owner placements open-placement! placement/reconcile-outcome!)
+       :record-placement-outcome! (placement-port owner placements open-placement! placement/record-outcome!)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)
