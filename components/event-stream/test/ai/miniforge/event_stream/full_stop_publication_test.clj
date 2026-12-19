@@ -30,6 +30,7 @@
 
 (defn- ^{:stratum 1} reject-invalid! [stream _options]
   (let [draft (request stream)
+        digest (get-in draft [:action/target :target-context :workflow/identity-digest])
         vote (first (get-in draft [:action/approval :approvers]))]
     (doseq [[path value] [[[:action/type] :cancel] [[:action/id] nil] [[:action/justification] " "]
                           [[:action/requester :capability] :observe] [[:action/approval :approval-status] :pending]
@@ -37,6 +38,7 @@
                           [[:action/approval :approvers] [vote vote]]
                           [[:action/target :target-id] (random-uuid)] [[:scope/type] :repo]
                           [[:action/target :target-context :workflow/identity-digest] "wrong"]
+                          [[:action/target :target-context :workflow/identity-digest] (str digest "\n")]
                           [[:action/result] {:status :success}] [[:action/parameters] {}]
                           [[:action/requester :principal] "AKIAIOSFODNN7EXAMPLE"]]]
       (is (anomaly/any-anomaly? (events/publish! stream (assoc-in draft path value))) (str path)))

@@ -11,7 +11,7 @@
   [:map {:closed true}
    [:target-type [:= :workflow]]
    [:target-id :uuid]
-   [:target-context [:map {:closed true} [:workflow/identity-digest [:re #"^[0-9a-f]{64}$"]]]]])
+   [:target-context [:map {:closed true} [:workflow/identity-digest [:re #"\A[0-9a-f]{64}\z"]]]]])
 
 (def ^{:stratum 0 :private true} requester
   [:map {:closed true} [:principal schema/NonBlankString] [:listener-id :uuid] [:capability [:= :control]]])
