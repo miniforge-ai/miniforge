@@ -202,6 +202,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-the-refusal-checks-pass-for-the-providers-account
+  (when kind-cluster
+    (testing "given the provider's access installed → every refusal check passes"
+      (let [results (kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
+                                                   {:other-class other-class})]
+        (is (= 10 (count results)))
+        (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))))
+
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for
    its policies, provision one environment per isolation level as the

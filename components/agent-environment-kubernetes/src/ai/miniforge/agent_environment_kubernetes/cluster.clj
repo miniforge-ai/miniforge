@@ -161,6 +161,11 @@
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
+(defn ^{:stratum 1} not-found?
+  "The API server answered that there is no such object."
+  [result]
+  (answered-with? "(NotFound)" result))
+
 (defn ^{:stratum 1} endpoint
   "The API server URL and optional TLS hostname named by the context, or a
    `server-unresolved` anomaly when the kubeconfig cannot resolve the URL."

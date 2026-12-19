@@ -27,6 +27,7 @@
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.egress :as egress]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+   [ai.miniforge.agent-environment-kubernetes.refusal-checks :as refusal-checks]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
@@ -114,3 +115,29 @@
          (if (anomaly/anomaly? endpoint)
            endpoint
            (access/install! (partial runner (merge settings endpoint)) settings pause))))))
+
+(defn ^{:stratum 0} run-refusal-checks
+  "Check that the cluster `settings` name confines the provider account to
+   what the hosting-target contract grants it. `runner`, as for
+   `create-provider`, must call as that account. Makes one namespace per
+   configured isolation level with the provider's role binding, and deletes
+   each afterwards. The rest are server dry runs, questions about
+   permissions, and requests for commands
+   that cannot run, so nothing more is stored and no pod runs. A
+   namespace it could not delete stays, named `mf-env-refusals-` and an id,
+   and fails the namespace check.
+   `:other-class` names an installed RuntimeClass that `settings` do not,
+   without scheduling of its own. Where an isolation level has no class
+   but its own to try, `:check/runtime-class-refused` is unrun without it.
+   Without a configured isolation level, every check is unrun.
+   Returns a result for each check, as the conformance component does,
+   its detail naming each answer that was wrong; or the `invalid-settings`,
+   `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`
+   anomaly. A namespace with no confirmed fresh-create UID is never used or deleted."
+  ([settings runner] (run-refusal-checks settings runner {}))
+  ([settings runner opts]
+   (or (settings/failure settings)
+       (let [endpoint (cluster/endpoint (partial runner settings))]
+         (if (anomaly/anomaly? endpoint)
+           endpoint
+           (refusal-checks/run-checks settings (partial runner (merge settings endpoint)) opts))))))

@@ -58,17 +58,16 @@ Where agent environments run: one namespace and one pod per environment.
       `latest`, and a pod in a namespace that does not.
    3. A pod that shares a host namespace, mounts any volume but
       `emptyDir`, runs as root or under a seccomp profile other than the
-      runtime default, or runs above priority 0.
+      runtime default, runs above priority 0, or may take more than 30
+      seconds to stop. A workload in a keyed room may also mount its key.
    4. A container that keeps any capability, can escalate privilege, binds
       a host port, or sets its own security options.
    5. A container with a liveness or startup probe, a lifecycle hook, an
-      HTTP readiness probe, or a TCP readiness probe naming a host. The
-      policy's message says probes are exec or TCP only, but a gRPC
-      readiness probe passes it today.
-   6. Planned in #2743: pod reads outside the provider's own namespaces, a
-      runtime class, node selector or tolerations other than the configured
-      ones, and `nodeName`, affinity, topology spread or scheduler
-      overrides.
+      HTTP or gRPC readiness probe, or a TCP readiness probe naming a host.
+   6. Pod reads outside the provider's own namespaces. A pod on a runtime
+      class, node selector or tolerations other than the configured ones,
+      or with a `nodeName`, affinity, topology spread or scheduler of its
+      own.
 6. Must refuse tenant workloads and every other principal the target owner
    does not trust: creating workloads in the provider's namespaces, and
    editing its account, bindings or admission policies. The owner's
@@ -91,6 +90,15 @@ Where agent environments run: one namespace and one pod per environment.
    provider contract checks against any provider. `bb test:kind` and
    `bb test:native` run them, plus the Kubernetes-specific checks, against a
    cluster named by `MINIFORGE_KIND_*` or `MINIFORGE_NATIVE_*` variables.
+10. Refusal checks: `run-refusal-checks` (`agent-environment-kubernetes`
+    interface), called as the provider account, asks any cluster for what
+    item 5 lists. It makes a namespace per configured isolation level and
+    deletes each, and no pod runs.
+    Each check also asks for the provider's own object, which must be
+    admitted. The owner names a RuntimeClass outside the settings, so that
+    each isolation level has another class to be refused. Grants of single
+    objects by name are read from the API server's own list. The check of
+    them is unrun on a cluster that cannot list every grant.
 
 ### 2. Image registry
 
