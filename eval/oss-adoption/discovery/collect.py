@@ -6,20 +6,25 @@ from __future__ import annotations
 
 import argparse
 import base64
-from email.utils import parsedate_to_datetime
 import fcntl
 import hashlib
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
 import tempfile
 import time
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 2_000_000
+TREE_BYTES = 8_000_000
+SOURCE_DEFERRAL_SECONDS = 24 * 60 * 60
+CURL_RECEIVE_ERROR = 56
+CURL_FILESIZE_EXCEEDED = 63
+PINNED_TREE = re.compile(r"https://api\.github\.com/repos/[^/]+/[^/]+/git/trees/[0-9a-f]{40}\?recursive=1")
 
 
 class SourceUnavailable(RuntimeError):
@@ -36,6 +41,17 @@ def write_json(path: Path, value: object) -> None:
     pending = path.with_suffix(path.suffix + ".pending")
     pending.write_text(json.dumps(value, indent=2) + "\n")
     pending.replace(path)
+
+
+def _oversized_tree(url: str, status: int | None, result: subprocess.CompletedProcess[str],
+                    received: int, limit: int) -> bool:
+    if status != 200 or not PINNED_TREE.fullmatch(url):
+        return False
+    if result.returncode != CURL_RECEIVE_ERROR:
+        return result.returncode == CURL_FILESIZE_EXCEEDED
+    # curl 8.7.1 reports both header and mid-stream size refusals as receive errors.
+    return ((received == 0 and "Maximum file size exceeded" in result.stderr)
+            or (received == limit and "Exceeded the maximum allowed file size" in result.stderr))
 
 
 def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None, *,
@@ -62,7 +78,7 @@ def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Pat
     unavailable_path = cache / "unavailable.json"
     unavailable = json.loads(unavailable_path.read_text()) if unavailable_path.exists() else {}
     if time.time() < unavailable.get(key, {}).get("until", 0):
-        raise SourceUnavailable(f"Source is deferred after a not-found response: {url}")
+        raise SourceUnavailable(f"Source is temporarily deferred: {url}")
     pause = cache / "deferred-until.json"
     if pause.is_file() and time.time() < json.loads(pause.read_text())["until"]:
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
@@ -72,6 +88,9 @@ def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Pat
         raise RuntimeError("Source request or byte budget exhausted")
     pending = saved.with_suffix(".pending")
     headers = saved.with_suffix(".headers")
+    # A refusal based on Content-Length can leave an earlier partial file untouched.
+    pending.unlink(missing_ok=True)
+    headers.unlink(missing_ok=True)
     token = os.environ.get("GH_TOKEN") if url.startswith("https://api.github.com/") else None
     configuration = f'header = "Authorization: Bearer {token}"\n' if token else ""
     result = subprocess.run(
@@ -85,11 +104,16 @@ def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Pat
     if result.returncode:
         statuses = [int(line.split()[1]) for line in headers.read_text().splitlines()
                     if line.startswith("HTTP/")] if headers.is_file() else []
-        if statuses and statuses[-1] in (404, 410):
-            unavailable[key] = {"url": url, "until": time.time() + 86400}
+        status = statuses[-1] if statuses else None
+        received = pending.stat().st_size if pending.is_file() else 0
+        oversized_tree = _oversized_tree(url, status, result, received, limit)
+        if status in (404, 410) or oversized_tree:
+            pending.unlink(missing_ok=True)
+            unavailable[key] = {"url": url, "until": time.time() + SOURCE_DEFERRAL_SECONDS}
             write_json(unavailable_path, unavailable)
             with log_path.open("a") as log:
-                log.write(json.dumps({"url": url, "bytes": 0, "run": run, "at": time.time(), "status": statuses[-1]}) + "\n")
+                log.write(json.dumps({"url": url, "bytes": received, "run": run, "at": time.time(),
+                                      "status": "oversized" if oversized_tree else status}) + "\n")
             raise SourceUnavailable(f"Source is unavailable: {url}")
         until = time.time() + 86400
         if headers.is_file():
@@ -121,7 +145,7 @@ def path_sample(paths: list[str], *, suffixes: tuple[str, ...] | None = None) ->
     allowed = suffixes if suffixes is not None else (".md", ".py", ".rs", ".clj", ".go", ".ts", ".tsx")
     eligible = [path for path in paths if path.endswith(allowed)
                 and not any(part in path.split("/") for part in ("vendor", "node_modules", "generated", ".git", "dist"))]
-    groups = {}
+    groups: dict[str, list[str]] = {}
     for path in eligible:
         group = "/".join(path.split("/")[:2])
         groups.setdefault(group, []).append(path)
@@ -174,7 +198,12 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
             if entry is not None and not entry.get("license_detection_url"):
                 entry = None
         if entry is None:
-            tree = json.loads(fetch(f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1", cache, 8_000_000))
+            tree_url = f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1"
+            try:
+                tree = json.loads(fetch(tree_url, cache, TREE_BYTES))
+            except SourceUnavailable:
+                print("deferred", repo, "pinned tree unavailable or oversized", flush=True)
+                continue
             paths = [node["path"] for node in tree["tree"] if node["type"] == "blob"]
             readme = next((p for p in paths if p.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
             license_path = next((p for p in paths if p.lower() in ("license", "license.md", "license.txt")), None)

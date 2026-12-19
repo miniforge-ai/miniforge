@@ -42,15 +42,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} await! [until observation request budget child]
-  (let [expected (identity/value (:storage/device-number observation) (:storage/inode observation))]
-    (or (when (and (bounded! until (partial admitted? until expected child))
-                   (deadline/live? until))
-          ;; Existing callers without a startup budget retain their single deadline.
-          (let [end (if (:record/startup-timeout-ms budget)
-                      (deadline/after-ms (:record/timeout-ms budget))
-                      until)]
-            (bounded! end (partial exchange! end request budget child))))
-        (boundary/io-failure :record-operation (:storage/root observation)))))
+(defn ^{:stratum 2} await! [until observation ready! budget child]
+  (let [expected (identity/value (:storage/device-number observation) (:storage/inode observation))
+        failure (delay (boundary/io-failure :record-operation (:storage/root observation)))]
+    (if (and (bounded! until (partial admitted? until expected child))
+             (deadline/live? until))
+      (let [end (if (:record/startup-timeout-ms budget)
+                  (deadline/after-ms (:record/timeout-ms budget))
+                  until)]
+        (ready! (fn [request]
+                  (or (bounded! end (partial exchange! end request budget child))
+                      (force failure)))))
+      (force failure))))
 
 (comment (deadline/live? (System/nanoTime)))

@@ -1,5 +1,6 @@
 <!--
   Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
@@ -8,7 +9,7 @@
 ## Overview
 
 Make the attempt UUID and its positive fence generation one indivisible value in the protected run record. This storage
-transition builds on the protected launch binding in #3085.
+transition builds on the single whole-file lock and guarded handoff in #3085.
 
 ## Motivation
 
@@ -22,6 +23,8 @@ The store generates the next UUID and generation and compares the exact previous
 bound lock. A legacy record without that binding can be stopped but cannot acquire an attempt.
 Read back uncertain writes before deciding how to proceed. Re-registering cannot advance or clear an existing attempt.
 Full stop retains the last owner as fenced history for containment and recovery, never as an active attempt.
+The private launch snapshot remains read-only. An ownership transfer uses the compare-bound worker operation,
+which requires an existing receipt and a checksum and cannot create a missing run.
 
 This is the storage operation only. It does not verify signed claims, approve a transfer, grant authority to launch, or
 substitute for a deployment that protects the authority store against rollback.
@@ -30,3 +33,15 @@ substitute for a deployment that protects the authority store against rollback.
 
 Exercise two handoffs, stale owners, unbound and foreign identities, exhausted generations, lost acknowledgments,
 reopening the store, and full stop. Run the contract and native integration cases under Babashka and Java 21.
+
+## Deployment plan
+
+Follow the offline upgrade requirements in #3112. This change does not enable live dispatch.
+
+## Related PRs
+
+Depends on #3085. The dispatch check in #3094 consumes this exact owner.
+
+## Checklist
+
+- [ ] Verify both runtimes, CI and both current-head reviews before merge.

@@ -12,52 +12,47 @@
             [ai.miniforge.file-durability.boundary.record-lock-binding :as binding]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.record-layout :as layout]
-            [babashka.fs :as fs]
-            [slingshot.slingshot :refer [try+]])
+            [babashka.fs :as fs])
   (:import [java.nio.channels FileChannel]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Different record paths can alias one inode. Closing even a losing second
-;; descriptor would release this process's POSIX lock on the first launch.
-(defonce ^{:stratum 0 :private true} launching? (atom false))
-
-(defn- ^{:stratum 0} with-slot! [path action]
+(defn- ^{:stratum 0} verify-owner! [path observed]
   (file/protected! (fs/file path))
-  (let [observed (identity/read-identity path)]
-    (with-open [^FileChannel channel (lock/open-launch! path)]
-      (if-let [held (lock/try-launch! channel)]
-        (with-open [_held ^java.lang.AutoCloseable held]
-          (binding/require-match! path observed)
-          (action path observed))
-        (boundary/unverified-locks path)))))
-
-(defn- ^{:stratum 0} observe! [root request budget accept! path observed]
-  (anomaly/let-ok [reply (call/operate! root request budget)
-                   _root (qualified/resolve-root root)]
-    (file/protected! (fs/file path))
-    (binding/require-match! path observed)
-    (if (and (= :observed (:record/status reply))
-             (lock/owns-launch? path observed)
-             (identity/matches? observed path))
-      (accept! reply)
-      (boundary/unverified-locks path))))
+  (binding/require-match! path observed)
+  (when-not (and (identity/matches? observed path) (lock/owns-file? path observed))
+    (boundary/refuse-directory! path)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} with-owner! [id action]
-  (if (compare-and-set! launching? false true)
-    (try+ (action) (finally (reset! launching? false)))
-    (boundary/unverified-locks id)))
+(defn- ^{:stratum 1} with-lock! [id path action exchange!]
+  (file/protected! (fs/file path))
+  (let [observed (identity/read-identity path)]
+    (with-open [^FileChannel channel (lock/open-launch! path)]
+      (if-let [held (.tryLock channel)]
+        (with-open [_held ^java.lang.AutoCloseable held]
+          (verify-owner! path observed)
+          (action path observed exchange!))
+        (boundary/launch-failure id :busy)))))
+
+(defn- ^{:stratum 1} observe! [root id prepare! handoff! path observed exchange!]
+  (anomaly/let-ok [reply (call/snapshot! exchange! id)
+                   _root (qualified/resolve-root root)]
+    (if (= :observed (:record/status reply))
+      (anomaly/let-ok [_owner (verify-owner! path observed)
+                       start! (prepare! reply)
+                       _live (qualified/resolve-root root)]
+        (verify-owner! path observed)
+        (handoff! start!))
+      (boundary/unverified-locks path))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} guard! [root id budget accept!]
+(defn ^{:stratum 2} guard! [root id budget prepare! handoff!]
   (anomaly/let-ok [directory (qualified/resolve-root root)
                    runs (attached/check! (fs/file directory) (fs/file directory layout/records-directory))]
     (let [path (fs/path runs (str id layout/lock-suffix))
-          request {:record/id id :record/operation :read}
-          read! (partial observe! root request budget accept!)]
-      (with-owner! id (partial with-slot! path read!)))))
+          read! (partial observe! root id prepare! handoff!)]
+      (call/with-ready! root budget (partial with-lock! id path read!)))))
 
-(comment (deref launching?))
+(comment layout/lock-suffix)

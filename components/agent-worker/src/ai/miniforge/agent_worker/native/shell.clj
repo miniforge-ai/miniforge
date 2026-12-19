@@ -159,27 +159,32 @@
   "Claim and stage a turn once. The wrapper publishes its PID and incarnation
    before starting the harness. It holds the group identity until every other
    live member exits, then records the harness exit."
-  [workdir dir staging argv]
-  (let [pid-file (turn-file dir launch-pid)
+  ([workdir dir staging argv] (launch-script workdir dir staging argv nil))
+  ([workdir dir staging argv credential-env]
+   (let [close-secret (when credential-env " 3<&-")
+         pid-file (turn-file dir launch-pid)
         mark (quote-arg (turn-file dir cancel-mark))
-        wrapper (str "c=0; trap \"\" TERM; identity=$("
+        wrapper (str (when credential-env "unset mf_model_token; IFS= read -r mf_model_token || exit 1; exec </dev/null; ")
+                     "c=0; trap \"\" TERM; identity=$("
                      (process-command "identity") " \"$$\") || exit 1; "
                      "printf '%s\\n' \"$identity\" > " (quote-arg (str pid-file ".new")) " && mv "
                      (quote-arg (str pid-file ".new")) " " (quote-arg pid-file)
                      " || exit 1; printf '%s\\n' \"$identity\"; exec > /dev/null; trap c=1 TERM; "
                      "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
-                     "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
+                     "[ \"$c\" = 1 ] && exit " sigterm-exit "; " (when credential-env (str credential-env "=\"$mf_model_token\" "))
+                     "exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
-                     "; result=$?; trap \"\" TERM; until "
+                     "; result=$?; " (when credential-env "unset mf_model_token; ") "trap \"\" TERM; until "
                      (process-command "drain") " \"$$\"; do sleep 1; done; echo \"$result\" > " (quote-arg (turn-file dir "exit")))
-        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
-        release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
-    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
-         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then p=$("
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null &); if [ -n \"$p\" ]; then "
-         "echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
+        discard (str "rm -f " (quote-arg staging) "/*" close-secret "; rmdir " (quote-arg staging) " 2>/dev/null" close-secret "; ")
+        release (str "rmdir " (quote-arg (turn-file dir "launch")) close-secret "; exit 1")]
+    (str (when credential-env (str "exec 3<&0 0</dev/null; unset " credential-env " mf_model_token; "))
+         "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null" close-secret "; then if mv "
+         (quote-arg staging) "/* " (quote-arg dir) close-secret " && rmdir " (quote-arg staging) close-secret "; then p=$("
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null " (when credential-env "<&3 3<&- ") "&); if [ -n \"$p\" ]; then "
+         "echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) close-secret "; " release "; fi; else "
          discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
-         " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))
+         " 2>/dev/null" close-secret ") || exit " claimed-exit "; echo \"$p claimed\"; fi"))))
 
 (comment (process-probe-script))
