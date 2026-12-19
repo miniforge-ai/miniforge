@@ -35,6 +35,13 @@
    instead of waiting without bound."
   (get limits :judge-deadline-ms 1200000))
 
+(def ^{:stratum 1} judge-effort
+  "Reasoning effort each judge call requests. A judge answers one
+   classification question per file. At a backend's default effort a model
+   can spend its whole output budget thinking and never answer, which the
+   gate then counts as an unjudged file."
+  (get limits :judge-effort :low))
+
 (def ^{:stratum 1} judge-answer-excerpt-chars
   "How much of an unparseable judge answer a judge-failure message quotes."
   (get limits :judge-answer-excerpt-chars 200))

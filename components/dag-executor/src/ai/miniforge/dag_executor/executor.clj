@@ -61,6 +61,8 @@
 
 (def ^{:stratum 0} execute! proto/execute!)
 
+(def ^{:stratum 0} exec-argv proto/exec-argv)
+
 (def ^{:stratum 0} copy-to! proto/copy-to!)
 
 (def ^{:stratum 0} copy-from! proto/copy-from!)

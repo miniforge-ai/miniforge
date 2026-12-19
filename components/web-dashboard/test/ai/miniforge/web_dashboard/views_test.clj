@@ -106,6 +106,14 @@
     (testing "layout renders supplied body content"
       (is (str/includes? result "Inner body")))))
 
+(deftest ^{:stratum 1} layout-escapes-text-content
+  (testing "markup in a title or body text renders as text, not as tags"
+    (let [result (render-str (sut/layout :dashboard "<b>Title</b>"
+                                         [:div "<script>alert(1)</script>"]))]
+      (is (not (str/includes? result "<script>alert(1)</script>")))
+      (is (str/includes? result "&lt;script&gt;alert(1)&lt;/script&gt;"))
+      (is (not (str/includes? result "<b>Title</b>"))))))
+
 (deftest ^{:stratum 1} layout-offers-the-four-miniforge-themes
   (let [result (render-str (sut/layout :dashboard "Dashboard" [:div "Body"]))
         values (map second (re-seq #"<option value=\"([^\"]+)\"" result))]
@@ -192,5 +200,5 @@
   (let [result (render-str (sut/layout :dashboard "Dashboard" [:div "Body"]))]
     (testing "the module scripts are app.js, which imports i18n.js and the filter modules, and theme-boot.js"
       (is (= #{"/js/theme-boot.js" "/js/app.js"} (set (module-script-srcs result)))))
-    (testing "only the vendored htmx scripts load as classic scripts"
-      (is (= #{"/js/htmx.min.js" "/js/htmx-ws.js"} (set (classic-script-srcs result)))))))
+    (testing "only the vendored htmx script loads as a classic script"
+      (is (= #{"/js/htmx.min.js"} (set (classic-script-srcs result)))))))

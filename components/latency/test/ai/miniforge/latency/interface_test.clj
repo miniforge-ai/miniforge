@@ -41,13 +41,19 @@
     (testing (str "given " ms " ms → " expected)
       (is (= expected (latency/bucket ms))))))
 
+(defn- ^{:stratum 0} failing-after
+  "A clock that reads 0 `reads` times, then throws `thrown`."
+  [reads thrown]
+  (let [left (atom reads)]
+    (fn [] (if (neg? (swap! left dec)) (throw thrown) 0))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-timed-keeps-the-span-and-returns-the-value-as-is
   (let [log (atom [])
         state (Object.)
         fields {:span/name :judge/observe :span/parent :judge/call :span/attributes {:attempt 2}}
-        value (latency/timed (clock-of log [1000 1250]) #(swap! log conj %) fields #(do (swap! log conj :thunk) state))
+        value (latency/timed (clock-of log [1000 1250]) #(swap! log conj %) #(swap! log conj %) fields #(do (swap! log conj :thunk) state))
         span (peek @log)]
     (is (identical? state value))
     (is (= [:clock :thunk :clock span] @log))
@@ -58,8 +64,8 @@
   (doseq [^Throwable thrown [(ArithmeticException. "part") (InterruptedException. "stop") (StackOverflowError.)]]
     (testing (str "given a thunk that throws " (.getSimpleName (class thrown)) " → its span kept, then the same one")
       (let [kept (atom [])
-            [caught kept-first] (try (latency/timed (clock-of (atom []) [0 7]) #(swap! kept conj %) {:span/name :a}
-                                                    #(throw thrown))
+            [caught kept-first] (try (latency/timed (clock-of (atom []) [0 7]) #(swap! kept conj %) #(swap! kept conj %)
+                                                    {:span/name :a} #(throw thrown))
                                      (catch Throwable t [t @kept]))]
         (is (identical? thrown caught))
         (is (= [{:span/name :a :span/start-ms 0 :span/end-ms 7 :span/ms 7 :span/bucket :latency/instant
@@ -68,7 +74,7 @@
         (is (m/validate latency/Span (first kept-first)))
         (is (empty? (.getSuppressed thrown))))))
   (testing "given a thunk that sets the interrupt flag and throws → the flag is still set after"
-    (let [caught (try (latency/timed (clock-of (atom []) [0 1]) (constantly nil) {:span/name :a}
+    (let [caught (try (latency/timed (clock-of (atom []) [0 1]) (constantly nil) identity {:span/name :a}
                                      #(do (.interrupt (Thread/currentThread)) (throw (InterruptedException.))))
                       (catch InterruptedException _ :caught))
           still-set? (Thread/interrupted)]
@@ -76,16 +82,40 @@
   (testing "given a keep! that throws on the throw path → the thunk's throwable, keep!'s failure suppressed on it"
     (let [thrown (IllegalStateException. "part")
           failed (RuntimeException. "sink")
-          caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw failed)) {:span/name :a} #(throw thrown))
+          lost (atom [])
+          caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw failed)) #(swap! lost conj %)
+                                     {:span/name :a} #(throw thrown))
                       (catch Throwable t t))]
       (is (identical? thrown caught))
-      (is (= [failed] (vec (.getSuppressed thrown))))))
+      (is (= [[failed] [failed]] [(vec (.getSuppressed thrown)) @lost]))))
   (testing "given a keep! that throws the thunk's own throwable → that throwable, unchanged, nothing suppressed"
     (let [thrown (IllegalStateException. "part")
-          caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw thrown)) {:span/name :a} #(throw thrown))
+          caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw thrown)) identity
+                                     {:span/name :a} #(throw thrown))
                       (catch Throwable t t))]
       (is (identical? thrown caught))
       (is (empty? (.getSuppressed thrown))))))
+
+(deftest ^{:stratum 1} test-a-span-that-cannot-be-timed-changes-nothing-else
+  (let [down (RuntimeException. "down")]
+    (doseq [[label clock keep!] [["a clock that throws at the start" (failing-after 0 down) identity]
+                                 ["a clock that throws at the end" (failing-after 1 down) identity]
+                                 ["a keep! that throws" (constantly 0) (fn [_] (throw down))]]]
+      (testing (str "given " label " → the thunk's value, its one run, and the failure reported once")
+        (let [log (atom [])
+              value (latency/timed clock #(do (keep! %) (swap! log conj %)) #(swap! log conj %) {:span/name :a}
+                                   #(do (swap! log conj :ran) :value))]
+          (is (= :value value))
+          (is (= {:ran 1 down 1} (frequencies @log))))))
+    (testing "given a clock that throws at the start, and a thunk that throws → its throwable as it was"
+      (let [thrown (IllegalStateException. "part")
+            caught (try (latency/timed (failing-after 0 down) identity identity {:span/name :a} #(throw thrown))
+                        (catch Throwable t t))]
+        (is (= [thrown []] [caught (vec (.getSuppressed thrown))])))))
+  (testing "given a clock that reads no number → reported, as when it throws"
+    (let [lost (atom [])]
+      (is (= :value (latency/timed (constantly nil) identity #(swap! lost conj %) {:span/name :a} (constantly :value))))
+      (is (= 1 (count @lost))))))
 
 (deftest ^{:stratum 1} test-summary-says-where-the-call-time-went
   (let [call (span :judge/call 11500 {:snapshots 3})

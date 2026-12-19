@@ -112,8 +112,9 @@
         snapshot (state/snapshot root config)
         operations (effects root source config (:request opts))
         replay-opts (assoc opts :run-url (get (System/getenv) "OSS_RUN_URL" ""))
-        record (if (str/blank? (:retry-id opts))
-                 (cycle/turn! operations config snapshot)
-                 (retry/retry! operations config snapshot replay-opts))]
+        record (cond
+                 (not (str/blank? (:fresh-after-id opts))) (retry/fresh! operations config snapshot replay-opts)
+                 (not (str/blank? (:retry-id opts))) (retry/retry! operations config snapshot replay-opts)
+                 :else (cycle/turn! operations config snapshot))]
     (write-outputs! record)
     (println (json/generate-string record))))

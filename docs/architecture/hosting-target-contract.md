@@ -136,13 +136,17 @@ Miniforge's own records and artifacts, kept outside disposable compute.
    2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
       `save`, `load-artifact`, `query`, `link`, `close`. A mutable store.
       Exists.
-   3. Publication: `artifact/publish!` writes an immutable artifact to a
-      publication directory. The same content may be published again; a
-      different content under the same id is refused. It has no port yet:
-      the local filesystem is its only adapter.
+   3. `PublicationStorage` (`artifact`,
+      `interface/protocols/publication_storage.clj`): `create-record!`,
+      `read-record`, `record-ids`. Exists. `artifact/publish!` writes an
+      immutable artifact through it. The same content may be published
+      again; a different content under the same id is refused. Encoding,
+      checksums and that comparison are miniforge's, so an adapter only
+      stores bytes it cannot change.
 2. Local adapters: file and journal ledgers, which survive the process,
    and the memory ledger, which does not and is for tests only. Datalevin
-   and Transit artifact stores. A local publication directory.
+   and Transit artifact stores. A local publication directory, with an
+   in-memory fake for tests.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.

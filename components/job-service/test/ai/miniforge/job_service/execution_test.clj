@@ -18,6 +18,7 @@
 (ns ai.miniforge.job-service.execution-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.fixtures :as fixtures]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as store]
@@ -253,6 +254,27 @@
       (reset! ready true)
       (is (= {:readiness/write? true} (service/readiness svc)))
       (is (true? ((:launch/claim! @queued)))))))
+
+(deftest ^{:stratum 2} test-runner-store-outage-blocks-admissions-and-claims
+  (let [backing (store/memory-store)
+        queued (atom nil)
+        available? (atom true)
+        adapter (reify runner/JobRunner
+                  (start! [_ launch] (reset! queued launch) (queued-answer launch))
+                  (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+                  runner/WriteReadiness
+                  (write-ready? [_] @available?))
+        svc (service/service (fixtures/ports {:store backing :runner adapter}))
+        run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+    (reset! available? false)
+    (is (= {:readiness/write? false} (service/readiness svc)))
+    (is (= :anomalies.job-service/not-write-ready
+           (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "initial")))))
+    (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @queued)))))
+    (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
+    (reset! available? true)
+    (is (= {:readiness/write? true} (service/readiness svc)))
+    (is (true? ((:launch/claim! @queued))))))
 
 (deftest ^{:stratum 2} test-recovery-can-recheck-a-single-exact-candidate
   (let [ledger (store/memory-store)

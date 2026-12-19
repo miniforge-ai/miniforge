@@ -25,4 +25,9 @@
  ;; Files still unjudged when it passes become judge failures, which block.
  :judge-deadline-ms 1200000
  ;; How much of an unparseable judge answer a judge-failure message quotes.
- :judge-answer-excerpt-chars 200}
+ :judge-answer-excerpt-chars 200
+ ;; Reasoning effort each judge call requests (the LLM request's :effort).
+ ;; At the CLI's default effort, claude-sonnet-4-6 thought past its output
+ ;; budget on every judge prompt and never answered (dogfood run 5,
+ ;; 2026-12-11); at :low the same prompt answered in 50 seconds.
+ :judge-effort :low}

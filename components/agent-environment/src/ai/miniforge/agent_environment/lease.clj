@@ -37,20 +37,13 @@
    inside the 63-character label limit."
   24)
 
-(def ^{:stratum 0} admitted-states
-  "Ledger states in which each leased operation may run."
-  {:environment/readiness #{:state/provisioned :state/cancelled}
-   :environment/exec #{:state/provisioned}
-   :environment/copy #{:state/provisioned}
-   :environment/persist-artifacts #{:state/provisioned :state/cancelled}
-   :environment/artifacts #{:state/provisioned :state/cancelled}
-   :environment/judge #{:state/provisioned}
-   :environment/cancel #{:state/provisioned :state/cancelled}
-   :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing}})
+(def ^{:stratum 0 :private true} retained-cleanup-states
+  #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing})
 
 (def ^{:stratum 0} cleanup-operations
   "Calls still admitted after an environment expires: audit and cleanup."
-  #{:environment/persist-artifacts :environment/artifacts :environment/cancel :environment/release})
+  #{:environment/persist-artifacts :environment/artifacts :environment/cancel
+    :environment/enforce-revocation :environment/release})
 
 (def ^{:stratum 0} state->refusal
   "Why a call is refused when the ledger entry is in this state."
@@ -103,6 +96,11 @@
     (instance? java.sql.Timestamp t) (.toInstant ^java.sql.Timestamp t)
     :else (Instant/ofEpochMilli (inst-ms t))))
 
+(defn ^{:stratum 0} released-placement? [entry acting lease]
+  (let [evidence (get-in entry [:entry/released-placements (:lease/generation lease)])]
+    (and (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+         (= {:lease lease :principal (:acting/principal-id acting)} (select-keys evidence [:lease :principal])))))
+
 (defn ^{:stratum 0} decision
   ([kind] {:decision/kind kind})
   ([kind reason] {:decision/kind kind :decision/reason reason}))
@@ -131,6 +129,35 @@
     (assoc entry :entry/state :state/released :entry/claim nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} retain-workload-uid
+  "A rival may have adopted our namespace while create was returning.
+   Enrich only that lease, without overwriting evidence or moving its state."
+  [entry environment]
+  (let [current (:entry/environment entry)
+        uid (:environment/workload-uid environment)
+        bound (:environment/lease environment)]
+    (if (and uid bound (= bound (current-lease entry))
+             (= (:lease/generation bound) (:entry/generation entry))
+             (= (:lease/environment-uid bound) (:environment/uid current) (:environment/uid environment))
+             (= (:environment/namespace current) (:environment/namespace environment))
+             (not= :state/released (:entry/state entry))
+             (not (contains? current :environment/workload-uid)))
+      (assoc-in entry [:entry/environment :environment/workload-uid] uid)
+      entry)))
+
+(def ^{:stratum 1} admitted-states
+  "Ledger states in which each leased operation may run."
+  {:environment/readiness #{:state/provisioned :state/cancelled}
+   :environment/exec #{:state/provisioned}
+   :environment/model-dispatch #{:state/provisioned}
+   :environment/copy #{:state/provisioned}
+   :environment/persist-artifacts #{:state/provisioned :state/cancelled}
+   :environment/artifacts #{:state/provisioned :state/cancelled}
+   :environment/judge #{:state/provisioned}
+   :environment/cancel #{:state/provisioned :state/cancelled}
+   :environment/enforce-revocation retained-cleanup-states
+   :environment/release retained-cleanup-states})
 
 (defn ^{:stratum 1} orphan?
   "True when `observed`, what the provider holds at `entry`'s namespace, is
@@ -211,7 +238,22 @@
   [entry request claim grant-id]
   (let [generation (inc (get entry :entry/generation 0))
         digest (request-digest request)
-        artifacts (:entry/artifacts entry)]
+        artifacts (:entry/artifacts entry)
+        previous (:entry/released-placements entry)
+        no-workload (cond-> (or (:entry/no-workload-placements entry) #{})
+                      (and (:entry/no-workload? entry) (= :state/released (:entry/state entry)))
+                      (conj (:entry/request-digest entry)))
+        cleanup (:entry/cleanup entry)
+        old-lease (current-lease entry)
+        released (cond-> (or previous {})
+                   (and (= :state/released (:entry/state entry)) old-lease
+                        (get-in entry [:entry/request :environment/placement-id])
+                        (:cleanup/applied? cleanup) (:cleanup/verified? cleanup)
+                        (= [(:lease/environment-uid old-lease) (:lease/generation old-lease)]
+                           [(:cleanup/uid cleanup) (:cleanup/generation cleanup)]))
+                   (assoc (:lease/generation old-lease)
+                          {:lease old-lease :principal (get-in entry [:entry/request :environment/principal-id])
+                           :request-digest (:entry/request-digest entry)}))]
     (cond-> {:entry/state :state/provisioning
              :entry/generation generation
              :entry/request request
@@ -219,7 +261,9 @@
              :entry/claim claim
              :entry/grant-id grant-id
              :entry/environment nil}
-      (seq artifacts) (assoc :entry/artifacts artifacts))))
+      (seq artifacts) (assoc :entry/artifacts artifacts)
+      (seq released) (assoc :entry/released-placements released)
+      (seq no-workload) (assoc :entry/no-workload-placements no-workload))))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request

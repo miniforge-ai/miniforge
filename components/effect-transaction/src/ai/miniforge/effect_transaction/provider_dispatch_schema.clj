@@ -21,4 +21,6 @@
 
 (def ^{:stratum 2} Arguments [:tuple fn? fn? Messages])
 
+(def ^{:stratum 2} HandoffArguments [:tuple fn? fn? fn? Messages])
+
 (comment ::runtime-functions-and-provider-owned-localized-diagnostics)

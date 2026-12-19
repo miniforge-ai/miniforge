@@ -174,12 +174,12 @@
 ;; idempotency — second save overwrites first
 (deftest ^{:stratum 1} overwrite-test
   (testing "Saving again overwrites prior cursor with updated value"
-    ;; Every identifier a run generates differs between run1 and run2 —
-    ;; stage id and connector-ref are both fresh UUIDs each time. Only
-    ;; the pack-declared stage name and schema name carry over, which is
-    ;; why the store keys on those: anything else makes the second save
-    ;; a second entry instead of an update, and the watermark never
-    ;; advances.
+    ;; The stage id and the connector-ref differ between run1 and run2,
+    ;; as they can when a pipeline runs under another request key or its
+    ;; env renames a connector. Only the pack-declared stage name and
+    ;; schema name carry over, which is why the store keys on those:
+    ;; anything else makes the second save a second entry instead of an
+    ;; update, and the watermark never advances.
     (let [path   (tmp-pipeline-path)
           stage  "Ingest Issues"
           schema "issues"

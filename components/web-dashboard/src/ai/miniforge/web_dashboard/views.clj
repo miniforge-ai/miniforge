@@ -21,6 +21,7 @@
    [clojure.string :as str]
    [hiccup.page :as page]
    [hiccup.util :as hutil]
+   [hiccup2.core :as h2]
    [ai.miniforge.web-dashboard.messages :as messages]
    [ai.miniforge.web-dashboard.views.dashboard :as dashboard]
    [ai.miniforge.web-dashboard.views.fleet :as fleet]
@@ -41,9 +42,6 @@
 
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
-
-(def ^{:stratum 0} ^:private htmx-ws-script-path
-  "/js/htmx-ws.js")
 
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
@@ -187,8 +185,7 @@
    [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
    (messages-data-block)
-   [:script {:src htmx-script-path}]
-   [:script {:src htmx-ws-script-path}]])
+   [:script {:src htmx-script-path}]])
 
 (defn- ^{:stratum 1} theme-picker
   []
@@ -267,9 +264,13 @@
    page belongs to: it marks the active nav item and sets the filter
    context. A detail page belongs to the pane of its list."
   [pane title & body]
-  (page/html5
-   (page-head title)
-   (page-body pane title body)))
+  ;; hiccup2's html escapes text; hiccup.page/html5 does not, so text from
+  ;; workflows, agents or PRs could carry markup into the page.
+  (str (h2/html {:mode :html}
+                (page/doctype :html5)
+                [:html {}
+                 (page-head title)
+                 (page-body pane title body)])))
 
 ;------------------------------------------------------------------------------ Layer 6
 

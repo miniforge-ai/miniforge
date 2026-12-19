@@ -40,6 +40,7 @@
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface.protocol :as store]
    [malli.core :as m]
    [malli.error :as me]))
@@ -134,10 +135,16 @@
 
 (defn ^{:stratum 0} readiness
   "`{:readiness/write? b}`: true when the configured probes both confirm
-   durable writes and resolved worker ownership. Read operations remain
+   durable writes and resolved worker ownership, and the runner confirms its
+   required stores. Read operations remain
    available when the store can still answer them."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} control-write-ready?
+  "Trusted control recovery requires the job store and current ownership."
+  [svc]
+  (write/store-ready? svc))
 
 (defn ^{:stratum 0} queue-control!
   "Store a control acknowledged as queued. A trusted target check must
@@ -231,7 +238,8 @@
    `:store-write-ready?` and `:ownership-ready?` are required zero-argument
    probes. Each returns literal true only with current evidence of durable
    write availability or resolved worker ownership, respectively. They
-   gate submissions and execution claims. A probe must be bounded.
+   gate submissions and execution claims along with any runner write-readiness
+   probe. A probe must be bounded.
    Optional :confirm-control-target! receives (acting job request), where
    job is the public Job projection and request is the decoded ControlRequest.
    It must check the current target, ownership and any applicable approval

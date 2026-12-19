@@ -209,6 +209,34 @@
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
+  (exec-argv [_this environment-id command opts]
+    (try+
+      (if (seq (:env opts))
+        (result/err :env-unsupported
+                    (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
+        ;; As execute!: the lookup runs within the call's deadline, and the
+        ;; supervisor gets what is left of it.
+        (let [until (env-deadline/call-deadline (System/nanoTime) (:timeout-ms opts))
+              pod-result (if-let [pod-name (get @pod-cache environment-id)]
+                           (result/ok {:pod-name pod-name})
+                           (client/get-pod-for-job kubectl-path namespace environment-id until))]
+          ;; The transport answers an interrupt with a failed reply and the
+          ;; thread's flag set; here it stays an interrupt, flag and all.
+          (when (.isInterrupted (Thread/currentThread))
+            (throw (InterruptedException. (messages/t :kubernetes/pod-interrupted))))
+          (if (result/ok? pod-result)
+            (let [pod-name (get-in pod-result [:data :pod-name])]
+              (swap! pod-cache assoc environment-id pod-name)
+              (result/ok {:argv (kubernetes-exec/exec-argv (client/executable kubectl-path) namespace
+                                                           pod-name (some-> until env-deadline/budget-ms) command)}))
+            pod-result)))
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
+      (catch Error fatal (throw fatal))
+      (catch Object _
+        (result/err :exec-failed (ex-message (:throwable &throw-context))))))
+
   (copy-to! [_this environment-id local-path remote-path]
     (try+
       (if-let [pod-name (get @pod-cache environment-id)]

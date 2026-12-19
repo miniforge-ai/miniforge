@@ -37,6 +37,7 @@
         artifacts (get result :artifacts (get-in result [:result :artifacts]))
         fields {:phase/blocked-reason (phase/blocked-reason result)
                 :phase/transition-request (phase/transition-request result)
+                :phase/termination-reason (:phase/termination-reason result)
                 :review-decision review
                 :tokens tokens
                 :cost-usd cost

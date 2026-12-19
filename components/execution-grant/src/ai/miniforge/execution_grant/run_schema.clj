@@ -3,8 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.run-schema
   "Internal durable run authority, not workflow status or an execution grant."
-  (:require [ai.miniforge.execution-grant.store-schema :as store-schema]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -16,9 +15,11 @@
    [:authority/stopped-at inst?]
    [:authority/reason [:and :string [:fn #(not (str/blank? %))]]]])
 
-(def ^{:stratum 0} LookupArguments [:tuple store-schema/Directory :uuid])
+(def ^{:stratum 0} LookupArguments [:tuple :any :uuid])
 
-(def ^{:stratum 0} RegisterArguments [:tuple store-schema/Directory :uuid inst?])
+(def ^{:stratum 0} RegisterArguments [:tuple :any :uuid inst?])
+
+(def ^{:stratum 0} IdentityDigest [:and :string [:fn #(boolean (re-matches #"[0-9a-f]{64}" %))]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -26,9 +27,19 @@
   [:multi {:dispatch :authority/state}
    [:active [:map {:closed true}
              [:workflow-run/id :uuid]
+             [:workflow/identity-digest {:optional true} IdentityDigest]
              [:authority/state [:= :active]]
              [:authority/created-at inst?]]]
    [:full-stop (mu/merge StopRequest
-                        [:map [:authority/state [:= :full-stop]]])]])
+                        [:map
+                         [:workflow/identity-digest {:optional true} IdentityDigest]
+                         [:authority/state [:= :full-stop]]])]])
 
-(def ^{:stratum 1} StopArguments [:tuple store-schema/Directory StopRequest])
+(def ^{:stratum 1} StopArguments [:tuple :any StopRequest])
+
+(def ^{:stratum 1} BoundLookupArguments [:tuple :any :uuid IdentityDigest])
+
+(def ^{:stratum 1} BoundRegisterArguments [:tuple :any :uuid IdentityDigest inst?])
+
+(def ^{:stratum 1} BoundStopArguments
+  [:tuple :any (conj StopRequest [:workflow/identity-digest IdentityDigest])])
