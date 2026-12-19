@@ -51,12 +51,14 @@
         values (map (partial artifact/read-published directory) ids)]
     (first (filter (partial material? kind) values))))
 
-(defn- ^{:stratum 1} native-response [fixture]
+(defn ^{:stratum 1} response [fixture]
   (let [deployment (get-in fixture [:host/routes inventory/deployment-path])
         count (get-in fixture [:request :replicas/count])]
     (-> deployment
         (assoc-in ["metadata" "resourceVersion"] committed-revision)
-        (assoc-in ["spec" "replicas"] count))))
+        (assoc-in ["spec" "replicas"] count)
+        json/generate-string
+        http/response)))
 
 (defn- ^{:stratum 1} revoke! [fixture]
   (let [id (:grant/id (current-grant fixture))
@@ -77,8 +79,7 @@
 (defn ^{:stratum 2} execute
   ([fixture] (execute fixture (constantly nil)))
   ([fixture on-read!]
-   (let [pending (-> (native-response fixture) json/generate-string http/response http/completed)]
-     (execute-response fixture pending on-read!))))
+   (execute-response fixture (http/completed (response fixture)) on-read!)))
 
 (defn ^{:stratum 2} change! [change fixture]
   (case change

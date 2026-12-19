@@ -21,8 +21,11 @@ The final handoff needs a stable snapshot and a fresh grant lifetime check.
 
 - Keep the context private. Give the host a reader and a separate update function.
 - Serialize publication and the synchronous handoff on the same monitor.
-- Keep durable grant reads outside the monitor. Return a monotonic lifetime
-  check so the sender can account for the time it spends waiting.
+- Use the existing grant admission lock for the last durable read and
+  submission. A completed revocation denies start. A competing revoker
+  can receive a conflict and must retry, not report a successful revocation.
+- Take the policy monitor only after that read. Charge elapsed time to
+  the grant and release both locks before observing the response.
 - Prepare the request before admission. Run the actual transport start under
   the permit for replica, load and restoration operations. Track the commit
   from before proposal through final audit, including after the permit ends.
@@ -37,7 +40,9 @@ for launch, restoration and load. Check expiry during storage reads and
 revocation during a clock read. Assert the HTTP call order and deny a
 changed policy without starting a request. Expire the grant while the sender
 waits for the permit. Stop after replica and load proposal audit. Verify the
-retained failure and zero mutations.
+retained failure and zero mutations. Race revocation and a policy update
+against an actual mocked replica start. Both must be able to complete
+while the HTTP response is pending.
 
 ## Deployment plan
 

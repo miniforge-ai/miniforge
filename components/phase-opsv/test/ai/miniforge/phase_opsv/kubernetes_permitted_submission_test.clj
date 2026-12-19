@@ -28,7 +28,7 @@
   (let [runtime {:current-context (partial permit! trace current)}
         admit! (partial authority/call! identity runtime {} {:context expected} fixture/record)
         diagnostics (effect/provider-dispatch-diagnostics "Unconfirmed" "Invalid")]
-    (with-redefs [authority/prepare! (constantly (constantly true))
+    (with-redefs [authority/prepare! (constantly (fn [submit!] (submit! (constantly true))))
                   http/prepare (partial traced trace :prepared http/prepare)
                   http/start! (partial traced trace :submitted http/start!)
                   http/observe! (partial traced trace :observed (constantly :response))]
