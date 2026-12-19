@@ -87,10 +87,10 @@
     (loop []
       (let [job (read-job svc material! id)]
         (cond
+          (>= (.toMillis TimeUnit/NANOSECONDS (- (System/nanoTime) start)) timeout-ms) nil
           (not (m/validate contract/Job job)) nil
           (#{:completed :failed :cancelled} (get-in job [:execution :state])) job
-          (>= (.toMillis TimeUnit/NANOSECONDS (- (System/nanoTime) start)) timeout-ms) nil
-          :else (do (Thread/sleep poll-ms) (recur)))))))
+          :else (do (Thread/sleep (min poll-ms timeout-ms)) (recur)))))))
 
 (defn- ^{:stratum 1} native-proof [svc material! observe! id]
   (let [proof (observe! id)

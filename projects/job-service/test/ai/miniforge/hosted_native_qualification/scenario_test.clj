@@ -75,3 +75,11 @@
     (is (= :verdict/incomplete (:report/verdict report)))
     (is (= #{:status/unrun} (set (vals (statuses report)))))
     (is (empty? @calls))))
+
+(deftest ^{:stratum 1} timeout-is-not-completion-and-still-cleans-up
+  (let [calls (atom [])
+        settings (assoc fake/config :timeout-ms 1)
+        report (run-report (partial fake/factory calls {:timeout true}) settings)]
+    (is (= :status/fail (:execution (statuses report))))
+    (is (= :verdict/fail (:report/verdict report)))
+    (is (some #{:released} @calls))))

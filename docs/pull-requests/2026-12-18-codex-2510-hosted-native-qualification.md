@@ -18,8 +18,11 @@ See [the operator guide](../architecture/hosted-native-qualification.md).
 
 ## Testing plan
 
-Run the local project integration tests with a synthetic runner and check the
-public qualification report. The target owner supplies the live deployment.
+The local project integration tests use the in-process JobRunner and a
+synthetic target to exercise replay, negative evidence, timeout and cleanup
+while checking the public qualification report. The hosted alias also loads
+the existing native JobRunner alongside the scenario. The target owner
+supplies the live deployment.
 
 ## Deployment plan
 

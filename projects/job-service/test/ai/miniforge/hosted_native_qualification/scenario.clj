@@ -79,8 +79,8 @@
 (defn ^{:stratum 2} run!
   "Run with an explicitly trusted factory and hash-only public config. See
    docs/architecture/hosted-native-qualification.md for the target contract.
-   Synthetic runs have their own gate ID. Options are qualification/run-gate!
-   options; the caller supplies a public repeat command and workspace root."
+   Synthetic runs have their own gate ID. Supply :root, :out-dir and a public
+   repeat :command in opts. Build identity is read by the qualification harness."
   [factory config opts]
   (let [synthetic? (= :synthetic (:mode config))
         gate {:gate/id (if synthetic? :hosted-native/synthetic :hosted-native/happy-path)

@@ -65,9 +65,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} factory [calls faults {:keys [expected-sha256] :as _f}]
-  (let [instance (runner/in-process-runner
+  (let [unblock (promise)
+        instance (runner/in-process-runner
                   {:load-workflow identity :run-workflow! (fn [_ id inputs]
-                                                           (swap! calls conj [id inputs]) :completed)})]
+                                                           (swap! calls conj [id inputs])
+                                                           (when (:timeout faults) @unblock)
+                                                           :completed)})]
     {:ports {:authenticator (caller/reference-adapter caller/conformance-scenario) :authorizer authorizer
              :store (store/memory-store) :store-write-ready? (constantly true) :ownership-ready? (constantly true)
              :workflows [{:id "native-qualification" :version "1.0.0" :input-schema {}}]
@@ -79,6 +82,7 @@
                               :else (proof id)))
      :release! (fn [binding]
                  (swap! calls conj :released)
+                 (deliver unblock true)
                  (let [stopped (runner/shutdown! instance)]
                    (assoc binding :receipt-sha256 hash-a
                           :released? (empty? (:job-runner/unfinished stopped))
