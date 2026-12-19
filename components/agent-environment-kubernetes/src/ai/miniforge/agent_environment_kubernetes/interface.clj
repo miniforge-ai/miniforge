@@ -70,7 +70,14 @@
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
-   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
+
+(defn ^{:stratum 0} observe-workload-termination!
+  "Read current container exit evidence using the trusted provider and
+   the environment retained from acquire. Does not delete or authorize
+   anything. A confirmed exit is not evidence of complete containment."
+  [provider environment]
+  (provider/observe-termination! provider environment))
 
 (defn ^{:stratum 0} install-access!
   "Install the provider account's access on the cluster `settings` name:

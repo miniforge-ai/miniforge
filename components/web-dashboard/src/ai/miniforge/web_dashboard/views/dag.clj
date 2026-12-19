@@ -61,7 +61,7 @@
 (defn ^{:stratum 0} dag-kanban-view
   "Task status kanban board for workflow visualization."
   [layout state]
-  (layout (msg/t :layout/nav-task-status)
+  (layout :task-status (msg/t :layout/nav-task-status)
           [:div.kanban-view
            [:div.kanban-header
             [:div.kanban-title-row

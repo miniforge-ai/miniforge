@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.java.io :as io]
@@ -36,7 +37,8 @@
 (def ^{:stratum 0} merged-tolerations "sandbox.example/pool|Equal|workloads|NoSchedule|\nkatacontainers.io/kata|Equal||NoSchedule|")
 
 (def ^{:stratum 0} node-default-entries
-  {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
+  {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""
+   "room.max-lease-seconds" "14400"})
 
 (def ^{:stratum 0} step-names
   [:step/server-version-checked :step/runtime-classes-read :step/placement-checked :step/policy-applied :step/parameter-applied
@@ -72,6 +74,17 @@
     (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
       (is (= 6 (count access/policies))))))
+
+(deftest ^{:stratum 0} test-the-pod-policy-admits-only-the-key-the-provider-mounts
+  (let [policy (slurp (io/resource access/rbac-resource))
+        lifetime (get-in room/projection [:projected :sources 0 :serviceAccountToken :expirationSeconds])]
+    (testing "the policy requires exactly the projection's token lifetime, the API server's minimum"
+      (is (= 600 lifetime))
+      (is (str/includes? policy (str "serviceAccountToken.expirationSeconds == " lifetime " &&"))))
+    (testing "the policy reads the longest lease from the entry the parameter writes"
+      (is (= 2 (count (re-seq (re-pattern (str "'" access/max-lease-entry "'")) policy)))))
+    (testing "keyed workloads must explicitly request zero termination grace"
+      (is (str/includes? policy "!variables.keyed || (has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds == 0)")))))
 
 (defn- ^{:stratum 0} class-admitted
   "`run`, with a server-side dry run of a pod naming `fx/kata` refused as

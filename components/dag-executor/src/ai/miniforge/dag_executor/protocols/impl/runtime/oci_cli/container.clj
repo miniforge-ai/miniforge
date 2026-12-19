@@ -22,6 +22,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [env-inspect-format parse-inspected-env prepare-runtime-env! proxy-env-names
             run-with-runtime-env]]
@@ -167,15 +168,8 @@
   [descriptor container-id command opts started]
   (let [close-at (exec-deadline started opts)
         timeout-ms (some-> close-at env-deadline/budget-ms)
-        cmd-args (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))
-        workdir-args (when (:workdir opts) ["-w" (:workdir opts)])
         env (prepare-runtime-env! (:env opts))
-        full-args (concat ["exec"]
-                          (env-deadline/stdin-args timeout-ms)
-                          workdir-args
-                          (:args env)
-                          [container-id]
-                          cmd-args)
+        full-args (exec-args container-id command opts timeout-ms (:args env))
         host-timeout-ms (env-deadline/host-timeout-ms timeout-ms)
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env

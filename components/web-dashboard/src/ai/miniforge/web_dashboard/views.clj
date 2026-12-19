@@ -21,6 +21,7 @@
    [clojure.string :as str]
    [hiccup.page :as page]
    [hiccup.util :as hutil]
+   [hiccup2.core :as h2]
    [ai.miniforge.web-dashboard.messages :as messages]
    [ai.miniforge.web-dashboard.views.dashboard :as dashboard]
    [ai.miniforge.web-dashboard.views.fleet :as fleet]
@@ -41,9 +42,6 @@
 
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
-
-(def ^{:stratum 0} ^:private htmx-ws-script-path
-  "/js/htmx-ws.js")
 
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
@@ -178,16 +176,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} title->pane
-  "The pane whose sidebar label is the page title `title`, for the filter
-   context and the active nav item; :task-status for any other title. The
-   labels come from the catalog, so a copy change cannot break the match."
-  [title]
-  (or (some (fn [{:keys [pane label-key]}]
-              (when (= title (messages/t label-key)) pane))
-            sidebar-nav-items)
-      :task-status))
-
 (defn- ^{:stratum 1} page-head
   [title]
   [:head
@@ -197,8 +185,7 @@
    [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
    (messages-data-block)
-   [:script {:src htmx-script-path}]
-   [:script {:src htmx-ws-script-path}]])
+   [:script {:src htmx-script-path}]])
 
 (defn- ^{:stratum 1} theme-picker
   []
@@ -245,11 +232,10 @@
    (refresh-button)])
 
 (defn- ^{:stratum 2} dashboard-shell
-  [title body]
-  (let [current-pane (title->pane title)]
-    [:div.dashboard
-     (sidebar-nav current-pane)
-     (page-main title body)]))
+  [pane title body]
+  [:div.dashboard
+   (sidebar-nav pane)
+   (page-main title body)])
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -263,23 +249,28 @@
 ;------------------------------------------------------------------------------ Layer 4
 
 (defn- ^{:stratum 4} page-body
-  [title body]
-  (let [current-pane-name (name (title->pane title))]
-    (into [:body {:data-current-pane current-pane-name}
-           (top-banner)
-           (global-filter-bar)
-           (dashboard-shell title body)
-           (filter-modal-container)]
-          (footer-scripts))))
+  [pane title body]
+  (into [:body {:data-current-pane (name pane)}
+         (top-banner)
+         (global-filter-bar)
+         (dashboard-shell pane title body)
+         (filter-modal-container)]
+        (footer-scripts)))
 
 ;------------------------------------------------------------------------------ Layer 5
 
 (defn ^{:stratum 5} layout
-  "Main page layout with htmx and WebSocket."
-  [title & body]
-  (page/html5
-   (page-head title)
-   (page-body title body)))
+  "Main page layout with htmx and WebSocket. `pane` is the sidebar pane the
+   page belongs to: it marks the active nav item and sets the filter
+   context. A detail page belongs to the pane of its list."
+  [pane title & body]
+  ;; hiccup2's html escapes text; hiccup.page/html5 does not, so text from
+  ;; workflows, agents or PRs could carry markup into the page.
+  (str (h2/html {:mode :html}
+                (page/doctype :html5)
+                [:html {}
+                 (page-head title)
+                 (page-body pane title body)])))
 
 ;------------------------------------------------------------------------------ Layer 6
 
@@ -305,5 +296,5 @@
   (workflows/workflow-detail-view layout workflow events))
 
 (defn ^{:stratum 6} control-plane-view [agents decisions stats]
-  (layout (messages/t :layout/nav-control-plane)
+  (layout :control-plane (messages/t :layout/nav-control-plane)
           (control-plane/control-plane-content agents decisions stats)))

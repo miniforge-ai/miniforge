@@ -213,6 +213,15 @@
               inst (get-in result [:connectors uuid])]
           (is (= {:type :mock-connector} inst)))))))
 
+(deftest ^{:stratum 0} connector-refs-are-the-same-every-time-test
+  (testing "instantiating again, as a later process does, gives each ref the uuid it had"
+    (let [registry (pc/create-connector-registry)
+          _        (pc/register-connector! registry :mock (fn [] (Object.)) {})
+          declared {:conn/src :mock :conn/out :mock}
+          [once again] (repeatedly 2 #(pc/instantiate-connectors registry declared))]
+      (is (= (:connector-refs once) (:connector-refs again)))
+      (is (= 2 (count (:connectors once)))))))
+
 (deftest ^{:stratum 0} connector-registry-missing-type-test
   (testing "instantiate returns anomaly for unregistered type"
     (let [registry (pc/create-connector-registry)

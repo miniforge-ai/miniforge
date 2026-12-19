@@ -37,6 +37,10 @@
 
 (def ^{:stratum 0} container-name "workload")
 
+(def ^{:stratum 0} restart-policy
+  "Neither the workload nor a check Pod may restart after exit."
+  "Never")
+
 (def ^{:stratum 0} check-container-name "check")
 
 (def ^{:stratum 0} check-pod-prefix "The fixed start of every check pod's name; a random UUID follows it." "check-")
@@ -237,20 +241,20 @@
 (defn ^{:stratum 2} pod-manifest
   "The environment's single long-lived pod: the workload, then each declared
    service. `runtime` is the isolation level's `{:runtime/class
-   :runtime/node-selector}`."
-  [settings runtime target request]
+   :runtime/node-selector}`. A keyed pod's runtime is the remaining lease at `now`."
+  [settings runtime target request now]
   (let [services (:kubernetes/services settings)
         workload (container settings request (mapv mount scratch-volumes))
         volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
         owner (cond-> (labels target request) (room/requested? request) (assoc room/label "true"))
         owned-by (namespace-owner (:target/namespace target) (:target/uid target))
-        base {:restartPolicy "Never"
+        base {:restartPolicy restart-policy
               :automountServiceAccountToken false
               :enableServiceLinks false
               :securityContext pod-security
               :containers (into [workload] (map #(service-container settings %)) services)
               :volumes volumes}
-        spec (cond-> (merge base (placement runtime)) (room/requested? request) room/project)]
+        spec (cond-> (merge base (placement runtime)) (room/requested? request) (room/project (room/deadline-seconds request now)))]
     {:apiVersion "v1"
      :kind "Pod"
      :metadata (cond-> {:name (pod-name (:target/uid target))
@@ -282,7 +286,7 @@
                                :limits resources}
                    :securityContext container-security
                    :volumeMounts [(mount tmp-volume)]}
-        base {:restartPolicy "Never"
+        base {:restartPolicy restart-policy
               :automountServiceAccountToken false
               :enableServiceLinks false
               :activeDeadlineSeconds deadline-seconds

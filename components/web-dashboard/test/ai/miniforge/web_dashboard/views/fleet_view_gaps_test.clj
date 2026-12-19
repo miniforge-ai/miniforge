@@ -33,7 +33,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} mock-layout [title body]
+(defn ^{:stratum 0} mock-layout [_pane title body]
   [:html [:head [:title title]] [:body body]])
 
 (defn ^{:stratum 0} flat-strings

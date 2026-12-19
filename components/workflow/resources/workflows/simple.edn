@@ -35,7 +35,11 @@
  ;; Each phase resolves behavior from the phase registry
  :workflow/pipeline
  [{:phase :plan}       ; Uses registry defaults: planner agent, 3 iterations
-  {:phase :implement}  ; Uses registry defaults: implementer agent and its gates
+  {:phase :implement   ; Uses registry defaults: implementer agent and its gates
+   ;; A gate-denied implement runs again with the denial in its prompt,
+   ;; as in canonical-sdlc; without :on-fail the first denial ends the
+   ;; run. Bounded by max-consecutive-phase-retries and max-redirects.
+   :on-fail :implement}
   ;; A run passes only when its tests pass: implement's gates check the
   ;; diff, not whether the code loads and works. Registry defaults:
   ;; lint, tests-pass and policy-verify gates. A failure returns to

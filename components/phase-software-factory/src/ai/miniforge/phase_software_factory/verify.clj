@@ -299,11 +299,17 @@
                                   :on-fail-configured? (some? on-fail)
                                   :timeout?            timeout?
                                   :rate-limited?       rate-limited?})
+        termination (phase-terminal/derive-termination-reason
+                      result {:stalled?      timeout?
+                              :rate-limited? rate-limited?})
         updated-ctx (-> ctx
                         (assoc-in [:phase :ended-at] end-time)
                         (assoc-in [:phase :duration-ms] duration-ms)
                         (assoc-in [:phase :status] phase-status)
                         (assoc-in [:phase :metrics] metrics)
+                        ;; The runner's :workflow/phase-completed reads the
+                        ;; termination reason from the phase map.
+                        (update :phase merge termination)
                         (assoc-in [:phase :verdict] verdict)
                         (assoc-in [:phase :result :output :phase/verdict] verdict)
                         (assoc-in [:metrics :verification :duration-ms] duration-ms)
@@ -329,13 +335,11 @@
     ;; static situation mapping, so its misses classify :uncovered —
     ;; honest: no codex board addresses a failing-verify loop yet.
     (gap-wiring/record-phase-misses! next-ctx :verify)
-    (phase/emit-phase-completed! next-ctx :verify
+    (phase/emit-phase-milestone! next-ctx :verify
       (merge {:outcome     (phase/outcome result (= :completed phase-status))
               :duration-ms duration-ms
               :tokens      (get metrics :tokens 0)}
-             (phase-terminal/derive-termination-reason result
-               {:stalled?      timeout?
-                :rate-limited? rate-limited?})))
+             termination))
     next-ctx))
 
 (defn ^{:stratum 1} run-tests!
@@ -479,8 +483,8 @@
         {:keys [gates budget]} config
         start-time (System/currentTimeMillis)
 
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :verify)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :verify)
 
         ;; Fail fast if no executor environment has been acquired
         _ (require-environment! ctx)

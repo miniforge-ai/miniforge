@@ -34,7 +34,6 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `agent-stream-watchdog-and-resume.spec.edn` — Resume a stalled agent session, and fail over after a second stall | tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
-| blocker | ● | dogfood-resilience | `workflow-resume-status-handling.spec.edn` — Workflow resume — fail loud when the resumed run never enters a terminal status | observation+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
@@ -148,6 +147,16 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
 | medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
 
+## Theme — Reliability taxonomy (`reliability-taxonomy`, status: planned)
+
+A canonical failure taxonomy + reliability event schema + SLI/SLO
+   engine. Foundation for self-healing decisions and for distinguishing
+   agent-caused failures from infrastructure-caused failures.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ○ | reliability-taxonomy | `rn-04-sli-slo-engine.spec.edn` — RN-04: Feed SLI inputs from each run's event stream | correctness+observation |
+
 ## Theme — unassigned (`unassigned`, status: planned)
 
 (no theme description)
@@ -184,7 +193,6 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
 | medium | ● | unassigned | `rn-03-reliability-events.spec.edn` — RN-03: Define Reliability Metric Event Schemas | - |
-| medium | ● | unassigned | `rn-04-sli-slo-engine.spec.edn` — RN-04: SLI Computation, SLO Evaluation, and Error Budget Tracking | - |
 | medium | ● | unassigned | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
 | medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |

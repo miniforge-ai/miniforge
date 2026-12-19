@@ -148,6 +148,9 @@ the opt-in `agent-environments` project uses it.
     The room role is also probed directly in both foreign namespaces. Placement
     variants cover tolerations supplied by RuntimeClass admission.
 
+22. The positive-control workload uses the current pod-manifest API, including
+    the clock argument introduced in #3046.
+
 ## Testing Plan
 
 1. Twenty-seven unit tests run the checks against a scripted API server that

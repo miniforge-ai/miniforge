@@ -19,6 +19,10 @@
   ;; Only used when :kubernetes/room-api enables deployment rooms.
   :kubernetes/room-limits {:limits/cpu-millicores 500
                            :limits/ephemeral-storage-mib 256
+                           ;; The longest lease a keyed room accepts (4 hours).
+                           ;; Admission refuses a keyed workload whose deadline
+                           ;; is longer, and the provider refuses such a lease.
+                           :room/max-lease-seconds 14400
                            :room/counts {:pods 48 :services 24 :configmaps 48
                                          :jobs.batch 24 :deployments.apps 24 :replicasets.apps 48}}
   :kubernetes/command-timeout-ms 120000

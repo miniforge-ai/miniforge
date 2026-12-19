@@ -22,7 +22,8 @@
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,7 +86,7 @@
       "Pod" (and matching-labels? runtime
                  (= namespace (:namespace metadata))
                  (empty? (:annotations metadata))
-                 (= (spec-of (as-read (manifests/pod-manifest settings runtime placed fx/request)))
+                 (= (spec-of (as-read (manifests/pod-manifest settings runtime placed fx/request (Instant/now))))
                     (spec-of manifest)))
       "DeleteOptions" (= {:uid fx/uid} (:preconditions manifest)))))
 

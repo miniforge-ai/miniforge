@@ -72,6 +72,9 @@
     :task/description description
     :task/deps        deps}))
 
+(defn- ^{:stratum 0} spec-run-context [intent]
+  {:execution/input {:intent intent}})
+
 (defn- ^{:stratum 0} make-plan-task
   "Build a plan-task map for `execute-plan-as-dag` tests.
    `:task/type` is always `:implement`; `:task/dependencies` defaults to []."
@@ -141,6 +144,9 @@
     (isolation/git! (isolation/launch-env) root "commit" "--quiet" "--no-verify" "-m" brick-dir)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} task-def-with-files [files]
+  (assoc (make-task-def id-a "A") :task/exclusive-files files))
 
 (deftest ^{:stratum 1} plan-to-dag-tasks-adds-creator-deps-test
   (testing "given index-quality on the spec branch, canary only on the checked-out branch → only canary's user gains an edge"
@@ -701,6 +707,26 @@
           (is (= #{id-b} (set @failed-calls))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} task-sub-input-files-in-scope-test
+  (let [spec-scope ["tasks/*.clj" "bb.edn"]
+        spec-ctx   (spec-run-context {:type :refactor :scope spec-scope})]
+    (testing "given a task that lists files → its own files, not the spec's"
+      (is (= ["tasks/foo.clj"]
+             (:files-in-scope (dag-orch/task-sub-input (task-def-with-files ["tasks/foo.clj"])
+                                                       spec-ctx)))))
+    (testing "given a task that lists no files → the spec's scope, which review requires"
+      (is (= spec-scope
+             (:files-in-scope (dag-orch/task-sub-input (make-task-def id-a "A") spec-ctx))))
+      (is (= spec-scope
+             (:files-in-scope (dag-orch/task-sub-input (task-def-with-files []) spec-ctx)))
+          "an empty list counts as none"))
+    (testing "given no task files and no spec scope → no :files-in-scope"
+      (is (not (contains? (dag-orch/task-sub-input (make-task-def id-a "A")
+                                                   (spec-run-context {:type :refactor}))
+                          :files-in-scope)))
+      (is (not (contains? (dag-orch/task-sub-input (make-task-def id-a "A"))
+                          :files-in-scope))))))
 
 (deftest ^{:stratum 2} aggregate-results-sums-metrics-from-ok-and-err-test
   (testing "Both dag/ok and dag/err results contribute to the

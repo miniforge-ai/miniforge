@@ -26,7 +26,8 @@
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -92,7 +93,7 @@
         elsewhere (update placed :target/namespace str "-other")]
     {:own/namespace (manifests/namespace-manifest elsewhere about nil)
      :own/binding (manifests/pod-access-manifest placed about)
-     :own/pods {level (manifests/pod-manifest settings (get runtimes level) placed about)}}))
+     :own/pods {level (manifests/pod-manifest settings (get runtimes level) placed about (Instant/now))}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -19,8 +19,9 @@
   "Termination-reason derivation for phase-completed events.
 
    Inspects the phase result map and optional watchdog / hint state to produce
-   the :phase/termination-reason keyword merged into the
-   :workflow/phase-completed event payload.
+   the :phase/termination-reason keyword. A phase's :leave merges it into the
+   phase map, and the workflow runner's :workflow/phase-completed event
+   carries it from there.
 
    Layer 0 — pure function, no side effects, no external dependencies.")
 
@@ -46,7 +47,7 @@
                                                quiet before the phase wall-clock cap
                         :rate-limited?         truthy to force :tool-error classification
 
-   Returns a map suitable for merging into a phase-completed event payload:
+   Returns a map suitable for merging into the phase map:
 
      {:phase/termination-reason :normal}
      {:phase/termination-reason :agent-stalled

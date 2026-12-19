@@ -82,7 +82,7 @@
   (let [modal        (fn [scope]
                        (str (h/html (sut/filter-modal-fragment
                                      {:scope scope :facets {} :filters modal-filters}))))
-        layout       (sut/layout "Dashboard" [:div "Body"])
+        layout       (sut/layout :dashboard "Dashboard" [:div "Body"])
         stats        (str (sut/stats-fragment stats-fixture))
         fleet        (sut/fleet-view {:trains [train-fixture]})
         fleet-empty  (sut/fleet-view {:trains []})

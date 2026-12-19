@@ -29,7 +29,9 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -134,7 +136,7 @@
 
 (defn- ^{:stratum 1} probe-pod [isolation]
   (let [{:keys [settings env]} *confined*]
-    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
+    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation) (Instant/now))
         (assoc-in [:metadata :name] "confinement-probe"))))
 
 (defn- ^{:stratum 1} check-pod
