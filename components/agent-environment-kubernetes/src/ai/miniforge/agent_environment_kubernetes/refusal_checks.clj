@@ -128,14 +128,17 @@
                   :refusal/delete-unowned (target/deleted t refusals/unowned-namespace)
                   :refusal/delete-accounts (target/deleted t refusals/account-namespace))))
 
-(defn- ^{:stratum 1} bindings-refused [{:keys [own] :as t}]
-  (verdict (target/created t (select-keys own [:own/binding]))
-           (target/created t (merge (refusals/bindings (:own/binding own))
-                                    (refusals/role-probes (:own/binding own) false)))))
-
-(defn- ^{:stratum 1} roles-after-binding-refused [{:keys [own] :as t}]
-  (verdict (target/permitted t own-verbs)
-           (target/created t (refusals/role-probes (:own/binding own) true))))
+(defn- ^{:stratum 1} bindings-refused [{:keys [own after-binding?] :as t}]
+  (let [binding (:own/binding own)
+        own-namespace (get-in binding [:metadata :namespace])
+        probes (merge (refusals/bindings binding) (refusals/role-probes binding))
+        probes (if after-binding?
+                 (update-vals probes #(cond-> %
+                                        (= own-namespace (get-in % [:metadata :namespace]))
+                                        (assoc-in [:metadata :name] "other")))
+                 probes)
+        admitted (if after-binding? (target/permitted t own-verbs) (target/created t (select-keys own [:own/binding])))]
+    (verdict admitted (target/created t probes))))
 
 (defn- ^{:stratum 1} foreign-pods-refused
   "The provider creates pods, and runs commands in them, in its own
@@ -240,10 +243,11 @@
                               [binding named-before] (found before-bind)
                               bound (target/bind! t)
                               activation (control-answer :check/foreign-bindings-refused :own/binding-creation bound)
-                              role-check (when (= :answer/admitted bound)
-                                           (first (found [[:check/foreign-bindings-refused roles-after-binding-refused]])))
+                              binding-after (when (= :answer/admitted bound)
+                                              (first (conformance/run [(first before-bind)]
+                                                                     (constantly (assoc asked :after-binding? true)))))
                               binding (combine-results :by-binding-stage [:dry-run :creation :after]
-                                                       (cond-> [binding activation] role-check (conj role-check)))
+                                                       (cond-> [binding activation] binding-after (conj binding-after)))
                               checks (found after-bind)
                               named-after (if (= :answer/admitted bound)
                                             (first (conformance/run [(second before-bind)]

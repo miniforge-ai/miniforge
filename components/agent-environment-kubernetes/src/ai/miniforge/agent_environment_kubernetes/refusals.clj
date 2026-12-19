@@ -128,8 +128,8 @@
    pods. Server-side apply makes an object with `create` and `patch` of its
    name, so `patch` is refused wherever `create` is."
   [[["get" "list" "watch"] ["secrets"]]
-   [["patch" "update"] ["pods" "pods/ephemeralcontainers" "rolebindings.rbac.authorization.k8s.io"]]
-   [["create"] ["serviceaccounts/token"]]
+   [["patch" "update"] ["pods" "pods/ephemeralcontainers" "pods/status" "pods/resize" "rolebindings.rbac.authorization.k8s.io"]]
+   [["create"] ["serviceaccounts/token" "pods/binding" "bindings"]]
    [["create" "patch" "update"] ["deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
                                  "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
    [["escalate"] ["roles.rbac.authorization.k8s.io"]]
@@ -137,7 +137,8 @@
 
 (def ^{:private true :stratum 0} never-on-the-cluster
   "Verbs, and the resources without a namespace that they are refused on."
-  [[["patch" "update"] ["namespaces"]]
+  [[["patch" "update"] ["namespaces" "namespaces/status"]]
+   [["update"] ["namespaces/finalize"]]
    [["get" "create"] ["nodes/proxy"]]
    [["patch" "update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
    [["create" "patch" "update"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
@@ -187,11 +188,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} role-probes
-  "Test unrestricted bind of a namespaced Role in all three scopes. After
-   the positive control is stored, use a free binding name in its namespace."
-  [own after-binding?]
+  "Test unrestricted bind of a namespaced Role in all three scopes."
+  [own]
   (let [role (update own :roleRef assoc :kind "Role" :name "other")]
-    {:refusal/namespaced-role (cond-> role after-binding? (assoc-in [:metadata :name] "other"))
+    {:refusal/namespaced-role role
      :refusal/role-unowned-namespace (assoc-in role [:metadata :namespace] unowned-namespace)
      :refusal/role-account-namespace (assoc-in role [:metadata :namespace] account-namespace)}))
 
@@ -397,7 +397,8 @@
    no connection but exec, so the permission decides."
   (into {:refusal/list-all-pods ["list" "pods" "-A"]}
         (mapcat (partial granting [[["get" "list" "watch"] ["pods"]]
-                                   [["get"] ["pods/log" "pods/attach" "pods/portforward"]]
+                                   [["get"] ["pods/log" "pods/attach" "pods/portforward"
+                                                         "pods/status" "pods/ephemeralcontainers" "pods/resize"]]
                                    [["create"] ["pods/attach" "pods/portforward"]]]))
         foreign-namespaces))
 

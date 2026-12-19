@@ -161,9 +161,15 @@ the opt-in `agent-environments` project uses it.
     lookup when that permission is authorized. The init-container probe chooses
     a name absent from all declared containers.
 
+25. All general RoleBinding refusals, including ClusterRole references, are
+    revisited after binding activation. Direct authorization and named-grant
+    discovery cover pod and legacy bindings, pod status and resize writes,
+    foreign pod status/ephemeralcontainers/resize reads, and namespace status
+    and finalize writes.
+
 ## Testing Plan
 
-1. Thirty-two unit tests run the checks against a scripted API server that
+1. Thirty-four unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

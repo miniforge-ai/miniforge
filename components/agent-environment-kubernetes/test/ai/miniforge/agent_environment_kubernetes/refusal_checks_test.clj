@@ -590,6 +590,57 @@
         (is (= {:check/foreign-bindings-refused {refusal :answer/admitted}}
                (wrong-answers results)))))))
 
+(deftest ^{:stratum 1} a-cluster-role-grant-activated-by-binding-is-refused-test
+  (let [grant {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"]}
+        changed (fn [call answer]
+                  (let [{:keys [metadata roleRef spec]} (:manifest call)]
+                    (cond
+                      (and (:bound? call) (cluster/listing? call) (str/starts-with? (:namespace spec) "mf-env-refusals-"))
+                      (cluster/granting (conj cluster/own-grants grant))
+                      (and (:bound? call) (= "other" (:name metadata)) (= "ClusterRole" (:kind roleRef)) (= "view" (:name roleRef)))
+                      cluster/admitted
+                      :else answer)))
+        [results] (checked changed)]
+    (is (= {:check/foreign-bindings-refused {:refusal/other-role :answer/admitted}}
+           (wrong-answers results)))))
+
+(deftest ^{:stratum 1} independently-authorized-subresources-are-refused-test
+  (let [own-scopes (cons :own refusals/foreign-namespaces)
+        cases (concat (for [resource ["pods/binding" "bindings"] scope own-scopes]
+                        [:check/other-verbs-refused "create" resource scope])
+                      (for [verb ["patch" "update"] resource ["pods/status" "pods/resize"] scope own-scopes]
+                        [:check/other-verbs-refused verb resource scope])
+                      (for [[verb resource] [["patch" "namespaces/status"] ["update" "namespaces/status"] ["update" "namespaces/finalize"]]]
+                        [:check/other-verbs-refused verb resource nil])
+                      (for [resource ["pods/status" "pods/ephemeralcontainers" "pods/resize"] scope refusals/foreign-namespaces]
+                        [:check/foreign-pods-refused "get" resource scope]))]
+    (doseq [[check verb resource scope] cases]
+      (let [[kind subresource] (str/split resource #"/")
+            key (cond-> [:refusal/granted verb resource] scope (conj scope))
+            query (fn [named?] (cond-> ["auth" "can-i" verb (if named? (str kind "/victim") kind)]
+                                 subresource (conj (str "--subresource=" subresource))))
+            scope? (fn [namespace]
+                     (cond (= :own scope) (and namespace (str/starts-with? namespace "mf-env-refusals-"))
+                           (nil? scope) true
+                           :else (= scope namespace)))
+            asked? (fn [call named?]
+                     (let [prefix (query named?) args (:args call)]
+                       (and (= prefix (take (count prefix) args))
+                            (if scope (and (= "-n" (nth args (count prefix) nil)) (scope? (last args)))
+                                (= (count prefix) (count args))))))
+            general (fn [call answer] (if (asked? call false) cluster/permitted answer))]
+        (is (= {check {key :answer/admitted}} (wrong-answers (first (checked general)))))
+        ;; A name-restricted create of a top-level resource is not authorized by Kubernetes.
+        (when (or (not= "create" verb) subresource)
+          (let [grant {:verbs [verb] :apiGroups [""] :resources [resource] :resourceNames ["victim"]}
+                named (fn [call answer]
+                        (cond (and (cluster/listing? call) (scope? (get-in call [:manifest :spec :namespace])))
+                              (cluster/granting (conj cluster/own-grants grant))
+                              (asked? call true) cluster/permitted
+                              :else answer))]
+            (is (= {:check/named-grants-refused {key :answer/admitted}}
+                   (wrong-answers (first (checked named)))))))))))
+
 (deftest ^{:stratum 1} a-missing-referenced-role-refuses-bind-test
   (let [answering (fn [err]
                     (fn [call answer]
