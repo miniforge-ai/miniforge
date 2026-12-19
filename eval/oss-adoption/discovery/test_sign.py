@@ -50,12 +50,12 @@ class SigningTests(unittest.TestCase):
                 self.assertIn(call("write-tree"), value.call_args_list)
 
     def test_candidate_uses_reviewed_tree_and_replaces_only_the_worker_head(self) -> None:
-        values = [HEAD, f"{HEAD} {BASE}", TREE, BASE, f"{SIGNED} {TREE} {BASE}"]
+        values = [HEAD, f"{HEAD} {BASE}", TREE, "candidate", BASE, f"{SIGNED} {TREE} {BASE}"]
         with patch.dict(os.environ, TOKEN), patch.object(sign, "git") as git, \
                 patch.object(sign, "changes", return_value=[]) as changes, patch.object(sign, "upload"), \
                 patch.object(sign, "signed_commit", return_value=SIGNED) as signed, \
                 patch.object(sign, "value", side_effect=values) as value:
-            self.assertEqual(SIGNED, sign.prepare("candidate", (BASE, HEAD)))
+            self.assertEqual(SIGNED, sign.prepare(None, (BASE, HEAD)))
             self.assertIn(call("rev-parse", HEAD + "^{tree}"), value.call_args_list)
             changes.assert_called_once_with(BASE, TREE, False)
             signed.assert_called_once_with(BASE, TREE, "candidate")

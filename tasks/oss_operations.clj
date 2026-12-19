@@ -68,8 +68,7 @@
 
 (defn ^{:stratum 1} configure-repository! [directory name email]
   (command! directory "git" "config" "user.name" name)
-  (command! directory "git" "config" "user.email" email)
-  (command! directory "git" "config" "commit.gpgsign" "false"))
+  (command! directory "git" "config" "user.email" email))
 
 (defn ^{:stratum 1} setup-factory! []
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
@@ -89,7 +88,8 @@
     (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
     (command! root "git" "add" "--" "site")
     (when (staged? root)
-      (command! root "git" "commit" "-m" "Publish implementation outcomes")
+      (command! root "python3" "-I" (str (fs/absolutize "eval/oss-adoption/discovery/sign.py"))
+                "--message" "Publish implementation outcomes")
       (command! root "git" "push" "origin" (str "HEAD:" branch)))))
 
 ;------------------------------------------------------------------------------ Layer 2

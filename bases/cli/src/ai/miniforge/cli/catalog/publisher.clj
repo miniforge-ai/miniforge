@@ -36,6 +36,11 @@
   (state/checked [:= [(:commit-sha prepared) (:baseline_commit record)]]
                  (str/split (state/execute! source "git" "rev-list" "--parents" "-n" "1" (:commit-sha prepared)) #"\s+")))
 
+(defn ^{:stratum 0} signed-preparation! [directory record prepared]
+  (let [signed (state/execute! directory "python3" "-I" (state/signer-path)
+                               "--candidate" (:baseline_commit record) (:commit-sha prepared))]
+    (assoc prepared :commit-sha (state/checked [:re #"[a-f0-9]{40}"] signed))))
+
 (defn ^{:stratum 0} remote-publication! [config record directory prepared]
   (state/verify-source! directory config)
   (github/in-repository config
@@ -63,8 +68,9 @@
                              :execution/phase-results {:review {:result {:status :success}}}}
                     published (publication/with-checkout! config record prepared source
                                 (fn [directory prepared]
-                                  (vreset! uncertain? true)
-                                  (remote-publication! config record directory prepared)))]
+                                  (let [signed (signed-preparation! directory record prepared)]
+                                    (vreset! uncertain? true)
+                                    (remote-publication! config record directory signed))))]
                 (factory/outcome record context published (runtime/now)))
               (assoc record :status (if (= "tabled" (:status result)) "tabled" "failed")
                      :reason (if (= "factory_reported_already_satisfied" (:reason result))

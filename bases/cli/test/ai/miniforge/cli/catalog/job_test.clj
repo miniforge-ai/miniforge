@@ -70,6 +70,7 @@
             lookup [:exists :absent :unavailable]]
       (with-redefs [state/verify-source! (fn [& _] nil)
                     publisher/import! (fn [& _] nil)
+                    publisher/signed-preparation! (fn [_ _ prepared] prepared)
                     publication/with-checkout! (fn [_config _record prepared _source operation] (operation "/tmp/worktree" prepared))
                     publisher/remote-publication! (fn [& _] (if (= :exception error)
                                                              (throw (ex-info "Publication response lost" {}))
@@ -112,6 +113,7 @@
 (deftest ^{:stratum 2} privileged-publisher-imports-only-a-bound-commit-and-never-runs-candidate-code
   (let [{:keys [root receiving output record result wire-equal?]} (bundle-fixture!)
         seen (atom nil)
+        signed (apply str (repeat 40 "a"))
         poisoned (update result :prepared assoc :executor {:host true} :worktree-path "/wrong"
                          :github-token "fixture-not-a-token" :context {:untrusted true})]
     (try
@@ -120,11 +122,16 @@
                     publication/restore-publication-worktree! restore!
                     publication/commit-reviewed-tree! refuse-execution!
                     factory/execute! refuse-execution!
+                    publisher/signed-preparation! (fn [directory attempt prepared]
+                                                    (is (= record attempt))
+                                                    (is (= (get-in result [:prepared :commit-sha])
+                                                           (state/execute! directory "git" "rev-parse" "HEAD")))
+                                                    (assoc prepared :commit-sha signed))
                     github/find-pr (constantly nil)
                     release/publish-committed-release (partial publish! seen)]
         (let [outcome (publisher/publish! (state/configuration) receiving record poisoned (str (fs/path output "change.bundle")))]
           (is (= "pr_open" (:status outcome)))
-          (is (= (get-in result [:prepared :commit-sha]) (:head_commit outcome)))
+          (is (= signed (:head_commit outcome) (:commit-sha @seen)))
           (is (not-any? #(contains? @seen %) [:executor :worktree-path :github-token :context]))
           (is (= (:baseline_commit record) (state/execute! receiving "git" "rev-parse" "HEAD"))))
         (reset! seen nil)

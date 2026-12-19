@@ -38,6 +38,7 @@
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         jobs (:jobs workflow)
         worker (:implementation jobs)
+        worker-text (pr-str worker)
         checkouts (filter #(str/starts-with? (get % :uses "") "actions/checkout@") (:steps worker))]
     (is (= "read" (get-in workflow [:permissions :contents])))
     (is (not-any? #{"write"} (vals (:permissions workflow))))
@@ -46,16 +47,30 @@
     (is (nil? (get-in worker [:permissions :id-token])))
     (is (seq checkouts))
     (is (every? #(false? (get-in % [:with :persist-credentials])) checkouts))
-    (is (not (str/includes? (str worker) "HOMEBREW_APP")))
+    (is (not (str/includes? worker-text "HOMEBREW_APP")))
     (is (every? #{"OSS_DISCOVERY_OPENROUTER_API_KEY" "OPENROUTER_API_KEY"}
-                (map second (re-seq #"secrets\.([A-Z_]+)" (str worker)))))
-    (is (not (str/includes? (str worker) "oss-catalog-state")))
+                (map second (re-seq #"secrets\.([A-Z_]+)" worker-text))))
+    (is (not (str/includes? worker-text "oss-catalog-state")))
+    (is (str/includes? worker-text "commit.gpgsign true"))
+    (is (str/includes? worker-text "git verify-commit"))
     (is (= "cycle" (:needs worker)))
     (is (= #{"cycle" "implementation"} (set (get-in jobs [:open-pr :needs]))))
     (doseq [job [:cycle :open-pr :publish]
             step (get-in jobs [job :steps])]
       (is (not= "true" (get-in step [:with :factory])))
       (is (not (re-find #"catalog\s+execute|catalog:experiment" (get step :run "")))))))
+
+(deftest ^{:stratum 0} discovery-only-grants-write-access-for-verified-publication
+  (let [job (get-in (yaml/parse-string (slurp ".github/workflows/oss-discovery.yml")) [:jobs :catalog])
+        step #(first (filter (fn [s] (= % (:id s))) (:steps job)))
+        persist (first (filter #(= ".oss-state" (:working-directory %)) (:steps job)))]
+    (is (= "read" (get-in job [:permissions :contents])))
+    (is (false? (get-in (step "state") [:with :persist-credentials])))
+    (is (= "${{ github.token }}" (get-in (step "refresh") [:env :GH_TOKEN])))
+    (is (= "write" (get-in (step "app") [:with :permission-contents])))
+    (is (= "${{ steps.app.outputs.token }}" (get-in persist [:env :GH_TOKEN])))
+    (is (re-find #"(?s)python3 -I .*sign\.py.*git push" (:run persist)))
+    (is (not (str/includes? (:run persist) "git commit")))))
 
 (deftest ^{:stratum 0} independent-receipt-artifacts-are-extracted-into-separate-directories
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))

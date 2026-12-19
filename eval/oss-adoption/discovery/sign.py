@@ -107,7 +107,7 @@ def signed_commit(parent: str, tree: str, message: str) -> str:
 
 
 # Layer 2
-def prepare(message: str, candidate: tuple[str, str] | None) -> str:
+def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or not os.environ.get("GH_TOKEN"):
         raise ValueError("Catalog signing requires a hosted App token")
     head = oid(value("rev-parse", "HEAD"))
@@ -116,10 +116,13 @@ def prepare(message: str, candidate: tuple[str, str] | None) -> str:
         if head != reviewed or value("rev-list", "--parents", "-1", head) != f"{head} {parent}":
             raise ValueError("Reviewed commit or baseline changed")
         tree = oid(value("rev-parse", head + "^{tree}"))
+        message = value("log", "-1", "--format=%B", head)
     else:
         if value("branch", "--show-current") != STATE:
             raise ValueError("Wrong catalog state branch")
         parent, tree = head, oid(value("write-tree"))
+    if not message:
+        raise ValueError("Empty catalog commit message")
     diff = changes(parent, tree, candidate is None)
     upload(value("rev-parse", parent + "^{tree}"), tree, (entry(*change) for change in diff))
     sha = signed_commit(parent, tree, message)
@@ -132,7 +135,8 @@ def prepare(message: str, candidate: tuple[str, str] | None) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--message", required=True)
-    parser.add_argument("--candidate", nargs=2, metavar=("BASELINE", "REVIEWED"))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--message")
+    mode.add_argument("--candidate", nargs=2, metavar=("BASELINE", "REVIEWED"))
     args = parser.parse_args()
     print(prepare(args.message, tuple(args.candidate) if args.candidate else None))

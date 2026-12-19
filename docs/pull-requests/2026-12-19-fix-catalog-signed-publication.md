@@ -38,5 +38,5 @@ Follow-up to #2604 and #3100. Base branch is `main`.
 
 ## Checklist
 
-- [ ] Exercise the signing and publication contracts locally.
+- [x] Exercise the signing and publication contracts locally.
 - [ ] Confirm CI and review on the current commit.
