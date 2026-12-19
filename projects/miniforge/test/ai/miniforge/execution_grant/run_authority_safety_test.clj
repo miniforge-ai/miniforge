@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.run-authority-fixtures :as fixture]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
             [ai.miniforge.file-durability.interface :as durability]
+            [babashka.fs :as fs]
             [clojure.test :refer [deftest is]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute PosixFilePermissions]))
@@ -27,6 +28,17 @@
                               (first (reset-vals! competing nil)))]
     (is (= (fixture/stopped intervention) (grant/full-stop-run-authority! root intervention))))
   (operate! root request budget))
+
+(defn- ^{:stratum 0} verify-legacy-stop [root]
+  (let [id (random-uuid)
+        request (fixture/stop-request id)]
+    (is (= (fixture/active id) (grant/register-run-authority! root id fixture/now)))
+    (let [receipt (native/unbind-for-legacy-test! root id)]
+      (is (= (fixture/active id) (grant/read-run-authority root id)))
+      (is (anomaly/anomaly? (grant/register-run-authority! root id fixture/now)))
+      (is (= (fixture/stopped request) (grant/full-stop-run-authority! root request)))
+      (is (= (fixture/stopped request) (grant/read-run-authority root id)))
+      (is (not (fs/exists? receipt))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,6 +71,8 @@
       (is (= :conflict (:anomaly/type (grant/full-stop-run-authority! root request)))))
     (is (= (fixture/stopped competing) (grant/full-stop-run-authority! root request)))
     (is (= :unauthorized (:anomaly/type (grant/register-run-authority! root id fixture/now))))))
+
+(deftest ^{:stratum 1} test-legacy-authority-can-stop-without-rebinding (native/call-with-root verify-legacy-stop))
 
 ;------------------------------------------------------------------------------ Layer 2
 

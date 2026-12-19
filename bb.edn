@@ -139,6 +139,11 @@
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
 
+  test:storage-guard
+  {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/run!)}
+
   test:stratum-lint-files
   {:doc  "Integration test: stratum/lint-files! exit-code paths (uses git-dep, may fetch on first run)"
    :requires ([stratum-lint-files-test])

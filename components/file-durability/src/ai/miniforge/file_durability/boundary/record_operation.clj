@@ -45,7 +45,7 @@
                     :read read-at!
                     :reserve reserve-at!
                     :compare-and-write compare-at!)]
-      (lock/call! id (partial handler request limit-bytes)))
+      (lock/call! id operation (partial handler request limit-bytes)))
     (reply/snapshot :missing nil)))
 
 (comment (perform! {:record/id "00000000-0000-0000-0000-000000000000" :record/operation :read} 4096))
