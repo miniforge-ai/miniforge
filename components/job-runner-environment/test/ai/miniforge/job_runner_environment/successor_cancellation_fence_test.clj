@@ -285,3 +285,19 @@
             (is (= proof (read! first-control)))
             (is (= 1 (count (store/entries receipt-store))))
             (is (true? (env/placement-deleted? environment (:placement/acting source) (:placement/lease source))))))))))
+
+(deftest ^{:stratum 2} settled-index-without-lease-confirms-non-dispatch
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            {:placement/keys [id]} (root-placement! authority plan options)]
+        (is (nil? (fence/read-root-fence! environment job)))
+        (is (true? ((:record-placement-outcome! authority) id :failed)))
+        (is (map? ((:close-placement! authority) id)))
+        (is (:ledger/revision ((:finish-placement! authority) id)))
+        (is (= :anomalies.job-control/not-dispatched
+               (anomaly/subtype (fence/read-root-fence! environment job))))))))

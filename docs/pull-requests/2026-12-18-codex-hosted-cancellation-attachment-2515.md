@@ -37,10 +37,11 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
   the final receipt, reopens the authority and reconciles without a second cancellation.
   It interrupts dispatch after cancellation outcome admission and recovers cleanup from that admission.
   It also publishes a competing terminal outcome after the final job revision check and proves no native
-  stop or cancellation receipt occurs and the completed outcome survives. The HTTP recovery test
-  verifies progress to a later candidate and cursor after an unavailable attachment.
+  stop or cancellation receipt occurs and the completed outcome survives. The stacked successor
+  composition carries the HTTP recovery cursor regression.
   A terminal job without a placement refuses its queued cancellation only after receipt and index
-  absence are confirmed; both read faults preserve the queued control.
+  absence are confirmed; both read faults preserve the queued control. A settled indexed failure
+  without a recorded lease also confirms non-dispatch, and its pending predecessor does not.
 
 ## Deployment plan
 
