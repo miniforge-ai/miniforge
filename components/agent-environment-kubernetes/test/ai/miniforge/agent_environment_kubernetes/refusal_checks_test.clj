@@ -221,6 +221,34 @@
       (is (= (assoc-in pod [:spec :tolerations i] altered)
              (get tried [:refusal/changed-toleration i change]))))))
 
+(deftest ^{:stratum 0} no-check-writes-to-an-unconfirmed-namespace-test
+  (doseq [[creation outcome] [[(fx/refusal "AlreadyExists") :outcome/failed]
+                              [cluster/refused :outcome/failed]
+                              [fx/unreachable :outcome/uncertain]
+                              [(fx/created nil) :outcome/uncertain]
+                              [(fx/created "") :outcome/uncertain]
+                              [(fx/created "invalid/uid") :outcome/uncertain]]]
+    (let [calls (atom [])
+          base (cluster/runner (atom []) (fn [_ answer] answer))
+          run (fn [settings args stdin]
+                (swap! calls conj args)
+                (if (= "Namespace" (:kind (some-> stdin (json/parse-string true))))
+                  creation (base settings args stdin)))
+          result (kubernetes/run-refusal-checks (fx/settings) run)]
+      (is (= :anomalies.agent-environment-kubernetes/refusal-namespace-unconfirmed (anomaly/subtype result)))
+      (is (= outcome (get-in result [:anomaly/data :creation/outcome])))
+      (is (= ["config" "get" "create"] (mapv first @calls)))))
+  (let [calls (atom [])
+        run (fn [_ args _]
+              (swap! calls conj args)
+              (case (first args)
+                "config" (fx/result 0 fx/server)
+                "get" (fx/result 0 (fx/listing fx/cluster-uid {:name (nth args 3) :uid fx/uid}))))
+        result (kubernetes/run-refusal-checks (fx/settings) run)]
+    (is (= :anomalies.agent-environment-kubernetes/refusal-namespace-unconfirmed (anomaly/subtype result)))
+    (is (= :outcome/failed (get-in result [:anomaly/data :creation/outcome])))
+    (is (= ["config" "get"] (mapv first @calls)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} levels-placed-alike-are-not-tried-as-each-other-test

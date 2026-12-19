@@ -23,6 +23,7 @@
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
@@ -89,6 +90,11 @@
      :own/binding (manifests/pod-access-manifest placed about)
      :own/pods {level (manifests/pod-manifest settings (get runtimes level) placed about (Instant/now))}}))
 
+(defn- ^{:stratum 0} namespace-unconfirmed [namespace outcome]
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/refusal-namespace-unconfirmed
+                       (msg/t :anomalies.agent-environment-kubernetes/refusal-namespace-unconfirmed)
+                       {:namespace/name namespace :creation/outcome outcome}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bind!
@@ -134,24 +140,27 @@
      :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))
 
 (defn ^{:stratum 1} with-target
-  "Return the target's check results and confirmed cleanup outcome. Delete
-   under the namespace UID; return the anomaly without creating anything
-   when the cluster's UID cannot be read."
+  "Return the target's check results and confirmed cleanup outcome. Require
+   a fresh namespace's UID before running checks or deleting it."
   [settings run isolation f]
   (let [named {:target/namespace (str "mf-env-refusals-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
-        {cluster-uid :cluster/uid :as known} (cluster/namespace-identity run (:target/namespace named))]
-    (if (anomaly/anomaly? known)
-      known
+        namespace (:target/namespace named)
+        {cluster-uid :cluster/uid existing :namespace/uid :as known} (cluster/namespace-identity run namespace)]
+    (cond
+      (anomaly/anomaly? known) known
+      existing (namespace-unconfirmed namespace :outcome/failed)
+      :else
       (let [about (request settings isolation)
             made (cluster/create! run (manifests/namespace-manifest named about nil))
             uid (get-in (cluster/parsed made) [:metadata :uid])
-            placed (assoc named :target/uid uid)
-            cleanup (volatile! :outcome/uncertain)
-            results (try
-                      (f {:settings settings :run run :placed placed :own (own-objects settings placed about)})
-                      (finally
-                        (when uid
-                          (vreset! cleanup (release/delete-namespace! run (:target/namespace placed)
-                                                                    (handle/parts (handle/environment-uid cluster-uid uid))
-                                                                    (:kubernetes/delete-timeout-seconds settings))))))]
-        {:target/results results :target/cleanup @cleanup}))))
+            bound (when (and (string? uid) (not (str/blank? uid)))
+                    (handle/parts (handle/environment-uid cluster-uid uid)))]
+        (if-not bound
+          (namespace-unconfirmed namespace (if (or (cluster/refused? made) (cluster/unsent? made)) :outcome/failed :outcome/uncertain))
+          (let [placed (assoc named :target/uid uid)
+                cleanup (volatile! :outcome/uncertain)
+                results (try
+                          (f {:settings settings :run run :placed placed :own (own-objects settings placed about)})
+                          (finally
+                            (vreset! cleanup (release/delete-namespace! run namespace bound (:kubernetes/delete-timeout-seconds settings)))))]
+            {:target/results results :target/cleanup @cleanup}))))))

@@ -123,7 +123,8 @@
    Without a configured isolation level, every check is unrun.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`,
-   `server-unresolved` or `cluster-read-failed` anomaly."
+   `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`
+   anomaly. A namespace with no confirmed fresh-create UID is never used or deleted."
   ([settings runner] (run-refusal-checks settings runner {}))
   ([settings runner opts]
    (or (settings/failure settings)

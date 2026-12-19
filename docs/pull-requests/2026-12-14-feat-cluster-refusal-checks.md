@@ -172,9 +172,14 @@ the opt-in `agent-environments` project uses it.
     objects. They also check all HTTP proxy verbs on foreign pods, services
     in the inspected namespaces, and nodes.
 
+27. Namespace fixtures require the confirmed UID of a fresh create. A
+    pre-existing namespace, refused creation or uncertain response stops
+    the suite before any binding or cleanup attempt. The anomaly records
+    the generated fixture name and the creation outcome.
+
 ## Testing Plan
 
-1. Thirty-four unit tests run the checks against a scripted API server that
+1. Thirty-five unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

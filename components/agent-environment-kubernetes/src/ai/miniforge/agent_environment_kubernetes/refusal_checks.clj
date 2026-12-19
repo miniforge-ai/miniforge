@@ -256,8 +256,11 @@
                               named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
                           (conj (into [binding] checks) named)))))]
     (if (seq levels)
-      (let [results (mapv run-level levels)]
-        (or (some #(when (anomaly/anomaly? %) %) results)
+      (let [results (reduce (fn [results level]
+                              (let [result (run-level level)]
+                                (if (anomaly/anomaly? result) (reduced result) (conj results result))))
+                            [] levels)]
+        (if (anomaly/anomaly? results) results
             (apply mapv (fn [& checks] (combine-results :by-isolation levels checks)) (mapv cleanup-checked results))))
       (conformance/run (mapv #(vector (first %) (constantly nil))
                              (concat [(first before-bind)] after-bind [(second before-bind)]))
