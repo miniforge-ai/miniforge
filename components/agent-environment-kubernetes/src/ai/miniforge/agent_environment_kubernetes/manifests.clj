@@ -264,7 +264,9 @@
                         :labels owner
                         :ownerReferences [owned-by]}
                  (room/requested? request)
-                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))}))
+                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))})
+                 (:environment/placement-id request)
+                 (assoc-in [:annotations "miniforge.ai/placement-id"] (:environment/placement-id request)))
      :spec spec}))
 
 (defn ^{:stratum 2} check-pod-manifest

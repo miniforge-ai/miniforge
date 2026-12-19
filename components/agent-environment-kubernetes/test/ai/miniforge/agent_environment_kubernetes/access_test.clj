@@ -73,7 +73,7 @@
                                     documents)))]
     (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
-      (is (= 6 (count access/policies))))))
+      (is (= 7 (count access/policies))))))
 
 (deftest ^{:stratum 0} test-the-pod-policy-admits-only-the-key-the-provider-mounts
   (let [policy (slurp (io/resource access/rbac-resource))
@@ -106,6 +106,13 @@
   (testing "given the managed namespaces listed with no JSON → output-unparseable, never none"
     (is (= :anomalies.agent-environment-kubernetes/output-unparseable
            (anomaly/subtype (access/managed-namespaces (fx/scripted (atom []) [[["get" "namespaces"] (fx/result 0 "namespace/x")]])))))))
+
+(deftest ^{:stratum 0} test-worker-policy-parameter-pins-each-destination
+  (let [config {:gateway [{:ip "192.0.2.4" :port 8443}] :dns [{:ip "192.0.2.53" :port 53}]}
+        settings (assoc (fx/settings) :kubernetes/worker-egress config)
+        data (:data (access/parameter settings {}))]
+    (is (= "192.0.2.4/32|TCP|8443\n192.0.2.53/32|TCP|53\n192.0.2.53/32|UDP|53" (get data "worker.egress")))
+    (is (not= (get data "digest") (get-in (access/parameter (fx/settings) {}) [:data "digest"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

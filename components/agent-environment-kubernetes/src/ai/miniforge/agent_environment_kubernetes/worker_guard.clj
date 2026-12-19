@@ -5,7 +5,6 @@
   "Check the hosted placement against the ledger and live Kubernetes objects."
   (:require [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
             [ai.miniforge.agent-environment-kubernetes.handle :as handle]
-            [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
             [ai.miniforge.agent-environment-kubernetes.step :as step]
             [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]))
 
