@@ -44,12 +44,13 @@
     (and (inst? expiry) (<= (inst-ms expiry) (inst-ms ((env/model-clock environment)))))))
 
 (defn- ^{:stratum 0} cleanup-retained! [{:keys [environment authority]} cleanup! handoff]
-  (when (and (nil? (:placement/lease handoff)) (:placement/request handoff))
-    (let [pinned (cleanup/pinned-controller environment authority)]
-      (when-not (anomaly/anomaly? pinned)
-        (when-not (true? (env/abandon-expired-placement! pinned (:placement/acting handoff) (:placement/request handoff)))
-          (env/reconcile-expired-placement! pinned (:placement/acting handoff) (:placement/request handoff))))))
-  (cleanup! handoff))
+  (let [{:placement/keys [lease request acting]} handoff]
+    (anomaly/let-ok [_ (when (and (nil? lease) request)
+                        (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
+                                         abandoned (env/abandon-expired-placement! pinned acting request)]
+                          (when-not (true? abandoned)
+                            (env/reconcile-expired-placement! pinned acting request))))]
+      (cleanup! handoff))))
 
 (defn- ^{:stratum 0} confirm-plan! [{:keys [authority model-profile gateway-url]}
                                    {:keys [acting request attempt config spend-grant prompt]}]

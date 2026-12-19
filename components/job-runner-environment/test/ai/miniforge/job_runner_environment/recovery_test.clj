@@ -281,6 +281,10 @@
           (reset! now (.plusSeconds ^Instant (:environment/expires-at request) 1))
           (let [peer (authority-for options)
                 runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan" {}))))]
+            (is (= :pending (with-redefs [env/reconcile-expired-placement! (constantly (anomaly/anomaly :unavailable "Provider unavailable" {}))]
+                              (supervisor/recover! runtime (constantly nil)
+                                                   (fn [_] (throw (ex-info "Cleanup before reconciliation" {})))
+                                                   (constantly :fixture) run-id {} {} 1))))
             (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
                                               (partial hosted/recover-placement! environment peer)
                                               (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
@@ -297,6 +301,47 @@
                                       acting provision-grant tagged))))))
             (is (empty? ((:pending-placements peer)))))
           (is (empty? (launches commands))))))))
+
+(deftest ^{:stratum 1} test-failed-expired-abandonment-write-defers-settlement
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            now (atom (Instant/now))
+            environment (assoc environment :controller/clock #(deref now))
+            options (assoc options :environment environment :load-workflow identity :run-placed! (constantly :completed))
+            authority (authority-for options)
+            run-id (random-uuid)
+            {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+            tagged (:placement/request intent)
+            empty-provider (env/fake-provider {:fake/fail-step :step/namespace})
+            runtime (assoc options :authority authority :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan" {}))))
+            cleanup! (partial hosted/recover-placement! environment authority)
+            recover! #(supervisor/recover! runtime (constantly nil) cleanup!
+                                           (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)
+            publish! durability/publish-bytes!
+            lost? (atom false)
+            outage (anomaly/anomaly :unavailable "fixture abandonment publication interrupted" {})]
+        (is (anomaly/anomaly? (env/acquire! (assoc environment :controller/provider empty-provider) acting provision-grant tagged)))
+        (is (true? (env/placement-absent? environment acting tagged)))
+        (reset! now (.plusSeconds ^Instant (:environment/expires-at request) 1))
+        (is (= :pending (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                                (if (str/includes? (String. ^bytes bytes "UTF-8")
+                                                                                   ":entry/abandoned-placements")
+                                                                  (do (reset! lost? true) outage)
+                                                                  (publish! tmp bytes place!)))]
+                          (recover!))))
+        (is @lost?)
+        (is (not= :settled (:placement/state ((:supervised-placement! authority) run-id 1))))
+        (is (= :failed (recover!)))
+        (is (= :settled (:placement/state ((:supervised-placement! authority) run-id 1))))
+        (is (= :anomalies.agent-environment/environment-released
+               (anomaly/subtype
+                (env/acquire! (assoc environment :controller/clock
+                                     (constantly (.minusSeconds ^Instant (:environment/expires-at request) 1)))
+                              acting provision-grant tagged))))))))
 
 (deftest ^{:stratum 1} test-interrupted-launch-publication-reconciles-before-native-recovery
   (fixture/with-root

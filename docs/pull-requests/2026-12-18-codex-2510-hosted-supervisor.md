@@ -41,7 +41,9 @@ ports from #3090 and #3098.
   against the provider first and a confirmed absent workload also fences
   stale-clock retries. Reserving the same unexpired placement again invalidates
   its earlier absence evidence atomically. An existing absence receipt can
-  be fenced on expiry while retaining a different active generation.
+  be fenced on expiry while retaining a different active generation. Fence
+  publication or provider reconciliation errors defer settlement to a later
+  pass.
 - The same host-owned run lock covers normal execution and replay. A
   supervisor reopens the original placement, reattaches the pinned worker,
   and invokes the trusted workflow. That workflow reconciles its own
@@ -69,7 +71,7 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, placement, job-service execution and JobRunner
-  port suites passed 55 tests and 558 assertions after the review fixes.
+  port suites passed 56 tests and 570 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 51 tests and 189 assertions.
@@ -81,7 +83,9 @@ pass and exact-attempt reauthorization.
   with and without an observed provider
   workload, interrupted launch publication, and terminal cleanup when the
   workflow loader is unavailable. The fourth review adds retry before expiry,
-  unresolved native status and delayed fresh-session handoff.
+  unresolved native status and delayed fresh-session handoff. The fifth review
+  covers a failed abandonment publication with prior absence evidence and
+  an unavailable provider reconciliation.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions.
 - CI and current-head review cover the final PR.
