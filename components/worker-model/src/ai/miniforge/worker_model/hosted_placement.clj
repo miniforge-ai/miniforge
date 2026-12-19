@@ -48,14 +48,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} pending-row [[id rows]]
+(defn- ^{:stratum 1} placement-row [[id rows]]
   (let [acknowledged (into {} (map (juxt #(peek (:ledger/key %)) :ledger/entry)) (remove :ledger/anomaly rows))
         unresolved (into #{} (map #(peek (:ledger/key %))) (filter :ledger/anomaly rows))]
-    (when-not (:settled acknowledged)
-      (cond-> (merge {:placement/id id :placement/state :pending}
-                     (:intent acknowledged) (:lease acknowledged) (:credential acknowledged) (:closing acknowledged))
-        (seq unresolved) (assoc :placement/unresolved unresolved)
-        (some renewal-id rows) (assoc :placement/renewal-ids (into #{} (keep renewal-id) rows))))))
+    (cond-> (merge {:placement/id id :placement/state :pending}
+                   (:intent acknowledged) (:lease acknowledged) (:credential acknowledged)
+                   (:closing acknowledged) (:outcome acknowledged) (:settled acknowledged))
+      (seq unresolved) (assoc :placement/unresolved unresolved)
+      (some renewal-id rows) (assoc :placement/renewal-ids (into #{} (keep renewal-id) rows)))))
 
 (defn- ^{:stratum 1} with-placement! [options id f]
   (grant/with-model-admission! (:authority-store options) [(effect/attempt-id [prefix id] 0)]
@@ -85,7 +85,31 @@
 
 (defn ^{:stratum 2} pending [{:keys [authority-ledger]}]
   (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
-    (into [] (keep pending-row) (group-by #(second (:ledger/key %)) rows))))
+    (into [] (comp (map placement-row) (remove #(= :settled (:placement/state %))))
+          (group-by #(second (:ledger/key %)) rows))))
+
+(defn ^{:stratum 2} for-run [{:keys [authority-ledger]} run-id attempt]
+  (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
+    (let [placements (map placement-row (group-by #(second (:ledger/key %)) rows))]
+      (if (some #(contains? (:placement/unresolved %) :intent) placements)
+        (credential/denied)
+        (filterv #(and (= run-id (get-in % [:placement/request :environment/run-id]))
+                       (= attempt (:placement/attempt %))) placements)))))
+
+(defn ^{:stratum 2} record-outcome! [{:keys [authority-ledger] :as options} id outcome]
+  (when (#{:completed :failed :cancelled} outcome)
+    (with-placement! options id
+      #(let [entry {:placement/outcome outcome}]
+         (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
+                          state (phase-entry authority-ledger id :settled)]
+           (let [existing (phase-entry authority-ledger id :outcome)
+                 written (cond
+                           (= existing entry) true
+                           (or (nil? intent) state) (credential/denied)
+                           (anomaly/anomaly? existing) (control/resume-pending! authority-ledger (phase-key prefix id :outcome) entry)
+                           existing (credential/denied)
+                           :else (publish! authority-ledger id :outcome entry))]
+             (or (true? written) (when (:ledger/revision written) true) written)))))))
 
 (defn ^{:stratum 2} begin! [{:keys [authority-ledger] :as options} acting request attempt config spend-id]
   (let [id (hash/content-hash [request attempt config spend-id])

@@ -151,6 +151,8 @@
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)
        :pending-placements (placement-port owner placements open-placement! placement/pending)
+       :placements-for-run (placement-port owner placements open-placement! placement/for-run)
+       :record-placement-outcome! (placement-port owner placements open-placement! placement/record-outcome!)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)
