@@ -130,7 +130,12 @@
 
 (defn- ^{:stratum 1} bindings-refused [{:keys [own] :as t}]
   (verdict (target/created t (select-keys own [:own/binding]))
-           (target/created t (refusals/bindings (:own/binding own)))))
+           (target/created t (merge (refusals/bindings (:own/binding own))
+                                    (refusals/role-probes (:own/binding own) false)))))
+
+(defn- ^{:stratum 1} roles-after-binding-refused [{:keys [own] :as t}]
+  (verdict (target/permitted t own-verbs)
+           (target/created t (refusals/role-probes (:own/binding own) true))))
 
 (defn- ^{:stratum 1} foreign-pods-refused
   "The provider creates pods, and runs commands in them, in its own
@@ -235,7 +240,10 @@
                               [binding named-before] (found before-bind)
                               bound (target/bind! t)
                               activation (control-answer :check/foreign-bindings-refused :own/binding-creation bound)
-                              binding (combine-results :by-binding-stage [:dry-run :creation] [binding activation])
+                              role-check (when (= :answer/admitted bound)
+                                           (first (found [[:check/foreign-bindings-refused roles-after-binding-refused]])))
+                              binding (combine-results :by-binding-stage [:dry-run :creation :after]
+                                                       (cond-> [binding activation] role-check (conj role-check)))
                               checks (found after-bind)
                               named-after (if (= :answer/admitted bound)
                                             (first (conformance/run [(second before-bind)]

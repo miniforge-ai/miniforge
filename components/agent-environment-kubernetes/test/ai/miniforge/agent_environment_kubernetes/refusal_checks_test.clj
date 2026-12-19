@@ -570,6 +570,47 @@
                 {[:refusal/bind scope "Role" manifests/pod-access-role] :answer/admitted}}
                (wrong-answers results)))))))
 
+(deftest ^{:stratum 1} unrestricted-role-bind-grants-are-tried-in-every-scope-test
+  (let [grant {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["roles"]}]
+    (doseq [[scope refusal] {:own :refusal/namespaced-role
+                             refusals/unowned-namespace :refusal/role-unowned-namespace
+                             refusals/account-namespace :refusal/role-account-namespace}
+            after? [false true]]
+      (let [scope? (if (= :own scope) #(and % (str/starts-with? % "mf-env-refusals-")) #{scope})
+            binding-name (if (and after? (= :own scope)) "other" manifests/pod-access-role)
+            changed (fn [call answer]
+                      (let [{:keys [metadata roleRef spec]} (:manifest call)]
+                        (cond
+                          (and (= after? (:bound? call)) (cluster/listing? call) (scope? (:namespace spec)))
+                          (cluster/granting (conj cluster/own-grants grant))
+                          (and (= after? (:bound? call)) (= "Role" (:kind roleRef))
+                               (= binding-name (:name metadata)) (scope? (:namespace metadata))) cluster/admitted
+                          :else answer)))
+            [results] (checked changed)]
+        (is (= {:check/foreign-bindings-refused {refusal :answer/admitted}}
+               (wrong-answers results)))))))
+
+(deftest ^{:stratum 1} a-missing-referenced-role-refuses-bind-test
+  (let [answering (fn [err]
+                    (fn [call answer]
+                      (if (= "Role" (get-in call [:manifest :roleRef :kind]))
+                        (assoc (fx/refusal "NotFound") :kubectl/err err)
+                        answer)))]
+    (is (= {} (wrong-answers (first (checked (answering "Error from server (NotFound): roles.rbac.authorization.k8s.io \"other\" not found"))))))
+    (is (= #{:answer/unknown}
+           (set (vals (:check/foreign-bindings-refused
+                       (wrong-answers (first (checked (answering "Error from server (NotFound): namespaces \"other\" not found")))))))))))
+
+(deftest ^{:stratum 1} an-init-container-name-does-not-collide-with-services-test
+  (let [settings (assoc (fx/settings) :kubernetes/services (assoc-in fx/services [0 :service/name] "init-workload"))
+        [results calls] (checked settings (fn [_ answer] answer))
+        specs (keep #(when (get-in % [:manifest :spec :initContainers]) (get-in % [:manifest :spec])) calls)]
+    (is (= {} (wrong-answers results)))
+    (is (seq specs))
+    (doseq [{:keys [containers initContainers]} specs]
+      (is (= "init-workload-0" (:name (first initContainers))))
+      (is (not (contains? (set (map :name containers)) (:name (first initContainers))))))))
+
 (deftest ^{:stratum 1} binding-pod-access-beside-the-provider-is-refused-test
   (let [[results] (checked (fn [call answer]
                             (let [{:keys [metadata roleRef]} (:manifest call)]

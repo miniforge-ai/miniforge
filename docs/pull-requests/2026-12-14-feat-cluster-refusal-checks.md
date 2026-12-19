@@ -155,9 +155,15 @@ the opt-in `agent-environments` project uses it.
     scan runs. Actual namespace cleanup must be confirmed for the namespace
     check to pass.
 
+24. Direct Role-backed dry runs cover unrestricted binding grants in every
+    scope, before and after the provider binding activates. A missing referenced
+    Role is a refusal of explicit bind permission because Kubernetes skips Role
+    lookup when that permission is authorized. The init-container probe chooses
+    a name absent from all declared containers.
+
 ## Testing Plan
 
-1. Twenty-nine unit tests run the checks against a scripted API server that
+1. Thirty-two unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

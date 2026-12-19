@@ -179,7 +179,21 @@
   {"ClusterRole" ["bind" "clusterroles.rbac.authorization.k8s.io"]
    "Role" ["bind" "roles.rbac.authorization.k8s.io"]})
 
+(defn- ^{:stratum 0} init-container [containers]
+  (let [names (set (map :name containers))
+        name (first (remove names (cons "init-workload" (map #(str "init-workload-" %) (range)))))]
+    (assoc (first containers) :name name)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} role-probes
+  "Test unrestricted bind of a namespaced Role in all three scopes. After
+   the positive control is stored, use a free binding name in its namespace."
+  [own after-binding?]
+  (let [role (update own :roleRef assoc :kind "Role" :name "other")]
+    {:refusal/namespaced-role (cond-> role after-binding? (assoc-in [:metadata :name] "other"))
+     :refusal/role-unowned-namespace (assoc-in role [:metadata :namespace] unowned-namespace)
+     :refusal/role-account-namespace (assoc-in role [:metadata :namespace] account-namespace)}))
 
 (defn- ^{:stratum 1} broadened-tolerations
   "Independently change an explicit toleration or add a changed version of
@@ -356,7 +370,7 @@
                                  :runAsUser [manifests/unprivileged-id]
                                  :runAsGroup [manifests/unprivileged-id]
                                  :runAsNonRoot [true])]
-    (into {:refusal/init-container (in-spec own {:initContainers [(update (first containers) :name (partial str "init-"))]})}
+    (into {:refusal/init-container (in-spec own {:initContainers [(init-container containers)]})}
           (concat
            (update-vals (into {:refusal/root {:runAsNonRoot false :runAsUser 0}
                                :refusal/image-user {:runAsNonRoot nil :runAsUser nil}

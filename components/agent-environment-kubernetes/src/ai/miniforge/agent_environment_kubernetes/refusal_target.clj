@@ -99,7 +99,16 @@
 (defn ^{:stratum 1} created
   "The answer to each of `manifests`, by the same key, created in a dry run."
   [{:keys [run]} manifests]
-  (update-vals manifests #(answer (run ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string %)))))
+  (update-vals manifests
+               (fn [{:keys [kind roleRef] :as manifest}]
+                 (let [result (run ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
+                   ;; Kubernetes skips reference lookup when binding is authorized.
+                   ;; A missing referenced Role therefore refuses this bind grant.
+                   (if (and (= "RoleBinding" kind) (= "Role" (:kind roleRef))
+                            (cluster/not-found? result)
+                            (str/includes? (:kubectl/err result) (str "roles.rbac.authorization.k8s.io \"" (:name roleRef) "\" not found")))
+                     :answer/refused
+                     (answer result))))))
 
 (defn ^{:stratum 1} deleted
   "The answer to deleting `namespace`, in a dry run."
