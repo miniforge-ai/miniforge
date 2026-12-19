@@ -825,7 +825,7 @@
         "josedab-agenttrace-python-checkpoint-metadata"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "b4b02d247360cfd6272b494e",
@@ -897,7 +897,7 @@
         "josedab-agenttrace-typescript-bounded-batch-queue"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "cf8ac220f1fcd0605f9c4d02",
@@ -969,7 +969,7 @@
         "riponcm-projectmem-edit-hook-lessons"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "071108e10faf9641d8012b48",
@@ -1041,7 +1041,7 @@
         "riponcm-projectmem-stale-memory-review"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "ce0c4626f333098592dad98b",
@@ -1246,7 +1246,7 @@
         "apache-airflow-iterative-callback-cycle-detection"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "2447eb9013adef972f5801f4",
@@ -1318,7 +1318,7 @@
         "apache-airflow-schema-validated-provider-discovery"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "a93a04547e03995aebafc35a",
@@ -1391,7 +1391,7 @@
         "kestra-io-kestra-deterministic-dag-layout"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "d600f27fc9e2111c92d0617b",
@@ -1462,7 +1462,7 @@
         "kestra-io-kestra-mcp-tool-flow-starter"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "0df28fee1c46578dd5092fe9",
@@ -1891,7 +1891,7 @@
         "dexadata-dexaflow-redis-xcom-cluster-batching"
       ],
       "first_seen": "2026-12-19T23:22:19+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "c06d62239321db6a2742c2ff",
@@ -1962,7 +1962,7 @@
         "dexadata-dexaflow-dbt-manifest-dag-compile"
       ],
       "first_seen": "2026-12-19T23:22:19+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-19T23:38:53+00:00"
     },
     {
       "id": "9da3eb36af4f1e05cfcbf95f",
@@ -2084,6 +2084,258 @@
       ],
       "first_seen": "2026-12-19T23:34:14+00:00",
       "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "55946ca8c401fa5c9df2837d",
+      "repo": "koralium/flowtide",
+      "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+      "title": "Automatically lay out a streaming topology",
+      "mechanism": "A React component builds a left-to-right Dagre graph from supplied nodes and edges, converts its coordinates into React Flow nodes, and renders animated straight edges. It recomputes the layout when the node or edge props change.",
+      "benefit": "Provides a reusable visual topology for inspecting a stream and passing node metrics to a custom renderer.",
+      "conditions": [
+        "Supply node IDs, display names and metric fields, plus source and target edge IDs.",
+        "Integrate React, Dagre, React Flow and the custom node renderer."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; third-party dependency licenses are not established by the supplied files.",
+        "Layout assumes fixed 500-by-100 node dimensions, which may not match rendered node sizes.",
+        "Edge IDs are constructed from endpoint pairs, so parallel edges with the same endpoints receive the same ID."
+      ],
+      "uncertainties": [
+        "The supplied source does not show how the custom renderer displays metrics.",
+        "There is no visible validation or error handling for malformed topology data."
+      ],
+      "evidence": [
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "dagreGraph.setGraph({ rankdir: \"LR\" });",
+          "claim": "The layout is configured left to right.",
+          "kind": "implementation",
+          "start_line": 52,
+          "end_line": 52,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L52-L52"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "x: nodeWithPosition.x - nodeWidth / 2,\n                    y: nodeWithPosition.y - nodeHeight / 2,",
+          "claim": "Dagre coordinates are adjusted by half the fixed node dimensions.",
+          "kind": "implementation",
+          "start_line": 80,
+          "end_line": 81,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L80-L81"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "id: `${edge.source}-${edge.target}`,\n                source: edge.source,\n                target: edge.target,",
+          "claim": "Edge IDs are derived from source and target IDs.",
+          "kind": "implementation",
+          "start_line": 93,
+          "end_line": 95,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L93-L95"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "koralium-flowtide-stream-graph-layout",
+      "key": "55946ca8c401fa5c9df2837d",
+      "source_ids": [
+        "koralium-flowtide-stream-graph-layout"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "efa7e09089b87783d698a0f7",
+      "repo": "koralium/flowtide",
+      "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+      "title": "Chart the aggregate event-processing rate",
+      "mechanism": "A component obtains a selected timespan, requests a Prometheus range query summing the one-second rate of the events-processed counter at a five-second step, converts the result to chart data, and renders a time chart.",
+      "benefit": "Provides a reusable time-series view of aggregate event-processing throughput.",
+      "conditions": [
+        "A compatible query backend must expose the flowtide_events_processed_total metric.",
+        "The range-query, timespan, chart-data and time-chart components must be available."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licensing is not established by the supplied files.",
+        "The query uses a fixed one-second rate window and five-second step rather than deriving them from the selected timespan."
+      ],
+      "uncertainties": [
+        "The supplied file does not establish query error handling, loading behavior or backend configuration.",
+        "Metric labels and the behavior of the imported hooks and chart are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+          "anchor": "usePromRangeQuery(\"sum(rate(flowtide_events_processed_total[1s]))\", timespan.start, timespan.end, \"5s\")",
+          "claim": "The component requests an aggregate rate over the selected timespan with a five-second step.",
+          "kind": "implementation",
+          "start_line": 11,
+          "end_line": 11,
+          "source_sha256": "4e9c88b10743c5a6c6ee65e8b88fa2df2076f7e1c2c9b0c78b3fbad74c0845d3",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx#L11-L11"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+          "anchor": "<TimeChart height={200} width={\"100%\"} datasets={chartJsDataResult.result as any} />",
+          "claim": "The converted result is passed to a time-chart component.",
+          "kind": "implementation",
+          "start_line": 17,
+          "end_line": 17,
+          "source_sha256": "4e9c88b10743c5a6c6ee65e8b88fa2df2076f7e1c2c9b0c78b3fbad74c0845d3",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx#L17-L17"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "koralium-flowtide-events-processed-chart",
+      "key": "efa7e09089b87783d698a0f7",
+      "source_ids": [
+        "koralium-flowtide-events-processed-chart"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "c581f0e2fa1ad9fd81c39ca7",
+      "repo": "KrishivAI/krishiv-engine",
+      "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+      "title": "Check documented quickstarts against a built wheel",
+      "mechanism": "Extract fenced blocks from a marked README section, create a temporary virtual environment, substitute the local wheel for krishiv installation while retaining extras, and execute Bash blocks and concatenated Python blocks. Python runs from a scratch directory in isolated mode.",
+      "benefit": "Provides a reusable SDLC check for drift between installation documentation and a distributable artifact.",
+      "conditions": [
+        "Requires exactly one matching wheel, uv, an available Python interpreter, the constraints file, and marked README blocks.",
+        "Only bash and python block languages are accepted; the script also requires an install command and an analyze=True example."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0; the script depends on Bash, awk, grep, uv, and Python.",
+        "The installation wrapper requires binary distributions and applies repository-specific constraints."
+      ],
+      "uncertainties": [
+        "CI integration and actual execution results are not supplied.",
+        "README Bash blocks are sourced and can execute arbitrary shell commands; the temporary environment is not a security sandbox.",
+        "Bash blocks execute during extraction-loop processing, but Python blocks are concatenated and executed afterward; mixed-language blocks are not fully interleaved."
+      ],
+      "evidence": [
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "[ \"${#wheels[@]}\" -eq 1 ] || { echo \"::error::expected one krishiv wheel in $dist, found ${#wheels[@]}\"; exit 1; }",
+          "claim": "The script fails unless exactly one matching wheel is present.",
+          "kind": "implementation",
+          "start_line": 25,
+          "end_line": 25,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L25-L25"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "krishiv | krishiv\\[*) specs+=(\"$wheel${a#krishiv}\") ;;",
+          "claim": "The install wrapper replaces krishiv specifications with the local wheel while preserving the suffix.",
+          "kind": "implementation",
+          "start_line": 55,
+          "end_line": 55,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L55-L55"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "*.bash) echo \"+ README block $(basename \"$b\")\"; (cd \"$work\" && source \"$b\") ;;\n    *.python) cat \"$b\" >> \"$work/quickstart.py\"; echo >> \"$work/quickstart.py\" ;;",
+          "claim": "Bash blocks are sourced immediately, while Python blocks are collected for later execution.",
+          "kind": "implementation",
+          "start_line": 66,
+          "end_line": 67,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L66-L67"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "TMPDIR=\"$work\" \"$py\" -I quickstart.py",
+          "claim": "The collected Python script runs in isolated mode with its temporary directory under the scratch workspace.",
+          "kind": "implementation",
+          "start_line": 77,
+          "end_line": 77,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L77-L77"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "KrishivAI-krishiv-engine-quickstart-wheel-check",
+      "key": "c581f0e2fa1ad9fd81c39ca7",
+      "source_ids": [
+        "KrishivAI-krishiv-engine-quickstart-wheel-check"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "7dc84a1c4bbbd9e3c1de4266",
+      "repo": "KrishivAI/krishiv-engine",
+      "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+      "title": "Bridge Arrow major versions through the C Data Interface",
+      "mechanism": "Export Arrow 58 schemas and record batches through the C Data Interface, move and import them as Arrow 60 values, validate imported batch data, restore map flags, and rebuild batches with the original row count.",
+      "benefit": "Offers an interoperability pattern for an ETL system whose components depend on different Arrow majors.",
+      "conditions": [
+        "Both Arrow versions and compatible C Data Interface representations are needed.",
+        "Schema or batch export, import, validation, flag restoration, or reconstruction can fail and propagate an internal error."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "The bridge carries dependencies on both Arrow 58 and Arrow 60 and isolates unsafe movement in a separate module."
+      ],
+      "uncertainties": [
+        "The unsafe_move and sorted module implementations are not supplied, so their ownership and flag-restoration correctness cannot be independently assessed here.",
+        "The source documentation claims zero-copy buffer transfer and release-callback ownership; the supplied file alone does not verify those details."
+      ],
+      "evidence": [
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "let exported = arrow_schema_58::ffi::FFI_ArrowSchema::try_from(schema)",
+          "claim": "Schema conversion begins by exporting an Arrow 58 schema through its FFI representation.",
+          "kind": "implementation",
+          "start_line": 61,
+          "end_line": 61,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L61-L61"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "imported\n        .validate_full()\n        .map_err(|e| arrow_error(\"validate batch\", e))?;",
+          "claim": "The imported batch data is fully validated, with failures mapped to a step-specific error.",
+          "kind": "implementation",
+          "start_line": 83,
+          "end_line": 85,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L83-L85"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "sorted::retype(c.to_data(), f.data_type())",
+          "claim": "The batch reconstruction retypes columns using the restored schema's data types.",
+          "kind": "implementation",
+          "start_line": 92,
+          "end_line": 92,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L92-L92"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "&RecordBatchOptions::new().with_row_count(Some(batch.num_rows()))",
+          "claim": "Reconstruction explicitly preserves the original row count.",
+          "kind": "implementation",
+          "start_line": 100,
+          "end_line": 100,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L100-L100"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "KrishivAI-krishiv-engine-arrow-major-bridge",
+      "key": "7dc84a1c4bbbd9e3c1de4266",
+      "source_ids": [
+        "KrishivAI-krishiv-engine-arrow-major-bridge"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
     }
   ]
 }

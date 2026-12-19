@@ -1,32 +1,3 @@
 {
-  "rejections": [
-    {
-      "id": "otterolie-shipcard-baseline-regression-gate",
-      "repo": "otterolie/shipcard",
-      "commit": "a987dcd115511ed35e8d1bc8ec4ba74d7166c48e",
-      "paths": [
-        "src/audit/compare.ts"
-      ],
-      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
-    },
-    {
-      "id": "otterolie-shipcard-ci-finding-renderers",
-      "repo": "otterolie/shipcard",
-      "commit": "a987dcd115511ed35e8d1bc8ec4ba74d7166c48e",
-      "paths": [
-        "src/render/ci.ts"
-      ],
-      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
-    },
-    {
-      "id": "stanfordnlp-dspy-react-bounded-tool-loop",
-      "repo": "stanfordnlp/dspy",
-      "commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
-      "paths": [
-        "dspy/predict/react.py",
-        "dspy/predict/react.py"
-      ],
-      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
-    }
-  ]
+  "rejections": []
 }

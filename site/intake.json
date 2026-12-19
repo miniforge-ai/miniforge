@@ -1,57 +1,47 @@
 {
-  "query": "topic:developer-tools",
-  "checked_at": 1797723256.7138982,
+  "query": "topic:etl",
+  "checked_at": 1797723535.3619542,
   "screened": 12,
   "eligible": [
     {
-      "repo": "0sec-labs/0security",
-      "id": 1339271188,
-      "reason": "topic:developer-tools"
+      "repo": "dexadata/dexaflow",
+      "id": 1246290402,
+      "reason": "topic:etl"
     },
     {
-      "repo": "otterolie/shipcard",
-      "id": 1260132185,
-      "reason": "topic:developer-tools"
+      "repo": "apache/airflow",
+      "id": 33884891,
+      "reason": "topic:etl"
     },
     {
-      "repo": "danitrrga/forge",
-      "id": 1418652041,
-      "reason": "topic:developer-tools"
+      "repo": "koralium/flowtide",
+      "id": 708535366,
+      "reason": "topic:etl"
     },
     {
-      "repo": "rar-file/claude-rpc",
-      "id": 1245108765,
-      "reason": "topic:developer-tools"
+      "repo": "KrishivAI/krishiv-engine",
+      "id": 1422194682,
+      "reason": "topic:etl"
     },
     {
-      "repo": "smithersai/smithers",
-      "id": 1128579105,
-      "reason": "topic:developer-tools"
+      "repo": "hugues31/duckpad",
+      "id": 1432958333,
+      "reason": "topic:etl"
     },
     {
-      "repo": "JSONbored/awesome-claude",
-      "id": 1056950791,
-      "reason": "topic:developer-tools"
+      "repo": "nationalarchives/ds-caselaw-ingester",
+      "id": 473658782,
+      "reason": "topic:etl"
     },
     {
-      "repo": "xkxxs/opencode-termux",
-      "id": 1330674064,
-      "reason": "topic:developer-tools"
+      "repo": "inboxpraveen/Cleanframe",
+      "id": 1297138051,
+      "reason": "topic:etl"
     },
     {
-      "repo": "rjmurillo/ai-agents",
-      "id": 1116049814,
-      "reason": "topic:developer-tools"
-    },
-    {
-      "repo": "geastack/cli",
-      "id": 1377706588,
-      "reason": "topic:developer-tools"
-    },
-    {
-      "repo": "speakeasy-api/kit",
-      "id": 1345195981,
-      "reason": "topic:developer-tools"
+      "repo": "panodata/omniload",
+      "id": 1239302889,
+      "reason": "topic:etl"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"
