@@ -25,7 +25,7 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 - Claim the winning control ID, intent hash and cancellation outcome atomically against other
   supervised terminal outcomes before native stop; replays resume cleanup without another stop.
 - Route the durable cancellation proof and recovery to the cancellation adapter. Delegate other provider
-  control kinds to their existing ports, or refuse unsupported kinds before queueing.
+  control kinds to their existing ports only while configured, or refuse unsupported kinds.
 
 ## Testing plan
 
@@ -43,7 +43,9 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
   absence are confirmed; both read faults preserve the queued control. A settled indexed failure
   without a recorded lease also confirms non-dispatch. Interrupting the placement-intent write
   after the index is acknowledged leaves proof unresolved until the no-acquisition marker and
-  terminal settlement are acknowledged.
+  terminal settlement are acknowledged. A remaining unresolved lease write does not negate an
+  independently confirmed failed settlement and absent stop marker; the stacked regression verifies
+  that negative admission evidence without treating the lease write as resolved.
 
 ## Deployment plan
 
