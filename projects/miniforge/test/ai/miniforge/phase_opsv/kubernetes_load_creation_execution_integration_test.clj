@@ -12,6 +12,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
+            [ai.miniforge.phase-opsv.kubernetes-handoff-workers :as worker]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-load-provider-fixtures :as native]
             [ai.miniforge.phase-opsv.kubernetes-load-request :as proposal]
@@ -20,7 +21,8 @@
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]])
+  (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -90,25 +92,49 @@
     (reset! returned? true)
     result))
 
-(defn- ^{:stratum 0} observe-after-stop! [returned? stop! observe! & args]
-  (is @returned?)
-  (let [report (stop!)]
-    (is (true? (:cleanup-confirmed? report)))
-    (is (false? (:effects-settled? report))))
+(defn- ^{:stratum 0} signal-observation! [returned? observing observe! & args]
+  (deliver observing @returned?)
   (apply observe! args))
+
+(defn- ^{:stratum 0} check-settled! [stop! creating]
+  (let [[result calls] (deref creating worker/timeout-ms nil)]
+    (is (= :succeeded (:effect/state result)))
+    (is (= native/created-uid (get-in result [:effect/observed :kubernetes/resource :uid])))
+    (is (= 1 (count (fixtures/posts calls))))
+    (is (true? (:effects-settled? (stop!))))))
+
+(defn- ^{:stratum 0} stop-before-reply! [stop! ^CompletableFuture pending reply]
+  (let [finished (promise)
+        stopping (future (worker/run-until-finished! finished stop!))]
+    (try
+      (let [report (deref stopping worker/timeout-ms ::timeout)]
+        (is (true? (:cleanup-confirmed? report)))
+        (is (false? (:effects-settled? report)))
+        (is (not (.isDone pending))))
+      (finally
+        (.complete pending reply)
+        (worker/join! finished stopping)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-handoff [{:keys [host/supervisor] :as fixture}]
   (let [returned? (atom false)
-        stop! (partial phase/stop-supervised-runs! supervisor clock/now)]
+        observing (promise)
+        finished (promise)
+        pending (CompletableFuture.)
+        reply @(native/response fixture)
+        stop! (partial phase/stop-supervised-runs! supervisor clock/now)
+        create! (partial fixtures/execute-response fixture pending (constantly nil))]
     (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
-                  http/observe! (partial observe-after-stop! returned? stop! http/observe!)]
-      (let [[result calls] (fixtures/execute fixture)]
-        (is (= :succeeded (:effect/state result)))
-        (is (= native/created-uid (get-in result [:effect/observed :kubernetes/resource :uid])))
-        (is (= 1 (count (fixtures/posts calls))))
-        (is (true? (:effects-settled? (stop!))))))))
+                  http/observe! (partial signal-observation! returned? observing http/observe!)]
+      (let [creating (future (worker/run-until-finished! finished create!))]
+        (try
+          (when (is (true? (deref observing worker/timeout-ms false)))
+            (stop-before-reply! stop! pending reply)
+            (check-settled! stop! creating))
+          (finally
+            (.cancel pending true)
+            (worker/join! finished creating)))))))
 
 (deftest ^{:stratum 1} disabled-unretained-foreign-and-serialized-authority-inputs-refuse-before-native-reads-test
   (doseq [transform [fixtures/disabled
