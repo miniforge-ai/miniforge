@@ -1,4 +1,6 @@
 ;; Miniforge.ai — Apache 2.0
 {:job-runner-environment/messages
  {:anomalies.job-runner-environment/authority-unavailable "Hosted model authority is unavailable"
+  :anomalies.job-runner-environment/stale-cancellation "Hosted cancellation does not match its original placement or intent"
+  :anomalies.job-runner-environment/cancellation-unavailable "Hosted cancellation could not be confirmed"
   :anomalies.job-runner-environment/invalid-options "Invalid environment runner options"}}

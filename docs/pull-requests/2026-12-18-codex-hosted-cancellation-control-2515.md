@@ -1,0 +1,52 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(job-runner): reconcile hosted cancellation through durable leases
+
+## Overview
+
+An application adapter for the job-service provider-control port requests cancellation against an exact hosted placement
+and retains a correlated receipt after verified cleanup.
+
+## Motivation
+
+A native process signal alone does not fence hosted authority or establish verified cleanup after a lost response.
+
+## Changes in detail
+
+- Bind cancellation to the current authorized scope, run, attempt and placement.
+- Use the pinned environment's cancellation and existing placement cleanup operations.
+- Record the original target and final proof in a durable ledger for replay.
+
+## Testing plan
+
+- `clojure -M:dev:test` with `ai.miniforge.job-runner-environment.cancellation-test` exercises refusal of stale targets,
+  incomplete cleanup and stable replay.
+- From `projects/agent-environments`, `clojure -M:integration` with
+  `ai.miniforge.agent-environments.hosted-cancellation-test` uses a fake environment provider and durable file ledgers.
+  It withdraws two turn credentials and loses the final receipt publication after cleanup, then reconciles the original
+  target with a fresh authority and receipt-store instance.
+- These synthetic tests exercise Miniforge's adapter and durable control path. They provide no live EKS or native
+  process-tree qualification evidence.
+
+## Deployment plan
+
+Application composition supplies `with-current-placement!`, which rechecks the current policy and job revision and
+serializes against attempt replacement. It also supplies the original acknowledged receipt-store pin and can retrieve
+the exact retained handoff after cleanup. The adapter can then be selected for cancel controls. The job-service records
+applied and verified in separate reconciliations. This adapter deliberately publishes the first proof only after cleanup
+has been verified. Live provider qualification remains under #2515.
+
+## Related issues and PRs
+
+- Refs #2515
+- Depends on merged #3090 and #3098.
+- Base branch: `main`.
+
+## Checklist
+
+- [ ] Tests and normal pre-commit checks pass.
+- [ ] Adversarial and rules reviews complete.
