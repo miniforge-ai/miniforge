@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.conformance.egress :as egress]
+   [ai.miniforge.agent-environment.conformance.egress.acquisitions :as acquisitions]
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
@@ -344,9 +345,14 @@
    environments, and one it gave up on would stay."
   [{:keys [make-provider allowed refused] :as opts}]
   (if (and (seq allowed) (seq refused))
-    (let [w (fx/world (make-provider) (get opts :isolation default-isolation))
+    (let [answer-ms (get opts :egress-check-answer-ms fx/egress-check-answer-ms)
+          world (fx/world (make-provider) (get opts :isolation default-isolation))
+          grant-ms (max (* 1000 fx/grant-ttl-seconds) (+ answer-ms fx/interrupt-answer-ms))
+          expires (.plusMillis ^java.time.Instant (:now world) grant-ms)
+          w (assoc world :acquisition-state (acquisitions/state) :expires-at expires)
           check #(egress/confined % (merge {:await-ready call-once} opts))
-          [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined (get opts :egress-check-answer-ms fx/egress-check-answer-ms) check) w])]
+          [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined answer-ms check) w]
+                                    acquisitions/close!)]
       [result (receipts-unqualified [w]) (cleanup-confirmed [cleaned])])
     [(unrun :check/egress-confined)]))
 

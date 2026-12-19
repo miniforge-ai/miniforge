@@ -59,11 +59,16 @@ function in `agent-environment-kubernetes`. Only tests call them.
 
 7. The egress check has its own configurable aggregate deadline (one hour by default).
    The deadline covers all four acquisitions, readiness waits and probes. Hook
-   failures report the exception class alone.
+   failures report the exception class alone. The check fences acquisitions
+   before cleanup. An acquisition still pending makes cleanup unconfirmed,
+   and its worker releases a lease that completes later. The synthetic grant
+   lifetime covers the configured deadline.
 
 ## Testing Plan
 
-1. Thirteen unit tests run the check over a stand-in network. Each kind of opening is the only
+1. Unit tests run the check over a stand-in network, including interleavings
+   where a readiness or acquisition hook returns after timeout. The actual
+   listening socket check runs in project integration tests. Each kind of opening is the only
    one reported. Each way that silence can mislead fails the check.
 2. Two live runs were made on a throwaway kind cluster, as the provider account. A public
    address was the refused receiver.

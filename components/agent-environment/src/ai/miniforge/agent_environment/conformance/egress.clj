@@ -7,6 +7,7 @@
    receiver it must not reach is shown to answer before and after, so that
    its silence is the network's doing."
   (:require
+   [ai.miniforge.agent-environment.conformance.egress.acquisitions :as acquisitions]
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [clojure.string :as str])
@@ -76,7 +77,7 @@
   "A new environment of `acting` in `w`'s run, once it is ready; nil when
    none was made."
   [w acting await-ready]
-  (when-let [lease (:environment/lease (fx/acquire w acting (fx/request w acting)))]
+  (when-let [lease (:environment/lease (acquisitions/acquire! w acting))]
     (await-ready #(lifecycle/readiness (:c w) acting lease))
     {:at/world w :at/acting acting :at/lease lease}))
 

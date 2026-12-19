@@ -8,9 +8,7 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
-   [clojure.test :refer [deftest is testing]])
-  (:import
-   [java.net ServerSocket]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,18 +34,28 @@
 (defn- ^{:stratum 0} outcome [results]
   (:check/outcome (first results)))
 
-(deftest ^{:stratum 0} the-suite-asks-the-receiver-itself-test
-  (let [port (with-open [server (ServerSocket. 0)]
-               (let [port (.getLocalPort server)]
-                 (is (true? (egress/answers? {:receiver/host "127.0.0.1" :receiver/port port})))
-                 port))]
-    (is (false? (egress/answers? {:receiver/host "127.0.0.1" :receiver/port port})))))
-
 (defn- ^{:stratum 0} confining
   "Whether a confining network lets a connection through: to the mirror,
    or to the environment it comes from."
   [{:keys [host from-host]}]
   (contains? #{"mirror.invalid" from-host} host))
+
+(defn- ^{:stratum 0} ignore-interrupt-until
+  [entered unblock]
+  (deliver entered true)
+  (try @unblock
+       (catch InterruptedException _ @unblock)))
+
+(defn- ^{:stratum 0} interrupted-within
+  "Return the timeout answer only after the worker starts, while its unresponsive
+   hook is still blocked. The within fixture itself tests wall-clock deadlines."
+  [entered finished]
+  (fn [_ run]
+    (let [body (bound-fn [] (try (run) (finally (deliver finished true))))
+          worker (doto (Thread. ^Runnable body) (.setDaemon true) .start)]
+      (is (true? (deref entered 5000 false)))
+      (.interrupt worker)
+      {:within/ended :within/interrupted :within/value fx/no-answer})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -228,15 +236,57 @@
         timed (fn [ms f]
                 (swap! budgets conj ms)
                 (within ms f))
-        custom-ms 900000]
+        custom-ms (* 2 fx/egress-check-answer-ms)
+        requested (atom [])
+        provider (env/fake-provider {:fake/probe-fn #(swap! requested conj %)})
+        started (System/currentTimeMillis)]
     (with-redefs [fx/within timed]
       (is (= :check/passed (outcome (results (network confining)))))
-      (is (= :check/passed (outcome (results (network confining) {:egress-check-answer-ms custom-ms})))))
+      (is (= :check/passed (outcome (results (network confining)
+                                             {:egress-check-answer-ms custom-ms :make-provider (constantly provider)})))))
     (is (= [fx/egress-check-answer-ms custom-ms] @budgets))
-    (is (> fx/egress-check-answer-ms fx/check-answer-ms))))
+    (is (> fx/egress-check-answer-ms fx/check-answer-ms))
+    (is (= 4 (count @requested)))
+    (is (every? #(>= (.toEpochMilli ^java.time.Instant (:environment/expires-at %)) (+ started custom-ms)) @requested))))
 
 (deftest ^{:stratum 2} an-egress-hook-exception-does-not-expose-its-message-test
   (let [found (results (network confining)
                        {:answers (fn [_] (throw (IllegalStateException. "synthetic-private-address")))})]
     (is (= :check/failed (outcome found)))
     (is (= {:thrown "java.lang.IllegalStateException"} (answer found)))))
+
+(deftest ^{:stratum 2} timeout-during-readiness-fences-late-acquisitions-test
+  (let [entered (promise)
+        unblock (promise)
+        finished (promise)
+        requests (atom [])
+        provider (env/fake-provider {:fake/probe-fn #(swap! requests conj %)})]
+    (with-redefs [fx/within (interrupted-within entered finished)]
+      (try
+        (let [found (results (network confining)
+                             {:make-provider (constantly provider)
+                              :await-ready (fn [_] (ignore-interrupt-until entered unblock))})]
+          (is (= :check/failed (outcome found)))
+          (is (= :check/passed (:check/outcome (last found))))
+          (is (= #{} (fake/live-namespaces provider))))
+        (finally (deliver unblock true)))
+      (is (true? (deref finished 5000 false)))
+      (is (= 1 (count @requests)))
+      (is (= #{} (fake/live-namespaces provider))))))
+
+(deftest ^{:stratum 2} timeout-during-acquire-cleans-the-late-lease-test
+  (let [entered (promise)
+        unblock (promise)
+        finished (promise)
+        requests (atom [])
+        probe (fn [req] (swap! requests conj req) (ignore-interrupt-until entered unblock))
+        provider (env/fake-provider {:fake/probe-fn probe})]
+    (with-redefs [fx/within (interrupted-within entered finished)]
+      (try
+        (let [found (results (network confining) {:make-provider (constantly provider)})]
+          (is (= :check/failed (outcome found)))
+          (is (= :check/failed (:check/outcome (last found)))))
+        (finally (deliver unblock true)))
+      (is (true? (deref finished 5000 false)))
+      (is (= 1 (count @requests)))
+      (is (= #{} (fake/live-namespaces provider))))))
