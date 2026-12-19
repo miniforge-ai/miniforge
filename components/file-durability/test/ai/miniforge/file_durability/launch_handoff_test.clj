@@ -4,7 +4,8 @@
   (:require [ai.miniforge.file-durability.boundary.record-guard :as guard]
             [ai.miniforge.file-durability.core :as core]
             [ai.miniforge.file-durability.record-call-fixtures :as fixture]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,5 +40,11 @@
       (is (realized? sent))
       (is (= :invalid-input (:anomaly/type (core/with-current-record! :root :run fixture/budget
                                                                      (ref false) (constantly nil))))))))
+
+(deftest ^{:stratum 1} test-thrown-data-does-not-disable-the-next-handoff
+  (with-redefs [guard/guard! snapshot!]
+    (let [launch! #(core/with-current-record! :root %1 fixture/budget (ref false) (constantly %2))]
+      (is (= :uncertain (outcome (launch! :first #(throw+ {:problem :unavailable})))))
+      (is (= :sent (launch! :second (constantly :sent)))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.launch-handoff-test))

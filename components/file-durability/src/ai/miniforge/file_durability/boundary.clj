@@ -80,8 +80,8 @@
    (try+
      (completed-value (action))
      (catch anomaly/anomaly? result result)
-     (catch Exception failure
-       (let [critical (cleanup/fatal-cause failure)]
+     (catch Object _
+       (let [critical (cleanup/fatal-cause (:throwable &throw-context))]
          (when (instance? Error critical) (throw critical))
          (when (instance? InterruptedException critical)
            (.interrupt (Thread/currentThread)))

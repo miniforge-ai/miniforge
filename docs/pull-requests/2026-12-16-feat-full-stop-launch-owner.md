@@ -49,6 +49,8 @@ stop and released-root cases. Drop ownership during preparation and verify no
 handoff. Reject public snapshots and worker writes disguised as snapshots.
 Test capacity, interruption, expiry, stop, claim and lost replies. Verify on
 Java 21 and Babashka, including native ARM64 and the Darwin matrix.
+Throw structured data after claim. Require an uncertain outcome and a
+successful independent handoff on the same sender.
 
 ## Deployment plan
 
@@ -60,7 +62,7 @@ nor proves durable stop or containment.
 
 ## Related PRs
 
-PR #3093 retains attempt ownership. #3094 connects the trusted dispatch adapter.
+PR #3140 retains attempt ownership. #3094 connects the trusted dispatch adapter.
 
 ## Checklist
 
