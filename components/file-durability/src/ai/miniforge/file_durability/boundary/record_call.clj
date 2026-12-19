@@ -16,7 +16,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} call! [observation request budget]
-  (let [until (deadline/after-ms (:record/timeout-ms budget))
+  (let [until (deadline/after-ms (or (:record/startup-timeout-ms budget) (:record/timeout-ms budget)))
         child (process/start! observation budget)
         path (:storage/root observation)
         operation (partial exchange/await! until observation request budget child)
