@@ -30,6 +30,12 @@
 
 (def ^{:stratum 0} prefix :worker-model/placement)
 
+(defn- ^{:stratum 0} placement-intent [acting request attempt config spend-id]
+  (let [id (hash/content-hash [request attempt config spend-id])]
+    {:placement/acting acting :placement/request (assoc request :environment/placement-id id)
+     :placement/attempt attempt :placement/config-digest (hash/content-hash config)
+     :placement/grant-id spend-id}))
+
 (defn- ^{:stratum 0} renewal-id [row]
   (when (= :renewal (nth (:ledger/key row) 2 nil))
     (get-in row [:ledger/entry :placement/credential-id])))
@@ -91,12 +97,48 @@
 (defn ^{:stratum 2} for-run [{:keys [authority-ledger]} run-id attempt]
   (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
     (let [placements (map placement-row (group-by #(second (:ledger/key %)) rows))
-          current (filter #(= run-id (get-in % [:placement/request :environment/run-id])) placements)]
-      (if (or (some #(contains? (:placement/unresolved %) :intent) placements)
-              (some #(and (not= :settled (:placement/state %))
-                          (not= attempt (:placement/attempt %))) current))
+          current (filter #(= run-id (get-in % [:placement/request :environment/run-id])) placements)
+          exact (filterv #(= attempt (:placement/attempt %)) current)]
+      (cond
+        (some #(and (not= :settled (:placement/state %))
+                    (not= attempt (:placement/attempt %))) current)
         (credential/denied)
-        (filterv #(= attempt (:placement/attempt %)) current)))))
+        ;; An acknowledged target is safe to reconcile. A new dispatch needs
+        ;; the original plan to resolve the exact identity of any unknown intent.
+        (seq exact) exact
+        (some #(contains? (:placement/unresolved %) :intent) placements)
+        {:placement/lookup-required? true}
+        :else []))))
+
+(defn ^{:stratum 2} reconcile-intent! [{:keys [authority-ledger] :as options} acting request attempt config spend-id]
+  (let [intent (placement-intent acting request attempt config spend-id)
+        id (get-in intent [:placement/request :environment/placement-id])
+        key [prefix id :intent]]
+    (with-placement! options id
+      #(let [existing (ledger/read-entry authority-ledger key)
+             recovered (if (anomaly/anomaly? existing)
+                         (or (control/resume-unconfirmed-create! authority-ledger key intent)
+                             (control/resume-pending! authority-ledger key intent))
+                         existing)
+             confirmed (if (:ledger/revision recovered) (ledger/read-entry authority-ledger key) recovered)]
+         (cond
+           (= intent (:ledger/entry confirmed)) {:placement/id id :placement/request (:placement/request intent)}
+           (and (map? existing) (not (anomaly/anomaly? existing)) (nil? (:ledger/revision existing)))
+           {:placement/absent? true}
+           :else (credential/denied))))))
+
+(defn ^{:stratum 2} reconcile-outcome! [{:keys [authority-ledger] :as options} id]
+  (with-placement! options id
+    #(let [key [prefix id :outcome]
+           existing (ledger/read-entry authority-ledger key)]
+       (if (anomaly/anomaly? existing)
+         ;; The publication fence accepts only the matching digest, so each
+         ;; finite candidate either restores the original value or is refused.
+         (some (fn [outcome]
+                 (when (:ledger/revision (control/resume-pending! authority-ledger key {:placement/outcome outcome}))
+                   outcome))
+               [:completed :cancelled :failed])
+         (get-in existing [:ledger/entry :placement/outcome])))))
 
 (defn ^{:stratum 2} record-outcome! [{:keys [authority-ledger] :as options} id outcome]
   (when (#{:completed :failed :cancelled} outcome)
@@ -114,10 +156,9 @@
              (or (true? written) (when (:ledger/revision written) true) written)))))))
 
 (defn ^{:stratum 2} begin! [{:keys [authority-ledger] :as options} acting request attempt config spend-id]
-  (let [id (hash/content-hash [request attempt config spend-id])
-        placed-request (assoc request :environment/placement-id id)
-        intent {:placement/acting acting :placement/request placed-request :placement/attempt attempt
-                :placement/config-digest (hash/content-hash config) :placement/grant-id spend-id}]
+  (let [intent (placement-intent acting request attempt config spend-id)
+        placed-request (:placement/request intent)
+        id (:environment/placement-id placed-request)]
     (with-placement! options id
       #(let [key [prefix id :intent]
              existing (ledger/read-entry authority-ledger key)

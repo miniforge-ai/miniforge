@@ -85,25 +85,28 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} run-workflow! [{:keys [environment authority model-profile placement!] :as runtime}
-                                  workflow run-id inputs resources]
-  (let [plan (placement! workflow run-id inputs resources)
-        {:keys [acting provision-grant spend-grant request attempt config]} plan]
-    (if-not (matches? plan model-profile run-id resources)
-      :failed
-      (let [{:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))]
-        (if-not (and (string? id) (m/validate env/Request request))
-          (if (:recover-plan! runtime) :pending :failed)
-          (let [placed (env/acquire! environment acting provision-grant request)
-                lease (:environment/lease placed)]
-            (if (m/validate env/Lease lease)
-              (run-in-lease! runtime plan id lease workflow run-id inputs)
-              (let [settle! #(when (or (true? (get-in placed [:anomaly/data :environment/pre-reservation?]))
-                                       (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed)))
-                                       (true? (env/placement-absent? environment acting request)))
-                                (cleanup/settle-without-lease! authority id true))]
-                (if (:recover-plan! runtime)
-                  (finish-outcome! authority id :failed settle!)
-                  (do (settle!) :failed))))))))))
+(defn ^{:stratum 2} run-workflow!
+  ([runtime workflow run-id inputs resources]
+   (run-workflow! runtime workflow run-id inputs resources nil))
+  ([{:keys [environment authority model-profile placement!] :as runtime} workflow run-id inputs resources handoff]
+   (let [plan (placement! workflow run-id inputs resources)
+         {:keys [acting provision-grant spend-grant request attempt config]} plan]
+     (if-not (matches? plan model-profile run-id resources)
+       :failed
+       (let [{:placement/keys [id request]} (or handoff ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))]
+         (if-not (and (string? id) (m/validate env/Request request))
+           (if (:recover-plan! runtime) :pending :failed)
+           (let [placed (env/acquire! environment acting provision-grant request)
+                 lease (:environment/lease placed)]
+             (if (m/validate env/Lease lease)
+               (run-in-lease! runtime plan id lease workflow run-id inputs)
+               (let [absent? (or (and (nil? handoff)
+                                      (true? (get-in placed [:anomaly/data :environment/pre-reservation?])))
+                                 (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed)))
+                                 (true? (env/placement-absent? environment acting request)))
+                     settle! #(cleanup/settle-without-lease! authority id true)]
+                 (if (:recover-plan! runtime)
+                   (if absent? (finish-outcome! authority id :failed settle!) :pending)
+                   (do (when absent? (settle!)) :failed)))))))))))
 
 (comment (matches? nil nil nil {}))

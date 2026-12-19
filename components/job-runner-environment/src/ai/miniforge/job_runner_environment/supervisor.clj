@@ -42,36 +42,45 @@
   (let [expiry (get-in handoff [:placement/request :environment/expires-at])]
     (and (inst? expiry) (<= (inst-ms expiry) (inst-ms ((env/model-clock environment)))))))
 
-(defn- ^{:stratum 0} recover-before-placement! [{:keys [recover-plan!] :as runtime} workflow run-id inputs resources attempt]
+(defn- ^{:stratum 0} original-plan [{:keys [recover-plan!] :as runtime} workflow run-id inputs resources attempt]
   (let [plan (recover-plan! workflow run-id inputs resources attempt nil)]
-    (if (and (= attempt (:attempt plan))
-             (placement/matches? plan (:model-profile runtime) run-id resources))
-      (placement/run-workflow! (assoc runtime :placement! (constantly plan)) workflow run-id inputs resources)
-      :pending)))
+    (when (and (= attempt (:attempt plan))
+               (placement/matches? plan (:model-profile runtime) run-id resources))
+      plan)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reconcile! [{:keys [environment authority recover-plan!] :as runtime}
                                   resume! cleanup! workflow run-id inputs resources attempt handoff]
-  (let [{:placement/keys [id state outcome lease closing?]} handoff]
+  (let [{:placement/keys [id state lease closing? unresolved]} handoff
+        outcome (if (contains? unresolved :outcome)
+                  ((:reconcile-placement-outcome! authority) id)
+                  (:placement/outcome handoff))]
     (cond
+      (and (contains? unresolved :outcome) (not (#{:completed :failed :cancelled} outcome))) :pending
       (= :settled state) (or outcome :pending)
       outcome (if (true? (cleanup! handoff)) outcome :pending)
-      (or closing? (nil? lease) (expired? environment handoff))
+      (or closing? (expired? environment handoff))
       (placement/finish-outcome! authority id :failed #(cleanup! handoff))
       :else
-      (let [plan (recover-plan! workflow run-id inputs resources attempt handoff)]
+      (let [{:keys [acting request config spend-grant] :as plan}
+            (recover-plan! workflow run-id inputs resources attempt handoff)]
         (if (matches? runtime plan handoff run-id resources attempt)
-          (let [started (resume! plan handoff)]
-            (cond
-              (:session started)
-              (placement/finish-outcome! authority id
-                                         (session/execute! runtime plan (assoc started :recovered? true)
-                                                           workflow run-id inputs)
-                                         #(cleanup! handoff))
-              (false? ((:launch-recorded? authority) (:placement/binding handoff)))
-              (placement/finish-outcome! authority id :failed #(cleanup! handoff))
-              :else :pending))
+          (if (nil? lease)
+            (let [confirmed ((:reconcile-placement-intent! authority) acting request attempt config (:grant/id spend-grant))]
+              (if (= id (:placement/id confirmed))
+                (placement/run-workflow! (assoc runtime :placement! (constantly plan)) workflow run-id inputs resources handoff)
+                :pending))
+            (let [started (resume! plan handoff)]
+              (cond
+                (:session started)
+                (placement/finish-outcome! authority id
+                                           (session/execute! runtime plan (assoc started :recovered? true)
+                                                             workflow run-id inputs)
+                                           #(cleanup! handoff))
+                (false? ((:launch-recorded? authority) (:placement/binding handoff)))
+                (placement/finish-outcome! authority id :failed #(cleanup! handoff))
+                :else :pending)))
           :pending)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -81,8 +90,23 @@
   (let [rows ((:placements-for-run authority) run-id attempt)]
     (cond
       (anomaly/anomaly? rows) :pending
-      (= 1 (count rows)) (reconcile! runtime resume! cleanup! workflow run-id inputs resources attempt (first rows))
-      (and (vector? rows) (empty? rows)) (recover-before-placement! runtime workflow run-id inputs resources attempt)
+      (and (vector? rows) (= 1 (count rows)))
+      (reconcile! runtime resume! cleanup! workflow run-id inputs resources attempt (first rows))
+      (or (and (vector? rows) (empty? rows)) (:placement/lookup-required? rows))
+      (if-let [{:keys [acting request config spend-grant] :as plan}
+               (original-plan runtime workflow run-id inputs resources attempt)]
+        (let [intent ((:reconcile-placement-intent! authority) acting request attempt config (:grant/id spend-grant))]
+          (cond
+            (:placement/absent? intent)
+            (placement/run-workflow! (assoc runtime :placement! (constantly plan)) workflow run-id inputs resources)
+            (:placement/id intent)
+            (let [resolved ((:placements-for-run authority) run-id attempt)]
+              (if (and (vector? resolved) (= 1 (count resolved))
+                       (= (:placement/id intent) (:placement/id (first resolved))))
+                (reconcile! runtime resume! cleanup! workflow run-id inputs resources attempt (first resolved))
+                :pending))
+            :else :pending))
+        :pending)
       :else :pending)))
 
 (comment (expired? {} {}))
