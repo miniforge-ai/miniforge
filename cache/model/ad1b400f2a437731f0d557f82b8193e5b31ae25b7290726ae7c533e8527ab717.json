@@ -1,0 +1,111 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "0sec-labs-0security-evaluation-graph",
+        "repo": "0sec-labs/0security",
+        "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
+        "title": "Validated, status-routed evaluation graph with replay",
+        "mechanism": "Compiles a bounded acyclic graph of checks, executes one path according to pass, fail, or inconclusive results, and returns the path, final status, skipped nodes, and topology. An optional replay validates a recorded path against the topology without rerunning checks.",
+        "benefit": "Provides a reusable pattern for conditional workflow checks and inspecting or replaying their execution paths.",
+        "conditions": [
+          "Supply 1\u201364 uniquely identified nodes with check functions; all nodes must be reachable from the first node.",
+          "Edges may route pass, fail, or inconclusive results to other nodes."
+        ],
+        "baggage": [
+          "The supplied repository metadata identifies the license as Apache-2.0.",
+          "The implementation depends on evaluation types from ./types.js."
+        ],
+        "uncertainties": [
+          "Replay validates structure and recorded results, not their authenticity or whether check implementations have changed.",
+          "Malformed graphs and incompatible replays throw; check exceptions and invalid check results become inconclusive.",
+          "No tests or integration behavior were supplied."
+        ],
+        "evidence": [
+          {
+            "path": "packages/cli/src/api/evaluation-graph.ts",
+            "anchor": "if (seen.size !== ids.length) throw new TypeError(`Unreachable evaluation node: ${ids.find(id => !seen.has(id))}`);",
+            "claim": "Compilation rejects nodes unreachable from the first node.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/cli/src/api/evaluation-graph.ts",
+            "anchor": "const step: EvaluationStep = replay ? replayStep(id, replay.path[path.length]) : await runCheck(node);",
+            "claim": "Replay uses recorded steps instead of invoking checks.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/cli/src/api/evaluation-graph.ts",
+            "anchor": "return { status, path, skipped: ids.filter(key => !visited.has(key)), topology };",
+            "claim": "The result includes final status, path, skipped nodes, and topology.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "0sec-labs-0security-pytest-eval-integration",
+        "repo": "0sec-labs/0security",
+        "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
+        "title": "Pytest fixture and marker for CLI-backed evaluations",
+        "mechanism": "Registers a CLI command option and ini setting, configures the package when a command is supplied, and exposes a client fixture and an evaluation-test marker.",
+        "benefit": "Offers a pattern for integrating CLI-backed evaluations into an existing pytest workflow.",
+        "conditions": [
+          "The package and pytest plugin must be available to pytest, and a usable CLI must be configured or available through the client defaults.",
+          "The command-line option takes precedence over the ini value when both are nonempty."
+        ],
+        "baggage": [
+          "The supplied repository metadata identifies the license as Apache-2.0.",
+          "The plugin imports pytest and the zerosecurity client; actual CLI startup requires further components."
+        ],
+        "uncertainties": [
+          "The supplied plugin does not establish how the client starts the CLI or handles its failures.",
+          "The plugin docstring describes pytest11 entry-point loading, but packaging metadata was not supplied to verify registration."
+        ],
+        "evidence": [
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "value = config.getoption(\"zerosecurity_cli\", default=None) or config.getini(\"zerosecurity_cli\")",
+            "claim": "The command-line value is selected before the ini value.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "config.addinivalue_line(\"markers\", \"zerosecurity: an eval test that runs the 0security CLI\")",
+            "claim": "The plugin registers an evaluation-test marker.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "return Client(cli) if cli else zerosecurity.default_client()",
+            "claim": "The fixture uses the configured command when present and otherwise returns the default client.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723285-F3P3wYbpCbDPQjTb47kb",
+  "usage": {
+    "input_tokens": 2504,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 2501
+    },
+    "output_tokens": 1207,
+    "output_tokens_details": {
+      "reasoning_tokens": 147
+    },
+    "total_tokens": 3711,
+    "cost": 0.00916425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00916425,
+      "upstream_inference_input_cost": 0.00312925,
+      "upstream_inference_output_cost": 0.006035
+    }
+  },
+  "request_sha256": "ad1b400f2a437731f0d557f82b8193e5b31ae25b7290726ae7c533e8527ab717"
+}

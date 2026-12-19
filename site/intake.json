@@ -1,57 +1,57 @@
 {
-  "query": "topic:workflow-engine",
-  "checked_at": 1797722541.2697258,
+  "query": "topic:developer-tools",
+  "checked_at": 1797723256.7138982,
   "screened": 12,
   "eligible": [
     {
-      "repo": "dexadata/dexaflow",
-      "id": 1246290402,
-      "reason": "topic:workflow-engine"
+      "repo": "0sec-labs/0security",
+      "id": 1339271188,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "durable-workflow/sdk-php",
-      "id": 1299580531,
-      "reason": "topic:workflow-engine"
+      "repo": "otterolie/shipcard",
+      "id": 1260132185,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "apache/airflow",
-      "id": 33884891,
-      "reason": "topic:workflow-engine"
+      "repo": "danitrrga/forge",
+      "id": 1418652041,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "durable-workflow/server",
-      "id": 1208272134,
-      "reason": "topic:workflow-engine"
+      "repo": "rar-file/claude-rpc",
+      "id": 1245108765,
+      "reason": "topic:developer-tools"
     },
     {
       "repo": "smithersai/smithers",
       "id": 1128579105,
-      "reason": "topic:workflow-engine"
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "durable-workflow/workflow",
-      "id": 463354076,
-      "reason": "topic:workflow-engine"
+      "repo": "JSONbored/awesome-claude",
+      "id": 1056950791,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "nika-open/nika",
-      "id": 1126625946,
-      "reason": "topic:workflow-engine"
+      "repo": "xkxxs/opencode-termux",
+      "id": 1330674064,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "durable-workflow/sample-app",
-      "id": 630705191,
-      "reason": "topic:workflow-engine"
+      "repo": "rjmurillo/ai-agents",
+      "id": 1116049814,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "ratchet-run/ratchet",
-      "id": 1224683189,
-      "reason": "topic:workflow-engine"
+      "repo": "geastack/cli",
+      "id": 1377706588,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "opencx-labs/catamorphic",
-      "id": 1200892567,
-      "reason": "topic:workflow-engine"
+      "repo": "speakeasy-api/kit",
+      "id": 1345195981,
+      "reason": "topic:developer-tools"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"

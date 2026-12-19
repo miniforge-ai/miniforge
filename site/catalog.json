@@ -475,7 +475,7 @@
         "shepherd-agents-shepherd-retained-candidate-settlement"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "30045ca2028dd5dc99973bdd",
@@ -548,7 +548,7 @@
         "shepherd-agents-shepherd-landlock-probed-write-grants"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "6544d47df775fc053e1ad6f4",
@@ -693,7 +693,7 @@
         "dagster-io-dagster-quickstart-etl-asset-pipeline"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "4f5c089114db29ed013dee77",
@@ -753,7 +753,7 @@
         "dagster-io-dagster-freshness-policy-windows"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "cde1be1ee2f5d6c9d9e28957",
@@ -1534,7 +1534,7 @@
         "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "571c173ecc99cbf76238fe8c",
@@ -1606,7 +1606,7 @@
         "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "7c2b89638fff84e86edcca1a",
@@ -1677,7 +1677,7 @@
         "stanfordnlp-dspy-module-parallel-batch-wrapper"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "e401c151ce8ed4f052ff6024",
@@ -1748,7 +1748,7 @@
         "pantsbuild-pants-graph-transitive-invalidation"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "6e1c62cdd2b1c1af9b55e602",
@@ -1819,7 +1819,7 @@
         "pantsbuild-pants-protobuf-resolve-aware-inference"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T20:23:13+00:00"
+      "last_seen": "2026-12-19T23:34:14+00:00"
     },
     {
       "id": "151ae6df5f32be1fffa02457",
@@ -1963,6 +1963,127 @@
       ],
       "first_seen": "2026-12-19T23:22:19+00:00",
       "last_seen": "2026-12-19T23:22:19+00:00"
+    },
+    {
+      "id": "9da3eb36af4f1e05cfcbf95f",
+      "repo": "0sec-labs/0security",
+      "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
+      "title": "Validated, status-routed evaluation graph with replay",
+      "mechanism": "Compiles a bounded acyclic graph of checks, executes one path according to pass, fail, or inconclusive results, and returns the path, final status, skipped nodes, and topology. An optional replay validates a recorded path against the topology without rerunning checks.",
+      "benefit": "Provides a reusable pattern for conditional workflow checks and inspecting or replaying their execution paths.",
+      "conditions": [
+        "Supply 1\u201364 uniquely identified nodes with check functions; all nodes must be reachable from the first node.",
+        "Edges may route pass, fail, or inconclusive results to other nodes."
+      ],
+      "baggage": [
+        "The supplied repository metadata identifies the license as Apache-2.0.",
+        "The implementation depends on evaluation types from ./types.js."
+      ],
+      "uncertainties": [
+        "Replay validates structure and recorded results, not their authenticity or whether check implementations have changed.",
+        "Malformed graphs and incompatible replays throw; check exceptions and invalid check results become inconclusive.",
+        "No tests or integration behavior were supplied."
+      ],
+      "evidence": [
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "if (seen.size !== ids.length) throw new TypeError(`Unreachable evaluation node: ${ids.find(id => !seen.has(id))}`);",
+          "claim": "Compilation rejects nodes unreachable from the first node.",
+          "kind": "implementation",
+          "start_line": 37,
+          "end_line": 37,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L37-L37"
+        },
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "const step: EvaluationStep = replay ? replayStep(id, replay.path[path.length]) : await runCheck(node);",
+          "claim": "Replay uses recorded steps instead of invoking checks.",
+          "kind": "implementation",
+          "start_line": 77,
+          "end_line": 77,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L77-L77"
+        },
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "return { status, path, skipped: ids.filter(key => !visited.has(key)), topology };",
+          "claim": "The result includes final status, path, skipped nodes, and topology.",
+          "kind": "implementation",
+          "start_line": 84,
+          "end_line": 84,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L84-L84"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-evaluation-graph",
+      "key": "9da3eb36af4f1e05cfcbf95f",
+      "source_ids": [
+        "0sec-labs-0security-evaluation-graph"
+      ],
+      "first_seen": "2026-12-19T23:34:14+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "0c6d7ea2b735c35e16c19a85",
+      "repo": "0sec-labs/0security",
+      "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
+      "title": "Pytest fixture and marker for CLI-backed evaluations",
+      "mechanism": "Registers a CLI command option and ini setting, configures the package when a command is supplied, and exposes a client fixture and an evaluation-test marker.",
+      "benefit": "Offers a pattern for integrating CLI-backed evaluations into an existing pytest workflow.",
+      "conditions": [
+        "The package and pytest plugin must be available to pytest, and a usable CLI must be configured or available through the client defaults.",
+        "The command-line option takes precedence over the ini value when both are nonempty."
+      ],
+      "baggage": [
+        "The supplied repository metadata identifies the license as Apache-2.0.",
+        "The plugin imports pytest and the zerosecurity client; actual CLI startup requires further components."
+      ],
+      "uncertainties": [
+        "The supplied plugin does not establish how the client starts the CLI or handles its failures.",
+        "The plugin docstring describes pytest11 entry-point loading, but packaging metadata was not supplied to verify registration."
+      ],
+      "evidence": [
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "value = config.getoption(\"zerosecurity_cli\", default=None) or config.getini(\"zerosecurity_cli\")",
+          "claim": "The command-line value is selected before the ini value.",
+          "kind": "implementation",
+          "start_line": 30,
+          "end_line": 30,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L30-L30"
+        },
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "config.addinivalue_line(\"markers\", \"zerosecurity: an eval test that runs the 0security CLI\")",
+          "claim": "The plugin registers an evaluation-test marker.",
+          "kind": "implementation",
+          "start_line": 35,
+          "end_line": 35,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L35-L35"
+        },
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "return Client(cli) if cli else zerosecurity.default_client()",
+          "claim": "The fixture uses the configured command when present and otherwise returns the default client.",
+          "kind": "implementation",
+          "start_line": 45,
+          "end_line": 45,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L45-L45"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-pytest-eval-integration",
+      "key": "0c6d7ea2b735c35e16c19a85",
+      "source_ids": [
+        "0sec-labs-0security-pytest-eval-integration"
+      ],
+      "first_seen": "2026-12-19T23:34:14+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
     }
   ]
 }

@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "src/audit/compare.ts",
+      "src/render/ci.ts",
+      "src/integrations/vite.ts"
+    ],
+    "why": "Candidates for reuse in SDLC workflows: report comparison and regression baselines, CI annotations and reporting, and build-time audit gates. The README describes these capabilities, but the source files were not supplied, so their implementation and behavior are unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723276-f9fYQLNGEXNhRNjciVYF",
+  "usage": {
+    "input_tokens": 4845,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 4842
+    },
+    "output_tokens": 166,
+    "output_tokens_details": {
+      "reasoning_tokens": 78
+    },
+    "total_tokens": 5011,
+    "cost": 0.0068855,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0068855,
+      "upstream_inference_input_cost": 0.0060555,
+      "upstream_inference_output_cost": 0.00083
+    }
+  },
+  "request_sha256": "7289b2acd9882e17e461c8c973aaf42587c3206ff6b63b706feaff8903e84a30"
+}

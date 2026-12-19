@@ -1,0 +1,125 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "otterolie-shipcard-baseline-regression-gate",
+        "repo": "otterolie/shipcard",
+        "commit": "a987dcd115511ed35e8d1bc8ec4ba74d7166c48e",
+        "title": "Baseline-aware audit regression gate",
+        "mechanism": "Compare saved and current reports by page path and issue code, then fail the baseline result for new non-info issues, page score drops, or overall or minimum score drops. The diff also records fixed issues and added or removed pages.",
+        "benefit": "Can gate new regressions without requiring existing warnings to be resolved first.",
+        "conditions": [
+          "Requires compatible saved and current reports with page paths, scores, statuses and summary metrics.",
+          "The caller must persist the baseline and use the returned result to enforce a CI gate."
+        ],
+        "baggage": [
+          "Supplied license: MIT.",
+          "Uses project report and warning types and the brief report type."
+        ],
+        "uncertainties": [
+          "Issue identity ignores message and severity changes for an existing page-and-code pair; duplicate codes collapse to the first issue.",
+          "Removed pages are reported but do not independently fail the gate. Site warnings outside discoverability are not collected by this comparison.",
+          "When page.issues is present, including an empty array, it takes precedence over page and platform warnings.",
+          "No persistence or CI exit behavior is shown in the supplied files."
+        ],
+        "evidence": [
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "const key = `${page.path}\\0${w.code}`;",
+            "claim": "Page issues are keyed by page path and warning code.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "if (diff.regressedPages.length > 0) {",
+            "claim": "A page score regression contributes a baseline failure reason.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "return { passed: reasons.length === 0, reasons, diff };",
+            "claim": "The baseline result passes only when no failure reasons were recorded.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "if (!afterPages.has(p)) removedPages.push(p);",
+            "claim": "Removed pages are recorded in the diff.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "otterolie-shipcard-ci-finding-renderers",
+        "repo": "otterolie/shipcard",
+        "commit": "a987dcd115511ed35e8d1bc8ec4ba74d7166c48e",
+        "title": "Render audit findings for CI and review",
+        "mechanism": "Collect non-info page, platform, site and discoverability findings; map them to file targets; and render SARIF results or escaped GitHub Actions annotations. A separate renderer produces a marked Markdown PR summary with optional baseline and diff details.",
+        "benefit": "Can expose audit findings in existing CI and review interfaces rather than requiring a separate report reader.",
+        "conditions": [
+          "Requires a full AuditReport and the project's warning codes, framework mapping, URL and fix-suggestion modules.",
+          "A caller must publish SARIF, emit annotations or create/update the PR comment; the supplied renderer only returns output."
+        ],
+        "baggage": [
+          "Supplied license: MIT.",
+          "Uses Node.js path utilities and several internal project modules."
+        ],
+        "uncertainties": [
+          "Locations are file-level; no line or column is emitted in the shown SARIF results or annotations.",
+          "File mapping can fall back to the page path or target input and may not identify the exact source of a finding.",
+          "The comment marker is rendered, but comment lookup or updating is not shown."
+        ],
+        "evidence": [
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "const findings = collectFindings(report, options.rootDir);",
+            "claim": "The SARIF renderer collects findings using an optional root directory.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "artifactLocation: { uri: file },",
+            "claim": "SARIF results include a file artifact URI.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "return escapeData(s).replace(/:/g, \"%3A\").replace(/,/g, \"%2C\");",
+            "claim": "Annotation properties escape colons and commas in addition to data escaping.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "\"<!-- shipcard-report -->\",",
+            "claim": "The rendered PR comment includes a marker.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723299-YyGqmjsV5OJbzqpcFJND",
+  "usage": {
+    "input_tokens": 6437,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 6434
+    },
+    "output_tokens": 989,
+    "output_tokens_details": {
+      "reasoning_tokens": 102
+    },
+    "total_tokens": 7426,
+    "cost": 0.0129905,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0129905,
+      "upstream_inference_input_cost": 0.0080455,
+      "upstream_inference_output_cost": 0.004945
+    }
+  },
+  "request_sha256": "8730024955a109c10f5a9ad3805e9a64daa3b63c64a5ac0d2fb9c00712971420"
+}

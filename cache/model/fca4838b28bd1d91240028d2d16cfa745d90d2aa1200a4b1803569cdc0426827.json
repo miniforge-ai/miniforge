@@ -1,0 +1,37 @@
+{
+  "result": {
+    "files": [
+      "components/dag-executor/src/ai/miniforge/dag_executor/parallel.clj",
+      "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+      "components/workflow/src/ai/miniforge/workflow/interface.clj",
+      "components/workflow/src/ai/miniforge/workflow/fsm.clj",
+      "components/repo-index/src/ai/miniforge/repo_index/search_lex.clj",
+      "components/repo-index/src/ai/miniforge/repo_index/repo_map.clj"
+    ],
+    "why": "Inspect parallel batch selection alongside its interface for possible workflow and ETL reuse; inspect workflow replay with its state graph against the status-routed evaluation graph; and inspect repository search with the connected repo-map generator against Aider\u2019s context-ranking mechanism. These are symbol-based leads, not verified target behavior. The supplied ETL asset matches do not clearly identify an ETL implementation."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723315-w7xjIMNBYpP5IC6BLAPa",
+  "usage": {
+    "input_tokens": 14129,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 14126
+    },
+    "output_tokens": 700,
+    "output_tokens_details": {
+      "reasoning_tokens": 502
+    },
+    "total_tokens": 14829,
+    "cost": 0.0211605,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0211605,
+      "upstream_inference_input_cost": 0.0176605,
+      "upstream_inference_output_cost": 0.0035
+    }
+  },
+  "request_sha256": "fca4838b28bd1d91240028d2d16cfa745d90d2aa1200a4b1803569cdc0426827"
+}
