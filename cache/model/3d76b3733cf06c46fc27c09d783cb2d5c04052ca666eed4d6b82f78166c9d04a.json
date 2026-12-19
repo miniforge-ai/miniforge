@@ -1,0 +1,32 @@
+{
+  "result": {
+    "files": [
+      "install.sh"
+    ],
+    "why": "The README presents install.sh as the manual installer and claims installation checks dependencies, backs up shell configuration, and configures PATH and completion. These are potentially reusable developer-onboarding mechanisms, but the source was not supplied, so their implementation and behavior are unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711551-LliqsdPpmKk42rUonzRd",
+  "usage": {
+    "input_tokens": 7207,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7204
+    },
+    "output_tokens": 249,
+    "output_tokens_details": {
+      "reasoning_tokens": 176
+    },
+    "total_tokens": 7456,
+    "cost": 0.010253,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.010253,
+      "upstream_inference_input_cost": 0.009008,
+      "upstream_inference_output_cost": 0.001245
+    }
+  },
+  "request_sha256": "3d76b3733cf06c46fc27c09d783cb2d5c04052ca666eed4d6b82f78166c9d04a"
+}

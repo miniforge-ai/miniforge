@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block",
+        "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+        "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+        "title": "Shell-aware managed PATH block",
+        "mechanism": "Select a shell startup file by shell and OS, strip an existing marker-delimited block, and append a replacement PATH block. Track startup files created by the installer and provide a migration function for an older macOS bash location.",
+        "benefit": "Provides a reusable pattern for maintaining CLI startup configuration without repeatedly appending the same managed block.",
+        "conditions": [
+          "Requires Bash, awk, writable startup files, and a correctly detected login shell.",
+          "The supplied source is truncated before the complete installation flow; invocation and downstream uninstall behavior are not shown."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT.",
+          "Modifies shell startup files and invokes npm at shell startup when npm is available."
+        ],
+        "uncertainties": [
+          "If a begin marker has no matching end marker, the stripping logic skips the remaining lines.",
+          "Rewriting with cat is not atomic; an interruption or write failure can leave a partial file.",
+          "The visible install_shell_block function does not itself back up the selected file; an earlier backup call may exist outside the supplied excerpt.",
+          "Created-file tracking does not establish that an uninstall implementation is present or correct."
+        ],
+        "evidence": [
+          {
+            "path": "install.sh",
+            "anchor": "detect_shell_rc() {\n  local kind os; kind=\"$(detect_shell_kind)\"; os=\"$(detect_os)\"",
+            "claim": "Startup-file selection uses detected shell and OS.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "skip { if (line == e) skip = 0; next }\n    line == b { skip = 1; if (pend > 0) pend--; next }",
+            "claim": "The stripping function skips content between exact marker lines; a missing end marker leaves it skipping to end of file.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "[[ -e \"$rc\" ]] || record_created \"$rc\"\n  touch \"$rc\"",
+            "claim": "The installer records a startup file when it does not already exist.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "strip_block \"$rc\" >\"$tmp\"\n    cat \"$tmp\" >\"$rc\"",
+            "claim": "An existing managed block is stripped through a temporary file and the startup file is rewritten in place.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap",
+        "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+        "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+        "title": "Best-effort optional dependency bootstrap",
+        "mechanism": "Check for fzf on PATH or in the local bin directory; if absent, attempt a platform-specific release download, then brew or winget. Temporarily disable strict error handling around this optional step and restore it afterward.",
+        "benefit": "Offers a pattern for attempting to provision an enhanced CLI dependency without making its availability a mandatory installation gate.",
+        "conditions": [
+          "Direct installation requires a supported OS and architecture, curl or wget, network access, writable local storage, and an appropriate archive extractor.",
+          "Package-manager fallbacks require brew or winget.",
+          "The source comments describe a numeric-menu fallback, but the menu implementation is not supplied."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT; fzf and any package managers are separate dependencies with their own licensing and operational requirements.",
+          "The download uses the latest release tag when available and a fallback tag otherwise; the shown code does not verify a checksum or signature.",
+          "On MINGW, MSYS, or CYGWIN, curl is invoked with --ssl-no-revoke."
+        ],
+        "uncertainties": [
+          "Unsupported platforms, download or extraction errors, or failed package-manager installation can leave fzf unavailable.",
+          "The supplied excerpt does not establish the behavior of the application when fzf is unavailable."
+        ],
+        "evidence": [
+          {
+            "path": "install.sh",
+            "anchor": "readonly FZF_FALLBACK_TAG=\"v0.73.1\"",
+            "claim": "The bootstrap has a fixed fallback release tag.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "url=\"https://github.com/junegunn/fzf/releases/download/${tag}/fzf-${ver}-${os}_${arch}.${ext}\"",
+            "claim": "The direct-download URL is constructed from the selected release, OS, architecture, and archive type.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "case \"$(uname -s 2>/dev/null)\" in MINGW*|MSYS*|CYGWIN*) norevoke=(--ssl-no-revoke) ;; esac",
+            "claim": "The curl download path disables certificate revocation checks on the listed Windows-like environments.",
+            "kind": "implementation"
+          },
+          {
+            "path": "install.sh",
+            "anchor": "ensure_fzf() {\n  trap - ERR\n  set +e\n  _ensure_fzf\n  set -Eeuo pipefail",
+            "claim": "The wrapper disables the ERR trap and errexit for the optional dependency step, then restores strict shell options.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711594-ebgPTOH0HZhJuYjYX9hH",
+  "usage": {
+    "input_tokens": 8039,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 8036
+    },
+    "output_tokens": 1487,
+    "output_tokens_details": {
+      "reasoning_tokens": 159
+    },
+    "total_tokens": 9526,
+    "cost": 0.017483,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.017483,
+      "upstream_inference_input_cost": 0.010048,
+      "upstream_inference_output_cost": 0.007435
+    }
+  },
+  "request_sha256": "3500f93766c1c17f0f54c71169e02dcf6956c1e6cd9c9ff525c7b76a9a0412ad"
+}

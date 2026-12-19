@@ -1,0 +1,65 @@
+{
+  "result": {
+    "matches": [
+      {
+        "id": "stanfordnlp-dspy-module-parallel-batch-wrapper",
+        "existing_key": "",
+        "reason": "Module.batch is distinct from the persisted parallel dataset evaluation mechanism."
+      },
+      {
+        "id": "pantsbuild-pants-graph-transitive-invalidation",
+        "existing_key": "",
+        "reason": "No persisted mechanism describes dependency-graph invalidation."
+      },
+      {
+        "id": "pantsbuild-pants-protobuf-resolve-aware-inference",
+        "existing_key": "",
+        "reason": "No persisted mechanism describes resolve-aware Protobuf dependency inference."
+      },
+      {
+        "id": "dagster-io-dagster-quickstart-etl-asset-pipeline",
+        "existing_key": "7a83627ff18f695a99c715e8",
+        "reason": "Both describe the same file-staged story and word-frequency assets, materialization metadata, and daily schedule."
+      },
+      {
+        "id": "dagster-io-dagster-freshness-policy-windows",
+        "existing_key": "4f5c089114db29ed013dee77",
+        "reason": "Both define freshness warning and failure windows without showing policies attached to assets."
+      },
+      {
+        "id": "apache-airflow-iterative-callback-cycle-detection",
+        "existing_key": "4b821144ed97de539b3e8f54",
+        "reason": "Both describe iterative, three-state DFS over downstream IDs to identify a cycle-closing node."
+      },
+      {
+        "id": "kestra-io-kestra-deterministic-dag-layout",
+        "existing_key": "a93a04547e03995aebafc35a",
+        "reason": "Both describe the same predecessor-ranked layout with priority and barycenter ordering, a leading pinned column, and deterministic cycle handling."
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711693-MFHThElPrXbAbZ325d5p",
+  "usage": {
+    "input_tokens": 1674,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1671
+    },
+    "output_tokens": 381,
+    "output_tokens_details": {
+      "reasoning_tokens": 49
+    },
+    "total_tokens": 2055,
+    "cost": 0.00399675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00399675,
+      "upstream_inference_input_cost": 0.00209175,
+      "upstream_inference_output_cost": 0.001905
+    }
+  },
+  "request_sha256": "1ea5fe8a8777d4a1b1cf6ece725381d7b93cf354c296ced522838387b72a31e5"
+}

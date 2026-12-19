@@ -1,0 +1,125 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "stanfordnlp-dspy-react-bounded-tool-loop",
+        "repo": "stanfordnlp/dspy",
+        "commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
+        "title": "Bounded tool workflow with structured final submission",
+        "mechanism": "ReAct runs a model-directed tool loop with a per-turn budget, records tool calls and results in history, and returns declared outputs through a reserved submit tool. If the loop ends without submission, it makes a forced-submit attempt.",
+        "benefit": "Offers a reusable pattern for tool-assisted workflows with structured outputs and an inspectable execution history.",
+        "conditions": [
+          "Provide a DSPy signature, callable tools, and a configured predictor/model.",
+          "Signature inputs and outputs must avoid reserved names; user tools cannot be named submit."
+        ],
+        "baggage": [
+          "Repository license is supplied as MIT; dependency licenses and versions were not supplied.",
+          "Depends on DSPy tool, prediction, signature and history types, plus Pydantic.",
+          "Tool calls may have side effects; the execution loop continues through the call list even after a successful submit."
+        ],
+        "uncertainties": [
+          "A forced submit can fail or raise if the model does not produce a valid submit call.",
+          "Tool exceptions become error results, but handling of other model or runtime failures is not established by the supplied excerpt.",
+          "History may contain tool inputs and outputs; retention and access controls are not shown."
+        ],
+        "evidence": [
+          {
+            "path": "dspy/predict/react.py",
+            "anchor": "for turn_index in range(max_iters):\n            turn_inputs = {**pending_inputs, **self._turn_budget_inputs(turn_index, max_iters)}",
+            "claim": "The synchronous workflow bounds the normal loop and supplies a turn budget.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/predict/react.py",
+            "anchor": "tool_call_results, final_outputs = self._execute_tool_calls(tool_calls)\n            event = self._history_event(turn_inputs, pred, tool_calls, tool_call_results)",
+            "claim": "Executed calls and their results are used to build a history event.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/predict/react.py",
+            "anchor": "return self._forced_submit(history, pending_inputs, break_reason, max_iters)",
+            "claim": "A normal loop exit without final outputs invokes forced submission.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/predict/react.py",
+            "anchor": "raise ValueError(f\"ReAct failed to produce final outputs after {break_reason}: no submit call.\")",
+            "claim": "Forced submission fails explicitly if no submit call is produced.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "stanfordnlp-dspy-module-parallel-batch-wrapper",
+        "repo": "stanfordnlp/dspy",
+        "commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
+        "title": "Configurable parallel batch wrapper",
+        "mechanism": "Module.batch converts dictionaries or selected Example inputs into module/input pairs and delegates execution to Parallel, passing through thread, error, timeout and straggler settings.",
+        "benefit": "Provides a batch-processing interface that could be reused for independent workflow or ETL-style records.",
+        "conditions": [
+          "Inputs must be dictionaries or DSPy Examples; Example fields must be selected using with_inputs().",
+          "The wrapped module must accept each record's selected fields as keyword arguments."
+        ],
+        "baggage": [
+          "Repository license is supplied as MIT; dependency licenses and versions were not supplied.",
+          "Execution depends on the separate DSPy Parallel implementation, which was not supplied."
+        ],
+        "uncertainties": [
+          "Input-order results, error limits and straggler resubmission are documented by the wrapper but cannot be independently verified without Parallel.",
+          "The documentation says timed-out stragglers are resubmitted; side-effecting tasks may therefore require idempotency.",
+          "Actual cancellation, retry and partial-failure semantics are not established by the supplied implementation."
+        ],
+        "evidence": [
+          {
+            "path": "dspy/primitives/module.py",
+            "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
+            "claim": "The wrapper builds execution pairs from dictionaries or selected Example inputs.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/primitives/module.py",
+            "anchor": "timeout=timeout,\n            straggler_limit=straggler_limit,\n        )\n        return parallel(exec_pairs)",
+            "claim": "Timeout and straggler settings are passed to Parallel, whose result is returned.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/primitives/module.py",
+            "anchor": "Run the module in parallel and return results in input order.",
+            "claim": "The wrapper documentation claims parallel execution with input-order results.",
+            "kind": "docs"
+          },
+          {
+            "path": "dspy/primitives/module.py",
+            "anchor": "timeout: Seconds before a straggler task is resubmitted. Set to 0 to disable.",
+            "claim": "The wrapper documentation describes timeout-based straggler resubmission.",
+            "kind": "docs"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711611-4VnbRVbLP1gQEc5U0Mzw",
+  "usage": {
+    "input_tokens": 12652,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 12649
+    },
+    "output_tokens": 1416,
+    "output_tokens_details": {
+      "reasoning_tokens": 184
+    },
+    "total_tokens": 14068,
+    "cost": 0.02289425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02289425,
+      "upstream_inference_input_cost": 0.01581425,
+      "upstream_inference_output_cost": 0.00708
+    }
+  },
+  "request_sha256": "e831ae23735100841333b7e73701c6d12fdb5f30c2c7a62655570570fc871215"
+}

@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "src/rust/graph/src/lib.rs",
+      "src/rust/process_execution/remote/src/remote_cache.rs",
+      "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py"
+    ],
+    "why": "Candidate implementation paths for graph-based workflows, remote result caching, and Protobuf dependency inference. The README claims dependency modeling, fine-grained invalidation, shared caching, and remote execution; the supplied filenames suggest relevant areas, but source contents were not provided, so their behavior and reusability remain unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711558-uNvJvM7Nx9eCeKzsFmlv",
+  "usage": {
+    "input_tokens": 7933,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7930
+    },
+    "output_tokens": 214,
+    "output_tokens_details": {
+      "reasoning_tokens": 96
+    },
+    "total_tokens": 8147,
+    "cost": 0.0109855,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0109855,
+      "upstream_inference_input_cost": 0.0099155,
+      "upstream_inference_output_cost": 0.00107
+    }
+  },
+  "request_sha256": "6dc7632186eb6e2f8e7a8859bf18fc86e0e19c199bdaaace340df783744ebb6e"
+}

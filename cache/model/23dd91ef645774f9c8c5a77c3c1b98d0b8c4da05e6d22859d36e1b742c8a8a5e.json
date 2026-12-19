@@ -1,0 +1,124 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "pantsbuild-pants-graph-transitive-invalidation",
+        "repo": "pantsbuild/pants",
+        "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+        "title": "Incremental dependency-graph invalidation",
+        "mechanism": "Clear started nodes selected as invalidation roots, remove their outgoing edges, and mark transitive dependents dirty while retaining their edges for possible cleaning. Retry a node request after an invalidation error.",
+        "benefit": "Provides a reusable basis for incrementally recomputing affected workflow or build nodes rather than clearing the entire graph.",
+        "conditions": [
+          "Dependencies must be represented as graph edges from a dependent to its dependency.",
+          "Nodes must expose started, running and restartable state, plus clear and dirty operations."
+        ],
+        "baggage": [
+          "The supplied source carries an Apache-2.0 license header.",
+          "The implementation depends on Pants graph types, petgraph, Tokio and a task executor."
+        ],
+        "uncertainties": [
+          "The supplied file does not show Entry cleaning internals or establish when a dirty value can be reused.",
+          "Traversal stops through a running non-restartable node; suitability depends on the caller's restart semantics.",
+          "Repeated invalidation can cause repeated delayed retries; no retry limit is visible in the supplied code."
+        ],
+        "evidence": [
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "if predicate(node) && self.unsafe_entry_for_id(entry_id).is_started()",
+            "claim": "Only matching entries that have started are collected as invalidation roots.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "!entry.node().restartable() && entry.is_running()",
+            "claim": "The transitive walk stops through running, non-restartable nodes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "Dirty transitive entries, but do not yet clear their output edges.",
+            "claim": "The implementation marks transitive entries dirty while initially preserving their outgoing edges.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "if err == N::Error::invalidated()",
+            "claim": "Invalidation errors trigger the retry branch in node retrieval.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "pantsbuild-pants-protobuf-resolve-aware-inference",
+        "repo": "pantsbuild/pants",
+        "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+        "title": "Resolve-aware Protobuf import dependency inference",
+        "mechanism": "Index stripped Protobuf file names by owning target and resolve partition, retaining ambiguous owners separately. Parse imports, intersect possible owners across the importing target's resolves, and use explicit dependencies to disambiguate remaining candidates.",
+        "benefit": "Can populate SDLC dependency edges from imports while avoiding arbitrary selection among ambiguous owners.",
+        "conditions": [
+          "Targets need source paths and dependency fields, and dependency inference must be enabled.",
+          "Owners must be indexed under stripped file names and compatible resolve partitions."
+        ],
+        "baggage": [
+          "The supplied source carries an Apache-2.0 license header.",
+          "The implementation is coupled to Pants target resolution, source hydration, rule and union APIs."
+        ],
+        "uncertainties": [
+          "Import parsing is regex-based rather than a full Protobuf parser; behavior on comments and unusual syntax requires validation.",
+          "Imports with no candidate owners are skipped, and ambiguous imports may remain unresolved.",
+          "The implementation asserts that hydration yields exactly one source file."
+        ],
+        "evidence": [
+          {
+            "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+            "anchor": "# Remove files with ambiguous owners in each resolve.",
+            "claim": "Ambiguous names are removed from the unambiguous per-resolve mapping and retained separately.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+            "anchor": "return FrozenOrderedSet(IMPORT_REGEX.findall(file_content))",
+            "claim": "Import extraction uses regex matches collected into an ordered set.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+            "anchor": "owners = owners_in_resolve if owners is None else owners & owners_in_resolve",
+            "claim": "Candidates are intersected across resolve partitions.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+            "anchor": "maybe_disambiguated = explicitly_provided_deps.disambiguated(ambiguous)",
+            "claim": "Explicit dependencies are consulted to resolve remaining ambiguity.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711627-lUnnOo876gE12LlXZ7jl",
+  "usage": {
+    "input_tokens": 13585,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13582
+    },
+    "output_tokens": 1257,
+    "output_tokens_details": {
+      "reasoning_tokens": 112
+    },
+    "total_tokens": 14842,
+    "cost": 0.0232655,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0232655,
+      "upstream_inference_input_cost": 0.0169805,
+      "upstream_inference_output_cost": 0.006285
+    }
+  },
+  "request_sha256": "23dd91ef645774f9c8c5a77c3c1b98d0b8c4da05e6d22859d36e1b742c8a8a5e"
+}

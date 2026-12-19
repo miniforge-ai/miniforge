@@ -1,0 +1,125 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "kestra-io-kestra-deterministic-dag-layout",
+        "repo": "kestra-io/kestra",
+        "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+        "title": "Deterministic dependency graph layout",
+        "mechanism": "Computes left-to-right node positions using predecessor ranks, priority and barycenter ordering, with optional nodes in a leading column. It filters invalid edges and breaks ranking deadlocks deterministically when cycles occur.",
+        "benefit": "Provides reusable positioning logic for workflow dependency visualizations, including graphs that contain cycles.",
+        "conditions": [
+          "Callers provide node IDs, edges, column and row gaps, and optionally priority and own-column callbacks.",
+          "Stable output requires stable node IDs and callback results."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0.",
+          "The implementation is TypeScript and uses JavaScript Map and Set."
+        ],
+        "uncertainties": [
+          "Cycles are broken for layout rather than reported as errors; the resulting ranks need not represent every dependency.",
+          "If every node is selected for its own column, the leading-column selection is disabled.",
+          "Edge deduplication joins source and target with a space, so IDs containing spaces can produce key collisions.",
+          "No rendering integration, performance limits, or tests are supplied."
+        ],
+        "evidence": [
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "const ids = [...new Set(nodeIDs)].sort()\n    const known = new Set(ids)",
+            "claim": "Node IDs are deduplicated and sorted before layout.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": ".filter((edge) => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target)\n                .filter((edge) => !closesPinnedCycle(edge))",
+            "claim": "Unknown endpoints, self-edges, and edges identified as closing pinned-node cycles are excluded from ranking links.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "const wave = ready.length ? ready : [pending[0]]",
+            "claim": "When no pending node is ready, ranking proceeds from the first pending ID instead of stalling.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b)",
+            "claim": "Later columns are ordered by priority, predecessor barycenter, and ID.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "kestra-io-kestra-mcp-tool-flow-starter",
+        "repo": "kestra-io/kestra",
+        "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+        "title": "MCP tool workflow creation starter",
+        "mechanism": "Builds a starter flow YAML with a string input, greeting output, and MCP tool trigger, then passes it to the flow creation route as blueprint query data. A separate computed value exposes whether creation is allowed by the UI's edition or user-action check.",
+        "benefit": "Offers a starting pattern for creating a workflow exposed as an MCP tool.",
+        "conditions": [
+          "The consuming application needs the flow creation route and support for the referenced blueprint and trigger.",
+          "The server ID comes from the route, defaulting to \"default\"; a tenant route parameter is forwarded when present.",
+          "Callers must use the exposed permission value appropriately; createToolFlow itself does not check it."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0.",
+          "The implementation depends on Vue, Vue Router, application stores and models, and Kestra flow and trigger types."
+        ],
+        "uncertainties": [
+          "The supplied source does not establish backend authorization, blueprint consumption, or MCP trigger runtime behavior.",
+          "The server ID is interpolated into YAML without visible escaping; unusual values could affect the generated YAML."
+        ],
+        "evidence": [
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world",
+            "claim": "The starter YAML declares an MCP tool trigger.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "isOSS.value || Boolean(authStore.user?.hasAnyAction?.(resource.FLOW, action.CREATE))",
+            "claim": "The UI permission value permits OSS edition or a user with the flow-create action.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId),",
+            "claim": "Navigation supplies the blueprint ID and generated starter YAML as query values.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
+            "claim": "The route ID selects the server, with a default when absent.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711674-bUnq9SwCzIyl73BA1c3T",
+  "usage": {
+    "input_tokens": 2990,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 2987
+    },
+    "output_tokens": 1612,
+    "output_tokens_details": {
+      "reasoning_tokens": 351
+    },
+    "total_tokens": 4602,
+    "cost": 0.01179675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01179675,
+      "upstream_inference_input_cost": 0.00373675,
+      "upstream_inference_output_cost": 0.00806
+    }
+  },
+  "request_sha256": "2de6a5f7a2cac16eb1ea6331d0a916e97e8b6d418b56c51d5b2c1135f4cd68f0"
+}
