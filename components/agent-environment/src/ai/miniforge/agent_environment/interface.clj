@@ -188,10 +188,10 @@
              (contains? (:entry/no-workload-placements entry) (lease/request-digest request))))))
 
 (defn ^{:stratum 0} abandon-expired-placement!
-  "Fence an exact expired placement that has no reserved generation. The
-   lease-ledger CAS competes with acquisition. A winning reservation is
-   left to the normal verified cleanup path; an abandoned request cannot
-   reserve through a stale clock."
+  "Fence an exact expired placement that is unreserved or confirmed absent.
+   The lease-ledger CAS competes with acquisition. A winning reservation
+   with an unresolved provider outcome is left to verified cleanup. An
+   abandoned request cannot reserve through a stale clock."
   [c acting request]
   (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)]
     (when (and (:environment/placement-id request)

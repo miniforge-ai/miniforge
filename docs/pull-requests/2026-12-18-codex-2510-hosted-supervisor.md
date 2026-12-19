@@ -40,7 +40,8 @@ ports from #3090 and #3098.
   without replacing old lease evidence. A stale reservation is reconciled
   against the provider first and a confirmed absent workload also fences
   stale-clock retries. Reserving the same unexpired placement again invalidates
-  its earlier absence evidence atomically.
+  its earlier absence evidence atomically. An existing absence receipt can
+  be fenced on expiry while retaining a different active generation.
 - The same host-owned run lock covers normal execution and replay. A
   supervisor reopens the original placement, reattaches the pinned worker,
   and invokes the trusted workflow. That workflow reconciles its own
@@ -71,7 +72,7 @@ pass and exact-attempt reauthorization.
   port suites passed 55 tests and 558 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
-  suites passed 50 tests and 182 assertions.
+  suites passed 51 tests and 189 assertions.
 - Review regressions cover interrupted index and intent publication,
   unrelated-run cleanup without enumeration, completed and cancelled
   outcome recovery after expiry, fenced pre-reservation abandonment with
