@@ -26,6 +26,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.hosted-context :as context]
+   [ai.miniforge.worker-model.placement-admission :as admission]
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-intent :as intent]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
@@ -42,6 +43,7 @@
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
    [:current-grant! fn?]
+   [:placement-admissible? fn?]
    [:clock fn?]
    [:generate! fn?]])
 
@@ -49,9 +51,10 @@
 
 (defn ^{:stratum 0} prepare!
   [{:keys [clock] :as options} token gateway-profile input]
-  (anomaly/let-ok [identity (workload/current options token)]
+  (anomaly/let-ok [identity (workload/current options token)
+                   admitted (when identity (admission/credential-admitted? options identity))]
     (let [{:model/keys [profile acting binding]} identity]
-      (when (and identity (= (dissoc gateway-profile :model/policy-revision)
+      (when (and admitted (= (dissoc gateway-profile :model/policy-revision)
                               (dissoc profile :model/policy-revision)))
         (let [scope (context/scope binding profile input)]
           (anomaly/let-ok [approved (context/approved options scope)
@@ -62,12 +65,14 @@
                 (when id {:model/effect-id id :model/profile profile})))))))))
 
 (defn- ^{:stratum 0} permit!
-  [{:keys [clock] :as options} token auth scope provision-id check-provision! backend current? invocation-expiry]
-  (anomaly/let-ok [current (workload/current options token)]
+  [{:keys [clock] :as options} token auth scope provision-id check-provision! backend placement-id current? invocation-expiry]
+  (anomaly/let-ok [current (workload/current options token)
+                   admitted (when (and current (= placement-id (:credential/placement-id current)))
+                              (admission/credential-admitted? options current))]
     (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
                           :model/profile (:model/profile scope))]
-      (when (= expected (select-keys current (keys expected)))
-        ;; The same tenant and bearer locks order withdrawals and the spend claim.
+      (when (and admitted (= expected (select-keys current (keys expected))))
+        ;; The placement, tenant and bearer locks order withdrawals and the spend claim.
         (anomaly/let-ok [session (workload/session-grant options current)
                          provision ((:current-grant! options) provision-id)
                          fresh (context/approved options scope)]
@@ -105,10 +110,11 @@
   [{:keys [authority-store current-grant!] :as options} token auth proposal commit!]
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
-        dispatch! (fn [provision-id check-provision! backend current?]
-                    (let [permit (partial permit! options token auth scope provision-id check-provision! backend)
-                          ids [provision-id (:worker/grant-id binding) invocation-grant-id
-                               (:worker/tenant-id binding) (credential/bearer-lock-id token)]
+        dispatch! (fn [placement-id provision-id check-provision! backend current?]
+                    (let [permit (partial permit! options token auth scope provision-id check-provision! backend placement-id)
+                          ids (cond-> [provision-id (:worker/grant-id binding) invocation-grant-id
+                                       (:worker/tenant-id binding) (credential/bearer-lock-id token)]
+                                placement-id (conj (admission/lock-id placement-id)))
                           guarded (fn [claim!]
                                     (grant/with-model-admission! authority-store ids
                                       (fn [locks-current?]
@@ -119,9 +125,11 @@
                                                                    (:grant/expires-at current)))))))]
                       (call-result (commit! guarded))))
         result (anomaly/let-ok [identity (workload/current options token)
-                                environment (when identity (lease-authority/environment-for options identity))]
+                                admitted (when identity (admission/credential-admitted? options identity))
+                                environment (when admitted (lease-authority/environment-for options identity))]
                  (if environment
-                   (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)
+                   (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope)
+                                        (partial dispatch! (:credential/placement-id identity)))
                    (credential/denied)))]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
