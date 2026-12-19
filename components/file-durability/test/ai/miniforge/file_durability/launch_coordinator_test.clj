@@ -22,6 +22,12 @@
   (deliver started (:id turn))
   (fixture/await-signal release))
 
+(defn- ^{:stratum 0} transition! [turn action]
+  (case action
+    :claim (ticket/claim! turn)
+    :stop (ref-set (:stopped? turn) true)
+    :withdraw (ticket/withdraw! turn)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} interrupt-and-wait! [turn]
@@ -67,7 +73,37 @@
       (is (= :second (fixture/await-signal queued)))
       (finally (deliver release :done) (future-cancel queued)))))
 
+(defn- ^{:stratum 1} race! [winner loser]
+  ;; Give the loser a real, readable pre-commit snapshot. Without ensure,
+  ;; a stale claim could still commit a write to the separate phase ref.
+  (let [turn (ticket/issue :run (ref false :min-history 1) fixture/budget)
+        snapshot (promise)
+        resume (promise)
+        sends (atom 0)
+        handoff! (fn [result] (when (= :claimed result) (swap! sends inc)) result)
+        delayed (future
+                  (handoff!
+                   (dosync
+                     (deliver snapshot [@(:phase turn) @(:stopped? turn)])
+                     (if (true? (fixture/await-signal resume))
+                       (transition! turn loser)
+                       ::timed-out))))]
+    (try+
+      (is (= [:pending false] (fixture/await-signal snapshot)))
+      (let [first-result (handoff! (dosync (transition! turn winner)))]
+        (deliver resume true)
+        (let [last-result (fixture/await-signal delayed)]
+          (is (nil? (ticket/claim! turn)))
+          [(or (outcome first-result) first-result) (or (outcome last-result) last-result) @sends]))
+      (finally (deliver resume true) (future-cancel delayed)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-overlapping-stop-or-withdrawal-and-claim
+  (is (= [true nil 0] (race! :stop :claim)))
+  (is (= [:withdrawn nil 0] (race! :withdraw :claim)))
+  (is (= [:claimed true 1] (race! :claim :stop)))
+  (is (= [:claimed :uncertain 1] (race! :claim :withdraw))))
 
 (deftest ^{:stratum 2} test-interruption-prevents-a-late-send-and-preserves-interrupt-status
   (let [turn (ticket/issue :run (ref false) fixture/budget)]
