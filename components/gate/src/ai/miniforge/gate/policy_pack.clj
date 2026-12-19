@@ -60,6 +60,11 @@
    :minor finding is recorded as a warning and does not block, whatever its
    rule's enforcement (`policy-pack.demotion`); one with no grade blocks.
 
+   Consistency: the judge can answer the same question differently each time,
+   so the run keeps its verdicts (`ctx :execution/judge-verdicts`). A file
+   that has not changed since an earlier round or phase is judged only by the
+   rules it has not been judged by.
+
    Fail-safe: a check that throws is converted to a failed gate by
    `gate.interface/check-gate` — never a silent pass."
   (:require

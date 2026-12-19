@@ -137,3 +137,41 @@
       (is (= [:deadline-exceeded]
              (mapv :semantic/judge-failure (get-in result [:by-rule :std/a]))))
       (is (< (:duration-ms result) 4000) "returned at the deadline, not after the call"))))
+
+(deftest ^{:stratum 0} analyze-rules-on-files-keeps-its-verdicts-test
+  (let [rule-a  {:rule/id :std/a :rule/title "A" :rule/category "001" :rule/severity :high
+                 :rule/knowledge-content "k" :rule/applies-to {:file-globs ["src/*.clj"]}}
+        rule-b  (assoc rule-a :rule/id :std/b)
+        answer  (fn [content] {:success true :content content})
+        clean   (answer "[]")
+        a-bad   (answer "[{:rule-id :std/a :line 1 :message \"a bad\"}]")
+        any-bad (answer "[{:line 1 :message \"some rule broken\"}]")
+        judge   (fn [verdicts answer & {:keys [content rules deadline-ms]
+                                        :or   {content "(def a 1)" rules [rule-a] deadline-ms 60000}}]
+                  (let [result (sut/analyze-rules-on-files
+                                :mock (constantly answer) rules [{:path "src/a.clj" :content content}]
+                                {:verdicts verdicts :deadline-ms deadline-ms})]
+                    [(:calls result) (:files-analyzed result)
+                     (update-vals (:by-rule result)
+                                  (partial mapv #(or (:semantic/judge-failure %) (:rationale %))))]))
+        after   (fn [answer & opts] (doto (atom {}) (as-> verdicts (apply judge verdicts answer opts))))]
+    (testing "given a file judged before → its first answer and no call, whatever the judge would say now"
+      (is (= [0 1 {}] (judge (after clean) a-bad)))
+      (is (= [0 1 {:std/a ["a bad"]}] (judge (after a-bad) clean))))
+    (testing "given an edited file → a new judgement"
+      (is (= [1 1 {:std/a ["a bad"]}] (judge (after clean) a-bad :content "(def a 2)"))))
+    (testing "given a rule the file was not judged by → a call about that rule only"
+      (is (= [1 1 {:std/b ["some rule broken"]}] (judge (after clean) any-bad :rules [rule-a rule-b])))
+      (is (= [1 1 {:std/a ["a bad"]}] (judge (after a-bad) clean :rules [rule-a rule-b]))))
+    (testing "given a finding tagged with no rule → it stays with every rule that was asked about"
+      (is (= [0 1 {:std/b ["some rule broken"]}]
+             (judge (after any-bad :rules [rule-a rule-b]) clean :rules [rule-b]))))
+    (testing "given a judge that failed or gave no readable answer → it is asked again"
+      (is (= [1 1 {}] (judge (after {:success false :error {:message "down"}}) clean)))
+      (is (= [1 1 {}] (judge (after (answer "no idea")) clean))))
+    (testing "given no time left → a kept verdict still counts, and only an unjudged rule is a failure"
+      (is (= [0 1 {}] (judge (after clean) a-bad :deadline-ms 0)))
+      (is (= [0 0 {:std/b [:deadline-exceeded]}]
+             (judge (after clean) a-bad :rules [rule-a rule-b] :deadline-ms 0))))
+    (testing "given no atom to keep verdicts in → every judgement is a call"
+      (is (= [1 1 {:std/a ["a bad"]}] (judge nil a-bad))))))

@@ -50,7 +50,7 @@
           rule     {:rule/id :std/e :rule/title "E" :rule/category "001"
                     :rule/severity :info :rule/knowledge-content "K"}]
       (sut/analyze-file nil complete rule "src/a.clj" "(def a 1)")
-      (sut/analyze-file-batched nil complete [rule] "src/a.clj" "(def a 1)")
+      (sut/analyze-file-batched nil complete nil [rule] "src/a.clj" "(def a 1)")
       (is (= [:low :low] @efforts)))))
 
 (def ^{:stratum 0} ^:private rule-t
@@ -84,7 +84,7 @@
   (testing "a failed batched call is a judge failure for every rule in the batch"
     (let [rule-b        (assoc rule-t :rule/id :std/b)
           mock-complete (fn [_client _request] {:success false :error {:message "down"}})
-          result        (sut/analyze-file-batched nil mock-complete [rule-t rule-b] "f.clj" "code")]
+          result        (sut/analyze-file-batched nil mock-complete nil [rule-t rule-b] "f.clj" "code")]
       (is (= #{:std/test :std/b} (set (map :rule/id result))))
       (is (every? #(= :call-failed (:semantic/judge-failure %)) result)))))
 

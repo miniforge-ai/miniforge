@@ -119,6 +119,14 @@
                                  never mint their own. Never persisted
                                  (checkpoint-store-records whitelists keys).
 
+   ### Policy Judge
+   :execution/judge-verdicts   — Atom of the LLM judge's answers in this
+                                 run, by rule and file content. The policy
+                                 gates read and add to it, so a file
+                                 unchanged since an earlier round or phase
+                                 keeps its verdict. Never persisted: a
+                                 resumed run starts with none.
+
    ### Supervision Support
    :execution/supervision-runtime — Runtime for workflow health supervision
    :execution/meta-coordinator    — DEPRECATED alias for
@@ -457,6 +465,7 @@
        ;; owner rather than an error.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
       (monitoring-runtime-fields workflow)
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
@@ -500,6 +509,7 @@
        ;; :execution/acting, for a later reader to pick up by mistake.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
       (monitoring-runtime-fields workflow)
       (passthrough-option-values opts)))))

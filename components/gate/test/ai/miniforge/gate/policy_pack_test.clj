@@ -264,6 +264,34 @@
       (is (not (:passed? result)))
       (is (= 2 (count (:errors result))) "both rules block"))))
 
+(deftest ^{:stratum 1} unchanged-file-keeps-its-verdict-test
+  (let [judge-fails-after (fn [clean-answers]
+                            (let [asked (atom 0)]
+                              (fn [_client _request]
+                                {:content (if (< clean-answers (swap! asked inc))
+                                            "[{:line 1 :message \"found this time\"}]"
+                                            "[]")})))
+        codes   (fn [result] (mapv :code (:errors result)))
+        run-ctx (fn [complete-fn & {:as extra}]
+                  (merge (ctx-with [(pack (semantic-rule)
+                                          (semantic-rule :id :test/review-only :phases #{:review}))])
+                         {:llm-backend ::client :complete-fn complete-fn} extra))
+        edited  (assoc-in dirty-code-artifact [:code/files 0 :content] "(def x 2)")]
+    (testing "given a file the judge passed → a later round passes it too, and the review phase
+              judges it only by the rule verify does not have"
+      (let [ctx (run-ctx (judge-fails-after 1) :execution/judge-verdicts (atom {}))]
+        (is (= [[] [] [:test/review-only]]
+               (mapv codes [(sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-review dirty-code-artifact ctx)])))
+        (is (= [:test/semantic] (codes (sut/check-policy-verify edited ctx)))
+            "an edited file is judged again")))
+    (testing "given a context with nowhere to keep verdicts → every check asks the judge"
+      (let [ctx (run-ctx (judge-fails-after 1))]
+        (is (= [[] [:test/semantic]]
+               (mapv codes [(sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-verify dirty-code-artifact ctx)])))))))
+
 ;------------------------------------------------------------------------------ Phase scoping
 (deftest ^{:stratum 1} phase-scoping-test
   (testing "a rule targeting only :review does NOT fire in verify, but DOES in review"
