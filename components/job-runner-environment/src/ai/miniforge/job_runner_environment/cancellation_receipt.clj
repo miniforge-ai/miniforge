@@ -36,8 +36,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-record [receipt-store identity]
-  (anomaly/let-ok [{:ledger/keys [entry] :as row} (store/read-entry receipt-store (cancellation-key identity))]
-    (if (or (nil? entry) (= identity (:cancel/identity entry))) row (binding/stale))))
+  (let [key (cancellation-key identity)]
+    (anomaly/let-ok [{:ledger/keys [entry revision] :as row} (store/read-entry receipt-store key)]
+      (cond
+        (and (nil? revision) (nil? entry)) row
+        (or (nil? revision) (nil? entry)) (binding/unavailable)
+        (not= identity (:cancel/identity entry)) (binding/stale)
+        :else (store/confirm-entry! receipt-store key row)))))
 
 (defn ^{:stratum 1} confirmed-receipt [identity {:cancel/keys [proof target receipt-id]}]
   (when proof

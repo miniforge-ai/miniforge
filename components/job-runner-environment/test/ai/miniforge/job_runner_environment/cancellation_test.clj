@@ -53,6 +53,18 @@
      :binding {:control/scope (mapv str [tenant principal]) :control/run-id run-id :control/attempt 1
                :control/intent intent :control/intent-hash (hash/content-hash intent) :control/observed-job-revision 2}}))
 
+(defn- ^{:stratum 0} confirmable-ledger [confirmed?]
+  (let [delegate (ledger/memory-ledger)]
+    (reify store/LedgerStore
+      (read-entry [_ key] (store/read-entry delegate key))
+      (write-entry! [_ key revision entry] (store/write-entry! delegate key revision entry))
+      (entries [_] (store/entries delegate))
+      store/ConfirmEntry
+      (confirm-entry! [_ key expected]
+        (if (and @confirmed? (= expected (store/read-entry delegate key)))
+          expected
+          (anomaly/anomaly :unavailable "fixture confirmation unavailable" {}))))))
+
 (defn- ^{:stratum 0} callbacks [receipt-store current]
   (cancellation/ports {:environment :fixture :receipt-store receipt-store :receipt-store-pin :fixture
                        :authority {:lease-store-pin! (constantly :fixture) :close-placement! identity
@@ -73,7 +85,8 @@
     (fn []
       (let [{:keys [handoff binding]} (fixture)
             lease (:placement/lease handoff)
-            receipt-store (ledger/memory-ledger)
+            confirmed? (atom true)
+            receipt-store (confirmable-ledger confirmed?)
             current (atom handoff) deleted? (atom false) events (atom [])
             {:keys [read-control-proof! apply-provider-control!]} (callbacks receipt-store current)]
         (with-redefs [placement-evidence/read-attachment (fn [& _] @current)
@@ -86,6 +99,11 @@
           (is (= [[:cancel (:placement/acting handoff) lease] :cleanup] @events))
           (is (nil? (read-control-proof! binding)))
           (is (= 1 (:ledger/revision (first (store/entries receipt-store)))))
+          (reset! confirmed? false)
+          (is (anomaly/anomaly? (apply-provider-control! binding)))
+          (is (anomaly/anomaly? (read-control-proof! binding)))
+          (is (= 2 (count @events)))
+          (reset! confirmed? true)
           (reset! current (-> handoff (update-in [:placement/lease :lease/generation] inc)
                               (update-in [:placement/binding :worker/lease-generation] inc)))
           (is (anomaly/anomaly? (apply-provider-control! binding)))
@@ -105,7 +123,7 @@
   (with-fakes
     (fn []
       (let [{:keys [handoff binding]} (fixture)
-            receipt-store (ledger/memory-ledger) current (atom handoff) original (atom nil)
+            receipt-store (confirmable-ledger (atom true)) current (atom handoff) original (atom nil)
             apply! (:apply-provider-control! (callbacks receipt-store current))]
         (with-redefs [env/placement-lease (fn [& _] @original)
                       env/cancel! (fn [& _] (throw (AssertionError. "unexpected cancel")))]

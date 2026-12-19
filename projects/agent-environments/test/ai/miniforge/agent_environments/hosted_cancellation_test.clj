@@ -22,12 +22,14 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner-environment.interface.cancellation :as cancellation]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.interface.placement-evidence :as placement-evidence]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
@@ -51,7 +53,24 @@
   (durable? [_] (store/durable? delegate))
   store/PinnedStore
   (store-identity! [_ create?] (store/store-identity! delegate create?))
-  (probe-pinned! [_] (store/probe-pinned! delegate)))
+  (probe-pinned! [_] (store/probe-pinned! delegate))
+  store/ConfirmEntry
+  (confirm-entry! [_ key row] (store/confirm-entry! delegate key row)))
+
+(defn- ^{:stratum 0} fail-publication-and-undo [receipt-path publish!]
+  (let [placed? (atom false)
+        refusal (anomaly/anomaly :unavailable "fixture receipt sync lost" {})]
+    (fn [tmp bytes place!]
+      (cond
+        (not (str/starts-with? (str tmp) (str receipt-path "/"))) (publish! tmp bytes place!)
+        @placed? refusal
+        :else (do (publish! tmp bytes place!) (reset! placed? true) refusal)))))
+
+(defn- ^{:stratum 0} fail-record-confirmation [receipt-path confirm!]
+  (fn [file]
+    (if (and (str/starts-with? (str file) (str receipt-path "/")) (str/ends-with? (str file) ".edn"))
+      (anomaly/anomaly :unavailable "fixture record confirmation lost" {})
+      (confirm! file))))
 
 (defn- ^{:stratum 0} issue! [root acting kind scope now]
   (let [issued (grant/issue {:principal (str (:acting/principal-id acting)) :effect-class kind
@@ -130,11 +149,22 @@
         (let [peer (model/hosted-authority authority-options)
               peer-ports (callbacks peer (ledger/file-ledger receipt-path)
                                     (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
-              proof ((:read-control-proof! peer-ports) binding)]
+              failed-publication (with-redefs [durability/publish-bytes! (fail-publication-and-undo receipt-path durability/publish-bytes!)]
+                                   ((:read-control-proof! peer-ports) binding))
+              reopened (ledger/file-ledger receipt-path)
+              unconfirmed (get-in (first (store/entries reopened)) [:ledger/entry :cancel/proof])
+              final-ports (callbacks peer reopened (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
+              failed-confirmation (with-redefs [durability/confirm! (fail-record-confirmation receipt-path durability/confirm!)]
+                                    ((:read-control-proof! final-ports) binding))
+              proof ((:read-control-proof! final-ports) binding)]
+          (is (get-in failed-publication [:anomaly/data :ledger/undo]))
+          (is (uuid? (:proof/receipt-id unconfirmed)))
+          (is (= :confirm (get-in failed-confirmation [:anomaly/data :ledger/operation])))
+          (is (= unconfirmed proof))
           (is (uuid? (:proof/receipt-id proof)))
           (is (true? (env/placement-deleted? environment acting lease)))
           (is (empty? ((:pending-placements peer))))
           (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting worker-binding profile (:credential/id initial))))
           (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting worker-binding profile (:credential/id renewal))))
-          (is (= proof ((:read-control-proof! peer-ports) binding)))
-          (is (= proof ((:read-control-proof! peer-ports) (dissoc binding :control/observed-job-revision)))))))))
+          (is (= proof ((:read-control-proof! final-ports) binding)))
+          (is (= proof ((:read-control-proof! final-ports) (dissoc binding :control/observed-job-revision)))))))))

@@ -52,6 +52,11 @@
             (read-entry [_ key] (checked #(store/read-entry ledger key)))
             (write-entry! [_ key revision entry] (checked #(store/write-entry! ledger key revision entry)))
             (entries [_] (checked #(store/entries ledger)))
+            store/ConfirmEntry
+            (confirm-entry! [_ key row]
+              (if (satisfies? store/ConfirmEntry ledger)
+                (checked #(store/confirm-entry! ledger key row))
+                (unavailable)))
             store/DurableLedger
             (durable? [_] (and (satisfies? store/DurableLedger ledger) (store/durable? ledger)))
             store/PinnedStore

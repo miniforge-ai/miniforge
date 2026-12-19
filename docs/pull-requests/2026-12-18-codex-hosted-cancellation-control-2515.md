@@ -42,6 +42,9 @@ applied and verified in separate reconciliations. This adapter deliberately publ
 has been verified. If receipt publication fails, the read callback uses the exact settled placement and verified
 lease deletion to publish the retained receipt without repeating cancellation or requiring a live job revision.
 The lookup reads only the exact placement ID from the pinned authority ledger and works independently of #3110.
+Receipt stores support exact entry confirmation. Existing rows are reconfirmed against their pinned generation before
+they can authorize dispatch or supply a proof. The integration test also exercises a post-rename publication failure,
+failed rollback, and a fresh reader that cannot confirm the visible proof.
 Live provider qualification remains under #2515.
 
 ## Related issues and PRs

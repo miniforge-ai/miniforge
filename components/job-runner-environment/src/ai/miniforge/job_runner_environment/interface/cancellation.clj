@@ -25,6 +25,7 @@
   "Return the job-service callback pair for cancellation. The composition
    supplies the environment, hosted authority, shared durable receipt-store,
    original acknowledged receipt-store-pin and with-current-placement!.
+   The receipt store must support exact entry confirmation (file ledger).
    The latter receives the service effect binding and a function of the
    exact durable attached handoff. It rechecks current policy, revision,
    ownership and attempt, and serializes the function against replacement.

@@ -23,7 +23,8 @@
    [ai.miniforge.job-runner-environment.cancellation-binding :as binding]
    [ai.miniforge.job-runner-environment.cancellation-effect :as effect]
    [ai.miniforge.job-runner-environment.cancellation-receipt :as receipt]
-   [ai.miniforge.ledger-store.interface :as ledger]))
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,6 +38,7 @@
 (defn ^{:stratum 1} ports
   [{:keys [environment authority receipt-store receipt-store-pin with-current-placement!] :as options}]
   (if (and (env/durable-lease-store? environment) (ledger/durable? receipt-store)
+           (satisfies? store/ConfirmEntry receipt-store)
            (every? fn? ((juxt :lease-store-pin! :close-placement! :revoke-credential! :finish-placement!) authority))
            (fn? with-current-placement!))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
