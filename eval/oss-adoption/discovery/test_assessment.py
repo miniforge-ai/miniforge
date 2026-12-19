@@ -37,6 +37,28 @@ def public_archive(commit: str, files: dict[str, str]) -> bytes:
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_complete_repo_map_trace_shares_the_budget_with_distant_lexical_hits(self) -> None:
+        path = "components/repo-index/src/ai/miniforge/repo_index/repo_map.clj"
+        functions = [f"(defn repo-map-{n} [] nil)" for n in range(4)]
+        form = '(defn generate [] "' + "x" * 1430 + '")'
+        source = ("\n" + "; padding\n" * 230).join([*functions, form])
+        files = {path: source}
+        leads = search(files, {"card": ("Repository symbol map", "PageRank context")})
+        trace = {"card": [{"path": path, "symbols": ["generate"]}]}
+        shown = assessment.excerpts(files, leads, assessment.SOURCE_CHARS, trace)[path]
+        self.assertLessEqual(len(shown), assessment.SOURCE_CHARS)
+        self.assertTrue(assessment.defined(source, "generate", shown))
+        for function in functions:
+            self.assertIn(function, shown)
+        exact = assessment.excerpts(files, leads, len(form), trace)[path]
+        self.assertEqual(form, exact)
+        coverage = assessment.lead_coverage(leads["card"], {path: exact}, [])
+        self.assertEqual("unresolved", coverage[0]["status"])
+        self.assertEqual("inspected", assessment.lead_coverage(leads["card"], {path: shown}, [])[0]["status"])
+        short = assessment.excerpts(files, leads, len(form) - 1, trace)[path]
+        self.assertLess(len(short), len(form))
+        self.assertFalse(assessment.defined(source, "generate", short))
+
     def test_trace_requires_the_complete_active_top_level_function(self) -> None:
         name = "format-gate-results-section"
         form = f"(defn- ^{{:stratum 0}} {name} [x] x)"

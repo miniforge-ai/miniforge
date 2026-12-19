@@ -69,16 +69,20 @@ def _top_level_lists(text: str) -> Iterator[tuple[int, int]]:
             return
 
 
-def defined(text: str, name: str, excerpt: str | None = None) -> bool:
-    """Require an unambiguous top-level function and its complete body in the excerpt."""
+def _function_span(text: str, name: str) -> tuple[int, int] | None:
     matches = [m for m in SYMBOLS.finditer(text) if m[1] == name]
     if len(matches) != 1:
-        return False
+        return None
     header = matches[0]
     if not text[header.end():header.end() + 1].isspace() or not header[0].startswith("(defn"):
-        return False
-    return any(start == header.start() and (excerpt is None or text[start:end] in excerpt)
-               for start, end in _top_level_lists(text))
+        return None
+    return next((span for span in _top_level_lists(text) if span[0] == header.start()), None)
+
+
+def defined(text: str, name: str, excerpt: str | None = None) -> bool:
+    """Require an unambiguous top-level function and its complete body in the excerpt."""
+    span = _function_span(text, name)
+    return span is not None and (excerpt is None or text[slice(*span)] in excerpt)
 
 
 def indexable(path: str) -> bool:
@@ -152,32 +156,54 @@ def _index(files: Mapping[str, str]) -> dict[str, dict[str, set[str]]]:
     return index
 
 
-def _excerpt(text: str, symbols: set[str], limit: int) -> str:
-    if len(text) <= limit or not symbols:
+def _excerpt(text: str, symbols: set[str], limit: int, required: set[str]) -> str:
+    if len(text) <= limit or not (symbols or required):
         return text[:limit]
     offsets = _locations(text)
-    hits = sorted({offsets[name] for name in symbols})
-    width = (limit - len(OMISSION) * (len(hits) - 1)) // len(hits)
-    if width < 1:
-        raise ValueError("Excerpt budget cannot cover the matched symbols")
+    windows = sorted(span for name in required if (span := _function_span(text, name)))
+    remaining = limit + len(OMISSION) - sum(end - start + len(OMISSION) for start, end in windows)
+    if remaining < 0:
+        # An oversized trace stays unresolved. Keep ordinary lexical coverage.
+        return _excerpt(text, symbols | required, limit, set())
+    for name in sorted(symbols, key=lambda name: offsets[name]):
+        hit = offsets[name]
+        if any(start <= hit < end for start, end in windows):
+            continue
+        cost = len(name) + len(OMISSION)
+        if cost <= remaining:
+            windows.append((hit, hit + len(name)))
+            remaining -= cost
+    if not windows:
+        return text[:limit]
+    padding = remaining // len(windows)
+    expanded = []
+    for left, right in windows:
+        width = right - left + padding
+        start = max(0, min(left - padding // 4, len(text) - width))
+        expanded.append((start, start + width))
     spans: list[tuple[int, int]] = []
-    for hit in hits:
-        start = max(0, min(hit - width // 4, len(text) - width))
-        end = start + width
+    for start, end in sorted(expanded):
         if spans and start <= spans[-1][1]:
-            start = spans.pop()[0]
+            start, previous = spans.pop()
+            end = max(previous, end)
         spans.append((start, end))
     return OMISSION.join(text[start:end] for start, end in spans)
 
 
 # Layer 2
-def excerpts(files: Mapping[str, str], leads: Mapping[str, list[Match]], limit: int) -> dict[str, str]:
+def excerpts(files: Mapping[str, str], leads: Mapping[str, list[Match]], limit: int,
+             connected: Mapping[str, list[Match]]) -> dict[str, str]:
     """Share each selected file's budget across the matches for all cards."""
     symbols: dict[str, set[str]] = {}
+    required: dict[str, set[str]] = {}
     for matches in leads.values():
         for match in matches:
             symbols.setdefault(match["path"], set()).update(match["symbols"])
-    return {path: _excerpt(text, symbols.get(path, set()), limit) for path, text in files.items()}
+    for matches in connected.values():
+        for match in matches:
+            required.setdefault(match["path"], set()).update(match["symbols"])
+    return {path: _excerpt(text, symbols.get(path, set()), limit, required.get(path, set()))
+            for path, text in files.items()}
 
 
 def search(files: Mapping[str, str], cards: Mapping[str, tuple[str, str]]) -> dict[str, list[Match]]:

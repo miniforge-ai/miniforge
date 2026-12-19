@@ -51,7 +51,8 @@ def lead_coverage(matches: list[Match], files: dict[str, str],
         path = match["path"]
         reasons = [entry["reason"].strip() for entry in exclusions if entry["path"] == path]
         if path in files:
-            coverage.append(dict(path=path, status="inspected"))
+            complete = all(name in files[path] for name in match["symbols"])
+            coverage.append(dict(path=path, status="inspected" if complete else "unresolved"))
         elif len(reasons) == 1 and reasons[0]:
             coverage.append(dict(path=path, status="irrelevant", reason=reasons[0]))
         else:
@@ -60,7 +61,7 @@ def lead_coverage(matches: list[Match], files: dict[str, str],
 
 
 def resolve(rows: list[dict[str, Any]], cards: list[dict[str, Any]], files: dict[str, str], commit: str,
-            leads: dict[str, list[Match]]) -> list[dict[str, Any]]:
+            leads: dict[str, list[Match]], shown: dict[str, str] | None = None) -> list[dict[str, Any]]:
     source_cards = {card["id"]: card for card in cards}
     if len(rows) != len(cards) or {r["id"] for r in rows} != {c["id"] for c in cards}:
         raise ValueError("Each candidate needs exactly one assessment")
@@ -90,7 +91,7 @@ def resolve(rows: list[dict[str, Any]], cards: list[dict[str, Any]], files: dict
             verified.append(ref)
         row["evidence"] = verified
         row["source_evidence"] = upstream
-        coverage = lead_coverage(leads[row["id"]], files, row.pop("irrelevant_matches"))
+        coverage = lead_coverage(leads[row["id"]], files if shown is None else shown, row.pop("irrelevant_matches"))
         row["lead_coverage"] = coverage
         unresolved = any(entry["status"] == "unresolved" for entry in coverage)
         actionable = (row["category"] not in {"unknown", "already_present"}
@@ -166,7 +167,7 @@ def assess(cache: Path, output: Path, cards: list[dict[str, Any]], client: Model
               if row.get("card_key") in card_keys}
     feedback_keys = {"card_key", "source_commit", "status", "reason", "merge_commit", "experiment_passed"}
     outcomes = [{key: value for key, value in row.items() if key in feedback_keys} for row in latest.values()]
-    shown = excerpts(files, {key: hits + connected[key] for key, hits in leads.items()}, SOURCE_CHARS)
+    shown = excerpts(files, leads, SOURCE_CHARS, connected)
     request = {"target": TARGET, "commit": commit, "cards": cards, "implementation_outcomes": outcomes,
                "symbol_matches": leads, "connected_definitions": connected, "files": shown}
     task = ("PRODUCT ASSESSMENT: compare EVERY card with this public target snapshot. Rank at most FIVE "
@@ -188,7 +189,7 @@ def assess(cache: Path, output: Path, cards: list[dict[str, Any]], client: Model
             "Use product implementation outcomes as feedback. A failed factory run, incomparable experiment, or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
-    rows = resolve(result["assessments"], source_cards, files, commit, leads)
+    rows = resolve(result["assessments"], source_cards, files, commit, leads, shown)
     for row in rows:
         missing = [hit["path"] for hit in connected[row["id"]]
                    if not hit["symbols"] or not defined(files.get(hit["path"], ""), hit["symbols"][0],
