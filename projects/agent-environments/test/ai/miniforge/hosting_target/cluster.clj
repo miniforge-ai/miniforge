@@ -5,6 +5,7 @@
   "Resolve a named cluster and run its confinement and egress fixtures as
    the configured provider account. No installer privileges are used."
   (:require [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+            [ai.miniforge.agent-environment.interface :as environment]
             [ai.miniforge.hosting-target.config :as config]
             [clojure.string :as str]
             [malli.core :as m]))
@@ -57,6 +58,24 @@
           (let [result (runner calls-settings args stdin)]
             (if (= pinned (endpoint result)) result {:kubectl/exit 1 :kubectl/out "" :kubectl/err ""}))
           (runner (merge calls-settings pinned) args stdin))))))
+
+(defn ^{:stratum 1} refusal-results
+  [settings runner config]
+  (safe-call #(kubernetes/run-refusal-checks settings runner
+                                             {:other-class (:cluster/other-class config)})))
+
+(defn ^{:stratum 1} egress-results
+  "Every configured isolation level gets its own egress run."
+  [settings runner config]
+  (let [options (cond-> {:make-provider #(kubernetes/create-provider settings runner)
+                         :allowed (:cluster/allowed config)
+                         :refused (:cluster/refused config)
+                         :receivers-in kubernetes/api-server}
+                  (:cluster/egress-check-answer-ms config)
+                  (assoc :egress-check-answer-ms (:cluster/egress-check-answer-ms config)))]
+    (into {} (map (fn [level]
+                    [level (safe-call #(environment/run-egress-conformance (assoc options :isolation level)))]))
+          (keys (:kubernetes/runtimes settings)))))
 
 (comment
   (settings {}))
