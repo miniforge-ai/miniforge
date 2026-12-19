@@ -4,6 +4,7 @@
 (ns ai.miniforge.control-plane.interface.full-stop
   "Host-only N4 authorization boundary. Never expose host ports as request data."
   (:require [ai.miniforge.control-plane.boundary.full-stop :as boundary]
+            [ai.miniforge.control-plane.boundary.full-stop-fence :as fence]
             [ai.miniforge.control-plane.boundary.full-stop-request :as request]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -29,5 +30,14 @@
    that request; it cannot turn failure into authorization or a successful stop."
   [host current-stream!]
   (partial request/record! host current-stream!))
+
+(defn ^{:stratum 0} fence-controller
+  "Bind trusted host resources by exact verified workflow UUID and digest.
+   Each binding supplies the qualified :root and :fence-local!, a nonblocking
+   admission closure taking the workflow UUID and identity digest. Never
+   resolve these from the action. The private result retains separate local,
+   audit and durable observations, not proof of containment or a public reply."
+  [host current-stream! bindings]
+  (partial fence/fence! host current-stream! bindings))
 
 (comment ::containment-only)

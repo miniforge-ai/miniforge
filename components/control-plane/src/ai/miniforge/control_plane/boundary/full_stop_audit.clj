@@ -3,13 +3,12 @@
 (ns ai.miniforge.control-plane.boundary.full-stop-audit
   "Publish request evidence only. A retry must not authorize or dispatch work."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.event-stream.interface :as events]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} nonfatal? [failure] (not (instance? Error failure)))
 
 (defn- ^{:stratum 0} failure [reason]
   {:audit/status :failed :audit/reason reason})
@@ -52,6 +51,6 @@
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       (failure :audit/interrupted))
-    (catch nonfatal? _ (failure :audit/unavailable))))
+    (catch failure/nonfatal? _ (failure :audit/unavailable))))
 
 (comment ::no-provider-or-workload-ports)
