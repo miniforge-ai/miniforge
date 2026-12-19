@@ -40,6 +40,7 @@
    [:run-limited-workflow! {:optional true} fn?]
    [:write-ready? {:optional true} fn?]
    [:recover-workflow! {:optional true} fn?]
+   [:run-claimed-workflow! {:optional true} fn?]
    [:with-run! {:optional true} fn?]])
 
 (defn ^{:stratum 0} resource-limits?
@@ -93,6 +94,8 @@
    `:run-limited-workflow!` receives the same arguments plus the requested
    resources, enforces them for that execution, and returns the same outcome.
    An optional bounded :write-ready? probe confirms the driver's required stores.
+   :run-claimed-workflow! receives the loaded workflow, run ID, inputs,
+   resources and the expected admitted attempt on an initial launch.
    :recover-workflow! receives the loaded workflow, run ID, inputs,
    resources and exact attempt. With this port configured both initial and
    recovery execution can return :pending to leave a running attempt for

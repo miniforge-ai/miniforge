@@ -68,6 +68,9 @@
            :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
            :run-limited-workflow! (partial placement/run-workflow! runtime)}
     recover-plan! (assoc :with-run! (partial supervisor/with-run! environment)
+                         :run-claimed-workflow! (fn [workflow id inputs resources attempt]
+                                                  (placement/run-workflow! (assoc runtime :expected-attempt attempt)
+                                                                           workflow id inputs resources))
                          :recover-workflow!
                          (partial supervisor/recover! runtime resume! cleanup!))))
 

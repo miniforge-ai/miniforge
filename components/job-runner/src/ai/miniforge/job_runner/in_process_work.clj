@@ -36,15 +36,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} execute!
-  [{:keys [load-workflow run-workflow! run-limited-workflow! recover-workflow!]}
-   {:launch/keys [workflow run-id inputs resources recovery-attempt]}]
+  [{:keys [load-workflow run-workflow! run-limited-workflow! run-claimed-workflow! recover-workflow!]}
+   {:launch/keys [workflow run-id inputs resources attempt recovery-attempt]}]
   (let [loaded (load-workflow workflow)]
     (if (and loaded (not (anomaly/anomaly? loaded)))
       (if recovery-attempt
         (get outcomes (recover-workflow! loaded run-id inputs resources recovery-attempt) :pending)
-        (let [answer (if (seq resources)
-                       (run-limited-workflow! loaded run-id inputs resources)
-                       (run-workflow! loaded run-id inputs))]
+        (let [answer (cond
+                       run-claimed-workflow! (if attempt
+                                              (run-claimed-workflow! loaded run-id inputs resources attempt)
+                                              :failed)
+                       (seq resources) (run-limited-workflow! loaded run-id inputs resources)
+                       :else (run-workflow! loaded run-id inputs))]
           (if (and recover-workflow! (= :pending answer)) :pending (get outcomes answer :failed))))
       (if recovery-attempt :pending :failed))))
 

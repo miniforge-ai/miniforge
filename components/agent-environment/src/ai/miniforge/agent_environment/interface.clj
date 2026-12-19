@@ -198,7 +198,8 @@
                (= (:acting/principal-id acting) (:environment/principal-id request)))
       (anomaly/let-ok [changed (controller/change-entry! c (lease/request-key request)
                                                         (partial lease/abandon-expired request ((:controller/clock c))))]
-        (contains? (get-in changed [:ledger/after :entry/abandoned-placements]) (lease/request-digest request))))))
+        (= (lease/request-digest request)
+           (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
 
 (defn ^{:stratum 0} placement-deleted?
   "True when the exact placement's provider deletion is verified in the lease ledger."

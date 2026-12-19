@@ -32,6 +32,7 @@
    [:launch/run-id :uuid]
    [:launch/workflow contract/WorkflowRef]
    [:launch/inputs (mu/get contract/SubmitRequest :inputs)]
+   [:launch/attempt {:optional true} pos-int?]
    [:launch/recovery-attempt {:optional true} pos-int?]
    [:launch/resources {:optional true} (mu/get contract/SubmitRequest :resources)]
    [:launch/claim! fn?]

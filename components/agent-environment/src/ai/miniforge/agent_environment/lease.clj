@@ -275,7 +275,7 @@
       {:entry/state :state/released :entry/generation 0
        :entry/request request :entry/request-digest digest
        :entry/environment nil :entry/claim nil :entry/no-workload? true
-       :entry/abandoned-placements #{digest}})
+       :entry/abandoned-placements {(:environment/placement-id request) digest}})
     entry))
 
 (defn ^{:stratum 2} acquire-decision
@@ -287,8 +287,7 @@
   [entry request now]
   (let [state (:entry/state entry)]
     (cond
-      (and (seq (:entry/abandoned-placements entry))
-           (contains? (:entry/abandoned-placements entry) (request-digest request)))
+      (contains? (:entry/abandoned-placements entry) (:environment/placement-id request))
       (decision :refuse :anomalies.agent-environment/environment-released)
       (or (nil? entry) (= :state/released state)) (decision :new)
       (not (same-request? entry request)) (decision :refuse :anomalies.agent-environment/conflicting-request)

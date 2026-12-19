@@ -78,7 +78,7 @@
         runner [launch]))
 
 (defn ^{:stratum 2} recover! [runner launch]
-  (call :recover! [:tuple [:and schema/Launch [:fn :launch/recovery-attempt]]] queued?
+  (call :recover! [:tuple [:and schema/Launch [:fn #(and (:launch/recovery-attempt %) (not (contains? % :launch/attempt)))]]] queued?
         (fn [adapter request]
           (cond
             (not (satisfies? protocol/RunningRecovery adapter))

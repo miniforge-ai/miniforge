@@ -88,12 +88,17 @@
 (defn ^{:stratum 2} run-workflow!
   ([runtime workflow run-id inputs resources]
    (run-workflow! runtime workflow run-id inputs resources nil))
-  ([{:keys [environment authority model-profile placement!] :as runtime} workflow run-id inputs resources handoff]
+  ([{:keys [environment authority model-profile gateway-url placement! expected-attempt] :as runtime} workflow run-id inputs resources handoff]
    (let [plan (placement! workflow run-id inputs resources)
          {:keys [acting provision-grant spend-grant request attempt config]} plan]
-     (if-not (matches? plan model-profile run-id resources)
+     (if-not (and (matches? plan model-profile run-id resources)
+                  (or (nil? expected-attempt) (= expected-attempt attempt)))
        :failed
-       (let [{:placement/keys [id request]} (or handoff ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))]
+       (let [{:placement/keys [id request]} (or handoff
+                                               (if (:recover-plan! runtime)
+                                                 ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                                                  {:prompt (:prompt plan) :profile model-profile :gateway-url gateway-url})
+                                                 ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))]
          (if-not (and (string? id) (m/validate env/Request request))
            (if (:recover-plan! runtime) :pending :failed)
            (let [placed (env/acquire! environment acting provision-grant request)

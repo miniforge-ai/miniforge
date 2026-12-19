@@ -35,10 +35,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch
-  [svc {:run/keys [id revision workflow]} {:keys [inputs resources]}]
+  [svc {:run/keys [id revision workflow attempt]} {:keys [inputs resources]}]
   (let [claimed-attempt (atom nil)]
     (cond-> {:launch/run-id id
             :launch/workflow workflow
+            :launch/attempt (inc attempt)
             :launch/inputs inputs
             :launch/claim! (fn []
                              (let [answer (outcome/claim! svc id revision)]
