@@ -44,4 +44,4 @@ Depends on #3085. The dispatch check in #3094 consumes this exact owner.
 
 ## Checklist
 
-- [ ] Verify both runtimes, CI and both current-head reviews before merge.
+Verify both runtimes, CI and both current-head reviews before merge.

@@ -25,7 +25,29 @@
   (let [request (assoc (fixture/stop-request id) :workflow/identity-digest fixture/identity-digest)]
     (grant/full-stop-identified-run-authority! root request)))
 
+(defn- ^{:stratum 0} publish-first! [operate! winner competing! root request budget]
+  (when (and (= :compare-bound (:record/operation request))
+             (compare-and-set! winner nil :publishing))
+    (reset! winner (competing!)))
+  (operate! root request budget))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-race! [stop-wins? root]
+  (let [id (random-uuid)
+        _ (is (= :active (:authority/state (register! root id))))
+        prior (:authority/attempt (advance! root id :authority/unowned))
+        winner (atom nil)
+        competing! (if stop-wins? #(stop! root id) #(advance! root id prior))]
+    (with-redefs [durability/operate-record!
+                  (partial publish-first! durability/operate-record! winner competing!)]
+      (is (= :conflict (:anomaly/type (advance! root id prior)))))
+    (is (= @winner (current root id)))
+    (if stop-wins?
+      (do (is (= :full-stop (:authority/state @winner)))
+          (is (= prior (:authority/fenced-attempt @winner))))
+      (do (is (= :active (:authority/state @winner)))
+          (is (= 2 (get-in @winner [:authority/attempt :authority/fence-generation])))))))
 
 (defn- ^{:stratum 1} check-transfer! [root]
   (let [id (random-uuid)
@@ -82,5 +104,9 @@
 
 (deftest ^{:stratum 2 :integration true} test-reconcile-a-lost-acknowledgment-after-reopen
   (native/call-with-root check-uncertain!))
+
+(deftest ^{:stratum 2 :integration true} test-transfer-cannot-overwrite-a-concurrent-owner-or-stop
+  (doseq [stop-wins? [false true]]
+    (native/call-with-root (partial check-race! stop-wins?))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.execution-grant.run-attempt-integration-test))
