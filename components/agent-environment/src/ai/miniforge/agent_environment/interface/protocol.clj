@@ -38,7 +38,9 @@
      leaves earlier steps applied and later ones unattempted.")
   (observe [provider target]
     "`{:observed/uid s-or-nil :observed/generation n-or-nil :observed/ready?
-     bool}` for `target`; the generation is the one recorded at provision.")
+     bool}` for `target`; the generation is the one recorded at provision.
+     For hosted calls the ledger supplies :target/placement-id and
+     :target/workload-uid, the workload identity returned by provision.")
   (exec! [provider target command]
     "Run `{:exec/argv [s] :exec/timeout-ms n}`. Returns `{:exec/exit n
      :exec/stdout s :exec/stderr s}`. Refuses a target whose UID differs. A

@@ -39,6 +39,7 @@
    [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.agent-environment-kubernetes.termination :as termination]
+   [ai.miniforge.agent-environment-kubernetes.worker-guard :as guard]
    [ai.miniforge.agent-environment-kubernetes.workload :as workload]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -153,14 +154,15 @@
    carries that same label, runs on that mapping's RuntimeClass and shows
    every declared service ready: a replacement pod labelled or placed for
    weaker isolation is never ready."
-  [settings run namespace known]
+  [settings run {:target/keys [namespace] :as target} known]
   (let [uid (:namespace/uid known)
         label (:namespace/isolation known)
         runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
         pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
         environment-uid (when uid (handle/environment-uid (:cluster/uid known) uid))
         ready? (and (not (:namespace/terminating? known))
-                    (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
+                    (handle/current-profile? settings known) (readiness/ready? settings runtime label pod)
+                    (guard/allowed? settings run target known pod))]
     {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
 
 (defn- ^{:stratum 0} namespace-read
@@ -276,12 +278,16 @@
       (not= (:handle/cluster-uid bound) (:cluster/uid known)) (cluster-mismatch target known)
       (not= (:handle/namespace-uid bound) (:namespace/uid known)) (missing target)
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
+      (and (= :checks/profile checks) (or (:target/placement-id target) (:namespace/placement-id known))
+           (not (:observed/ready? (observed-state settings run target known))))
+      (env/port-anomaly :anomalies.agent-environment/environment-not-ready {})
       :else (f run (on-namespace target bound known)))))
 
 (defn- ^{:stratum 1} preflight-failures [{:keys [settings clock] :as provider} request]
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
+      (guard/unavailable? settings request) [:anomalies.agent-environment-kubernetes/invalid-settings]
       (room/unavailable? settings request (clock)) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
@@ -301,7 +307,8 @@
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
         created (when cluster-uid (cluster/create! run (manifests/namespace-manifest target request profile)))
         uid (some-> created cluster/parsed :metadata :uid)
-        placed (when uid (assoc target :target/uid uid))
+        placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
+                                :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pod (when placed (workload/provision! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
@@ -319,7 +326,7 @@
     (cond
       (anomaly/anomaly? known) known
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
-      :else (let [seen (observed-state settings run namespace known)]
+      :else (let [seen (observed-state settings run target known)]
               (if (and verify-namespace? (:observed/ready? seen))
                 (anomaly/let-ok [current (cluster/namespace-identity run namespace)]
                   (assoc seen :observed/ready? (= known current)))
@@ -344,9 +351,12 @@
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
-    (if (room/unavailable? settings request (clock))
+    (cond
+      (guard/unavailable? settings request)
+      {:provision/uid nil :provision/steps [(step/named :step/worker-policy :outcome/failed)]}
+      (room/unavailable? settings request (clock))
       {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
-      (provision this target request)))
+      :else (provision this target request)))
   (observe [this target] (observe settings target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile

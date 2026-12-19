@@ -17,8 +17,8 @@ miniforge owns those.
 
 Each thing miniforge needs from a host is a port: a Clojure protocol in
 miniforge. Every port has a fake for unit tests, a local adapter that runs
-on one machine, and a conformance fixture that runs the same checks against
-any adapter. A hosting target is a set of adapters plus a passing run of
+on one machine, and a conformance fixture. The fixture runs the same checks
+against any adapter. A hosting target is a set of adapters plus a passing run of
 the conformance suite. The target's owner writes and qualifies any adapter
 miniforge does not ship. No code in miniforge branches on a cloud vendor;
 vendor differences live in adapters and their configuration.
@@ -46,39 +46,38 @@ Where agent environments run: one namespace and one pod per environment.
       `pods/exec`. There is no `kubectl cp`.
    4. Delete the namespace with a UID precondition, so a recreated namespace
       of the same name is never deleted as the old one.
-4. Must grant the provider account (`provider-rbac.yaml`): namespaces get,
-   list, watch, create and delete; pods get, list, watch and create;
-   `pods/exec` get and create; runtime classes get; nodes list; `/readyz`
-   get.
-5. Must refuse the provider account. Two ValidatingAdmissionPolicies in
+4. Grant the provider account namespace get, list, watch, create and delete.
+   Allow pod get, list, watch, create and delete, plus `pods/exec` get and create.
+   Allow runtime class get, node list and `/readyz` get. Bind NetworkPolicy create and list through the namespace role
+   only. The provider needs no policy update, patch or delete permission.
+5. Must refuse the provider account. ValidatingAdmissionPolicies in
    `provider-rbac.yaml` enforce this on Kubernetes 1.30 and later:
    1. Namespace create and delete, pod create and exec outside namespaces
       labelled `app.kubernetes.io/managed-by=miniforge-agent-environment`.
    2. A new namespace that does not enforce pod security `restricted` at
       `latest`, and a pod in a namespace that does not.
    3. A pod that shares a host namespace, mounts any volume but
-      `emptyDir`, runs as root or under a seccomp profile other than the
-      runtime default, runs above priority 0, or may take more than 30
-      seconds to stop. A workload in a keyed room may also mount its key.
+      `emptyDir` or runs as root. Refuse nondefault seccomp profiles,
+      priority above 0 and termination grace over 30 seconds. A workload in a keyed room may also mount its key.
    4. A container that keeps any capability, can escalate privilege, binds
       a host port, or sets its own security options.
    5. A container with a liveness or startup probe, a lifecycle hook, an
       HTTP or gRPC readiness probe, or a TCP readiness probe naming a host.
    6. Pod reads outside the provider's own namespaces. A pod on a runtime
-      class, node selector or tolerations other than the configured ones,
-      or with a `nodeName`, affinity, topology spread or scheduler of its
+      class, node selector or tolerations outside the settings. Refuse a
+      pod with a `nodeName`, affinity, topology spread or scheduler of its
       own.
-6. Must refuse tenant workloads and every other principal the target owner
-   does not trust: creating workloads in the provider's namespaces, and
-   editing its account, bindings or admission policies. The owner's
+6. Prevent tenant workloads and other untrusted principals from creating
+   workloads in the provider's namespaces. Deny them edits to its account,
+   bindings and admission policies. The owner's
    administrators keep those rights. The owner's policy engine enforces
    this, whichever one they use.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
    declares. Another environment, the cloud metadata address and, without a
    namespace key, the Kubernetes API are never among them.
-   1. Enforcement is the target's, for example the platform-owned namespace
-      envelope in #2505. The provider adds network policies of its own only
-      to a namespace with a key.
+   1. MiniForge checks the policy before launching a hosted worker.
+      The target must enforce it from the first packet. Keyed shared-kernel
+      rooms keep their separate room and API policies.
    2. `run-egress-conformance` (`agent-environment` interface) tries TCP
       from inside a sandbox on the target's own data path, whoever installs
       the policy. The owner names receivers that a sandbox may reach and
@@ -100,6 +99,44 @@ Where agent environments run: one namespace and one pod per environment.
     objects by name are read from the API server's own list. The check of
     them is unrun on a cluster that cannot list every grant.
 
+#### Hosted native worker egress
+
+Supply `:kubernetes/worker-egress` in trusted provider settings. The following
+addresses are fictional. Use the same configuration for `install-access!` and
+`create-provider`. Reinstall access after changing endpoints and drain old leases.
+
+```edn
+{:kubernetes/worker-egress
+ {:gateway [{:ip "192.0.2.4" :port 8443}]
+  :dns [{:ip "192.0.2.53" :port 53}]}}
+```
+
+Both lists must contain exact IPv4 addresses and numeric ports. Choose only
+the approved gateway behind the runner's gateway URL and the cluster resolver.
+The gateway gets TCP and DNS gets TCP and UDP. Each rule pairs one /32 with one
+port and protocol. Never derive destinations from a job or worker input.
+
+The hosted runner tags each placement, including fresh checkpoint successors.
+Without settings, the provider refuses the placement. Before creating its pod,
+the provider creates and reads back one egress policy covering every pod in
+the lease namespace. It denies all other egress. Admission checks the configured
+destinations and the lease identity. The provider rejects any second policy
+because Kubernetes combines grants across policies.
+
+Readiness, recovery, commands and file operations check the live policy set.
+The original workload, policy, placement, namespace, generation and cluster must match. A failed or incomplete read
+blocks launch.
+Cancel and release retain their identity checks so drift cannot prevent cleanup.
+Ordinary untagged qualification environments still exercise the target's own rules.
+
+The platform must exclude other writers, protect the admission parameter and
+prevent policy deletion while workers run. API reads and exec are separate
+operations. Qualify the CNI on the actual dedicated runtime, including startup,
+Service address translation, TCP and UDP DNS and gateway access.
+Confirm denial of paths to node services, metadata, the API and other tenants. Verify that DNS cannot
+relay arbitrary traffic. Run the owner checks below as well. Their TCP probes
+alone cannot establish worker enforcement or UDP behavior.
+
 ### 2. Image registry
 
 Where a run's built images are pushed and pulled.
@@ -118,16 +155,16 @@ Where a run's built images are pushed and pulled.
    a token service that miniforge runs.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
-5. Must refuse: any repository outside the prefix, any other run's or
-   tenant's prefix, an expired or revoked credential, a credential with
-   the wrong secret, and credential issue to anything but trusted miniforge
-   code.
+5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
+   Reject expired or revoked credentials and incorrect secrets.
+   Issue credentials only to trusted miniforge code.
 6. Conformance: `run-conformance` (`registry-scope` interface) checks any
    adapter. It pushes and pulls through the registry itself, because the
    issuer's word for what a credential may do proves nothing. The adapter's
    owner supplies the push and the pull. They also supply another
-   registry's host, and how to put an image anywhere, wait out an expiry,
-   cut the registry off, and ask for a credential as another identity.
+   registry's host and a way to put an image anywhere.
+   They provide ways to wait out an expiry, cut the registry off
+   and ask for a credential as another identity.
    Without one of those five, the checks that need it are unrun.
 7. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no

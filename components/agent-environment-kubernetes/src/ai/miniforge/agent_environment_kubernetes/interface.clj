@@ -38,7 +38,10 @@
    level to its RuntimeClass (nil for the node default) and node selector.
    To offer keys for shared-kernel workloads with default placement and no
    sidecars, set `:kubernetes/room-api` to a vector of API Service and backend
-   endpoints, each an IPv4 `:ip` and TCP `:port`. Omitted by default."
+   endpoints, each an IPv4 `:ip` and TCP `:port`. Hosted placements require
+   `:kubernetes/worker-egress` with nonempty `:gateway` (TCP) and `:dns`
+   (TCP and UDP) vectors of exact IPv4 and port pairs. Neither setting
+   has a default."
   settings/Settings)
 
 (defn ^{:stratum 0} default-settings
