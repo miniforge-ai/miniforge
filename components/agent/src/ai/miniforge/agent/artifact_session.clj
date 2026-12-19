@@ -470,7 +470,9 @@
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
-   `disallowed-tools` applied (e.g. a reviewer that must not Write).
+   `disallowed-tools` applied (e.g. a reviewer that must not Write), the
+   MCP denies of the session's `:role` (every MCP tool for a session with
+   no role) and the managed denies (`write-cursor-permissions!`).
 
    No-op for capsule sessions — Cursor configs are host-only — and for a
    session with no config root, which would otherwise write into the JVM's
@@ -481,6 +483,7 @@
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
     (write-cursor-permissions! (:config-root session)
+                               (:role session)
                                (:mcp-allowed-tools session)
                                disallowed-tools)))
 
@@ -527,7 +530,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
