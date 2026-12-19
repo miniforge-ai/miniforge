@@ -1,7 +1,9 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-grant-window
-  (:require [ai.miniforge.execution-grant.interface :as grant])
+  (:require [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.phase-opsv.run-control :as control]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.time Duration]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -11,11 +13,14 @@
 (defn- ^{:stratum 0} allowed? [current record now]
   (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record) :usage/count 1} now)))
 
-(defn- ^{:stratum 0} with-current! [directory current live? submit!]
-  (let [id (:grant/id current)]
-    (grant/with-admission! directory [id]
-      #(when (= current (grant/current directory id))
-         (submit! live?)))))
+(defn- ^{:stratum 0} with-current! [runtime current live? submit!]
+  (let [id (:grant/id current)
+        directory (:authority-directory runtime)]
+    (try+
+      (grant/with-admission! directory [id]
+        #(when (= current (grant/current directory id))
+           (submit! live?)))
+      (finally (control/retry-stopped-grant! (:control runtime) id (:clock runtime))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -30,7 +35,7 @@
   (let [start (monotonic-nanos)
         now ((:clock runtime))]
     (when (allowed? current record now)
-      (partial with-current! (:authority-directory runtime) current
+      (partial with-current! runtime current
                (partial live? start (Duration/between now (:grant/expires-at current)))))))
 
 (comment ::launch-time-only-never-a-response-timeout)

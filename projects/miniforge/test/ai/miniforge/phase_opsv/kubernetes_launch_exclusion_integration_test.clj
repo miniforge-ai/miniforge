@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-launch-exclusion-integration-test
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [clojure.test :refer [deftest is]])
   (:import [java.util.concurrent CompletableFuture]))
@@ -9,6 +10,30 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} timeout-ms 15000)
+
+(deftest ^{:stratum 0} test-stop-during-start-persists-revocation-before-the-pending-reply
+  (trial/with-executable
+    (fn [{:keys [host/supervisor host/clock] :as fixture}]
+      (let [pending (CompletableFuture.)
+            start! http/start!
+            observe! http/observe!
+            stop! (fn [prepared]
+                    (let [handle (start! prepared)
+                          report (phase/stop-supervised-runs! supervisor @clock)]
+                      (is (false? (:cleanup-confirmed? report)))
+                      (is (nil? (:grant/revoked-at (trial/current-grant fixture))))
+                      handle))
+            confirm! (fn [& args]
+                       (is (not (.isDone pending)))
+                       (is (some? (:grant/revoked-at (trial/current-grant fixture))))
+                       (.complete pending (trial/response fixture))
+                       (apply observe! args))]
+        (try
+          (with-redefs [http/start! stop! http/observe! confirm!]
+            (let [[result calls] (trial/execute-response fixture pending (constantly nil))]
+              (is (= :succeeded (:effect/state result)))
+              (is (= 1 (count (trial/mutations calls))))))
+          (finally (.cancel pending true)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
