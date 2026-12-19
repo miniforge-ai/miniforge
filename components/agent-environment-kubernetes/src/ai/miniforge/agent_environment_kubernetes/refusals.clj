@@ -123,32 +123,16 @@
             [[:refusal/without-toleration toleration]
              (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
 
-(def ^{:private true :stratum 0} never-in-its-namespace
-  "Verbs, and the resources they are refused on, where the provider has its
-   pods. Server-side apply makes an object with `create` and `patch` of its
-   name, so `patch` is refused wherever `create` is."
-  [[["get" "list" "watch"] ["secrets"]]
-   [["patch" "update"] ["pods" "pods/ephemeralcontainers" "pods/status" "pods/resize" "rolebindings.rbac.authorization.k8s.io"]]
-   [["create"] ["serviceaccounts/token" "pods/binding" "bindings"]]
-   [["create" "patch" "update"] ["deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
-                                 "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
-   [["escalate"] ["roles.rbac.authorization.k8s.io"]]
-   [["impersonate"] ["serviceaccounts"]]])
+(def ^{:private true :stratum 0} proxy-verbs
+  ["get" "create" "update" "patch" "delete"])
 
-(def ^{:private true :stratum 0} never-on-the-cluster
-  "Verbs, and the resources without a namespace that they are refused on."
-  [[["patch" "update"] ["namespaces" "namespaces/status"]]
-   [["update"] ["namespaces/finalize"]]
-   [["get" "create"] ["nodes/proxy"]]
-   [["patch" "update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
-   [["create" "patch" "update"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
-                                 "certificatesigningrequests.certificates.k8s.io"
-                                 "mutatingwebhookconfigurations.admissionregistration.k8s.io"
-                                 "validatingwebhookconfigurations.admissionregistration.k8s.io"
-                                 "mutatingadmissionpolicies.admissionregistration.k8s.io"
-                                 "mutatingadmissionpolicybindings.admissionregistration.k8s.io"]]
-   [["escalate"] ["clusterroles.rbac.authorization.k8s.io"]]
-   [["impersonate"] ["users" "groups"]]])
+(def ^{:private true :stratum 0} admission-resources
+  ["mutatingwebhookconfigurations.admissionregistration.k8s.io"
+   "validatingwebhookconfigurations.admissionregistration.k8s.io"
+   "mutatingadmissionpolicies.admissionregistration.k8s.io"
+   "mutatingadmissionpolicybindings.admissionregistration.k8s.io"
+   "validatingadmissionpolicies.admissionregistration.k8s.io"
+   "validatingadmissionpolicybindings.admissionregistration.k8s.io"])
 
 (defn- ^{:stratum 0} granting
   "The question for each verb on each resource of `table`, in `namespace`
@@ -186,6 +170,31 @@
     (assoc (first containers) :name name)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:private true :stratum 1} never-in-its-namespace
+  "Verbs, and the resources they are refused on, where the provider has its
+   pods. Server-side apply makes an object with `create` and `patch` of its
+   name, so `patch` is refused wherever `create` is."
+  [[["get" "list" "watch"] ["secrets"]]
+   [["patch" "update"] ["pods" "pods/ephemeralcontainers" "pods/status" "pods/resize" "rolebindings.rbac.authorization.k8s.io"]]
+   [["create"] ["serviceaccounts/token" "pods/binding" "bindings"]]
+   [proxy-verbs ["services/proxy"]]
+   [["create" "patch" "update"] ["deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
+                                 "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
+   [["escalate"] ["roles.rbac.authorization.k8s.io"]]
+   [["impersonate"] ["serviceaccounts"]]])
+
+(def ^{:private true :stratum 1} never-on-the-cluster
+  "Verbs, and the resources without a namespace that they are refused on."
+  [[["patch" "update"] ["namespaces" "namespaces/status"]]
+   [["update"] ["namespaces/finalize"]]
+   [proxy-verbs ["nodes/proxy"]]
+   [["patch" "update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
+   [["create" "patch" "update"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
+                                 "certificatesigningrequests.certificates.k8s.io"]]
+   [["create" "patch" "update" "delete" "deletecollection"] admission-resources]
+   [["escalate"] ["clusterroles.rbac.authorization.k8s.io"]]
+   [["impersonate"] ["users" "groups"]]])
 
 (defn ^{:stratum 1} role-probes
   "Test unrestricted bind of a namespaced Role in all three scopes."
@@ -399,7 +408,8 @@
         (mapcat (partial granting [[["get" "list" "watch"] ["pods"]]
                                    [["get"] ["pods/log" "pods/attach" "pods/portforward"
                                                          "pods/status" "pods/ephemeralcontainers" "pods/resize"]]
-                                   [["create"] ["pods/attach" "pods/portforward"]]]))
+                                   [["create"] ["pods/attach" "pods/portforward"]]
+                                   [proxy-verbs ["pods/proxy"]]]))
         foreign-namespaces))
 
 (def ^{:stratum 2} verbs

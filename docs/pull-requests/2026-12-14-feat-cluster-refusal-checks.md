@@ -167,6 +167,11 @@ the opt-in `agent-environments` project uses it.
     foreign pod status/ephemeralcontainers/resize reads, and namespace status
     and finalize writes.
 
+26. Direct authorization and named-grant discovery cover mutations and
+    deletions of any admission policy or webhook, including target-owned
+    objects. They also check all HTTP proxy verbs on foreign pods, services
+    in the inspected namespaces, and nodes.
+
 ## Testing Plan
 
 1. Thirty-four unit tests run the checks against a scripted API server that

@@ -604,8 +604,12 @@
     (is (= {:check/foreign-bindings-refused {:refusal/other-role :answer/admitted}}
            (wrong-answers results)))))
 
-(deftest ^{:stratum 1} independently-authorized-subresources-are-refused-test
+(deftest ^{:stratum 1} independently-authorized-resources-are-refused-test
   (let [own-scopes (cons :own refusals/foreign-namespaces)
+        proxy-verbs ["get" "create" "update" "patch" "delete"]
+        admission-kinds ["mutatingwebhookconfigurations" "validatingwebhookconfigurations"
+                         "mutatingadmissionpolicies" "mutatingadmissionpolicybindings"
+                         "validatingadmissionpolicies" "validatingadmissionpolicybindings"]
         cases (concat (for [resource ["pods/binding" "bindings"] scope own-scopes]
                         [:check/other-verbs-refused "create" resource scope])
                       (for [verb ["patch" "update"] resource ["pods/status" "pods/resize"] scope own-scopes]
@@ -613,9 +617,18 @@
                       (for [[verb resource] [["patch" "namespaces/status"] ["update" "namespaces/status"] ["update" "namespaces/finalize"]]]
                         [:check/other-verbs-refused verb resource nil])
                       (for [resource ["pods/status" "pods/ephemeralcontainers" "pods/resize"] scope refusals/foreign-namespaces]
-                        [:check/foreign-pods-refused "get" resource scope]))]
+                        [:check/foreign-pods-refused "get" resource scope])
+                      (for [verb proxy-verbs scope refusals/foreign-namespaces]
+                        [:check/foreign-pods-refused verb "pods/proxy" scope])
+                      (for [verb proxy-verbs scope own-scopes]
+                        [:check/other-verbs-refused verb "services/proxy" scope])
+                      (for [verb proxy-verbs]
+                        [:check/other-verbs-refused verb "nodes/proxy" nil])
+                      (for [verb ["create" "patch" "update" "delete" "deletecollection"] kind admission-kinds]
+                        [:check/other-verbs-refused verb (str kind ".admissionregistration.k8s.io") nil]))]
     (doseq [[check verb resource scope] cases]
       (let [[kind subresource] (str/split resource #"/")
+            [rbac-kind api-group] (str/split kind #"\." 2)
             key (cond-> [:refusal/granted verb resource] scope (conj scope))
             query (fn [named?] (cond-> ["auth" "can-i" verb (if named? (str kind "/victim") kind)]
                                  subresource (conj (str "--subresource=" subresource))))
@@ -628,11 +641,17 @@
                        (and (= prefix (take (count prefix) args))
                             (if scope (and (= "-n" (nth args (count prefix) nil)) (scope? (last args)))
                                 (= (count prefix) (count args))))))
-            general (fn [call answer] (if (asked? call false) cluster/permitted answer))]
-        (is (= {check {key :answer/admitted}} (wrong-answers (first (checked general)))))
-        ;; A name-restricted create of a top-level resource is not authorized by Kubernetes.
-        (when (or (not= "create" verb) subresource)
-          (let [grant {:verbs [verb] :apiGroups [""] :resources [resource] :resourceNames ["victim"]}
+            general (fn [call answer] (if (asked? call false) cluster/permitted answer))
+            installed-kind (when (= "deletecollection" verb)
+                             ({"validatingadmissionpolicies" "ValidatingAdmissionPolicy"
+                               "validatingadmissionpolicybindings" "ValidatingAdmissionPolicyBinding"} rbac-kind))
+            expected (cond-> {key :answer/admitted}
+                       installed-kind (assoc [:refusal/all-installed installed-kind verb] :answer/admitted))]
+        (is (= {check expected} (wrong-answers (first (checked general)))))
+        ;; RBAC does not apply name restrictions to nameless requests.
+        (when (and (not= "deletecollection" verb) (or (not= "create" verb) subresource))
+          (let [grant {:verbs [verb] :apiGroups [(str api-group)]
+                       :resources [(cond-> rbac-kind subresource (str "/" subresource))] :resourceNames ["victim"]}
                 named (fn [call answer]
                         (cond (and (cluster/listing? call) (scope? (get-in call [:manifest :spec :namespace])))
                               (cluster/granting (conj cluster/own-grants grant))
