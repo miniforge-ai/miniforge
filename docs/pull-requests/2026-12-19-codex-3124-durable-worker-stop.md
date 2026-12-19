@@ -4,7 +4,13 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# Fence hosted worker authority on a durable cancellation
+# Fix: fence hosted worker authority on a durable cancellation
+
+## Overview and motivation
+
+Exact cancellation can publish its durable outcome before receipt storage or
+provider cleanup completes. A still-live worker must lose authority to start
+new operations or extend its credential at that decision.
 
 ## Base branch and dependencies
 
@@ -20,11 +26,30 @@ Application — worker-model hosted admission and placement authority.
 - Refuse credential issuance, renewal, and new worker-record operations as soon
   as the exact placement's cancelled outcome is durable or its state is uncertain.
 - Order hosted model spend claims and bearer mutations against the placement
-  decision. Preserve the existing exact stop and terminal effect recovery paths.
+  decision. The shared gate reads the placement outcome before separate stop
+  marker acknowledgment. The provider stop, cleanup and effect reconciliation
+  retain their existing authority paths.
 
 ## Validation
 
 - Exercise live credentials and a prepared model call before and after an
   interrupted cancellation publication, before cleanup can withdraw authority.
 - Inject cancellation between model preflight and its guarded spend claim.
-- Run targeted tests, normal pre-commit checks, CI and current-head review.
+- Targeted recovery, placement, cancellation and model tests passed (58 tests,
+  699 assertions). The final cancellation-fence suite passed (7 tests, 158
+  assertions). The regression also reproduces on the original main sources.
+- Run normal pre-commit checks, CI and current-head review.
+
+## Deployment plan
+
+Merge and release through the normal worker-model build. The gate uses the
+existing placement records and lock domain. No schema migration or runtime
+configuration change is required.
+
+## Checklist
+
+- [x] Implement and reproduce the regression against original main.
+- [x] Pass targeted tests and adversarial review.
+- [x] Pass normal pre-commit checks.
+
+CI and current-head Copilot review remain the merge gates.

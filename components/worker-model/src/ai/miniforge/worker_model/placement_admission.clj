@@ -46,3 +46,5 @@
          (nil? (:ledger/entry closing))
          (or (= ledger/absent outcome)
              (contains? #{:completed :failed} (get-in outcome [:ledger/entry :placement/outcome]))))))
+
+(comment (lock-id "fixture"))
