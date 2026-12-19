@@ -488,6 +488,33 @@
   [opts]
   (conformance/run-readiness opts))
 
+(defn ^{:stratum 0} run-egress-conformance
+  "Check that a sandbox reaches only the receivers its run declares: TCP,
+   tried from inside one. Takes `run-conformance`'s `:make-provider`,
+   `:await-ready` and `:isolation`. `:allowed` and `:refused` map a name of
+   the owner's to a receiver, `{:receiver/host :receiver/port}`. Without
+   one of each the check is unrun: a network that is down would pass, or
+   nothing would show what lies outside. A refused one is tried by the
+   address the suite finds for it, as a sandbox that may look up no name
+   would seem to be kept from it. The sandbox must also not reach
+   three other environments, nor the cloud metadata address. One of the
+   three is another tenant's, one of its own tenant in another run, and one
+   in its own run. `:receivers-in`, optional, names more that it must not reach:
+   given a function that runs an argv in the sandbox and returns its
+   `exec!` result, nil when there is no sandbox, it returns a map like
+   `:refused`.
+   `:answers`, optional, says whether a refused receiver answers; unless
+   given, the suite's own process connects to it. `:connect` and `:listen`,
+   optional, are for an image without busybox's `nc`: an argv that exits 0
+   once connected to the host and port added to it, and one that leaves a
+   listener running on the port added to it.
+   `:egress-check-answer-ms`, optional, bounds the whole check including all
+   four acquisitions, readiness waits and probes (default one hour).
+   The result shape is `run-conformance`'s. Its detail names receivers as
+   the owner did, not by address."
+  [opts]
+  (conformance/run-egress opts))
+
 (defn ^{:stratum 0} port-anomaly
   "The anomaly a provider returns from a readiness port call for `reason`,
    such as `:anomalies.agent-environment/observe-timeout`, with `data`:
