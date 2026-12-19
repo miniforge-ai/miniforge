@@ -117,8 +117,8 @@
    successor, and an anomaly keeps recovery pending. The ports callback receives
    the retained acceptance and admitted successor plan; it returns :ports for the
    checkpoint continuation gate and :restore! for verified destination restoration.
-   Reentered run-placed! must reconcile its business
-   effects and acceptance using the original run/attempt. It is responsible for independent business
+   Reentered run-placed! must reconcile its business effects and acceptance
+   using the original job run and the current worker session binding. It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
    a durable lease ledger. Pass the JobRunner settings EDN as the second arg."

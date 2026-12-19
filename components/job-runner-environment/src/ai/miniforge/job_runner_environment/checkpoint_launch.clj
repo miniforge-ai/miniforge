@@ -29,10 +29,12 @@
                                      {:keys [acting config prompt]} handoff binding lease ports restore!]
   (let [id (:placement/id handoff)
         candidate (get-in handoff [:placement/accepted-checkpoint :checkpoint/candidate])
-        submission {:submission/binding binding :submission/config config :submission/prompt prompt}]
-    (anomaly/let-ok [prepared (checkpoints/prepare-continuation! (assoc ports :environment environment) acting candidate submission)
-                     restored ((:restore-successor! authority) id binding prepared (partial restore! environment acting lease))]
-      (when (true? restored)
+        submission {:submission/binding binding :submission/config config :submission/prompt prompt}
+        prepare! #(checkpoints/prepare-continuation! (assoc ports :environment environment) acting candidate submission)]
+    (anomaly/let-ok [prepared (prepare!)
+                     restored ((:restore-successor! authority) id binding prepared (partial restore! environment acting lease))
+                     current (when (true? restored) (prepare!))]
+      (when (and (true? restored) (= prepared current))
         (let [recorded ((:record-launch! authority) binding model-profile gateway-url)]
           (or (boolean (:ledger/revision recorded)) ((:reconcile-launch! authority) binding model-profile gateway-url)))))))
 
@@ -59,7 +61,7 @@
 (defn ^{:stratum 2} start!
   "Called under the hosted supervisor's run lock. Reconfirm the exact reserved
    successor plan, acquire/attach its lease, confirm the continuation gate,
-   and acknowledge restoration before admitting a native launch. For a launch
+   and acknowledge restoration before rechecking the gate and admitting a native launch. For a launch
    that already has durable restoration evidence, reconcile its exact launch
    and resume without restoring over the worker. The trusted restore! port
    (controller, acting, lease, prepared continuation -> true or anomaly) must

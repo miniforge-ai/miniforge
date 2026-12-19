@@ -8,8 +8,9 @@
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.file-durability.interface :as durability]
-            [ai.miniforge.job-runner-environment.checkpoint-launch :as continuation]
-            [ai.miniforge.job-runner-environment.launch :as launch]
+                        [ai.miniforge.job-runner-environment.launch :as launch]
+            [ai.miniforge.job-runner-environment.session :as session]
+            [ai.miniforge.job-runner-environment.supervisor :as supervisor]
             [ai.miniforge.job-runner-environment.fixture :as fixture]
             [ai.miniforge.job-runner-environment.interface :as hosted]
             [ai.miniforge.worker-model.interface :as model]
@@ -123,35 +124,73 @@
                                       :provision-grant (replacement-grant! root acting provision-grant)
                                       :spend-grant (replacement-grant! root acting spend-grant))
             observed (atom nil) restorations (atom 0) launches (atom 0)
+            sessions (atom 0) started (atom nil)
             ports {:read-accepted! (:read-accepted! accepted) :read-checkpoint! (constantly (:checkpoint/workflow checkpoint))
                    :read-artifact-digest! (constantly nil) :read-effects! (fn [_] @observed) :reconcile! (constantly nil)}
             restore! (fn [controller actor lease prepared]
                        (swap! restorations inc)
                        (is (= checkpoint (:continuation/checkpoint prepared)))
                        (env/write-file! controller actor lease "/work/checkpoint.txt" "accepted fixture")
+                       (when (= 2 @restorations) (reset! observed nil))
                        (= "accepted fixture" (env/read-file controller actor lease "/work/checkpoint.txt")))
-            start! #(continuation/start! (assoc options :authority authority) next-plan id ports restore!)]
+            runtime (assoc options :authority authority :recover-plan! (fn [& _] original)
+                                   :continuation-plan! (fn [_ id _ _ _ retained _]
+                                                         (is (= run-id id))
+                                                         (is (= checkpoint (:checkpoint/candidate retained)))
+                                                         next-plan)
+                                   :continuation-ports! (fn [_ _] {:ports ports :restore! restore!}))
+            recover! #(supervisor/recover! runtime (constantly nil) (partial hosted/recover-placement! environment authority)
+                                            (constantly {:fixture/workflow true}) run-id {} {} 1)]
         (with-redefs [launch/start-worker! (fn [_ _ lease successor-id binding _]
                                              (swap! launches inc)
                                              (is (= "accepted fixture" (env/read-file environment acting lease "/work/checkpoint.txt")))
                                              (is (true? ((:launch-recorded? authority) binding)))
                                              (is (string? (:placement/restore-digest ((:successor-placement! authority) id))))
-                                             {:session binding :lease lease :id successor-id})]
-          (is (anomaly/anomaly? (start!)))
+                                             (reset! started {:session binding :lease lease :id successor-id}))
+                      session/execute! (fn [_ _ _ _ id _]
+                                         (is (= run-id id))
+                                         (if (= 1 (swap! sessions inc)) :pending :completed))]
+          (is (= :pending (recover!)))
           (is (= [0 0] [@restorations @launches]))
           (reset! observed [])
           (let [lost? (atom false)
                 outage (anomaly/anomaly :unavailable "fixture restoration publication lost" {})
                 failed (with-redefs [durability/publish-bytes! (partial lose-publication! ":placement/restore-digest" lost? outage durability/publish-bytes!)]
-                         (start!))
-                _ (is @lost?)
-                _ (is (anomaly/anomaly? failed))
-                _ (is (= [1 0] [@restorations @launches]))
-                started (start!)
-                resumed (start!)]
-            (is (= started resumed))
-            (is (= [2 2] [@restorations @launches]))
-            (is (= 2 (get-in started [:session :worker/attempt])))
-            (is (> (get-in started [:session :worker/lease-generation]) (:worker/lease-generation old-binding)))
-            (is (not= (:worker/environment-uid old-binding) (get-in started [:session :worker/environment-uid])))
-            (is (true? (hosted/recover-placement! environment authority ((:successor-placement! authority) id))))))))))
+                         (recover!))]
+            (is @lost?)
+            (is (= :pending failed))
+            (is (= [1 0] [@restorations @launches]))
+            (is (= :pending (recover!)))
+            (is (= [2 0] [@restorations @launches]))
+            (reset! observed [])
+            (is (= :pending (recover!)))
+            (is (= 2 (get-in @started [:session :worker/attempt])))
+            (is (> (get-in @started [:session :worker/lease-generation]) (:worker/lease-generation old-binding)))
+            (is (not= (:worker/environment-uid old-binding) (get-in @started [:session :worker/environment-uid])))
+            (is (= :completed (recover!)))
+            (is (= :completed (recover!)))
+            (is (= [2 2 2] [@restorations @launches @sessions]))
+            (is (= :completed (:placement/outcome ((:successor-placement! authority) id))))
+            (is (true? (env/placement-deleted? environment acting (:lease @started))))))))))
+
+(deftest ^{:stratum 1} failed-placement-without-accepted-checkpoint-finishes-original-job
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            run-id (random-uuid)
+            {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+            id (:placement/id intent)
+            lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request intent)))
+            binding (worker/bind acting lease spend-grant config attempt)
+            _ (is (:ledger/revision ((:record-placement-lease! authority) id lease binding)))
+            _ (is (true? ((:record-placement-outcome! authority) id :failed)))
+            _ (is (true? (hosted/recover-placement! environment authority ((:supervised-placement! authority) run-id 1))))
+            runtime (assoc options :authority authority :continuation-plan! (fn [& _] (throw (ex-info "unexpected plan" {}))))]
+        (is (nil? ((:continuation-source! authority) id)))
+        (is (= :failed (supervisor/recover! runtime (constantly nil) (partial hosted/recover-placement! environment authority)
+                                            (constantly {:fixture/workflow true}) run-id {} {} 1)))
+        (is (= {:placement/absent? true} ((:successor-placement! authority) id)))))))
