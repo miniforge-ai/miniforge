@@ -126,7 +126,40 @@ def verified_tree(parent: str, sha: str) -> str:
     return tree
 
 
+def published_head() -> str | None:
+    branch = git("branch", "--show-current").decode().strip()
+    if not branch or branch in {STATE, "main"}:
+        raise ValueError("Expected an implementation branch")
+    ref = "refs/heads/" + branch
+    remote = git("ls-remote", "--refs", "origin", ref).decode().strip()
+    if not remote:
+        return None
+    sha, name = remote.split("\t")
+    if name != ref:
+        raise ValueError("Unexpected remote branch")
+    return oid(sha)
+
+
 # Layer 2
+def sign_changes(parent: str, tree: str, message: str, state: bool) -> str:
+    diff = changes(parent, tree, state)
+    if not state and (existing := published_head()):
+        if verified_tree(parent, existing) != tree:
+            raise ValueError("Published head differs from reviewed tree")
+        return existing
+    with staging(parent) as branch:
+        for batch in batches(diff, state):
+            sha = create(branch, parent, message, batch)
+            remote = verified_tree(parent, sha)
+            if changes(parent, remote, state) != batch:
+                raise ValueError("Signed changes differ from intended files")
+            parent = sha
+    if remote != tree:
+        raise ValueError("Remote tree differs from local tree")
+    return sha
+
+
+# Command interface
 def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or not os.environ.get("GH_TOKEN"):
         raise ValueError("Catalog signing requires a hosted App token")
@@ -143,17 +176,7 @@ def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
         parent, tree = head, oid(value("write-tree"))
     if not message:
         raise ValueError("Empty catalog commit message")
-    state = candidate is None
-    diff = changes(parent, tree, state)
-    with staging(parent) as branch:
-        for batch in batches(diff, state):
-            sha = create(branch, parent, message, batch)
-            remote = verified_tree(parent, sha)
-            if changes(parent, remote, state) != batch:
-                raise ValueError("Signed changes differ from intended files")
-            parent = sha
-    if remote != tree:
-        raise ValueError("Remote tree differs from local tree")
+    sha = sign_changes(parent, tree, message, candidate is None)
     git("update-ref", "HEAD", sha, head)
     return sha
 

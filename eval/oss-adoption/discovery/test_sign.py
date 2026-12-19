@@ -63,12 +63,36 @@ class SigningTests(unittest.TestCase):
         with patch.dict(os.environ, TOKEN), patch.object(sign, "git", return_value=b"1") as git, \
                 patch.object(sign, "changes", return_value=DIFF) as changes, patch.object(sign, "api"), \
                 patch.object(sign, "verified_tree", return_value=TREE), \
+                patch.object(sign, "published_head", return_value=None), \
                 patch.object(sign, "create", return_value=SIGNED), \
                 patch.object(sign, "value", side_effect=values) as value:
             self.assertEqual(SIGNED, sign.prepare(None, (BASE, HEAD)))
             self.assertIn(call("rev-parse", HEAD + "^{tree}"), value.call_args_list)
             changes.assert_called_with(BASE, TREE, False)
             git.assert_called_with("update-ref", "HEAD", SIGNED, HEAD)
+
+    def test_replay_reuses_only_an_identical_verified_head(self) -> None:
+        remote = [b"mf/fixture\n", f"{SIGNED}\trefs/heads/mf/fixture\n".encode()]
+        with patch.object(sign, "git", side_effect=remote * 3), patch.object(sign, "changes", return_value=DIFF), \
+                patch.object(sign, "verified_tree", side_effect=[TREE, HEAD, ValueError("unsigned")]) as verify, \
+                patch.object(sign, "api") as api:
+            self.assertEqual(SIGNED, sign.sign_changes(BASE, TREE, "message", False))
+            for error in ["Published head differs", "unsigned"]:
+                with self.assertRaisesRegex(ValueError, error):
+                    sign.sign_changes(BASE, TREE, "message", False)
+            self.assertEqual([call(BASE, SIGNED)] * 3, verify.call_args_list)
+            api.assert_not_called()
+
+    def test_mismatch_cleans_up_staging_without_moving_the_target(self) -> None:
+        with patch.object(sign, "git", return_value=b"1") as git, patch.object(sign, "api") as api, \
+                patch.object(sign, "changes", side_effect=[DIFF, DIFF[:1], DIFF, DIFF]), \
+                patch.object(sign, "verified_tree", return_value=HEAD), \
+                patch.object(sign, "create", return_value=SIGNED):
+            for error in ["Signed changes differ", "Remote tree differs"]:
+                with self.assertRaisesRegex(ValueError, error):
+                    sign.sign_changes(BASE, TREE, "message", True)
+                api.assert_called_with(api.call_args_list[-2].kwargs["ref"], delete=True)
+            self.assertNotIn("update-ref", [c.args[0] for c in git.call_args_list])
 
     def test_wrong_branch_moved_head_extra_parent_and_missing_token_fail_before_upload(self) -> None:
         with patch.dict(os.environ, TOKEN), patch.object(sign, "api") as api:

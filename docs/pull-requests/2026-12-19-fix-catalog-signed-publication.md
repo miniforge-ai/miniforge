@@ -17,10 +17,11 @@ checkouts. Giving the implementation job a long-lived signing credential would e
 
 ## Changes in detail
 
-Use the GitHub Git database API to reconstruct a staged catalog tree or an approved worker tree from Git
-objects. Let GitHub sign as the App. Check the verification result, parent, tree and fetched commit before
-moving the local branch and using the existing push paths. Keep the worker read-only and use a disposable
-SSH identity for its local commits. The trusted job publishes a new signed commit for the reviewed tree.
+Use GitHub's `createCommitOnBranch` mutation on a temporary branch and remove it after verification.
+Check each signature, parent and batch of file changes and the final tree before publishing to the target.
+Split large state updates across signed commits. Keep the worker read-only and use a disposable SSH identity
+for its local commits. The trusted job signs the reviewed tree separately. On retry, reuse an existing
+implementation head only after verifying its signature, parent and tree.
 
 ## Testing plan
 
