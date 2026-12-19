@@ -33,8 +33,16 @@
   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
 
 (defn- ^{:stratum 0} phase [ledger id phase]
-  (anomaly/let-ok [row (store/read-entry ledger [placement/prefix id phase])]
-    (:ledger/entry row)))
+  (let [key [placement/prefix id phase]
+        row (store/read-entry ledger key)
+        marker (case phase
+                 :closing {:placement/closing? true}
+                 :settled {:placement/state :settled}
+                 nil)]
+    (anomaly/let-ok [resumed (when (and marker (anomaly/anomaly? row))
+                               (control/resume-unconfirmed-create! ledger key marker))
+                     confirmed (if (:ledger/revision resumed) (store/read-entry ledger key) row)]
+      (:ledger/entry confirmed))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -51,7 +59,8 @@
                    lease (phase ledger id :lease)
                    closing (phase ledger id :closing)]
     (if (and intent lease (or (nil? settled) (= :settled (:placement/state settled))))
-      (merge {:placement/id id :placement/state :pending} intent lease closing settled)
+      (merge intent lease (select-keys closing [:placement/closing?])
+             {:placement/id id :placement/state (get settled :placement/state :pending)})
       (unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 2

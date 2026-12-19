@@ -26,7 +26,8 @@
    settlement. Requires the original environment's authority store. A
    settled marker is acknowledged only after credential withdrawal and
    environment release. Missing or unreadable attachment evidence is an
-   anomaly. No placement is created, repaired or closed by this read."
+   anomaly. This read may confirm an exact pending closing or settled
+   publication, and does not initiate cleanup."
   evidence/read-attachment)
 
 (comment (read-attachment nil nil))

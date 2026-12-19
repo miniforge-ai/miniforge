@@ -66,6 +66,16 @@
         @placed? refusal
         :else (do (publish! tmp bytes place!) (reset! placed? true) refusal)))))
 
+(defn- ^{:stratum 0} fail-phase-ack [marker interrupted? publish!]
+  (let [refusal (anomaly/anomaly :unavailable "fixture settlement acknowledgement lost" {})]
+    (fn [tmp bytes place!]
+      (if @interrupted?
+        refusal
+        (let [written (publish! tmp bytes place!)]
+          (when (str/includes? (String. ^bytes bytes "UTF-8") marker)
+            (reset! interrupted? true))
+          written)))))
+
 (defn- ^{:stratum 0} fail-record-confirmation [receipt-path confirm!]
   (fn [file]
     (if (and (str/starts-with? (str file) (str receipt-path "/")) (str/ends-with? (str file) ".edn"))
@@ -135,17 +145,35 @@
                              (fn [_ apply!] (apply! handoff)))
             pending (placement-evidence/read-attachment environment id)
             initial-proof ((:read-control-proof! ports) binding)
-            failed ((:apply-provider-control! ports) binding)]
+            closing-interrupted? (atom false)
+            closing-failed (with-redefs [durability/publish-bytes! (fail-phase-ack ":placement/closing? true" closing-interrupted? durability/publish-bytes!)]
+                             ((:apply-provider-control! ports) binding))
+            retry-authority (model/hosted-authority authority-options)
+            closing-before (first ((:pending-placements retry-authority)))
+            retry-ports (callbacks retry-authority (->ReceiptWriteFault (ledger/file-ledger receipt-path))
+                                   (fn [_ apply!] (apply! handoff)))
+            closing-proof ((:read-control-proof! retry-ports) binding)
+            closing-after (placement-evidence/read-attachment environment id)
+            interrupted? (atom false)
+            failed (with-redefs [durability/publish-bytes! (fail-phase-ack ":placement/state :settled" interrupted? durability/publish-bytes!)]
+                     ((:apply-provider-control! retry-ports) binding))]
         (is (= :pending (:placement/state pending)))
         (is (= lease (:placement/lease pending)))
         (is (nil? initial-proof))
         (is (anomaly/anomaly? (placement-evidence/read-attachment environment (hash/content-hash :unattached))))
         (is (string? (:credential/token initial)))
         (is (string? (:credential/token renewal)))
+        (is @closing-interrupted?)
+        (is (anomaly/anomaly? closing-failed))
+        (is (contains? (:placement/unresolved closing-before) :closing))
+        (is (nil? closing-proof))
+        (is (= {:placement/state :pending :placement/closing? true} (select-keys closing-after [:placement/state :placement/closing?])))
         (is (anomaly/anomaly? failed))
+        (is @interrupted?)
         (is (true? (env/placement-deleted? environment acting lease)))
+        (is (contains? (:placement/unresolved (first ((:pending-placements (model/hosted-authority authority-options))))) :settled))
+        (is (anomaly/anomaly? ((:read-control-proof! retry-ports) binding)))
         (is (= :settled (:placement/state (placement-evidence/read-attachment environment id))))
-        (is (anomaly/anomaly? ((:read-control-proof! ports) binding)))
         (let [peer (model/hosted-authority authority-options)
               peer-ports (callbacks peer (ledger/file-ledger receipt-path)
                                     (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
