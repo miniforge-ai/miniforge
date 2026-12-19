@@ -16,10 +16,7 @@
   (pr-str
    '(do
       (require 'clojure.test '[task-messages :as msg]
-               'ai.miniforge.file-durability.runtime-peer-fixtures
-               'ai.miniforge.file-durability.record-protection-integration-test
-               'ai.miniforge.file-durability.launch-queue-integration-test
-               'ai.miniforge.file-durability.record-guard-integration-test)
+               'ai.miniforge.file-durability.runtime-peer-fixtures)
       (try
         (ai.miniforge.file-durability.runtime-peer-fixtures/require-peer!)
         (let [os (System/getProperty "os.name")
@@ -27,9 +24,14 @@
           (println os arch)
           (when (and (= "ARM64" (System/getenv "RUNNER_ARCH")) (not (#{"aarch64" "arm64"} arch)))
             (throw (ex-info (msg/t :storage-guard-check/wrong-architecture) {:arch arch}))))
-        (let [result (clojure.test/run-tests 'ai.miniforge.file-durability.record-protection-integration-test
-                                            'ai.miniforge.file-durability.launch-queue-integration-test
-                                            'ai.miniforge.file-durability.record-guard-integration-test)]
+        (let [suites '[ai.miniforge.file-durability.first-publication-integration-test
+                        ai.miniforge.file-durability.record-protection-integration-test
+                        ai.miniforge.file-durability.launch-coordinator-test
+                        ai.miniforge.file-durability.launch-handoff-test
+                        ai.miniforge.file-durability.launch-queue-integration-test
+                        ai.miniforge.file-durability.record-guard-integration-test]
+              _ (run! require suites)
+              result (apply clojure.test/run-tests suites)]
           (when-not (and (pos? (:test result)) (pos? (:pass result)) (clojure.test/successful? result))
             (throw (ex-info (msg/t :storage-guard-check/failed) result))))
         (finally (shutdown-agents))))))

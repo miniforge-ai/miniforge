@@ -250,12 +250,13 @@
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
-  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
+  "`{:pod/uid s-or-nil :pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
    :pod/containers {name bool}}` for `pod`; a pod that cannot be read is
    not ready and lists no containers."
   [run namespace pod]
   (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
-    {:pod/ready? (ready? pod)
+    {:pod/uid (get-in pod [:metadata :uid])
+     :pod/ready? (ready? pod)
      :pod/containers (containers-ready pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])
      :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

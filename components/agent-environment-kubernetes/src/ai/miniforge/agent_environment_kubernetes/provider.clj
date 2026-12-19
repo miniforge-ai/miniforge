@@ -37,8 +37,9 @@
    [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.agent-environment-kubernetes.room :as room]
-   [ai.miniforge.agent-environment-kubernetes.room-setup :as room-setup]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.termination :as termination]
+   [ai.miniforge.agent-environment-kubernetes.workload :as workload]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly]))
@@ -128,28 +129,6 @@
         deleted (run (into ["delete"] (conj args "--wait=false")) nil)
         after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
     (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
-
-(defn- ^{:stratum 0} pod-steps
-  "Bind the provider's pod access in the namespace `placed` names, then,
-   once bound, create the pod there. Once it is created, wait up to the
-   ready timeout and add the readiness steps from a read after the wait,
-   whose exit is not trusted."
-  [settings run isolation placed request]
-  (let [runtime (get-in settings [:kubernetes/runtimes isolation])
-        namespace (:target/namespace placed)
-        pod-name (manifests/pod-name (:target/uid placed))
-        access (cluster/create! run (manifests/pod-access-manifest placed request))
-        setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))
-        complete? (or (nil? setup) (= :outcome/applied (:step/outcome (peek setup))))
-        pod (when (and (cluster/ok? access) complete?)
-              (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
-        seen (when (and pod (cluster/ok? pod))
-               (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
-               (cluster/pod-state run namespace pod-name))]
-    (cond-> [(step/named :step/pod-access (cluster/created-outcome access))]
-      setup (into setup)
-      pod (conj (step/named :step/workload (cluster/created-outcome pod)))
-      seen (into (readiness/steps settings runtime (name isolation) seen)))))
 
 (defn- ^{:stratum 0} capabilities-of
   "What the settings offer: each isolation level they map, and the ceilings."
@@ -266,6 +245,12 @@
     {:stop/workload workload
      :stop/check-pods check-pods}))
 
+(defn ^{:stratum 1} observe-termination! [provider environment]
+  (if (termination/bound-environment? environment)
+    (let [budget (get-in provider [:settings :kubernetes/command-timeout-ms])]
+      (termination/observe! (runner-for provider budget :operation) environment))
+    termination/unresolved))
+
 (defn- ^{:stratum 1} guarded
   "`(f run placed)` only while a read through `run` on the target's cluster
    shows its namespace UID and, for `:checks/profile`, the current profile
@@ -311,10 +296,11 @@
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        steps (into [(step/named :step/namespace (namespace-outcome created uid))]
-                    (when placed (pod-steps settings run isolation placed request)))]
-    {:provision/uid environment-uid
-     :provision/steps steps}))
+        pod (when placed (workload/provision! settings run isolation placed request))
+        first-step (step/named :step/namespace (namespace-outcome created uid))]
+    (assoc pod
+           :provision/uid environment-uid
+           :provision/steps (into [first-step] (:provision/steps pod)))))
 
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names

@@ -23,6 +23,7 @@
                        ai.miniforge.file-durability.record-spec-test
                        ai.miniforge.file-durability.record-frames-test
                        ai.miniforge.file-durability.record-worker-integration-test
+                       ai.miniforge.file-durability.first-publication-integration-test
                        ai.miniforge.file-durability.record-protection-integration-test
                        ai.miniforge.file-durability.record-call-admission-integration-test
                        ai.miniforge.file-durability.record-call-integration-test

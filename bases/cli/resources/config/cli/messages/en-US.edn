@@ -92,6 +92,8 @@
    "  doctor              Check the tools a run needs; exits 1 if a required one fails"
    "    -b, --backend <b> Check this LLM backend instead of the configured one"
    "    -m, --execution-mode <m>  Execution mode to check for (local, governed)"
+   "  update              Update to the latest release"
+   "    --rollback        Put back the version the last update replaced"
    "  version             Show version info"
    "  help                Show this help"]
   :help/note "{binary} (this CLI) uses Babashka for fast startup."
@@ -134,6 +136,18 @@
   :doctor/checkpoints-none "none under {root}"
   :doctor/hint-checkpoints-gc "{older} unchanged for over {days} days; delete them with '{command}'"
   :doctor/summary-ok "All required checks passed."
+  :update/running "Running: {command}"
+  :update/notice "{binary} {version} is out (you have {current}). Run `{binary} update` to get it."
+  :update/up-to-date "Already on the latest release ({version})."
+  :update/updated "Updated from {from} to {to}. `{binary} update --rollback` puts {from} back."
+  :update/check-failed "Couldn't read the latest release from GitHub. Check your connection and try again."
+  :update/no-asset "Release {version} has no download for this platform."
+  :update/checksum-mismatch "The download of {version} didn't match its published checksum, so nothing changed."
+  :update/rolled-back "Put back the version the last update replaced."
+  :update/no-previous "No earlier version is kept, so there is nothing to put back."
+  :update/rollback-unsupported "--rollback works for a direct install. Homebrew and Scoop keep earlier versions themselves."
+  :update/source-checkout "This copy runs from source. Update it with git pull."
+  :update/local-build "This copy is a local build ({version}), not a release. Rebuild it from source to update."
   :doctor/summary-failed "{count} required check(s) failed."
 
   ;; Runtime adapter (N11-delta Phase 3)

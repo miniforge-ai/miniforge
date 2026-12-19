@@ -50,3 +50,7 @@
 (defprotocol ^{:stratum 0} ResourceLimits
   (resource-limits? [runner]
     "Return true when launches with explicit resource limits will enforce them."))
+
+(defprotocol ^{:stratum 0} WriteReadiness
+  (write-ready? [runner]
+    "Confirm the runner's required write stores are available."))

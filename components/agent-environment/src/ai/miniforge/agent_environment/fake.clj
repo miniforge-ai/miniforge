@@ -22,7 +22,8 @@
    unconfirmed, `:fake/probe-failures` fails the live probe, which first
    calls `:fake/probe-fn` with the request when given, `:fake/exec-fn`
    scripts exec results, `:fake/omit-uid?` creates the namespace but never
-   reports its UID, `:fake/uncertain-steps?` reports the steps it applied as
+   reports its UID, `:fake/workload-uid` supplies a workload create receipt,
+   `:fake/uncertain-steps?` reports the steps it applied as
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
    recreate it at once, and `:fake/no-steps?` answers cancel and delete with
    no steps. A namespace that already exists fails its create, as an API
@@ -58,6 +59,7 @@
           reported (if (:fake/uncertain-steps? opts) :outcome/uncertain :outcome/applied)]
       (when (and uid (:fake/recreated-after-provision? opts)) (swap! state world/recreated (:target/namespace target)))
       {:provision/uid (when-not (:fake/omit-uid? opts) uid)
+       :provision/workload-uid (:fake/workload-uid opts)
        :provision/steps (cond-> (mapv #(world/step % reported) applied)
                           failed (conj (world/step failed :outcome/failed)))}))
   (observe [_ target]

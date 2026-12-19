@@ -152,10 +152,14 @@
                   :reconcile-control! (fn [& _] (reset! called true))
                   :report! #(deliver report %)}
         opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
-                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused)))]
+                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused))
+                 (assoc :runner-factory (fn [settings]
+                                          (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                                     :write-ready? (constantly false)} settings))))]
     (with-redefs [listener/start! (capture-listener captured stopped-listener)]
       (let [{:keys [stop!]} (composition/start! opts)]
         (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
                                          [:recovery/result :anomaly/data :job-service/error])))
           (is (= [nil nil] (deref reread wait-ms nil)))
@@ -352,7 +356,49 @@
           (is (= ["next" [first-id second-id]] (deref progress wait-ms nil)))
           (finally (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-recovery-dispatches-controls-while-runner-is-unavailable
+  (let [captured (promise)
+        stopped (promise)
+        called (promise)
+        control-id (random-uuid)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 1000
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id control-id}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [_ _ _ id] (deliver called id) :verified)}
+        factory (fn [settings] (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                           :write-ready? (constantly false)} settings))]
+    (with-redefs [listener/start! (capture-listener captured stopped)]
+      (let [running (composition/start! (ports (constantly true) (constantly nil) (constantly :completed)
+                                               {:recovery recovery :runner-factory factory}))]
+        (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
+          (is (= control-id (deref called wait-ms nil)))
+          (finally ((:stop! running))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-compose-an-opt-in-runner
+  (let [captured (promise)
+        stopped-listener (promise)
+        ran (promise)
+        factory-calls (atom 0)
+        factory (fn [settings]
+                  (swap! factory-calls inc)
+                  (runner/in-process-runner {:load-workflow identity
+                                             :run-workflow! (fn [_ id _] (deliver ran id) :completed)}
+                                            settings))
+        options (ports (constantly true) (constantly nil)
+                       (fn [& _] (throw (AssertionError. "default runner selected")))
+                       {:runner-factory factory})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! options)]
+        (try
+          (let [id (submit (deref captured wait-ms nil) "opt-in")]
+            (is (= id (deref ran wait-ms nil)))
+            (is (= 1 @factory-calls)))
+          (finally (stop!)))))))
 
 (deftest ^{:stratum 2} test-shutdown-fences-a-claim-with-a-pending-readiness-probe
   (let [captured (promise)
