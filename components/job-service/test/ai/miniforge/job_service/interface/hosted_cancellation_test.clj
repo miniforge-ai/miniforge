@@ -182,4 +182,16 @@
     (is (= :queued (:state (service/queue-control! original acting run-id (f/provider-control-request :input id)))))
     (is (= :anomalies.job-service/hosted-control-recovery-unsupported (anomaly/subtype (reconcile! id))))))
 
+(deftest ^{:stratum 2} removed-prior-provider-pair-does-not-hold-recovery
+  (let [{:keys [opts cancellation queue! run-id scope]}
+        (fixture {:read-control-proof! (constantly nil) :apply-provider-control! f/provider-proof})
+        id (random-uuid)]
+    (is (= :queued (:state (queue! :input id))))
+    (let [changed (update opts :service-ports dissoc :read-control-proof! :apply-provider-control!)
+          attached (hosted/attach changed cancellation)
+          reopened (service/service (:service-ports attached))
+          reconcile! (get-in attached [:recovery :reconcile-control!])]
+      (is (= :anomalies.job-service/hosted-control-recovery-unsupported
+             (anomaly/subtype (reconcile! reopened scope run-id id)))))))
+
 (comment (fixture {}))

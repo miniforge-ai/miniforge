@@ -34,7 +34,12 @@
 (defn- ^{:stratum 0} control-pair? [ports]
   (every? fn? ((juxt :read-control-proof! :apply-provider-control!) ports)))
 
-(defn- ^{:stratum 0} reconcile! [other! svc scope run-id control-id]
+(defn- ^{:stratum 0} unsupported-recovery []
+  (refusal/refusal :unsupported :anomalies.job-service/hosted-control-recovery-unsupported {}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} reconcile! [other! svc scope run-id control-id]
   (anomaly/let-ok [stored (control/supervisor-run svc run-id)]
     (let [entry (get-in stored [:job-store/run :run/controls control-id])]
       (cond
@@ -46,15 +51,13 @@
         (contains? entry :provider-attempt) (service/reconcile-provider-control! svc scope run-id control-id)
         (= :cancel (:kind entry)) (service/reconcile-prestart-cancel! svc scope run-id control-id)
         (= :acceptance-decision (:kind entry)) (service/reconcile-acceptance! svc scope run-id control-id)
-        :else (refusal/refusal :unsupported :anomalies.job-service/hosted-control-recovery-unsupported {})))))
-
-;------------------------------------------------------------------------------ Layer 1
+        :else (unsupported-recovery)))))
 
 (defn- ^{:stratum 1} route [cancel! other! binding]
   (cond
     (cancel-binding? binding) (cancel! binding)
     other! (other! binding)
-    :else (authority/unavailable)))
+    :else (unsupported-recovery)))
 
 (defn- ^{:stratum 1} confirm-control! [ports acting job request]
   (let [other-provider? (#{:approval-decision :input} (:kind request))]
@@ -74,7 +77,9 @@
    serialize against replacement claims across deployment owners. The HTTP
    composition also fences its lifecycle. Existing provider callbacks and
    recovery handlers continue to handle other controls. Only enable on
-   supervised deployments with checkpoint successor continuation disabled."
+   supervised deployments with checkpoint successor continuation disabled.
+   Finish reconciling cancellations from a different adapter or receipt store
+   before switching, including any applied controls still awaiting verification."
   [{:keys [ledger service-ports recovery] :as options}
    {:keys [authority cancellation-ports!] :as cancellation-options}]
   (anomaly/let-ok [_ (when-not (and (fn? cancellation-ports!) (fn? (:supervised-placement! authority))

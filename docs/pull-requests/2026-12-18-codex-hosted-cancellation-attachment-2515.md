@@ -45,6 +45,9 @@ the dedicated durable receipt store and
 The runner must use supervised placement. Its existing deployment write fence must serialize
 against replacement claims across deployment owners. The deployment also supplies target confirmation,
 the recovery candidate source and authorization. Pass the resulting options to the usual HTTP composition.
+Before switching from a different cancellation adapter or receipt store, finish reconciling all
+previous cancellations, including applied controls awaiting verification. Keep the original pinned
+receipt store for the hosted adapter across restarts.
 
 The opt-in applies to deployments whose active provider-backed cancellations use supervised hosted
 placements with checkpoint successor continuation disabled. Successor cancellation requires a separate
