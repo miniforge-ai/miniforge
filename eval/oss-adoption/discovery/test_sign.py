@@ -33,13 +33,14 @@ class SigningTests(unittest.TestCase):
     def test_signature_parent_and_fetch_are_bound(self) -> None:
         body = {"verification": {"verified": True, "reason": "valid"}, "tree": {"sha": TREE}}
         valid = {"sha": SIGNED, "commit": body, "author": {"type": "Bot", "login": "catalog[bot]"},
-                 "parents": [{"sha": BASE}]}
+                 "committer": {"login": "web-flow"}, "parents": [{"sha": BASE}]}
         proof = {"data": {"repository": {"object": {"signature": {"wasSignedByGitHub": True}}}}}
         mismatches: list[dict[str, object]] = [
             {"sha": HEAD}, {"parents": []},
             {"parents": [{"sha": BASE}, {"sha": HEAD}]},
             {"author": None}, {"author": {"type": "User", "login": "human"}},
             {"author": {"type": "Bot", "login": "other[bot]"}},
+            {"committer": None}, {"committer": {"type": "User", "login": "human"}},
             {"commit": {"verification": {"verified": False, "reason": "unsigned"}}},
             {"commit": {"verification": {"verified": True, "reason": "unknown"}}}]
         for mismatch in mismatches:
@@ -84,13 +85,16 @@ class SigningTests(unittest.TestCase):
 
     def test_replay_reuses_only_an_identical_verified_head(self) -> None:
         remote = [b"mf/fixture\n", f"{SIGNED}\trefs/heads/mf/fixture\n".encode()]
-        with patch.object(sign, "git", side_effect=remote * 3), patch.object(sign, "changes", return_value=DIFF), \
+        with patch.object(sign, "git", side_effect=remote * 5), patch.object(sign, "changes", return_value=DIFF), \
                 patch.object(sign, "verified_tree", side_effect=[TREE, HEAD, ValueError("unsigned")]) as verify, \
                 patch.object(sign, "api") as api:
-            self.assertEqual(SIGNED, sign.sign_changes(BASE, TREE, "message", False))
+            for checkpoint in [None, HEAD]:
+                with self.assertRaisesRegex(ValueError, "not checkpointed"):
+                    sign.sign_changes(BASE, TREE, "message", False, checkpoint)
+            self.assertEqual(SIGNED, sign.sign_changes(BASE, TREE, "message", False, SIGNED))
             for error in ["Published head differs", "unsigned"]:
                 with self.assertRaisesRegex(ValueError, error):
-                    sign.sign_changes(BASE, TREE, "message", False)
+                    sign.sign_changes(BASE, TREE, "message", False, SIGNED)
             self.assertEqual([call(BASE, SIGNED)] * 3, verify.call_args_list)
             api.assert_not_called()
 
@@ -101,7 +105,7 @@ class SigningTests(unittest.TestCase):
                 patch.object(sign, "create", return_value=SIGNED):
             for error in ["Signed changes differ", "Remote tree differs"]:
                 with self.assertRaisesRegex(ValueError, error):
-                    sign.sign_changes(BASE, TREE, "message", True)
+                    sign.sign_changes(BASE, TREE, "message", True, None)
                 api.assert_called_with("git/" + api.call_args_list[-2].kwargs["ref"], delete=True)
             self.assertNotIn("update-ref", [c.args[0] for c in git.call_args_list])
 

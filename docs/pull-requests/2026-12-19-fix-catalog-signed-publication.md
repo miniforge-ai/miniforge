@@ -23,6 +23,9 @@ Split large state updates across signed commits. Keep the worker read-only and u
 for its local commits. The trusted job signs the reviewed tree separately. On retry, reuse an existing
 implementation head only after verifying its signature, parent and tree. Require GitHub's own signature
 and the bot account of the App that issued the job token for every new or reused commit.
+GitHub [uses its web committer for this mutation](https://docs.github.com/en/graphql/reference/commits#createcommitonbranch).
+The trusted job records the signed commit ID in the attempt ledger before pushing. A retry must match
+that exact ID, even if another GitHub-signed commit has the same author, committer, parent and files.
 
 ## Testing plan
 

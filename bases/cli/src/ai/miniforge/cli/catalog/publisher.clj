@@ -38,7 +38,8 @@
 
 (defn ^{:stratum 0} signed-preparation! [directory record prepared]
   (let [signed (state/execute! directory "python3" "-I" (state/signer-path)
-                               "--candidate" (:baseline_commit record) (:commit-sha prepared))]
+                               "--candidate" (:baseline_commit record) (:commit-sha prepared)
+                               (str "--checkpoint=" (:signed_head record)))]
     (assoc prepared :commit-sha (state/checked [:re #"[a-f0-9]{40}"] signed))))
 
 (defn ^{:stratum 0} remote-publication! [config record directory prepared]
@@ -50,7 +51,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} publish! [config source record result bundle]
+(defn ^{:stratum 1} publish! [config source record result bundle checkpoint!]
   (let [uncertain? (volatile! (= "publication_pending_reconciliation" (:reason record)))]
     (try
       (state/verify-source! source config)
@@ -69,6 +70,7 @@
                     published (publication/with-checkout! config record prepared source
                                 (fn [directory prepared]
                                   (let [signed (signed-preparation! directory record prepared)]
+                                    (checkpoint! (:commit-sha signed))
                                     (vreset! uncertain? true)
                                     (remote-publication! config record directory signed))))]
                 (factory/outcome record context published (runtime/now)))

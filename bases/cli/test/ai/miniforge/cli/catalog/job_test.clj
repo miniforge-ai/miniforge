@@ -79,7 +79,7 @@
                                               :exists (f/pull-request :state "OPEN")
                                               :absent nil
                                               :unavailable (throw (ex-info "Lookup unavailable" {}))))]
-        (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle")]
+        (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle" identity)]
           (is (= "running" (:status outcome)))
           (is (= "publication_pending_reconciliation" (:reason outcome)))
           (when (= :exists lookup) (is (= 9 (:pr_number outcome)))))))))
@@ -114,6 +114,7 @@
   (let [{:keys [root receiving output record result wire-equal?]} (bundle-fixture!)
         seen (atom nil)
         signed (apply str (repeat 40 "a"))
+        checkpoint (atom nil)
         poisoned (update result :prepared assoc :executor {:host true} :worktree-path "/wrong"
                          :github-token "fixture-not-a-token" :context {:untrusted true})]
     (try
@@ -128,15 +129,19 @@
                                                            (state/execute! directory "git" "rev-parse" "HEAD")))
                                                     (assoc prepared :commit-sha signed))
                     github/find-pr (constantly nil)
-                    release/publish-committed-release (partial publish! seen)]
-        (let [outcome (publisher/publish! (state/configuration) receiving record poisoned (str (fs/path output "change.bundle")))]
+                    release/publish-committed-release (fn [prepared context]
+                                                        (is (= signed @checkpoint))
+                                                        (publish! seen prepared context))]
+        (let [outcome (publisher/publish! (state/configuration) receiving record poisoned
+                                          (str (fs/path output "change.bundle")) #(reset! checkpoint %))]
           (is (= "pr_open" (:status outcome)))
           (is (= signed (:head_commit outcome) (:commit-sha @seen)))
           (is (not-any? #(contains? @seen %) [:executor :worktree-path :github-token :context]))
           (is (= (:baseline_commit record) (state/execute! receiving "git" "rev-parse" "HEAD"))))
         (reset! seen nil)
         (let [wrong (assoc-in result [:prepared :branch] "main")
-              outcome (publisher/publish! (state/configuration) receiving record wrong (str (fs/path output "change.bundle")))]
+              outcome (publisher/publish! (state/configuration) receiving record wrong
+                                          (str (fs/path output "change.bundle")) refuse-execution!)]
           (is (= "failed" (:status outcome)))
           (is (nil? @seen))))
       (finally (doseq [path [root receiving output]] (fs/delete-tree path))))))

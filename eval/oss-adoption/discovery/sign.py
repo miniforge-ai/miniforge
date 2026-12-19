@@ -128,6 +128,9 @@ def verified_tree(parent: str, sha: str) -> str:
     expected = os.environ["OSS_CATALOG_APP_SLUG"] + "[bot]"
     if author.get("type") != "Bot" or author.get("login") != expected:
         raise ValueError("Unexpected catalog App author")
+    # createCommitOnBranch uses the web committer and the token owner's author.
+    if (commit.get("committer") or {}).get("login") != "web-flow":
+        raise ValueError("Unexpected catalog committer")
     # A valid personal signature can also carry the bot's author metadata.
     result = api("graphql", query=SIGNATURE, variables={"oid": sha})
     if result["data"]["repository"]["object"]["signature"]["wasSignedByGitHub"] is not True:
@@ -156,9 +159,11 @@ def published_head() -> str | None:
 
 
 # Layer 2
-def sign_changes(parent: str, tree: str, message: str, state: bool) -> str:
+def sign_changes(parent: str, tree: str, message: str, state: bool, checkpoint: str | None) -> str:
     diff = changes(parent, tree, state)
     if not state and (existing := published_head()):
+        if existing != checkpoint:
+            raise ValueError("Remote head was not checkpointed by this attempt")
         if verified_tree(parent, existing) != tree:
             raise ValueError("Published head differs from reviewed tree")
         return existing
@@ -175,7 +180,7 @@ def sign_changes(parent: str, tree: str, message: str, state: bool) -> str:
 
 
 # Command interface
-def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
+def prepare(message: str | None, candidate: tuple[str, str] | None, checkpoint: str | None = None) -> str:
     if (os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or not os.environ.get("GH_TOKEN")
             or not os.environ.get("OSS_CATALOG_APP_SLUG")):
         raise ValueError("Catalog signing requires a hosted App token")
@@ -192,7 +197,7 @@ def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
         parent, tree = head, oid(value("write-tree"))
     if not message:
         raise ValueError("Empty catalog commit message")
-    sha = sign_changes(parent, tree, message, candidate is None)
+    sha = sign_changes(parent, tree, message, candidate is None, checkpoint)
     git("update-ref", "HEAD", sha, head)
     return sha
 
@@ -202,5 +207,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--message")
     mode.add_argument("--candidate", nargs=2, metavar=("BASELINE", "REVIEWED"))
+    parser.add_argument("--checkpoint")
     args = parser.parse_args()
-    print(prepare(args.message, tuple(args.candidate) if args.candidate else None))
+    print(prepare(args.message, tuple(args.candidate) if args.candidate else None, args.checkpoint))
