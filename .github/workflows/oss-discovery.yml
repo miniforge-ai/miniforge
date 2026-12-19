@@ -73,6 +73,12 @@ jobs:
           python-version: '3.12'
       - name: Verify worker contracts
         run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+      - uses: DeLaGuardo/setup-clojure@12.5
+        with:
+          bb: ${{ steps.tools.outputs.babashka }}
       - name: Check model credential availability
         if: inputs.action != 'decide'
         env:
@@ -103,23 +109,13 @@ jobs:
           repositories: miniforge
           permission-contents: write
       - name: Persist checkpoints and completed results
+        id: persist
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
-        working-directory: .oss-state
-        run: |
-          gh auth setup-git
-          test ! -d cache || git add cache
-          if [ "$REFRESH_OUTCOME" = success ]; then
-            git add site
-            test ! -d history || git add history
-          fi
-          if ! git diff --cached --quiet; then
-            python3 -I "$GITHUB_WORKSPACE/eval/oss-adoption/discovery/sign.py" --message "Refresh catalog state for run $OSS_DISCOVERY_RUN"
-            git push origin HEAD:oss-catalog-state
-          fi
+        run: bb catalog:checkpoint-discovery "$GITHUB_WORKSPACE/.oss-state" "$REFRESH_OUTCOME" "$OSS_DISCOVERY_RUN"
       - name: Publish run summary
         run: cat .oss-state/site/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-pages-artifact@v3

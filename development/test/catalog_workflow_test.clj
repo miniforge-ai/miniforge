@@ -74,14 +74,14 @@
 (deftest ^{:stratum 0} discovery-only-grants-write-access-for-verified-publication
   (let [job (get-in (yaml/parse-string (slurp ".github/workflows/oss-discovery.yml")) [:jobs :catalog])
         step #(first (filter (fn [s] (= % (:id s))) (:steps job)))
-        persist (first (filter #(= ".oss-state" (:working-directory %)) (:steps job)))]
+        persist (step "persist")]
     (is (= "read" (get-in job [:permissions :contents])))
     (is (false? (get-in (step "state") [:with :persist-credentials])))
     (is (= "${{ github.token }}" (get-in (step "refresh") [:env :GH_TOKEN])))
     (is (= "write" (get-in (step "app") [:with :permission-contents])))
     (is (= "${{ steps.app.outputs.token }}" (get-in persist [:env :GH_TOKEN])))
     (is (= "${{ steps.app.outputs.app-slug }}" (get-in persist [:env :OSS_CATALOG_APP_SLUG])))
-    (is (re-find #"(?s)python3 -I .*sign\.py.*git push" (:run persist)))
+    (is (str/starts-with? (:run persist) "bb catalog:checkpoint-discovery "))
     (is (not (str/includes? (:run persist) "git commit")))))
 
 (deftest ^{:stratum 0} all-checkpoints-and-pr-publication-use-the-token-issuing-app

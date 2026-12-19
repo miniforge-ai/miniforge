@@ -20,6 +20,7 @@
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
             [babashka.process :as process]
+            [catalog-signing :as signing]
             [cheshire.core :as json]
             [clojure.string :as str]
             [malli.core :as m]
@@ -102,7 +103,23 @@
                    "opencode" "models" "--refresh")
     (command! "." "bb" "setup:hooks")))
 
-(defn ^{:stratum 1} publish! [args]
+(defn ^{:stratum 1} push-staged! [root branch message]
+  (when (staged? root)
+    (signing/sign! root ["state" message] (System/getenv))
+    (command! root "git" "push" "origin" (str "HEAD:" branch))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} discovery! [[root outcome run]]
+  (checked [:= signing/state-branch] (current-branch root))
+  (command! "." "gh" "auth" "setup-git")
+  (when (fs/directory? (fs/path root "cache")) (command! root "git" "add" "--" "cache"))
+  (when (= "success" outcome)
+    (command! root "git" "add" "--" "site")
+    (when (fs/directory? (fs/path root "history")) (command! root "git" "add" "--" "history")))
+  (push-staged! root signing/state-branch (str "Refresh catalog state for run " run)))
+
+(defn ^{:stratum 2} publish! [args]
   (let [opts (cli/parse-opts args)
         root (str (fs/absolutize (:state opts)))
         policy (checked PublicationConfig (config/load "bases/cli/resources/config/cli/catalog.edn"))
@@ -110,12 +127,7 @@
     (checked [:= branch] (current-branch root))
     (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
     (command! root "git" "add" "--" "site")
-    (when (staged? root)
-      (command! root "python3" "-I" (str (fs/absolutize "eval/oss-adoption/discovery/sign.py"))
-                "--message" "Publish implementation outcomes")
-      (command! root "git" "push" "origin" (str "HEAD:" branch)))))
-
-;------------------------------------------------------------------------------ Layer 2
+    (push-staged! root branch "Publish implementation outcomes")))
 
 (defn ^{:stratum 2} configure! [args]
   (let [opts (cli/parse-opts args)]

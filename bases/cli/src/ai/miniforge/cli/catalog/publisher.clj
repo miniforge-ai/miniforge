@@ -37,9 +37,9 @@
                  (str/split (state/execute! source "git" "rev-list" "--parents" "-n" "1" (:commit-sha prepared)) #"\s+")))
 
 (defn ^{:stratum 0} signed-preparation! [directory record prepared]
-  (let [signed (state/execute! directory "python3" "-I" (state/signer-path)
-                               "--candidate" (:baseline_commit record) (:commit-sha prepared)
-                               (str "--checkpoint=" (:signed_head record)))]
+  ;; Resolve bb.edn in the trusted source checkout. The worker tree is only a data argument.
+  (let [signed (state/execute! "." "bb" "catalog:sign" directory "candidate"
+                               (:baseline_commit record) (:commit-sha prepared) (or (:signed_head record) ""))]
     (assoc prepared :commit-sha (state/checked [:re #"[a-f0-9]{40}"] signed))))
 
 (defn ^{:stratum 0} remote-publication! [config record directory prepared]

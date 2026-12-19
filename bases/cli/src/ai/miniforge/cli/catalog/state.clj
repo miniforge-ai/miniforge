@@ -33,9 +33,6 @@
 
 (def ^{:stratum 0} config-resource "config/cli/catalog.edn")
 
-(defn ^{:stratum 0} signer-path []
-  (str (fs/absolutize "eval/oss-adoption/discovery/sign.py")))
-
 (def ^{:stratum 0} github-host "Canonical API host for the public catalog adapter." "github.com")
 
 (def ^{:stratum 0} Config
@@ -133,5 +130,5 @@
     (atomic-json! path ledger)
     (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
     (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
-      (execute! root "python3" "-I" (signer-path) "--message" (messages/t :catalog/checkpoint-message)))
+      (execute! "." "bb" "catalog:sign" (str root) "state" (messages/t :catalog/checkpoint-message)))
     (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))

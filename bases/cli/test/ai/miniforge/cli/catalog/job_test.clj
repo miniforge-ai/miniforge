@@ -90,7 +90,7 @@
     ["git" "branch"] "oss-catalog-state"
     ["git" "add"] ""
     ["git" "diff"] "products/miniforge/implementations.json"
-    ["python3" "-I"] f/merged-sha
+    ["bb" "catalog:sign"] (do (is (= "." _directory)) f/merged-sha)
     ["git" "push"] (let [saved (first (:attempts (state/json-file path nil)))]
                      (when (and (= fault :checkpoint) (= "running" (:status saved)))
                        (throw (ex-info "Checkpoint unavailable" {})))

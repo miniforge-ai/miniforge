@@ -850,6 +850,11 @@
    :requires ([catalog-signing])
    :task (println (catalog-signing/sign! (first *command-line-args*) (rest *command-line-args*) (System/getenv)))}
 
+  catalog:checkpoint-discovery
+  {:doc "Sign the discovery cache and, on success, the public site and history"
+   :requires ([oss-operations])
+   :task (oss-operations/discovery! *command-line-args*)}
+
   catalog:verify-worker
   {:doc "Verify the disposable signature before handing off a prepared catalog commit"
    :requires ([oss-operations])
