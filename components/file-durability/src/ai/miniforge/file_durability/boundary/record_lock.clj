@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.record-lock
-  "Each worker verifies its whole-file lock against the original file identity."
+  "All lock owners take the entire file. Only the sender owns a guarded snapshot."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
             [ai.miniforge.file-durability.boundary.native-probe :as probe]
@@ -14,7 +14,8 @@
             [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.channels FileChannel]
-           [java.nio.file LinkOption StandardOpenOption]))
+           [java.nio.file LinkOption StandardOpenOption]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,7 +27,15 @@
 
 (def ^{:stratum 0 :private true} verified-owner "verified\n")
 
+(defn ^{:stratum 0} verify-snapshot! [id]
+  (let [target (file/protected! (layout/lock-file id))
+        path (.toPath ^File target)]
+    (binding/require-match! path (identity/read-identity path))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} open-launch! [path]
+  (FileChannel/open path (disj options StandardOpenOption/CREATE) (make-array FileAttribute 0)))
 
 (defn ^{:stratum 1} owns-file? [path {:storage/keys [device-number inode]}]
   (let [argv [descriptor/executable "-f" "-e" @owner-probe "--" (str path)
