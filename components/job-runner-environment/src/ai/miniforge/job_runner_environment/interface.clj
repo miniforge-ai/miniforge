@@ -113,8 +113,11 @@
    reconstructs the original admitted plan and enables running-job recovery. Optional
    :continuation-plan! and :continuation-ports! together enable accepted checkpoint
    continuation. The plan port receives workflow, run ID, inputs, resources, settled
-   source, retained acceptance and existing successor (or nil); nil declines a new
-   successor, and an anomaly keeps recovery pending. The ports callback receives
+   source, retained acceptance and existing successor (nil for confirmed absence,
+   or :placement/lookup-required? when its publication is uncertain). It must recover
+   the same admitted plan after interruption, including grant identities. Returning
+   nil declines a new successor only when absence is confirmed; an anomaly keeps
+   recovery pending. The ports callback receives
    the retained acceptance and admitted successor plan; it returns :ports for the
    checkpoint continuation gate and :restore! for verified destination restoration.
    Reentered run-placed! must reconcile its business effects and acceptance

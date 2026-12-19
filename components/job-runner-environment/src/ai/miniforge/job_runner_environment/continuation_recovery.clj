@@ -20,7 +20,10 @@
   (let [workflow (load!)
         planned (when (and workflow (not (anomaly/anomaly? workflow)))
                   (continuation-plan! workflow run-id inputs resources source accepted
-                                      (when (:placement/id successor) successor)))]
+                                      (cond
+                                        (:placement/id successor) successor
+                                        (:placement/absent? successor) nil
+                                        :else {:placement/lookup-required? true})))]
     (cond
       (and (nil? planned) workflow (not (anomaly/anomaly? workflow)) (:placement/absent? successor)) :failed
       (not (placement/matches? planned model-profile run-id resources)) :pending
