@@ -28,6 +28,7 @@
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
+   [ai.miniforge.worker-model.hosted-placement-index :as placement-index]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
@@ -105,10 +106,10 @@
    placement lease and credential ports attach immutable observations.
    :pending-placements lists outstanding handoffs for a trusted supervisor,
    which calls :finish-placement! after verified withdrawal and release.
-   :placements-for-run includes retained settled outcomes; an unidentified
-   intent may require exact lookup from the original trusted plan before a
-   new placement. :reconcile-placement-intent! and
-   :reconcile-placement-outcome! confirm interrupted matching publications."
+   :begin-supervised-placement! retains a run/attempt index before creating
+   its placement intent. :supervised-placement! looks up that exact index,
+   including retained settled outcomes. :reconcile-placement-outcome!
+   confirms an interrupted matching outcome publication."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
@@ -156,8 +157,8 @@
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)
        :pending-placements (placement-port owner placements open-placement! placement/pending)
-       :placements-for-run (placement-port owner placements open-placement! placement/for-run)
-       :reconcile-placement-intent! (placement-port owner placements open-placement! placement/reconcile-intent!)
+       :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
+       :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
        :reconcile-placement-outcome! (placement-port owner placements open-placement! placement/reconcile-outcome!)
        :record-placement-outcome! (placement-port owner placements open-placement! placement/record-outcome!)
        :revoke-credential! (partial credential/revoke! bound)
