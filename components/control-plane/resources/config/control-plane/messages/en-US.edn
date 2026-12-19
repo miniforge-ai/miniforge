@@ -1,5 +1,9 @@
 {:control-plane/messages
- {;; state-machine
+ {;; full stop
+  :full-stop/refused "Full stop requires current authorization and verified approval for this run."
+  :full-stop/unavailable "Full-stop authorization could not be verified."
+
+  ;; state-machine
   :state-machine/profile-not-found "Control-plane state profile not found"
   :state-machine/invalid-transition "Invalid agent state transition"
 

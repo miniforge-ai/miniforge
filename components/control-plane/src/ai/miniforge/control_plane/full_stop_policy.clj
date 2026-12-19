@@ -49,6 +49,7 @@
        (schema/valid-access? access)
        (= (:action/requester action) (:requester session) (:requester access))
        (= (:action/target action) (:target access))
+       (= (:mfa? receipt) (:mfa? session))
        (= (:action receipt) action)
        (= (:access receipt) access)
        (= :approved (:approval/status receipt))
