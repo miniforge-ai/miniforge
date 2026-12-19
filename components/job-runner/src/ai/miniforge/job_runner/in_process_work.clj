@@ -51,7 +51,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-claimed!
-  "Run only after the claim holds. Attempt the outcome callback once, including on a workflow throw."
+  "Run only after the claim holds. Report a terminal outcome once, or leave
+   an uncertain recovery-capable attempt for a later supervisor pass."
   [driver {:launch/keys [claim! finish! recovery-attempt] :as launch}]
   (when (claimed? claim!)
     (let [outcome (volatile! (if (or recovery-attempt (:recover-workflow! driver)) :pending :failed))]

@@ -24,13 +24,17 @@
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.placement :as placement]
+   [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-runner-environment.supervisor :as supervisor]
+   [ai.miniforge.job-runner-environment.session :as session]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
-  (:import [java.time Instant]))
+  (:import [java.io StringReader]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,6 +47,30 @@
 
 (defn- ^{:stratum 0} launches [commands]
   (filterv :exec/stdin @commands))
+
+(defn- ^{:stratum 0} ready-runner! [options]
+  (loop [remaining 3]
+    (let [instance (hosted/environment-runner options (StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 10000}"))]
+      (if (and (> remaining 1) (anomaly/anomaly? instance))
+        (recur (dec remaining))
+        instance))))
+
+(deftest ^{:stratum 0} test-supervisor-run-ownership-is-exclusive
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment]} (fixture/runtime root)
+            run-id (random-uuid)
+            held (promise)
+            release (promise)
+            owner (future (supervisor/with-run! environment run-id nil
+                                               #(do (deliver held true) (deref release 5000 nil))))]
+        (try
+          (is (true? (deref held 5000 false)))
+          (is (= :anomalies.execution-grant/admission-busy
+                 (anomaly/subtype (supervisor/with-run! environment run-id 1 (constantly :unexpected)))))
+          (finally (deliver release :done)))
+        (is (= :done (deref owner 5000 nil)))
+        (is (= :recovered (supervisor/with-run! environment run-id 1 (constantly :recovered))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -61,6 +89,72 @@
   (env/write-file! environment acting lease (str turn-dir "/out.jsonl")
                    (str "{\"type\":\"thread.started\",\"thread_id\":\"" thread-id "\"}\n"
                         "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":30,\"output_tokens\":40}}\n")))
+
+(deftest ^{:stratum 1} test-recovery-finishes-retained-outcome-after-release-failure
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands]} (fixture/runtime root)
+            id (random-uuid)
+            plan (fixture/plan root id {})
+            callbacks (atom 0)
+            finished (promise)
+            release-attempted (promise)
+            options (assoc options :load-workflow identity
+                           :placement! (fn [& _] plan)
+                           :recover-plan! (fn [& _] plan)
+                           :run-placed! (fn [& _] (swap! callbacks inc) :completed))
+            authority (authority-for options)
+            make-runner! #(ready-runner! options)
+            initial (make-runner!)]
+        (try
+          (with-redefs [env/release! (fn [& _]
+                                       (deliver release-attempted true)
+                                       {:call/outcome :outcome/uncertain})]
+            (is (= {:job-runner/run-id id}
+                   (runner/start! initial {:launch/run-id id :launch/workflow {:id "fixture" :version "1.0.0"}
+                                           :launch/inputs {} :launch/claim! (constantly true)
+                                           :launch/finish! #(deliver finished %)})))
+            (is (true? (deref release-attempted 30000 false)))
+            (is (empty? (:job-runner/unfinished (runner/shutdown! initial)))))
+          (finally (runner/shutdown! initial)))
+        (is (not (realized? finished)))
+        (is (= :completed (:placement/outcome (first ((:pending-placements authority))))))
+        (let [instance (make-runner!)]
+          (try
+            (is (= {:job-runner/run-id id}
+                   (runner/recover! instance {:launch/run-id id :launch/workflow {:id "fixture" :version "1.0.0"}
+                                              :launch/inputs {} :launch/recovery-attempt 1
+                                              :launch/claim! (constantly true) :launch/finish! #(deliver finished %)})))
+            (is (= :completed (deref finished 30000 :timeout)))
+            (finally (runner/shutdown! instance))))
+        (is (= 1 @callbacks))
+        (is (= 1 (count (launches commands))))
+        (is (empty? ((:pending-placements authority))))))))
+
+(deftest ^{:stratum 1} test-running-recovery-before-any-placement-was-made
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            id (random-uuid)
+            plan (fixture/plan root id {})
+            recovered (promise)
+            options (assoc options :load-workflow identity
+                           :recover-plan! (fn [_ run-id _ _ attempt handoff]
+                                            (is (= [id 1 nil] [run-id attempt handoff]))
+                                            plan)
+                           :run-placed! (constantly :completed))]
+        ;; The service claim survived, but the supervisor stopped before
+        ;; publishing its placement intent.
+        (is (true? (supervisor/with-run! environment id nil (constantly true))))
+        (let [instance (ready-runner! options)]
+          (try
+            (is (= {:job-runner/run-id id}
+                   (runner/recover! instance {:launch/run-id id :launch/workflow {:id "fixture" :version "1.0.0"}
+                                              :launch/inputs {} :launch/recovery-attempt 1
+                                              :launch/claim! (constantly true) :launch/finish! #(deliver recovered %)})))
+            (is (= :completed (deref recovered 30000 :timeout)))
+            (finally (runner/shutdown! instance))))
+        (is (= 1 (count (launches commands))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -380,3 +474,87 @@
             (is (= first-digest (:credential/id ((:renew-credential! (hosted/resume-placement! options plan handoff))))))
             (is (= #{(hash/content-hash second-token)} (:placement/renewal-ids (first ((:pending-placements authority))))))
             (is (hosted/recover-placement! environment authority handoff))))))))
+
+(deftest ^{:stratum 2} test-runner-automatically-reenters-and-settles-an-interrupted-run
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            original (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root original)
+            run-id (get-in plan [:request :environment/run-id])
+            started (supervisor/with-run! environment run-id nil #(hosted/resume-placement! original plan handoff))
+            observed (atom [])
+            peer-options (-> original
+                             (assoc :recover-plan! (fn [_ _ _ _ _ _] plan)
+                                    :run-placed! (fn [_ id _ session]
+                                                   (swap! observed conj [id (:session session)])
+                                                   :completed))
+                             (assoc :environment (assoc environment :controller/id (random-uuid)
+                                                       :controller/ledger (env/file-ledger (str root "/leases")))))
+            peer (authority-for peer-options)
+            claim-count (atom 0)
+            launch! (fn [instance]
+                      (let [result (promise)]
+                        (is (= {:job-runner/run-id run-id}
+                               (runner/recover! instance {:launch/run-id run-id
+                                                          :launch/workflow {:id "fixture" :version "1.0.0"}
+                                                          :launch/inputs {} :launch/recovery-attempt 1
+                                                          :launch/claim! #(swap! claim-count inc)
+                                                          :launch/finish! #(deliver result %)})))
+                        result))
+            make-runner! #(ready-runner! peer-options)]
+        (is (:session started))
+        (is (= 1 (count (launches commands))))
+        (let [instance (make-runner!)]
+          (try
+            (is (= :completed (deref (launch! instance) 30000 :timeout)))
+            (finally (runner/shutdown! instance))))
+        (is (= [[run-id (:session started)]] @observed))
+        (is (= 1 (count (launches commands))))
+        (is (empty? ((:pending-placements authority))))
+        (is (= [{:placement/state :settled :placement/outcome :completed}]
+               (mapv #(select-keys % [:placement/state :placement/outcome]) ((:placements-for-run peer) run-id 1))))
+        ;; An acknowledgment of the final service write may also have been lost.
+        (let [instance (make-runner!)]
+          (try
+            (is (= :completed (deref (launch! instance) 30000 :timeout)))
+            (finally (runner/shutdown! instance))))
+        (is (= 2 @claim-count))
+        (is (= 1 (count @observed)))
+        (is (= 1 (count (launches commands))))))))
+
+(deftest ^{:stratum 2} test-supervised-workflow-renews-the-actual-active-bearer
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            now (atom (Instant/now))
+            initial @now
+            options (assoc options :environment (assoc environment :controller/clock #(deref now))
+                           :credential-ttl-seconds 6 :load-workflow identity :run-placed! (constantly :failed))
+            {:keys [authority plan handoff]} (attach! root options)
+            started (hosted/resume-placement! options plan handoff)
+            token (str/trim (:exec/stdin (first (launches commands))))
+            digest (hash/content-hash token)
+            input "fixture renewal"
+            effect-id (fixture/approve! root authority (:acting plan) (:placement/binding handoff) input)
+            expiry (fn [] (some #(when (= digest (second (:ledger/key %)))
+                                  (get-in % [:ledger/entry :credential/expires-at]))
+                                (fixture/ledger-entries root)))
+            renewed? #(when-let [at (expiry)] (.isAfter ^Instant at (.plusSeconds ^Instant initial 6)))
+            workflow! (fn [& _]
+                        (swap! now #(.plusSeconds ^Instant % 3))
+                        (let [deadline (+ (System/nanoTime) 12000000000)]
+                          (loop []
+                            (when (and (not (renewed?)) (< (System/nanoTime) deadline))
+                              (Thread/sleep 50)
+                              (recur))))
+                        (is (true? (renewed?)))
+                        (swap! now #(.plusSeconds ^Instant % 4))
+                        (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+                        :failed)]
+        (try
+          (is (:session started))
+          (is (= :failed (session/execute! (assoc options :run-placed! workflow!) plan started :fixture
+                                           (get-in plan [:request :environment/run-id]) {})))
+          (is (= 1 (count (launches commands))))
+          (finally (is (hosted/recover-placement! (:environment options) authority handoff))))))))
