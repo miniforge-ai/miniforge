@@ -90,7 +90,7 @@
                                                   :credential-ttl-seconds credential-ttl-seconds})]
       (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
                        live (env/active-lease pinned acting lease)
-                       launched ((:launch-matches? authority) binding (:model-profile options) (:gateway-url options))]
+                       launched ((:reconcile-launch! authority) binding (:model-profile options) (:gateway-url options))]
         (when (and (:environment/lease live) launched)
           (when-let [hosted (model/hosted-authority {:environment pinned :generate! generate!
                                                      :credential-ttl-seconds credential-ttl-seconds})]

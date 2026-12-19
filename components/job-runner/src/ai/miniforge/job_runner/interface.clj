@@ -96,8 +96,9 @@
    An optional bounded :write-ready? probe confirms the driver's required stores.
    :run-claimed-workflow! receives the loaded workflow, run ID, inputs,
    resources and the expected admitted attempt on an initial launch.
-   :recover-workflow! receives the loaded workflow, run ID, inputs,
-   resources and exact attempt. With this port configured both initial and
+   :recover-workflow! receives a zero-argument workflow loader, run ID,
+   inputs, resources and exact attempt. Reconciliation can run before
+   loading the workflow. With this port configured both initial and
    recovery execution can return :pending to leave a running attempt for
    reconciliation without a terminal outcome.
    :with-run! receives the run ID, optional recovery attempt and a thunk containing claim, execution

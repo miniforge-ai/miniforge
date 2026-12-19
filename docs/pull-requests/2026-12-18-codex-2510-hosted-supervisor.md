@@ -36,7 +36,10 @@ ports from #3090 and #3098.
   before the attempt fails. An expired request with no reservation is fenced
   by a no-workload tombstone under the same compare-and-set key used by
   acquisition. A concurrent reservation takes the normal verified cleanup
-  path. The abandoned identity remains refused under a stale clock.
+  path. A new expired placement can be fenced on a previously released key
+  without replacing old lease evidence. A stale reservation is reconciled
+  against the provider first and a confirmed absent workload also fences
+  stale-clock retries.
 - The same host-owned run lock covers normal execution and replay. A
   supervisor reopens the original placement, reattaches the pinned worker,
   and invokes the trusted workflow. That workflow reconciles its own
@@ -45,7 +48,10 @@ ports from #3090 and #3098.
   withdrawal/release from that record and can finish the job after losing the
   previous final-state acknowledgment. If an outcome publication was
   interrupted, recovery confirms its original fenced value before evaluating
-  expiry or cleanup. Uncertain recovery remains running for another pass.
+  expiry or cleanup. An interrupted launch publication is reconciled from
+  its exact pinned payload before attempting session recovery. Terminal and
+  expired placements can be cleaned even if the original workflow cannot
+  load. Uncertain recovery remains running for another pass.
 - A dedicated per-active-workflow renewal task runs at one third of the
   configured credential lifetime. Renewal of the active session uses the
   existing lease, grant and credential fences. Expired or revoked bearers
@@ -59,12 +65,18 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, job-service execution and JobRunner port suites
-  passed 35 tests and 361 assertions after the review fixes.
+  passed 37 tests and 392 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
+- Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
+  suites passed 50 tests and 182 assertions.
 - Review regressions cover interrupted index and intent publication,
   unrelated-run cleanup without enumeration, completed and cancelled
   outcome recovery after expiry, fenced pre-reservation abandonment with
   stale-clock and replacement controls, and initial attempt mismatch.
+  Further regressions cover older released generations, lost reservations
+  with and without an observed provider
+  workload, interrupted launch publication, and terminal cleanup when the
+  workflow loader is unavailable.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions.
 - CI and current-head review cover the final PR.

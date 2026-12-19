@@ -24,6 +24,7 @@
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.worker-model.schema :as schema]
+   [ai.miniforge.worker-model.control-ledger :as control]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [malli.core :as m]))
 
@@ -50,6 +51,10 @@
 (defn ^{:stratum 0} launch-key [binding]
   [:worker-model/launch (hash/content-hash binding)])
 
+(defn- ^{:stratum 0} launch-entry [binding profile gateway-url]
+  (cond-> {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}
+    gateway-url (assoc :launch/gateway-digest (hash/content-hash gateway-url))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} launch-matches?
@@ -73,13 +78,25 @@
    its gateway identity so a recovered controller cannot redirect a bearer."
   ([options binding profile] (record-launch! options binding profile nil))
   ([{:keys [authority-ledger]} binding profile gateway-url]
-   (let [entry (cond-> {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}
-                 gateway-url (assoc :launch/gateway-digest (hash/content-hash gateway-url)))]
+   (let [entry (launch-entry binding profile gateway-url)]
      (if (m/validate Launch entry)
        (ledger/write-entry! authority-ledger (launch-key binding) nil entry)
        (credential/denied)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} reconcile-launch!
+  "Confirm an exact interrupted launch publication, without creating one
+   that was never reserved."
+  [{:keys [authority-ledger] :as options} binding profile gateway-url]
+  (let [key (launch-key binding)
+        stored (ledger/read-entry authority-ledger key)
+        entry (launch-entry binding profile gateway-url)]
+    (if (and (anomaly/anomaly? stored) (m/validate Launch entry))
+      (if (:ledger/revision (control/resume-pending! authority-ledger key entry))
+        true
+        stored)
+      (launch-matches? options binding profile gateway-url))))
 
 (defn ^{:stratum 2} current [options token]
   (anomaly/let-ok [identity (credential/identify options token)]
