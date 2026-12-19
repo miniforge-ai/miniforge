@@ -1,3 +1,9 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
 # Order experiment context updates with synchronous launch
 
 ## Overview
@@ -17,13 +23,19 @@ The final handoff needs a stable snapshot and a fresh grant lifetime check.
 - Serialize publication and the synchronous handoff on the same monitor.
 - Keep durable grant reads outside the monitor. Return a monotonic lifetime
   check so the sender can account for the time it spends waiting.
+- Prepare the request before admission. Run the actual transport start under
+  the permit for replica, load and restoration operations. Track the commit
+  through observation, including after the permit ends.
+- Keep public provider callbacks synchronous. Only the governed paths use
+  the split handoff. Neither workflows nor providers select the policy.
 - Use the host publisher in the mocked experiment fixtures.
 
 ## Testing plan
 
 Check publication order with a pending response. Exercise both runtime suites
 for launch, restoration and load. Check expiry during storage reads and
-revocation during a clock read.
+revocation during a clock read. Assert the HTTP call order and deny a
+changed policy without starting a request.
 
 ## Deployment plan
 

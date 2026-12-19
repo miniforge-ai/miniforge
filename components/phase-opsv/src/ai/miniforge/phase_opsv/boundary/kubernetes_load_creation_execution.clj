@@ -8,13 +8,14 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as native]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-schema :as input]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} create-pod! [_ctx input record dispatch]
-  (native/create! (:creation/provider input) record dispatch))
+  (native/submit! handoff/dispatch! (:creation/provider input) record dispatch))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -26,6 +27,7 @@
     :native create-pod!
     :issue authority/issue!
     :invoke dispatch/invoke!
+    :track-commit dispatch/track-commit!
     :material [:native-load-creation-readiness :opsv-verification-report :opsv/native-load-creation-readiness]
     :observation-key :target/observation))
 

@@ -43,6 +43,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-identity :as recovery-identity]
    [ai.miniforge.phase-opsv.kubernetes-preparation-schema :as native-preparation-schema]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-request :as native-replica-request]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native-replica-provider]
    [ai.miniforge.phase-opsv.boundary.experiment-preflight :as experiment-preflight]
    [ai.miniforge.phase-opsv.boundary.retained-preparation :as retained-preparation]
@@ -189,7 +190,7 @@
    Runtime is closed context/restoration input; record must be a granted committing restore-baseline transaction.
    Requires current N4/N8 recovery admission, exact independent authority, an issued pin and synchronous dispatch.
    Returns outcome or anomaly. An acknowledged replica patch does not prove restored runtime invariants."
-  native-baseline-restoration/restore!)
+  (partial native-baseline-restoration/invoke! handoff/synchronous!))
 
 (def ^{:stratum 0} prepare-kubernetes-load-cleanup-proposal!
   "Prepare an exact UID/revision-pinned deletion request from current retained recovery intent.
@@ -210,7 +211,7 @@
    Runtime carries context and the retained recovery-reference input; record must be granted and committing.
    Requires current N4/N8 effect admission, separate exact forward authority and an independently pinned commit.
    Returns outcome or anomaly. Gate-release acknowledgement proves neither actual traffic nor verified SLOs."
-  native-load-start-provider/patch!)
+  (partial native-load-start-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} stop-kubernetes-load-pod!
   "Execute one exact deadline patch through a required trusted synchronous dispatch callback.
@@ -425,7 +426,7 @@
    Send one canonical, scheduling-gated Pod creation request; never retry uncertain creation.
    A creation receipt supplies provider-assigned UID/revision, not permission to start traffic.
    No runtime activation, approved recovery plan, gate release, reconciliation or termination proof."
-  native-load-provider/create!)
+  (partial native-load-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} apply-kubernetes-replica-request!
   "Trusted-runtime provider callback: settings, exact committing transaction and required dispatch.
@@ -434,7 +435,7 @@
    No permissive dispatch default, retries, credential discovery or experiment activation.
    Report only an exact native API confirmation, otherwise retain uncertainty for reconciliation.
    Provider confirmation is not rollout readiness or verified original-baseline recovery."
-  native-replica-provider/patch!)
+  (partial native-replica-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} evaluate-experiment-preflight
   "Evaluate temporary staging N4 gates from trusted runtime opt-in and prepared baseline.

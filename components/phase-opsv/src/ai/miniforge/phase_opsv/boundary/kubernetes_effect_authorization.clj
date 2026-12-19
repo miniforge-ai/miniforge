@@ -30,15 +30,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} call! [current-context! runtime issued ready record operation]
-  (let [expected (:context ready)
-        allowed? (try+
-                   (anomaly/let-ok [live? (prepare! current-context! runtime (:grant/id issued) expected record)]
-                     (with-permit! runtime expected live? (constantly true)))
-                   (catch clojure.lang.ArityException _ (admission/refused)))]
-    (cond
-      (true? allowed?) (operation)
-      (anomaly/anomaly? allowed?) allowed?
-      :else (admission/refused))))
+(defn ^{:stratum 1} call! [current-context! runtime issued ready record start!]
+  (let [expected (:context ready)]
+    (try+
+      (anomaly/let-ok [live? (prepare! current-context! runtime (:grant/id issued) expected record)]
+        (or (with-permit! runtime expected live? start!) (admission/refused)))
+      (catch clojure.lang.ArityException _ (admission/refused)))))
 
 (comment ::one-exact-authority-check-with-code-owned-current-admission)

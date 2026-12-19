@@ -27,6 +27,7 @@
     :native native/patch!
     :issue authority/issue!
     :invoke dispatch/invoke!
+    :track-commit dispatch/track-commit!
     :material [:native-replica-trial-readiness :opsv-verification-report :opsv/native-replica-trial-readiness]
     :observation-key :trial/observation
     :material-observation-key :comparison/observed))

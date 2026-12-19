@@ -4,7 +4,6 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
@@ -35,11 +34,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} patch! [runtime record dispatch]
+(defn ^{:stratum 2} submit! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
     (if (binding/matches? configured record)
-      (effect/call-with-provider-dispatch! dispatch
-        (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))
+      (send! dispatch configured record #{transport/success-status}
+             outcome/report outcome/refused (diagnostics))
       (invalid))))
 
 (comment ::required-trusted-dispatch-no-default-admission-or-experiment-activation)
