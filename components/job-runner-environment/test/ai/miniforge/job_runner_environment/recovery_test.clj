@@ -30,6 +30,7 @@
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
@@ -74,11 +75,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} attach! [root options]
+(defn- ^{:stratum 1} attach! [root options & [supervised?]]
   (let [authority (authority-for options)
         {:keys [acting request attempt config spend-grant provision-grant] :as plan} (fixture/plan root (random-uuid) {})
         _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
-        {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+        {:placement/keys [id request]} (if supervised?
+                                         ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                                          {:prompt (:prompt plan) :profile fixture/profile :gateway-url (:gateway-url options)})
+                                         ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))
         lease (:environment/lease (env/acquire! (:environment options) acting provision-grant request))
         binding (worker/bind acting lease spend-grant config attempt)]
     (is (:ledger/revision ((:record-placement-lease! authority) id lease binding)))
@@ -112,7 +116,7 @@
                                        {:call/outcome :outcome/uncertain})]
             (is (= {:job-runner/run-id id}
                    (runner/start! initial {:launch/run-id id :launch/workflow {:id "fixture" :version "1.0.0"}
-                                           :launch/inputs {} :launch/claim! (constantly true)
+                                           :launch/inputs {} :launch/attempt 1 :launch/claim! (constantly true)
                                            :launch/finish! #(deliver finished %)})))
             (is (true? (deref release-attempted 30000 false)))
             (is (empty? (:job-runner/unfinished (runner/shutdown! initial)))))
@@ -138,9 +142,10 @@
             id (random-uuid)
             plan (fixture/plan root id {})
             recovered (promise)
+            plans (atom [])
             options (assoc options :load-workflow identity
                            :recover-plan! (fn [_ run-id _ _ attempt handoff]
-                                            (is (= [id 1 nil] [run-id attempt handoff]))
+                                            (swap! plans conj [run-id attempt (boolean handoff)])
                                             plan)
                            :run-placed! (constantly :completed))]
         ;; The service claim survived, but the supervisor stopped before
@@ -154,7 +159,75 @@
                                               :launch/claim! (constantly true) :launch/finish! #(deliver recovered %)})))
             (is (= :completed (deref recovered 30000 :timeout)))
             (finally (runner/shutdown! instance))))
+        (is (= [[id 1 false] [id 1 true]] @plans))
         (is (= 1 (count (launches commands))))))))
+
+(deftest ^{:stratum 1} test-expired-intent-without-reservation-is-fenced-and-settled
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment commands]} (fixture/runtime root)
+            now (atom (Instant/now))
+            environment (assoc environment :controller/clock #(deref now))
+            options (assoc options :environment environment :load-workflow identity :run-placed! (constantly :completed))
+            authority (authority-for options)
+            run-id (random-uuid)
+            {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+            tagged (:placement/request intent)
+            peer (authority-for options)
+            runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
+        (is (:placement/id intent))
+        (is (nil? (env/placement-lease environment acting tagged)))
+        (is (false? (env/placement-absent? environment acting tagged)))
+        (reset! now (.plusSeconds ^Instant (:environment/expires-at request) 1))
+        (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
+                                          (partial hosted/recover-placement! environment peer)
+                                          :fixture run-id {} {} 1)))
+        (is (true? (env/placement-absent? environment acting tagged)))
+        (is (= {:placement/state :settled :placement/outcome :failed}
+               (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
+        (is (empty? ((:pending-placements peer))))
+        ;; A worker whose clock still predates expiry must also be refused.
+        (let [stale-clock (assoc environment :controller/clock
+                                 (constantly (.minusSeconds ^Instant (:environment/expires-at request) 1)))]
+          (is (= :anomalies.agent-environment/environment-released
+                 (anomaly/subtype (env/acquire! stale-clock acting provision-grant tagged))))
+          (is (= :anomalies.agent-environment/environment-released
+                 (anomaly/subtype (env/acquire! stale-clock acting provision-grant
+                                                (assoc tagged :environment/expires-at (.plusSeconds ^Instant @now 30))))))
+          (let [replacement (assoc tagged :environment/placement-id (hash/content-hash :replacement)
+                                   :environment/expires-at (.plusSeconds ^Instant @now 30))
+                lease (:environment/lease (env/acquire! environment acting provision-grant replacement))]
+            (is (= 1 (:lease/generation lease)))
+            (is (true? (env/placement-absent? environment acting tagged)))
+            (is (= :anomalies.agent-environment/environment-released
+                   (anomaly/subtype (env/acquire! stale-clock acting provision-grant tagged))))
+            (is (= lease (env/placement-lease environment acting replacement)))
+            (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))))
+        (is (empty? (launches commands)))))))
+
+(deftest ^{:stratum 1} test-initial-hosted-plan-must-match-the-service-attempt
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands]} (fixture/runtime root)
+            id (random-uuid)
+            plan (assoc (fixture/plan root id {}) :attempt 2)
+            options (assoc options :load-workflow identity :placement! (fn [& _] plan)
+                           :recover-plan! (fn [& _] plan) :run-placed! (constantly :completed))
+            authority (authority-for options)
+            terminal (promise)
+            instance (ready-runner! options)]
+        (try
+          (is (= {:job-runner/run-id id}
+                 (runner/start! instance {:launch/run-id id :launch/workflow {:id "fixture" :version "1.0.0"}
+                                          :launch/inputs {} :launch/attempt 1 :launch/claim! (constantly true)
+                                          :launch/finish! #(deliver terminal %)})))
+          (is (= :failed (deref terminal 30000 :timeout)))
+          (finally (runner/shutdown! instance)))
+        (is (= {:placement/absent? true} ((:supervised-placement! authority) id 2)))
+        (is (empty? (launches commands)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -480,7 +553,7 @@
     (fn [root]
       (let [{:keys [options commands environment]} (fixture/runtime root)
             original (assoc options :load-workflow identity :run-placed! (constantly :completed))
-            {:keys [authority plan handoff]} (attach! root original)
+            {:keys [authority plan handoff]} (attach! root original true)
             run-id (get-in plan [:request :environment/run-id])
             started (supervisor/with-run! environment run-id nil #(hosted/resume-placement! original plan handoff))
             observed (atom [])
@@ -512,8 +585,8 @@
         (is (= [[run-id (:session started)]] @observed))
         (is (= 1 (count (launches commands))))
         (is (empty? ((:pending-placements authority))))
-        (is (= [{:placement/state :settled :placement/outcome :completed}]
-               (mapv #(select-keys % [:placement/state :placement/outcome]) ((:placements-for-run peer) run-id 1))))
+        (is (= {:placement/state :settled :placement/outcome :completed}
+               (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
         ;; An acknowledgment of the final service write may also have been lost.
         (let [instance (make-runner!)]
           (try
@@ -560,51 +633,56 @@
           (finally (is (hosted/recover-placement! (:environment options) authority handoff))))))))
 
 (deftest ^{:stratum 2} test-unacknowledged-intent-does-not-block-other-runs
-  (fixture/with-root
-    (fn [root]
-      (let [{:keys [options environment]} (fixture/runtime root)
-            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
-            {:keys [authority plan handoff]} (attach! root options)
-            first-id (get-in plan [:request :environment/run-id])
-            _ (is (true? ((:record-placement-outcome! authority) (:placement/id handoff) :failed)))
-            second-id (random-uuid)
-            second-plan (fixture/plan root second-id {})
-            {:keys [acting request attempt config spend-grant]} second-plan
-            publish! durability/publish-bytes!
-            lost? (atom false)
-            outage (anomaly/anomaly :unavailable "fixture intent publication interrupted" {})
-            failed (with-redefs [durability/publish-bytes!
-                                 (fn [tmp bytes place!]
-                                   (cond
-                                     @lost? outage
-                                     (str/includes? (String. ^bytes bytes "UTF-8") ":placement/acting")
-                                     (do (reset! lost? true) outage)
-                                     :else (publish! tmp bytes place!)))]
-                     ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))
-            peer (authority-for options)]
-        (is @lost?)
-        (is (anomaly/anomaly? failed))
-        (is (= [(:placement/id handoff)] (mapv :placement/id ((:placements-for-run peer) first-id 1))))
-        (is (= {:placement/lookup-required? true} ((:placements-for-run peer) second-id 1)))
-        (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
-          (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                             (partial hosted/recover-placement! environment peer)
-                                             :fixture first-id {} {} 1))))
-        (let [third-plan (fixture/plan root (random-uuid) {})]
-          (is (= {:placement/absent? true}
-                 ((:reconcile-placement-intent! peer) (:acting third-plan) (:request third-plan)
-                  (:attempt third-plan) (:config third-plan) (get-in third-plan [:spend-grant :grant/id])))))
-        (is (anomaly/anomaly?
-             ((:reconcile-placement-intent! peer) (update acting :acting/established-at str "-different")
-              request attempt config (:grant/id spend-grant))))
-        (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] second-plan))]
-          (is (= :completed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                             (partial hosted/recover-placement! environment peer)
-                                             :fixture second-id {} {} 1)))
-          (is (= [{:placement/state :settled :placement/outcome :completed}]
-                 (mapv #(select-keys % [:placement/state :placement/outcome])
-                       ((:placements-for-run peer) second-id 1)))))
-        (is (empty? ((:pending-placements peer))))))))
+  (doseq [index-lost? [true false]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [options environment]} (fixture/runtime root)
+              options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+              {:keys [authority plan handoff]} (attach! root options true)
+              first-id (get-in plan [:request :environment/run-id])
+              _ (is (true? ((:record-placement-outcome! authority) (:placement/id handoff) :failed)))
+              second-id (random-uuid)
+              second-plan (fixture/plan root second-id {})
+              {:keys [acting request attempt config spend-grant]} second-plan
+              publish! durability/publish-bytes!
+              lost? (atom false)
+              outage (anomaly/anomaly :unavailable "fixture intent publication interrupted" {})
+              marker (if index-lost? ":worker-model/supervised-placement" ":worker-model/placement ")
+              failed (with-redefs [durability/publish-bytes!
+                                   (fn [tmp bytes place!]
+                                     (let [encoded (String. ^bytes bytes "UTF-8")]
+                                       (cond
+                                         @lost? outage
+                                         (and (str/includes? encoded marker) (str/includes? encoded ":placement/acting"))
+                                         (do (reset! lost? true) outage)
+                                         :else (publish! tmp bytes place!))))]
+                       ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                        {:prompt (:prompt second-plan) :profile fixture/profile :gateway-url (:gateway-url options)}))
+              peer (authority-for options)]
+          (is @lost?)
+          (is (anomaly/anomaly? failed))
+          (is (= (:placement/id handoff)
+                 (:placement/id
+                  (with-redefs [ledger/entries (fn [& _] (throw (ex-info "Unexpected ledger enumeration" {})))]
+                    ((:supervised-placement! peer) first-id 1)))))
+          (when index-lost?
+            (is (= {:placement/lookup-required? true} ((:supervised-placement! peer) second-id 1))))
+          (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
+            (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
+                                               (partial hosted/recover-placement! environment peer)
+                                               :fixture first-id {} {} 1))))
+          (is (= {:placement/absent? true} ((:supervised-placement! peer) (random-uuid) 1)))
+          (is (anomaly/anomaly?
+               ((:begin-supervised-placement! peer) acting request attempt config (:grant/id spend-grant)
+                {:prompt "changed prompt" :profile fixture/profile :gateway-url (:gateway-url options)})))
+          (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] second-plan))]
+            (is (= :completed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
+                                                 (partial hosted/recover-placement! environment peer)
+                                                 :fixture second-id {} {} 1)))
+            (is (= {:placement/state :settled :placement/outcome :completed}
+                   (select-keys ((:supervised-placement! peer) second-id 1)
+                                [:placement/state :placement/outcome]))))
+          (is (empty? ((:pending-placements peer)))))))))
 
 (deftest ^{:stratum 2} test-interrupted-terminal-outcome-survives-lease-expiry
   (doseq [outcome [:completed :cancelled]]
@@ -614,7 +692,7 @@
               now (atom (Instant/now))
               options (assoc options :environment (assoc environment :controller/clock #(deref now))
                              :load-workflow identity :run-placed! (constantly :completed))
-              {:keys [authority plan handoff]} (attach! root options)
+              {:keys [authority plan handoff]} (attach! root options true)
               id (:placement/id handoff)
               run-id (get-in plan [:request :environment/run-id])
               publish! durability/publish-bytes!
@@ -632,11 +710,11 @@
               runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
           (is @lost?)
           (is (not (true? failed)))
-          (is (contains? (:placement/unresolved (first ((:placements-for-run peer) run-id 1))) :outcome))
+          (is (contains? (:placement/unresolved ((:supervised-placement! peer) run-id 1)) :outcome))
           (reset! now (.plusSeconds ^Instant (get-in plan [:request :environment/expires-at]) 1))
           (is (= outcome (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
                                              (partial hosted/recover-placement! (:environment options) peer)
                                              :fixture run-id {} {} 1)))
           (is (= {:placement/state :settled :placement/outcome outcome}
-                 (select-keys (first ((:placements-for-run peer) run-id 1)) [:placement/state :placement/outcome])))
+                 (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
           (is (empty? ((:pending-placements peer)))))))))

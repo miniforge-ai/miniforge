@@ -27,12 +27,16 @@ ports from #3090 and #3098.
 - The optional hosted `:recover-plan!` port must load the original admitted
   plan from trusted deployment state. It receives the loaded workflow, run
   ID, submitted inputs, requested resources, attempt and retained placement.
-  Recovery resolves the exact deterministic intent from that plan before
-  submitting any previously unplaced workload. Acknowledged jobs can
-  reconcile even while an unrelated publication remains unresolved.
+  Recovery uses an immutable run/attempt index published before the placement
+  intent. That index retains the tagged request and configuration, prompt and
+  launch digests;
+  lookup reads only the exact placement phases and avoids scanning settled
+  history. The adopted attempt and original plan must match before dispatch.
   An attached lease with a positively absent launch reservation is cleaned
-  before the attempt fails. Placement records retain the existing credential
-  and prompt digests.
+  before the attempt fails. An expired request with no reservation is fenced
+  by a no-workload tombstone under the same compare-and-set key used by
+  acquisition. A concurrent reservation takes the normal verified cleanup
+  path. The abandoned identity remains refused under a stale clock.
 - The same host-owned run lock covers normal execution and replay. A
   supervisor reopens the original placement, reattaches the pinned worker,
   and invokes the trusted workflow. That workflow reconciles its own
@@ -55,11 +59,12 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, job-service execution and JobRunner port suites
-  passed 33 tests and 326 assertions after the review fixes.
+  passed 35 tests and 361 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
-- Review regressions exercise unrelated interrupted intents and both completed
-  and cancelled outcome publication faults across expiry, plus pre-placement
-  reentry. The focused review rerun passed 3 tests and 36 assertions.
+- Review regressions cover interrupted index and intent publication,
+  unrelated-run cleanup without enumeration, completed and cancelled
+  outcome recovery after expiry, fenced pre-reservation abandonment with
+  stale-clock and replacement controls, and initial attempt mismatch.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions.
 - CI and current-head review cover the final PR.

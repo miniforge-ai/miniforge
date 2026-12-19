@@ -325,6 +325,7 @@
         scope (:job-store/scope (store/read-run ledger id))
         authorize! (fn [_] @allowed?)]
     (is (= :not-running (:recovery/result (service/recover-running-run! svc scope id authorize!))))
+    (is (= 1 (:launch/attempt @initial-launch)))
     (is (true? ((:launch/claim! @initial-launch))))
     (is (= :anomalies.job-service/recovery-scope-mismatch
            (anomaly/subtype (:recovery/result (service/recover-running-run! svc (pop scope) id authorize!)))))
