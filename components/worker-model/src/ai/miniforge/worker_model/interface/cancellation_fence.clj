@@ -27,25 +27,29 @@
    serialized against any further successor reservation and terminal outcome
    publication. Root includes the control ID and intent hash. Return the
    exact leaf, stop fence and new/replay admission, or an anomaly. Traversal is bounded;
-   unattached or unresolved targets are refused."
-  [environment root]
-  (fence/resolve! environment root :fence true))
+   unattached or unresolved targets are refused. An optional root attachment
+   must match the durable index and the placement under its lock."
+  ([environment root] (fence! environment root nil))
+  ([environment root attachment]
+   (fence/resolve! environment root :fence true attachment)))
 
 (defn ^{:stratum 0} read-fence!
   "Read an already acknowledged fence without creating one. Return its exact
    attachment (including retained settlement), nil for confirmed absence,
    or an anomaly for uncertainty."
   [environment root]
-  (fence/resolve! environment root :read true))
+  (fence/resolve! environment root :read true nil))
 
 (defn ^{:stratum 0} fence-root!
-  "Admit cancellation for a single supervised root. Refuse any successor."
-  [environment root]
-  (fence/resolve! environment root :fence false))
+  "Admit cancellation for a single supervised root. Refuse any successor.
+   An optional attachment must match the durable root before admission."
+  ([environment root] (fence-root! environment root nil))
+  ([environment root attachment]
+   (fence/resolve! environment root :fence false attachment)))
 
 (defn ^{:stratum 0} read-root-fence!
   "Read or recover the exact single-root cancellation admission."
   [environment root]
-  (fence/resolve! environment root :read false))
+  (fence/resolve! environment root :read false nil))
 
 (comment (read-fence! nil {}))

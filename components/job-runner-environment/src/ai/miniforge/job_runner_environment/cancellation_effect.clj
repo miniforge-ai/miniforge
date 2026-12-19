@@ -50,7 +50,7 @@
     (cond
       (:placement/stop-fence root) (binding/stale)
       (true? supervised-outcome-fencing?)
-      (anomaly/let-ok [handoff (fence/fence-root! environment (binding/stop-root identity))
+      (anomaly/let-ok [handoff (fence/fence-root! environment (binding/stop-root identity) root)
                        target (or (binding/target-for identity handoff) (binding/stale))]
         (if (= (:placement/id root) (get-in target [:placement/stop-fence :stop/root-id]))
           {:target target :new? (= :new (:placement/stop-admission handoff))}

@@ -79,8 +79,4 @@
   (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/cancellation-unavailable
                        (t :anomalies.job-runner-environment/cancellation-unavailable) {}))
 
-(defn ^{:stratum 1} not-dispatched []
-  (anomaly/sub-anomaly :not-found :anomalies.job-control/not-dispatched
-                       (t :anomalies.job-control/not-dispatched) {}))
-
 (comment (identity-for {}))

@@ -43,7 +43,7 @@
            (fn? with-current-placement!))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
       {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options)
-                                      (when (true? supervised-outcome-fencing?) (partial effect/fenced-target! options)) supervised-outcome-fencing?)
+                                      (when (true? supervised-outcome-fencing?) (partial effect/fenced-target! options)))
        :apply-provider-control! (partial apply-control! (assoc options :receipt-store pinned))})
     (binding/unavailable)))
 
