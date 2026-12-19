@@ -27,6 +27,13 @@
     (is (= 2 @reads))
     (is (pos? @elapsed))))
 
+(defn- ^{:stratum 1} check-policy! [fixture]
+  (let [reads (atom 0)
+        change! #(trial/change! :policy fixture)]
+    (with-redefs [authority/call! (partial timing/publishing-admission! authority/call! reads change!)]
+      (check-refusal! fixture))
+    (is (= 2 @reads))))
+
 (defn- ^{:stratum 1} check-revocation! [{:keys [host/clock] :as fixture}]
   (let [trace (atom [])
         now @clock]
@@ -38,6 +45,9 @@
 
 (deftest ^{:stratum 2} test-expiry-during-the-final-durable-read-refuses-the-patch
   (trial/with-executable check-expiry!))
+
+(deftest ^{:stratum 2} test-policy-update-during-final-grant-read-refuses-the-patch
+  (trial/with-executable check-policy!))
 
 (deftest ^{:stratum 2} test-revocation-during-the-host-clock-read-refuses-the-patch
   (trial/with-executable check-revocation!))

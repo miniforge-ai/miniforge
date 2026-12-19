@@ -5,6 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as trial]
             [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as proposal]
             [ai.miniforge.phase-opsv.messages :as msg]))
@@ -13,7 +14,7 @@
 
 (defn- ^{:stratum 0} submit! [input record dispatch]
   (anomaly/let-ok [configured (settings/load! (:trial/provider input))]
-    (native/patch! configured record dispatch)))
+    (native/submit! handoff/dispatch! configured record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

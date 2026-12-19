@@ -6,6 +6,7 @@
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-provider :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-authority :as authority]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as dispatch]
@@ -21,7 +22,7 @@
 
 (defn- ^{:stratum 0} restore! [ctx input record dispatch]
   (let [runtime (provider/from-input ctx input)]
-    (native/restore! runtime record dispatch)))
+    (native/invoke! handoff/dispatch! runtime record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

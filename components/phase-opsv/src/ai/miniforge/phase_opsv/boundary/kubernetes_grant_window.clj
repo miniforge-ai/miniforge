@@ -11,16 +11,26 @@
 (defn- ^{:stratum 0} allowed? [current record now]
   (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record) :usage/count 1} now)))
 
+(defn- ^{:stratum 0} with-current! [directory current live? submit!]
+  (let [id (:grant/id current)]
+    (grant/with-admission! directory [id]
+      #(when (= current (grant/current directory id))
+         (submit! live?)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} unchanged-and-live? [runtime current record]
+(defn- ^{:stratum 1} live? [start ^Duration lifetime]
+  (let [elapsed (Duration/ofNanos (unchecked-subtract (monotonic-nanos) start))]
+    (pos? (.compareTo lifetime elapsed))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} prepare-permit! [runtime current record]
   ;; Charge clock and storage latency against launch authority, never the response timeout.
   (let [start (monotonic-nanos)
         now ((:clock runtime))]
-    (and (allowed? current record now)
-         (= current (grant/current (:authority-directory runtime) (:grant/id current)))
-         (let [lifetime (Duration/between now (:grant/expires-at current))
-               elapsed (Duration/ofNanos (unchecked-subtract (monotonic-nanos) start))]
-           (pos? (.compareTo lifetime elapsed))))))
+    (when (allowed? current record now)
+      (partial with-current! (:authority-directory runtime) current
+               (partial live? start (Duration/between now (:grant/expires-at current)))))))
 
 (comment ::launch-time-only-never-a-response-timeout)
