@@ -62,7 +62,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} admit-replica! [runtime issued ready record prepare-and-launch!]
+(defn ^{:stratum 2} admit-forward! [runtime issued ready record prepare-and-launch!]
   ;; This permit allows preparation only. Do not hold it during the second
   ;; durable read: launch-if-current! takes a fresh permit for the actual start.
   (let [result (invoke! runtime issued ready record (constantly ::prepare))]

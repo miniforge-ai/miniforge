@@ -4,7 +4,8 @@
 (ns ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
@@ -33,18 +34,41 @@
 (defn- ^{:stratum 0} final-read! [{:keys [host/clock] :as fixture}]
   (let [reads (atom 0)
         elapsed (atom 0)]
-    (with-redefs [authority/call! (partial timing/delayed-admission! authority/call! reads elapsed @clock)]
+    (with-redefs [dispatch/launch-if-current!
+                  (partial timing/delayed-admission! dispatch/launch-if-current! reads elapsed @clock)]
       (let [[result calls] (creation/execute fixture)]
         (is (= 2 @reads))
         (is (pos? @elapsed))
         (is (empty? (creation/posts calls)))
         (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))))))
 
+(deftest ^{:stratum 0} test-permit-close-disposes-of-pending-post-without-replay
+  (creation/with-creatable
+    (fn [fixture]
+      (let [pending (java.util.concurrent.CompletableFuture.)
+            permit! dispatch/launch-if-current!
+            fail! (fn [& args] (apply permit! args) (throw (java.io.IOException.)))]
+        (with-redefs [dispatch/launch-if-current! fail!]
+          (let [[result calls] (creation/execute-response fixture pending (constantly nil))]
+            (is (= 1 (count (creation/posts calls))))
+            (is (.isCancelled pending))
+            (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
+
+(deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
+  (creation/with-creatable
+    (fn [fixture]
+      (with-redefs [admission/admit (constantly (admission/admit nil nil nil))]
+        (let [[result calls] (creation/execute fixture)]
+          (is (empty? (creation/posts calls)))
+          (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
+          (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
   (let [[[result calls] restored?]
-        (with-redefs [http/prepare (if (= :prepare stage) interrupt! http/prepare)
+        (with-redefs [admission/admit (if (= :admission stage) interrupt! admission/admit)
+                      http/prepare (if (= :prepare stage) interrupt! http/prepare)
                       http/start! (if (= :start stage) interrupt! http/start!)
                       http/observe! (if (= :observe stage) interrupt! http/observe!)]
           (faults/capture-interruption! (partial creation/execute fixture)))
@@ -77,7 +101,9 @@
 
 (deftest ^{:stratum 2} test-interrupt-restored-only-after-record-audit-and-revocation
   (let [submitted [:proposed :committing :unknown-outcome]]
-    (doseq [[stage states posts] [[:prepare [:proposed :failed] 0] [:start submitted 0] [:observe submitted 1]]]
+    (doseq [[stage states posts] [[:admission [:proposed :failed] 0]
+                                [:prepare [:proposed :committing :failed] 0]
+                                [:start submitted 0] [:observe submitted 1]]]
       (creation/with-creatable (partial interrupted! stage states posts)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

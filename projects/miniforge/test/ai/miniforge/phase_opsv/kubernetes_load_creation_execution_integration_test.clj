@@ -92,7 +92,9 @@
 
 (defn- ^{:stratum 0} observe-after-stop! [returned? stop! observe! & args]
   (is @returned?)
-  (is (false? (:effects-settled? (stop!))))
+  (let [report (stop!)]
+    (is (true? (:cleanup-confirmed? report)))
+    (is (false? (:effects-settled? report))))
   (apply observe! args))
 
 ;------------------------------------------------------------------------------ Layer 1

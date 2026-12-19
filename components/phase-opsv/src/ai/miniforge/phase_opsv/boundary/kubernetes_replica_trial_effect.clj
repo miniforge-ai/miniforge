@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-effect
-  (:require [ai.miniforge.anomaly.interface :as anomaly]
+  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as trial]
@@ -12,10 +13,6 @@
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} defer-interruption! [interrupted?]
-  (when (Thread/interrupted) (vreset! interrupted? true))
-  @interrupted?)
 
 (defn- ^{:stratum 0} prepare-handoff! [input record dispatch]
   (anomaly/let-ok [configured (settings/load! (:trial/provider input))]
@@ -42,9 +39,9 @@
     ;; Preserve the signal across the refusal journal and grant cleanup. Never
     ;; catch a transport exception here or reinterpret a launch as a refusal.
     (cond
-      (defer-interruption! interrupted?) (outcome/trial-refused :replicas/preflight-interrupted)
+      (handoff/defer-interruption! interrupted?) (outcome/trial-refused :replicas/preflight-interrupted)
       (keyword? launch!) (outcome/trial-refused launch!)
       :else (try+ (launch! (partial permit! ctx record))
-              (finally (defer-interruption! interrupted?))))))
+              (finally (handoff/defer-interruption! interrupted?))))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)

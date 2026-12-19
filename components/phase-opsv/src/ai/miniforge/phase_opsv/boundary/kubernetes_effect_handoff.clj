@@ -11,6 +11,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} defer-interruption! [interrupted?]
+  (when (Thread/interrupted) (vreset! interrupted? true))
+  @interrupted?)
+
 (defn- ^{:stratum 0} admit! [stage dispatch launch!]
   (try+ (dispatch launch!)
     (catch Error error

@@ -4,6 +4,8 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
             [ai.miniforge.phase-opsv.kubernetes-load-outcome :as outcome]
             [ai.miniforge.phase-opsv.messages :as msg]))
@@ -11,7 +13,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :load/unconfirmed) (msg/ts :load/invalid-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :load/unconfirmed) (msg/ts :load/invalid-provider)
+                                        (msg/ts :load/submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -19,5 +22,11 @@
   (anomaly/let-ok [configured (admission/admit runtime record dispatch)]
     (send! dispatch configured record #{transport/created-status}
            outcome/report outcome/refused (diagnostics))))
+
+(defn ^{:stratum 1} prepare-handoff [runtime record dispatch]
+  (anomaly/let-ok [configured (admission/admit runtime record dispatch)]
+    (partial handoff/call! configured record dispatch
+             #(outcome/report record (http/observe! configured % #{transport/created-status}))
+             (diagnostics))))
 
 (comment ::required-trusted-dispatch-no-auto-retry-release-or-reconciliation-by-name)
