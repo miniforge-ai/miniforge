@@ -29,6 +29,7 @@ and the bot account of the App that issued the job token for every new or reused
 GitHub [uses its web committer for this mutation](https://docs.github.com/en/graphql/reference/commits#createcommitonbranch).
 The trusted job records the signed commit ID in the attempt ledger before pushing. A retry must match
 that exact ID, even if another GitHub-signed commit has the same author, committer, parent and files.
+If the branch push never completed, fetch and verify the recorded commit by ID. Stop if it is unavailable.
 
 ## Testing plan
 

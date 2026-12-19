@@ -114,7 +114,24 @@
       (with-redefs [sign/verified-tree! (constantly head)]
         (is (thrown? Exception (sign/sign! "." args environment))))
       (is (= signed (sign/sign! "." args environment)))
-      (is (= [["HEAD" signed head]] @events)))))
+      (is (= [["HEAD" signed head]] @events))
+      (reset! events [])
+      (with-redefs [sign/published-head! (constantly nil)
+                    sign/api! (fn [& _] (throw (ex-info "Unexpected mutation" {})))]
+        (is (thrown-with-msg? Exception #"invalid-oid" (sign/sign! "." (assoc args 3 "invalid") environment)))
+        (with-redefs [sign/verified-tree! (fn [& _] (throw (ex-info "Missing commit" {})))]
+          (is (thrown-with-msg? Exception #"Missing commit" (sign/sign! "." args environment))))
+        (with-redefs [sign/verified-tree! (constantly head)]
+          (is (thrown-with-msg? Exception #"different-tree" (sign/sign! "." args environment))))
+        (is (empty? @events))
+        (is (= signed (sign/sign! "." args environment)))
+        (is (= [["HEAD" signed head]] @events)))
+      (reset! events [])
+      (with-redefs [sign/published-head! (constantly nil)
+                    sign/api! (fn [_ body] (swap! events conj (if (= :delete body) :removed :created)))
+                    sign/create! (fn [& _] (swap! events conj :signed) signed)]
+        (is (= signed (sign/sign! "." (assoc args 3 "") environment)))
+        (is (= [:created :signed :removed ["HEAD" signed head]] @events))))))
 
 (deftest ^{:stratum 2} state-checks-each-batch-and-removes-its-ref-on-failure
   (doseq [fault [nil :batch :tree :signature]]

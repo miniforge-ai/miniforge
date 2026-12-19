@@ -149,15 +149,16 @@
         state? (= "state" (first args))
         diff (changes! dir parent tree state?)
         existing (when-not state? (published-head! dir))
+        recorded (when (seq checkpoint) (oid checkpoint))
         branch (str "mf/catalog-signing-" (random-uuid))
         api-root (str "repos/" repository "/git/")
         ref (str "refs/heads/" branch)]
     (require! (not (str/blank? message)) :catalog/empty-message)
-    (if existing
-      (do (require! (= existing checkpoint) :catalog/unrecorded-head)
-          (require! (= tree (verified-tree! dir slug parent existing)) :catalog/different-tree)
-          (git! dir "update-ref" "HEAD" existing head)
-          existing)
+    (require! (or (nil? existing) (= existing recorded)) :catalog/unrecorded-head)
+    (if recorded
+      (do (require! (= tree (verified-tree! dir slug parent recorded)) :catalog/different-tree)
+          (git! dir "update-ref" "HEAD" recorded head)
+          recorded)
       (do
         (api! (str api-root "refs") {:ref ref :sha parent})
         (let [step (fn [[base _] batch]
