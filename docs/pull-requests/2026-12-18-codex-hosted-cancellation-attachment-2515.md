@@ -1,0 +1,61 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(job-service): attach supervised hosted cancellation
+
+## Overview
+
+A trusted hosted deployment can attach the durable cancellation adapter to the job service's
+existing provider-control and recovery ports. The deployment uses the exact supervised run/attempt
+index instead of scanning placements.
+
+## Motivation
+
+The queued control can outlive its initial authorization or target lookup. The dispatch must
+reconfirm its current stored intent, revision, policy and scope inside the deployment write fence.
+
+## Changes in detail
+
+- Recheck the queued intent, owner scope, current attempt and policy before dispatch to the attached lease.
+- Refuse absent, unresolved or differently scoped placements and stale job revisions.
+- Route the durable cancellation proof and recovery to the cancellation adapter. Delegate other provider
+  control kinds to their existing ports, or refuse unsupported kinds before queueing.
+
+## Testing plan
+
+- Focused job-service tests cover missing and mismatched attachments, stale policy, revision changes
+  inside the write fence, separate applied/verified transitions, and other-control delegation.
+- The agent-environments project integration test uses a file-backed job ledger, real supervised
+  placement index, pinned receipt store, fake environment provider and issued credential. It loses
+  the final receipt, reopens the authority and reconciles without a second cancellation.
+
+## Deployment plan
+
+A trusted deployment factory for the opt-in job-service `:hosted` profile calls
+`ai.miniforge.job-service.interface.hosted-cancellation/attach` on its usual HTTP composition options.
+Pass the hosted authority and environment used by the runner, the original receipt-store pin,
+the dedicated durable receipt store and
+`:cancellation-ports! ai.miniforge.job-runner-environment.interface.cancellation/ports`.
+The runner must use supervised placement. Its existing deployment write fence must serialize
+against replacement claims across deployment owners. The deployment also supplies target confirmation,
+the recovery candidate source and authorization. Pass the resulting options to the usual HTTP composition.
+
+The opt-in applies to deployments whose active provider-backed cancellations use supervised hosted
+placements. Pre-attachment cancellation and resource qualification outside that attached placement
+remain under #2515. The synthetic test does not establish process-tree termination, live EKS/cluster
+fault recovery, access lease expiry, or cross-controller cleanup timing.
+
+## Related issues and PRs
+
+- Refs #2515.
+- Depends on merged #3110 and #3111.
+- Base branch: `main`.
+
+## Checklist
+
+- [x] Focused synthetic unit and integration tests pass.
+- [x] Adversarial and rules reviews complete.
+- [x] Normal pre-commit checks pass.

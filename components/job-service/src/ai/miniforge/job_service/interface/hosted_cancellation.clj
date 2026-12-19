@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.interface.hosted-cancellation
+  "Attach the supervised hosted cancellation adapter to trusted deployment options."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-service.control :as control]
+   [ai.miniforge.job-service.hosted-cancellation-authority :as authority]
+   [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-store.interface :as store])
+  (:import [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} cancel-binding? [binding]
+  (= :cancel (get-in binding [:control/intent :intent/request :kind])))
+
+(defn- ^{:stratum 0} control-pair? [ports]
+  (every? fn? ((juxt :read-control-proof! :apply-provider-control!) ports)))
+
+(defn- ^{:stratum 0} reconcile! [other! svc scope run-id control-id]
+  (anomaly/let-ok [stored (control/supervisor-run svc run-id)]
+    (let [entry (get-in stored [:job-store/run :run/controls control-id])]
+      (cond
+        (not (and (= scope (:job-store/scope stored)) (= run-id (get-in stored [:job-store/run :run/id]))))
+        (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {})
+        (and (= :cancel (:kind entry)) (contains? entry :provider-attempt))
+        (service/reconcile-provider-control! svc scope run-id control-id)
+        other! (other! svc scope run-id control-id)
+        (= :cancel (:kind entry)) (service/reconcile-prestart-cancel! svc scope run-id control-id)
+        :else (authority/unavailable)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} route [cancel! other! binding]
+  (cond
+    (cancel-binding? binding) (cancel! binding)
+    other! (other! binding)
+    :else (authority/unavailable)))
+
+(defn- ^{:stratum 1} confirm-control! [ports acting job request]
+  (let [other-provider? (#{:approval-decision :input} (:kind request))]
+    (if (and other-provider? (not (control-pair? ports)))
+      (authority/unavailable)
+      ((:confirm-control-target! ports) acting job request))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} attach
+  "Return hosted HTTP composition options with cancellation wired, or an anomaly.
+   The options contain the same job ledger, service ports and recovery settings
+   that will be passed to composition/start!. Supply the actual supervised
+   hosted authority and its cancellation/ports factory as :cancellation-ports!,
+   along with that adapter's environment, receipt-store and original pin.
+   Require the deployment's target confirmation and write fence, which must
+   serialize against replacement claims across deployment owners. The HTTP
+   composition also fences its lifecycle. Existing provider callbacks and
+   recovery handlers continue to handle other controls. Only enable on
+   supervised deployments with checkpoint successor continuation disabled."
+  [{:keys [ledger service-ports recovery] :as options}
+   {:keys [authority cancellation-ports!] :as cancellation-options}]
+  (anomaly/let-ok [_ (when-not (and (fn? cancellation-ports!) (fn? (:supervised-placement! authority))
+                                   (fn? (:confirm-control-target! service-ports))
+                                   (fn? (:write-fence! service-ports))
+                                   (or (control-pair? service-ports)
+                                       (not-any? #(contains? service-ports %) [:read-control-proof! :apply-provider-control!])))
+                      (authority/unavailable))
+                   job-store (store/ledger-backed-store ledger)
+                   check-service (assoc (merge {:now #(Instant/now)} service-ports) :store job-store)
+                   callbacks (cancellation-ports!
+                              (assoc (dissoc cancellation-options :cancellation-ports!)
+                                     :with-current-placement!
+                                     (partial authority/with-current-placement! check-service (:supervised-placement! authority))))
+                   _ (when-not (control-pair? callbacks) (authority/unavailable))]
+    (assoc options
+           :service-ports (assoc service-ports
+                                 :confirm-control-target! (partial confirm-control! service-ports)
+                                 :read-control-proof! (partial route (:read-control-proof! callbacks) (:read-control-proof! service-ports))
+                                 :apply-provider-control! (partial route (:apply-provider-control! callbacks) (:apply-provider-control! service-ports)))
+           :recovery (assoc recovery :reconcile-control! (partial reconcile! (:reconcile-control! recovery))))))
+
+(comment (attach {} {}))
