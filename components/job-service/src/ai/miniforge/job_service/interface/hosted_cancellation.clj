@@ -38,11 +38,12 @@
   (anomaly/let-ok [stored (control/supervisor-run svc run-id)]
     (let [entry (get-in stored [:job-store/run :run/controls control-id])]
       (cond
-        (not (and (= scope (:job-store/scope stored)) (= run-id (get-in stored [:job-store/run :run/id]))))
+        (not (and entry (= scope (:job-store/scope stored)) (= run-id (get-in stored [:job-store/run :run/id]))))
         (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {})
         (and (= :cancel (:kind entry)) (contains? entry :provider-attempt))
         (service/reconcile-provider-control! svc scope run-id control-id)
         other! (other! svc scope run-id control-id)
+        (contains? entry :provider-attempt) (service/reconcile-provider-control! svc scope run-id control-id)
         (= :cancel (:kind entry)) (service/reconcile-prestart-cancel! svc scope run-id control-id)
         :else (authority/unavailable)))))
 

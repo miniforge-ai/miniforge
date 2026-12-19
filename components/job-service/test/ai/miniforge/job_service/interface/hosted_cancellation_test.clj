@@ -136,4 +136,14 @@
     (is (anomaly/anomaly? (hosted/attach (update (:opts without) :service-ports dissoc :write-fence!) (:cancellation without))))
     (is (anomaly/anomaly? (hosted/attach (update (:opts without) :service-ports assoc :read-control-proof! (constantly nil)) (:cancellation without))))))
 
+(deftest ^{:stratum 2} existing-provider-pair-retains-default-reconciliation
+  (let [proof (atom nil)
+        {:keys [queue! reconcile!]} (fixture {:read-control-proof! (fn [_] @proof)
+                                              :apply-provider-control! #(reset! proof (f/provider-proof %))})
+        id (random-uuid)]
+    (is (= :queued (:state (queue! :input id))))
+    (is (= :applied (:state (reconcile! id))))
+    (is (= :verified (:state (reconcile! id))))
+    (is (= :not-found (f/error-code (reconcile! (random-uuid)))))))
+
 (comment (fixture {}))
