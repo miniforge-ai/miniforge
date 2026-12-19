@@ -57,18 +57,17 @@
     (anomaly/let-ok [_ (write/require-ready svc)
                      at (injected/now svc)]
       (let [read (write/commit! svc #(injected/called :control-proof (:read-control-proof! svc) binding))
-            absent? (and (= :cancel kind) (= :anomalies.job-control/not-dispatched (anomaly/subtype read)))]
-        (anomaly/let-ok [proof (if absent? nil read)]
-          (case state
-            :queued (if (and absent? (#{:completed :failed :cancelled} (get-in run [:run/dimensions :execution :state])))
-                      (record! svc run control-id at :refused nil)
-                      (anomaly/let-ok [answer (if (nil? proof) (authority/apply-effect! svc stored binding at) proof)]
-                        (if (nil? answer)
-                          (control/status run control-id)
-                          (record! svc run control-id at :applied answer))))
-            :applied (if (and proof (= control-proof proof))
-                       (record! svc run control-id at :verified proof)
-                       (control/status run control-id))))))))
+            absent? (and (= :cancel kind) (= :anomalies.job-control/not-dispatched (anomaly/subtype read)))
+            refused? (and (= :queued state) absent? (#{:completed :failed :cancelled} (get-in run [:run/dimensions :execution :state])))]
+        (anomaly/let-ok [proof (if absent? nil read)
+                         answer (if (and (= :queued state) (nil? proof) (not refused?))
+                                  (authority/apply-effect! svc stored binding at)
+                                  proof)]
+          (cond
+            refused? (record! svc run control-id at :refused nil)
+            (and (= :queued state) (some? answer)) (record! svc run control-id at :applied answer)
+            (and (= :applied state) answer (= control-proof answer)) (record! svc run control-id at :verified answer)
+            :else (control/status run control-id)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
