@@ -201,7 +201,8 @@
                                                    (str/includes? (String. ^bytes bytes "UTF-8") ":placement/outcome :cancelled")
                                                    (do (reset! interrupted? true) outage)
                                                    :else (publish! tmp bytes place!)))]
-          (is (anomaly/anomaly? (fence/fence! environment job))))
+          (is (anomaly/anomaly? (fence/fence! environment job)))
+          (is (anomaly/anomaly? (fence/read-fence! environment job))))
         (is @interrupted?)
         (let [recovered (fence/read-fence! environment job)]
           (is (= (:placement/id source) (:placement/id recovered)))

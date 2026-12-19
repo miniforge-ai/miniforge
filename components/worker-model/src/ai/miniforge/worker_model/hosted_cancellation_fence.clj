@@ -79,6 +79,7 @@
                                   (credential/denied))
                               handoff (index/read-placement authority-ledger (:ledger/entry intent))]
                (cond
+                 (contains? (:placement/unresolved handoff) :outcome) (credential/denied)
                  (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
                  (and (attached? root expected handoff)
                       (or (not= ledger/absent marker) (= :cancelled (:placement/outcome handoff))
