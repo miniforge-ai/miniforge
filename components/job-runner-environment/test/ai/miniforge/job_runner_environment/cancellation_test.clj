@@ -25,6 +25,7 @@
    [ai.miniforge.job-runner-environment.interface.cancellation :as cancellation]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.worker-model.interface.placement-evidence :as placement-evidence]
    [clojure.test :refer [deftest is]])
   (:import [java.time Instant]))
 
@@ -55,8 +56,7 @@
 (defn- ^{:stratum 0} callbacks [receipt-store current]
   (cancellation/ports {:environment :fixture :receipt-store receipt-store :receipt-store-pin :fixture
                        :authority {:lease-store-pin! (constantly :fixture) :close-placement! identity
-                                   :revoke-credential! identity :finish-placement! identity
-                                   :placements-for-run (fn [& _] [@current])}
+                                   :revoke-credential! identity :finish-placement! identity}
                        :with-current-placement! (fn [_ apply!] (apply! @current))}))
 
 (defn- ^{:stratum 0} with-fakes [f]
@@ -76,7 +76,8 @@
             receipt-store (ledger/memory-ledger)
             current (atom handoff) deleted? (atom false) events (atom [])
             {:keys [read-control-proof! apply-provider-control!]} (callbacks receipt-store current)]
-        (with-redefs [env/placement-lease (fn [& _] (:placement/lease @current))
+        (with-redefs [placement-evidence/read-attachment (fn [& _] @current)
+                      env/placement-lease (fn [& _] (:placement/lease @current))
                       env/placement-deleted? (fn [& _] @deleted?)
                       env/cancel! (fn [_ acting received] (swap! events conj [:cancel acting received]) {:call/outcome :outcome/uncertain})
                       cleanup/finish! (fn [& _] (swap! events conj :cleanup) @deleted?)]

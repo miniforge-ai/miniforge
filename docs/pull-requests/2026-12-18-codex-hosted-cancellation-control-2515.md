@@ -41,12 +41,13 @@ the exact retained handoff after cleanup. The adapter can then be selected for c
 applied and verified in separate reconciliations. This adapter deliberately publishes the first proof only after cleanup
 has been verified. If receipt publication fails, the read callback uses the exact settled placement and verified
 lease deletion to publish the retained receipt without repeating cancellation or requiring a live job revision.
+The lookup reads only the exact placement ID from the pinned authority ledger and works independently of #3110.
 Live provider qualification remains under #2515.
 
 ## Related issues and PRs
 
 - Refs #2515
-- Depends on #3090, #3098 and #3110 for retained settled-placement lookup.
+- Depends on merged #3090 and #3098.
 - Base branch: `main`.
 
 ## Checklist

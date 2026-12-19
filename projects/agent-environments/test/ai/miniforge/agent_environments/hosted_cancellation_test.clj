@@ -26,6 +26,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.interface :as model]
+   [ai.miniforge.worker-model.interface.placement-evidence :as placement-evidence]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is]])
   (:import [java.nio.file Files]
@@ -113,11 +114,18 @@
                                              :receipt-store-pin receipt-pin :with-current-placement! current-placement!}))
             ports (callbacks authority (->ReceiptWriteFault (ledger/file-ledger receipt-path))
                              (fn [_ apply!] (apply! handoff)))
+            pending (placement-evidence/read-attachment environment id)
+            initial-proof ((:read-control-proof! ports) binding)
             failed ((:apply-provider-control! ports) binding)]
+        (is (= :pending (:placement/state pending)))
+        (is (= lease (:placement/lease pending)))
+        (is (nil? initial-proof))
+        (is (anomaly/anomaly? (placement-evidence/read-attachment environment (hash/content-hash :unattached))))
         (is (string? (:credential/token initial)))
         (is (string? (:credential/token renewal)))
         (is (anomaly/anomaly? failed))
         (is (true? (env/placement-deleted? environment acting lease)))
+        (is (= :settled (:placement/state (placement-evidence/read-attachment environment id))))
         (is (anomaly/anomaly? ((:read-control-proof! ports) binding)))
         (let [peer (model/hosted-authority authority-options)
               peer-ports (callbacks peer (ledger/file-ledger receipt-path)

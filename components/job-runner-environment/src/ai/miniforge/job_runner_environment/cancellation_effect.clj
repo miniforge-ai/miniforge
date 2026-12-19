@@ -22,7 +22,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner-environment.cancellation-binding :as binding]
    [ai.miniforge.job-runner-environment.cancellation-receipt :as receipt]
-   [ai.miniforge.job-runner-environment.cleanup :as cleanup]))
+   [ai.miniforge.job-runner-environment.cleanup :as cleanup]
+   [ai.miniforge.worker-model.interface.placement-evidence :as placement-evidence]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,19 +43,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} settled? [{:keys [environment authority]} {:control/keys [run-id attempt] :as identity}
+(defn ^{:stratum 1} settled? [{:keys [environment authority]} identity
                                {:placement/keys [id acting lease] :as target}]
-  (anomaly/let-ok [rows ((:placements-for-run authority) run-id attempt)
+  (anomaly/let-ok [handoff (placement-evidence/read-attachment environment id)
                    pinned (pinned-target environment authority target)]
-    (let [handoff (some #(when (= id (:placement/id %)) %) rows)]
-      (cond
-        (not= target (binding/target-for identity handoff)) (binding/unavailable)
-        (seq (disj (:placement/unresolved handoff) :outcome)) (binding/unavailable)
-        (= :pending (:placement/state handoff)) false
-        (and (= :settled (:placement/state handoff)) (true? (:placement/closing? handoff)))
-        (anomaly/let-ok [deleted? (env/placement-deleted? pinned acting lease)]
-          (if (true? deleted?) true (binding/unavailable)))
-        :else (binding/unavailable)))))
+    (cond
+      (not= target (binding/target-for identity handoff)) (binding/unavailable)
+      (= :pending (:placement/state handoff)) false
+      (and (= :settled (:placement/state handoff)) (true? (:placement/closing? handoff)))
+      (anomaly/let-ok [deleted? (env/placement-deleted? pinned acting lease)]
+        (if (true? deleted?) true (binding/unavailable)))
+      :else (binding/unavailable))))
 
 (defn ^{:stratum 1} apply-placement! [{:keys [environment authority receipt-store]} identity handoff]
   (anomaly/let-ok [target (or (binding/target-for identity handoff) (binding/stale))
