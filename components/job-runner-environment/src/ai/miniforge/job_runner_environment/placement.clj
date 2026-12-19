@@ -63,14 +63,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} run-in-lease! [{:keys [environment authority recover-plan!] :as runtime}
+(defn- ^{:stratum 1} run-in-lease! [{:keys [environment authority recover-plan! continuation-plan!] :as runtime}
                                      {:keys [acting] :as plan} id lease workflow run-id inputs]
   (if recover-plan!
     (let [credential-id (volatile! nil)
           started (launch/start-placed! runtime plan lease id credential-id)]
       (if (:session started)
-        (finish-outcome! authority id (session/execute! runtime plan started workflow run-id inputs)
-                         #(cleanup/finish! environment authority acting lease @credential-id id))
+        (let [outcome (finish-outcome! authority id (session/execute! runtime plan started workflow run-id inputs)
+                                       #(cleanup/finish! environment authority acting lease @credential-id id))]
+          (if (and continuation-plan! (= :failed outcome))
+            (if (nil? ((:continuation-source! authority) id)) :failed :pending)
+            outcome))
         :pending))
     (run-legacy! runtime plan id lease workflow run-id inputs)))
 

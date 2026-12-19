@@ -68,7 +68,7 @@
   (let [acknowledged (into {} (map (juxt #(peek (:ledger/key %)) :ledger/entry)) (remove :ledger/anomaly rows))
         unresolved (into #{} (map #(peek (:ledger/key %))) (filter :ledger/anomaly rows))]
     (cond-> (merge {:placement/id id :placement/state :pending}
-                   (:intent acknowledged) (:lease acknowledged) (:credential acknowledged)
+                   (:intent acknowledged) (:lease acknowledged) (:credential acknowledged) (:restored acknowledged)
                    (:closing acknowledged) (:outcome acknowledged) (:settled acknowledged))
       (seq unresolved) (assoc :placement/unresolved unresolved)
       (some renewal-id rows) (assoc :placement/renewal-ids (into #{} (keep renewal-id) rows)))))
@@ -125,7 +125,7 @@
                           state (phase-entry authority-ledger id :settled)]
            (let [existing (phase-entry authority-ledger id :outcome)
                  written (cond
-                           (= existing entry) true
+                           (= outcome (:placement/outcome existing)) true
                            (or (nil? intent) state) (credential/denied)
                            (anomaly/anomaly? existing) (control/resume-pending! authority-ledger (phase-key prefix id :outcome) entry)
                            existing (credential/denied)

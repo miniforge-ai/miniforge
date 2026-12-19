@@ -33,10 +33,11 @@
    anomaly when unavailable. Read can recover a lost receipt from the
    authority's acknowledged settled handoff and verified lease deletion,
    or complete cleanup of an already durably closing exact placement.
-   With :supervised-outcome-fencing? true, atomically record the placement
-   cancellation outcome before stopping. A competing terminal outcome is
-   retained, and an admitted cancellation can recover cleanup from that
-   outcome after a lost reply. Other control kinds require their own adapter."
+   With :supervised-outcome-fencing? true, atomically record the exact
+   control identity and placement cancellation outcome before stopping.
+   Replays reconcile cleanup without a new native stop. Read can recover
+   the original admission even if the target receipt was never persisted.
+   Other control kinds require their own adapter."
   cancellation/ports)
 
 (comment (ports {}))

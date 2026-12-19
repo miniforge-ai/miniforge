@@ -40,24 +40,36 @@
       {:control/scope scope :control/run-id run-id :control/attempt attempt
        :control/id (:control-id request) :control/intent-hash intent-hash})))
 
-(defn ^{:stratum 0} target-for [{:control/keys [scope run-id attempt]}
-                              {:placement/keys [id acting request lease binding] :as handoff}]
-  (when (and (string? id) (= id (:environment/placement-id request))
-             (m/validate tenancy/ActingContext acting) (m/validate env/Request request)
-             (m/validate env/Lease lease) (m/validate worker/Binding binding)
-             (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
-             (= attempt (:placement/attempt handoff) (:worker/attempt binding))
-             (= (:placement/grant-id handoff) (:worker/grant-id binding))
-             (= (:placement/config-digest handoff) (:worker/config-digest binding))
-             (= run-id (:environment/run-id request) (:lease/run-id lease) (:worker/run-id binding))
-             (= (:acting/tenant-id acting) (:environment/tenant-id request) (:lease/tenant-id lease) (:worker/tenant-id binding))
-             (= (:acting/principal-id acting) (:environment/principal-id request) (:worker/principal-id binding))
-             (= (:environment/task-id request) (:lease/task-id lease) (:worker/task-id binding))
-             (= (:lease/environment-uid lease) (:worker/environment-uid binding))
-             (= (:lease/generation lease) (:worker/lease-generation binding)))
-    (select-keys handoff [:placement/id :placement/acting :placement/request :placement/lease :placement/binding])))
+(defn ^{:stratum 0} stop-root [{:control/keys [scope run-id attempt id intent-hash]}]
+  {:stop/scope scope :stop/run-id run-id :stop/job-attempt attempt
+   :stop/control-id id :stop/intent-hash intent-hash})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} target-for [{:control/keys [scope run-id attempt] :as identity}
+                              {:placement/keys [id acting request lease binding stop-fence] :as handoff}]
+  (let [target (select-keys handoff [:placement/id :placement/acting :placement/request :placement/lease :placement/binding])
+        worker-attempt (if stop-fence (:stop/worker-attempt stop-fence) attempt)]
+    (when (and (string? id) (= id (:environment/placement-id request))
+               (m/validate tenancy/ActingContext acting) (m/validate env/Request request)
+               (m/validate env/Lease lease) (m/validate worker/Binding binding)
+               (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
+               (= worker-attempt (:placement/attempt handoff) (:worker/attempt binding))
+               (or (nil? stop-fence)
+                   (and (= (stop-root identity) (:stop/root stop-fence))
+                        (= id (:stop/placement-id stop-fence))
+                        (string? (:stop/root-id stop-fence))
+                        (#{:cancelled-outcome :continuation-stopped} (:stop/admission stop-fence))
+                        (= (:stop/target-digest stop-fence) (hash/content-hash target))))
+               (= (:placement/grant-id handoff) (:worker/grant-id binding))
+               (= (:placement/config-digest handoff) (:worker/config-digest binding))
+               (= run-id (:environment/run-id request) (:lease/run-id lease) (:worker/run-id binding))
+               (= (:acting/tenant-id acting) (:environment/tenant-id request) (:lease/tenant-id lease) (:worker/tenant-id binding))
+               (= (:acting/principal-id acting) (:environment/principal-id request) (:worker/principal-id binding))
+               (= (:environment/task-id request) (:lease/task-id lease) (:worker/task-id binding))
+               (= (:lease/environment-uid lease) (:worker/environment-uid binding))
+               (= (:lease/generation lease) (:worker/lease-generation binding)))
+      (cond-> target stop-fence (assoc :placement/stop-fence stop-fence)))))
 
 (defn ^{:stratum 1} stale []
   (anomaly/sub-anomaly :conflict :anomalies.job-runner-environment/stale-cancellation

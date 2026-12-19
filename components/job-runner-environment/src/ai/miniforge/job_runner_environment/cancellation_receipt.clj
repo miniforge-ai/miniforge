@@ -53,6 +53,11 @@
     (anomaly/let-ok [_ (store/write-entry! receipt-store (cancellation-key identity) revision (assoc entry :cancel/proof proof))]
       proof)))
 
+(defn- ^{:stratum 1} retain-new! [receipt-store identity target revision]
+  (let [entry {:cancel/identity identity :cancel/target target :cancel/receipt-id (random-uuid)}]
+    (anomaly/let-ok [saved (store/write-entry! receipt-store (cancellation-key identity) revision entry)]
+      (assoc saved :ledger/entry entry))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} retain! [receipt-store identity target]
@@ -60,19 +65,21 @@
     (cond
       (= target (:cancel/target entry)) row
       entry (binding/stale)
-      :else (let [record {:cancel/identity identity :cancel/target target :cancel/receipt-id (random-uuid)}]
-              (anomaly/let-ok [saved (store/write-entry! receipt-store (cancellation-key identity) revision record)]
-                (assoc saved :ledger/entry record))))))
+      :else (retain-new! receipt-store identity target revision))))
 
-(defn ^{:stratum 2} read-proof [receipt-store settled? supervised-outcome-fencing? binding]
+(defn ^{:stratum 2} read-proof [receipt-store settled? fenced-target! supervised-outcome-fencing? binding]
   (if-let [identity (binding/identity-for binding)]
-    (anomaly/let-ok [{:ledger/keys [entry] :as row} (read-record receipt-store identity)
-                     proof (confirmed-receipt identity entry)]
+    (anomaly/let-ok [{:ledger/keys [entry revision] :as original} (read-record receipt-store identity)
+                     proof (confirmed-receipt identity entry)
+                     row (if (and (nil? entry) fenced-target!)
+                           (anomaly/let-ok [target (fenced-target! identity)]
+                             (if target (retain-new! receipt-store identity target revision) original))
+                           original)]
       (or proof
-          (if-let [target (:cancel/target entry)]
+          (if-let [target (get-in row [:ledger/entry :cancel/target])]
             (anomaly/let-ok [settled (settled? identity target)]
               (when (true? settled) (publish! receipt-store identity target row)))
             (when (and (nil? entry) (true? supervised-outcome-fencing?)) (binding/not-dispatched)))))
     (binding/stale)))
 
-(comment (read-proof nil (constantly false) false {}))
+(comment (read-proof nil (constantly false) nil false {}))

@@ -22,7 +22,8 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 - Recheck the queued intent, owner scope, current attempt and policy before dispatch to the attached lease.
 - Refuse absent, unresolved or differently scoped placements without blocking unrelated recovery candidates.
 - Fence provider-proof reads that may complete cleanup against deployment ownership.
-- Claim the cancellation outcome atomically against other supervised terminal outcomes before native stop.
+- Claim the winning control ID, intent hash and cancellation outcome atomically against other
+  supervised terminal outcomes before native stop; replays resume cleanup without another stop.
 - Route the durable cancellation proof and recovery to the cancellation adapter. Delegate other provider
   control kinds to their existing ports, or refuse unsupported kinds before queueing.
 
@@ -64,7 +65,7 @@ fault recovery, access lease expiry, or cross-controller cleanup timing.
 ## Related issues and PRs
 
 - Refs #2515.
-- Depends on merged #3110 and #3111 and the generic provider-routing prerequisite #3126.
+- Depends on merged #3110 and #3111 and prerequisites #3126 (generic routing) and #3127 (exact stop admission).
 - Base branch: `main` before merge; stacked on #3126 during review.
 
 ## Checklist

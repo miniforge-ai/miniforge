@@ -40,11 +40,10 @@
   (if (and (env/durable-lease-store? environment) (ledger/durable? receipt-store)
            (satisfies? store/ConfirmEntry receipt-store)
            (every? fn? ((juxt :lease-store-pin! :close-placement! :revoke-credential! :finish-placement!) authority))
-           (fn? with-current-placement!)
-           (or (not (true? supervised-outcome-fencing?))
-               (every? fn? ((juxt :record-placement-outcome! :reconcile-placement-outcome!) authority))))
+           (fn? with-current-placement!))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
-      {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options) supervised-outcome-fencing?)
+      {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options)
+                                      (when (true? supervised-outcome-fencing?) (partial effect/fenced-target! options)) supervised-outcome-fencing?)
        :apply-provider-control! (partial apply-control! (assoc options :receipt-store pinned))})
     (binding/unavailable)))
 

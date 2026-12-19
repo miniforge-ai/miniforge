@@ -9,4 +9,5 @@
   :anomalies.worker-model/checkpoint-material-mismatch "The stored checkpoint or artifact content differs from the accepted candidate"
   :anomalies.worker-model/checkpoint-acceptance-conflict "Retained checkpoint acceptance does not match the requested source or candidate"
   :anomalies.worker-model/checkpoint-application-conflict "The checkpoint application decision or material does not match"
-  :anomalies.worker-model/checkpoint-binding-mismatch "The checkpoint and fresh worker bindings do not match"}}
+  :anomalies.worker-model/checkpoint-binding-mismatch "The checkpoint and fresh worker bindings do not match"
+  :anomalies.job-control/not-dispatched "A different placement outcome or control won admission"}}
