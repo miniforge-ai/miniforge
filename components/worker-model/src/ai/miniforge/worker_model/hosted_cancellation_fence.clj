@@ -71,7 +71,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation? successor? root-attachment]
+(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation? root-attachment]
   (let [id (:placement/id expected)]
     (placement/with-placement! options id
       #(anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
@@ -92,8 +92,7 @@
                (cond
                  (contains? (:placement/unresolved handoff) :outcome) (credential/denied)
                  (and (= :read mode) (= ledger/absent marker) (attached? root expected handoff)
-                      (or (= :completed (:placement/outcome handoff))
-                          (and (not successor?) (= :failed (:placement/outcome handoff)))))
+                      (#{:completed :failed} (:placement/outcome handoff)))
                  (record/not-dispatched)
                  (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
                  (and (attached? root expected handoff)
@@ -119,7 +118,7 @@
                              continuation (when (and successor? (= :fence mode) (= :settled (:placement/state handoff))
                                                     (= :failed (:placement/outcome handoff)))
                                              (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
-                             result (leaf! options root (:placement/id initial) handoff mode (some? continuation) successor? root-attachment)]
+                             result (leaf! options root (:placement/id initial) handoff mode (some? continuation) root-attachment)]
               (cond
                 (not= :follow result) result
                 (not successor?) (credential/denied)

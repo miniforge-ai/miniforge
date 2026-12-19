@@ -38,7 +38,8 @@ the admitted successor cleanup and verified receipt through the read callback.
 A failed, settled leaf can fence continuation without another native stop.
 The composed job-service test queues and reconciles cancellation of a real
 durable successor attachment, including credential withdrawal and the applied
-and verified control states. Focused component tests passed 18 tests /
+and verified control states. A terminal failed successor without admission
+refuses its queued cancellation and preserves the failed job outcome. Focused component tests passed 18 tests /
 171 assertions, and project integration passed 4 tests / 91 assertions.
 
 ## Deployment plan

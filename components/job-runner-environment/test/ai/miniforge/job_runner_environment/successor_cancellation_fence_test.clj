@@ -118,7 +118,8 @@
             entered (promise) release (promise)
             publish! durability/publish-bytes!]
         (approve-and-settle! environment authority source)
-        (is (nil? (fence/read-fence! environment job)))
+        (is (= :anomalies.job-control/not-dispatched
+               (anomaly/subtype (fence/read-fence! environment job))))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
                                                  (when (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
                                                    (deliver entered true)
