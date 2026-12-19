@@ -39,7 +39,8 @@ Synthetic durable authority tests exercise competing reservation while the stop
 marker is being published, exact successor selection, wrong tenant refusal,
 refusal before attachment, and retained evidence after settlement. Interrupt
 marker publication and confirm that reservation remains fenced while the exact
-marker is recovered. A direct root cancellation test retains the winning control
+marker is recovered. A stale callback attachment is rejected before outcome admission.
+A fresh proof lookup returns nil until admission. A direct root cancellation test retains the winning control
 and proves another control cannot claim its receipt or replay the native stop.
 
 ## Deployment plan

@@ -238,7 +238,8 @@
             source (attach! environment authority plan (root-placement! authority plan options))]
         (is (true? ((:record-placement-outcome! authority) (:placement/id source) :completed)))
         (is (anomaly/anomaly? (fence/fence! environment job)))
-        (is (nil? (fence/read-fence! environment job)))
+        (is (= :anomalies.job-control/not-dispatched
+               (anomaly/subtype (fence/read-fence! environment job))))
         (is (= :completed ((:reconcile-placement-outcome! authority) (:placement/id source))))))))
 
 (deftest ^{:stratum 2} exact-root-control-wins-once-and-replay-only-cleans-up
@@ -252,12 +253,23 @@
             first-control (control-binding plan) other-control (control-binding plan)
             receipt-store (ledger/file-ledger (str root "/cancel-receipts"))
             receipt-pin (store/store-identity! receipt-store true)
+            stale? (atom false)
             ports (cancellation/ports {:environment environment :authority authority :receipt-store receipt-store
                                        :receipt-store-pin receipt-pin :supervised-outcome-fencing? true
                                        :with-current-placement! (fn [binding apply!]
-                                                                  (apply! ((:supervised-placement! authority) (:control/run-id binding) 1)))})
+                                                                  (let [handoff ((:supervised-placement! authority) (:control/run-id binding) 1)
+                                                                        stale-id (hash/content-hash :stale)]
+                                                                    (apply! (cond-> handoff @stale?
+                                                                              (assoc :placement/id stale-id)
+                                                                              @stale? (assoc-in [:placement/request :environment/placement-id] stale-id)))))})
             apply! (:apply-provider-control! ports) read! (:read-control-proof! ports)
             dispatched (atom 0)]
+        (is (nil? (read! first-control)))
+        (reset! stale? true)
+        (is (anomaly/anomaly? (apply! first-control)))
+        (is (nil? ((:reconcile-placement-outcome! authority) (:placement/id source))))
+        (is (nil? (read! first-control)))
+        (reset! stale? false)
         (with-redefs [env/cancel! (fn [& _]
                                    (swap! dispatched inc)
                                    (throw (ex-info "Fixture lost native stop reply" {})))]

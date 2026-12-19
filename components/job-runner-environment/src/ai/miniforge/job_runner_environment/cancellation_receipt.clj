@@ -67,7 +67,7 @@
       entry (binding/stale)
       :else (retain-new! receipt-store identity target revision))))
 
-(defn ^{:stratum 2} read-proof [receipt-store settled? fenced-target! supervised-outcome-fencing? binding]
+(defn ^{:stratum 2} read-proof [receipt-store settled? fenced-target! binding]
   (if-let [identity (binding/identity-for binding)]
     (anomaly/let-ok [{:ledger/keys [entry revision] :as original} (read-record receipt-store identity)
                      proof (confirmed-receipt identity entry)
@@ -76,10 +76,9 @@
                              (if target (retain-new! receipt-store identity target revision) original))
                            original)]
       (or proof
-          (if-let [target (get-in row [:ledger/entry :cancel/target])]
+          (when-let [target (get-in row [:ledger/entry :cancel/target])]
             (anomaly/let-ok [settled (settled? identity target)]
-              (when (true? settled) (publish! receipt-store identity target row)))
-            (when (and (nil? entry) (true? supervised-outcome-fencing?)) (binding/not-dispatched)))))
+              (when (true? settled) (publish! receipt-store identity target row))))))
     (binding/stale)))
 
-(comment (read-proof nil (constantly false) nil false {}))
+(comment (read-proof nil (constantly false) nil {}))

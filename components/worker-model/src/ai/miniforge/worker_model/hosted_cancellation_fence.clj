@@ -61,29 +61,40 @@
          (= (:placement/config-digest handoff) (:worker/config-digest binding))
          (not-any? #{:intent :lease} unresolved))))
 
+(defn- ^{:stratum 0} same-attachment? [expected actual]
+  (let [fields [:placement/id :placement/acting :placement/request :placement/lease :placement/binding]]
+    (= (select-keys expected fields) (select-keys actual fields))))
+
 (defn- ^{:stratum 0} next? [handoff candidate]
   (and (string? (:placement/id candidate)) (= (:placement/id handoff) (:placement/predecessor-id candidate))
        (= (inc (:placement/attempt handoff)) (:placement/attempt candidate))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation?]
+(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation? successor? root-attachment]
   (let [id (:placement/id expected)]
     (placement/with-placement! options id
-      #(anomaly/let-ok [linked (ledger/read-entry authority-ledger (link/key-for id))]
+      #(anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
+                         _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
+                             (credential/denied))
+                         observed (index/read-placement authority-ledger (:ledger/entry intent))
+                         _ (when (and root-attachment (= id root-id)
+                                      (not (same-attachment? root-attachment observed)))
+                             (credential/denied))
+                         linked (ledger/read-entry authority-ledger (link/key-for id))]
          (let [marker (ledger/read-entry authority-ledger (record/key-for id))]
            (cond
              (not= ledger/absent linked) (if (= ledger/absent marker) :follow (credential/denied))
              :else
-             (anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
-                              _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
-                                  (credential/denied))
-                              observed (index/read-placement authority-ledger (:ledger/entry intent))
-                              handoff (if (and (attached? root expected observed) (contains? (:placement/unresolved observed) :outcome))
+             (anomaly/let-ok [handoff (if (and (attached? root expected observed) (contains? (:placement/unresolved observed) :outcome))
                                         (record/recover-outcome! authority-ledger root root-id observed)
                                         observed)]
                (cond
                  (contains? (:placement/unresolved handoff) :outcome) (credential/denied)
+                 (and (= :read mode) (= ledger/absent marker) (attached? root expected handoff)
+                      (or (= :completed (:placement/outcome handoff))
+                          (and (not successor?) (= :failed (:placement/outcome handoff)))))
+                 (record/not-dispatched)
                  (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
                  (and (attached? root expected handoff)
                       (or (not= ledger/absent marker) (:placement/outcome handoff)
@@ -93,12 +104,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} resolve! [environment root mode successor?]
+(defn ^{:stratum 2} resolve! [environment root mode successor? root-attachment]
   (if (and (valid-root? root) (env/model-authority-store environment))
     (anomaly/let-ok [{:keys [root-ledger] :as options} (evidence/open-existing (env/model-authority-store environment))
                      initial (index/lookup! options (:stop/run-id root) (:stop/job-attempt root))]
-      (if (and (= :read mode) (:placement/absent? initial))
-        nil
+      (cond
+        (and (= :read mode) (:placement/absent? initial)) nil
+        (and root-attachment (not (same-attachment? root-attachment initial))) (credential/denied)
+        :else
         (loop [handoff initial remaining max-chain-depth]
           (if (and (pos? remaining) (string? (:placement/id handoff)))
             (anomaly/let-ok [_ (when (contains? (:placement/unresolved handoff) :outcome)
@@ -106,7 +119,7 @@
                              continuation (when (and successor? (= :fence mode) (= :settled (:placement/state handoff))
                                                     (= :failed (:placement/outcome handoff)))
                                              (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
-                             result (leaf! options root (:placement/id initial) handoff mode (some? continuation))]
+                             result (leaf! options root (:placement/id initial) handoff mode (some? continuation) successor? root-attachment)]
               (cond
                 (not= :follow result) result
                 (not successor?) (credential/denied)
@@ -115,4 +128,4 @@
             (credential/denied)))))
     (credential/denied)))
 
-(comment (resolve! nil {} :read true))
+(comment (resolve! nil {} :read true nil))
