@@ -804,6 +804,87 @@
           (is (= 1 (count (launches commands))))
           (finally (is (hosted/recover-placement! (:environment options) authority handoff))))))))
 
+(deftest ^{:stratum 2} test-second-turn-renews-at-delayed-acknowledgment
+  (fixture/with-root
+    (fn [root]
+      (let [now (atom (Instant/now))
+            initial @now
+            launches-seen (atom 0)
+            {:keys [options commands environment]} (fixture/runtime root
+                                                    (fn [command answer]
+                                                      (when (and (:exec/stdin command) (= 2 (swap! launches-seen inc)))
+                                                        (swap! now #(.plusSeconds ^Instant % 5)))
+                                                      answer))
+            environment (assoc environment :controller/clock #(deref now))
+            options (assoc options :environment environment :credential-ttl-seconds 6
+                           :load-workflow identity :run-placed! (constantly :failed))
+            {:keys [authority plan handoff]} (attach! root options)
+            {:keys [acting spend-grant]} plan
+            started (hosted/resume-placement! options plan handoff)
+            input "second turn fixture"
+            effect-id (fixture/approve! root authority acting (:placement/binding handoff) input)
+            workflow! (fn [& _]
+                        (write-native-session! environment acting (:lease started))
+                        (let [next (worker/send-input! (:worker-controller started) acting spend-grant (:session started) "Continue")
+                              token (str/trim (:exec/stdin (last (launches commands))))
+                              digest (hash/content-hash token)
+                              expiry (some #(when (= digest (second (:ledger/key %)))
+                                              (get-in % [:ledger/entry :credential/expires-at]))
+                                           (fixture/ledger-entries root))]
+                          (is (= 2 (:session/turn next)))
+                          (is (= digest (:session/credential-id next)))
+                          (is (= (.plusSeconds ^Instant initial 11) expiry))
+                          (swap! now #(.plusSeconds ^Instant % 2))
+                          (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input)))))
+                        :failed)]
+        (try
+          (is (= :failed (session/execute! (assoc options :run-placed! workflow!) plan started :fixture
+                                           (get-in plan [:request :environment/run-id]) {})))
+          (is (= 2 (count (launches commands))))
+          (finally (is (hosted/recover-placement! environment authority handoff))))))))
+
+(deftest ^{:stratum 2} test-renewal-continues-during-final-native-inspection
+  (fixture/with-root
+    (fn [root]
+      (let [now (atom (Instant/now))
+            initial @now
+            on-final (atom nil)
+            {:keys [options commands environment]} (fixture/runtime root
+                                                    (fn [command answer]
+                                                      (when (str/includes? (last (:exec/argv command)) "'status'")
+                                                        (when-let [verify! (first (reset-vals! on-final nil))]
+                                                          (verify!)))
+                                                      answer))
+            environment (assoc environment :controller/clock #(deref now))
+            options (assoc options :environment environment :credential-ttl-seconds 6
+                           :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options)
+            started (hosted/resume-placement! options plan handoff)
+            token (str/trim (:exec/stdin (first (launches commands))))
+            digest (hash/content-hash token)
+            input "final inspection fixture"
+            effect-id (fixture/approve! root authority (:acting plan) (:placement/binding handoff) input)
+            expiry (fn [] (some #(when (= digest (second (:ledger/key %)))
+                                  (get-in % [:ledger/entry :credential/expires-at]))
+                                (fixture/ledger-entries root)))
+            renewed? #(when-let [at (expiry)] (.isAfter ^Instant at (.plusSeconds ^Instant initial 6)))
+            verify! (fn []
+                      (swap! now #(.plusSeconds ^Instant % 3))
+                      (let [deadline (+ (System/nanoTime) 12000000000)]
+                        (loop []
+                          (when (and (not (renewed?)) (< (System/nanoTime) deadline))
+                            (Thread/sleep 50)
+                            (recur))))
+                      (is (true? (renewed?)))
+                      (swap! now #(.plusSeconds ^Instant % 4))
+                      (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input)))))
+            workflow! (fn [& _] (reset! on-final verify!) :completed)]
+        (try
+          (is (= :completed (session/execute! (assoc options :run-placed! workflow!) plan started :fixture
+                                              (get-in plan [:request :environment/run-id]) {})))
+          (is (nil? @on-final))
+          (finally (is (hosted/recover-placement! environment authority handoff))))))))
+
 (deftest ^{:stratum 2} test-interrupted-exit-records-cancellation-with-blocked-renewal
   (fixture/with-root
     (fn [root]

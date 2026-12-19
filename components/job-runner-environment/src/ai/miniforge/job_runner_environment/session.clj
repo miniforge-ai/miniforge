@@ -30,7 +30,9 @@
        (newThread [_ task]
          (doto (Thread. ^Runnable task "hosted-credential-renewal") (.setDaemon true))))))
 
-(defn- ^{:stratum 0} renew! [renew-credential!]
+(defn ^{:stratum 0} renew!
+  "Attempt renewal without replacing an acknowledged session or workflow result."
+  [renew-credential!]
   (try
     (renew-credential!)
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
@@ -66,8 +68,7 @@
       (renew! (:renew-credential! started))
       (.scheduleWithFixedDelay pool ^Runnable #(renew! (:renew-credential! started))
                                interval interval TimeUnit/MILLISECONDS)
-      (let [answer (try (run-placed! workflow run-id inputs started)
-                        (finally (stop-renewals! pool)))]
+      (let [answer (run-placed! workflow run-id inputs started)]
         (if (= :completed answer)
           (let [status (native-status plan started)]
             (cond
@@ -76,6 +77,6 @@
                                      (#{:state/unknown :state/running} (:status/state status)))) :pending
               :else :failed))
           answer))
-      (finally (.shutdownNow pool)))))
+      (finally (stop-renewals! pool)))))
 
 (comment (scheduler))

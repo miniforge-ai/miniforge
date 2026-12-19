@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner-environment.session :as session]
    [malli.core :as m])
   (:import [java.time Instant]))
 
@@ -30,6 +31,14 @@
   [{:keys [environment gateway-url authority model-profile]} {:keys [acting spend-grant config prompt]} lease id binding credential-id]
   (let [clock (env/model-clock environment)
         renew! (partial (:renew-placement-credential! authority) id acting binding model-profile)
+        renew-active! (partial (:renew-active-placement-credential! authority) id acting binding model-profile)
+        with-record! (fn [candidate run!]
+                       (let [result ((:with-worker-record! authority) id candidate run!)]
+                         ;; The first turn renews at workflow entry. Later turns
+                         ;; renew when their acknowledged session is returned.
+                         (when (and (m/validate worker/Session result) (> (:session/turn result) 1))
+                           (session/renew! renew-active!))
+                         result))
         supply! (fn []
                   (let [credential ((:issue-turn-credential! authority) id acting binding model-profile)
                         {:credential/keys [token expires-at]} credential
@@ -38,7 +47,7 @@
                     (when (and (string? token) (instance? Instant expires-at) (.isAfter ^Instant expires-at ^Instant (clock))) token)))]
     (anomaly/let-ok [native (worker/governed-codex-worker gateway-url supply!)
                      wc (worker/create-controller {:workers {:worker/codex native}
-                                                   :with-record! (partial (:with-worker-record! authority) id)
+                                                   :with-record! with-record!
                                                    :environment environment :clock clock})
                      session (worker/start! wc acting spend-grant lease
                                             {:submission/binding binding :submission/config config
@@ -46,7 +55,7 @@
       (when (m/validate worker/Session session)
         {:worker-controller wc :session session :acting acting :lease lease
          :renew-credential! (fn
-                              ([] ((:renew-active-placement-credential! authority) id acting binding model-profile))
+                              ([] (renew-active!))
                               ([digest] (renew! digest)))}))))
 
 ;------------------------------------------------------------------------------ Layer 1

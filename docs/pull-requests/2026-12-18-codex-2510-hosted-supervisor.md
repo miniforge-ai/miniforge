@@ -58,13 +58,15 @@ ports from #3090 and #3098.
   load. An unresolved or still-running native status remains pending for
   another pass.
 - The supervisor renews immediately on entry for both fresh and recovered
-  sessions. A renewal task then runs at one third of the configured
+  sessions and on acknowledgment of each later turn. A renewal task then
+  runs at one third of the configured
   credential lifetime. Renewal of the active session uses the
   existing lease, grant and credential fences. Expired or revoked bearers
   remain refused. Active renewal reads the acknowledged session without
   taking its operation lock and rechecks the selected digest at authorization.
-  The renewal task stops on workflow exit, preserving interrupt status and
-  terminal publication and cleanup.
+  The renewal task continues through final native status inspection and
+  stops on exit, preserving interrupt status and terminal publication and
+  cleanup.
 
 ## Testing Plan
 
@@ -74,7 +76,7 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, placement, job-service execution, JobRunner port
-  and worker model suites passed 68 tests and 676 assertions after the review fixes.
+  and worker model suites passed 70 tests and 694 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 51 tests and 189 assertions.
@@ -90,6 +92,8 @@ pass and exact-attempt reauthorization.
   covers a failed abandonment publication with prior absence evidence and
   an unavailable provider reconciliation. The sixth review covers renewal
   during blocked native inspection and cancellation during blocked renewal.
+  The seventh review covers delayed second-turn acknowledgment and renewal
+  through the final native status read.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions. The
   sixth-review broad rerun hit conformance timing/readiness failures. An
