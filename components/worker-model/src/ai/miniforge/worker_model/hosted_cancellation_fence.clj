@@ -61,6 +61,15 @@
          (= (:placement/config-digest handoff) (:worker/config-digest binding))
          (not-any? #{:intent :lease} unresolved))))
 
+(defn- ^{:stratum 0} terminal-unattached? [{:stop/keys [scope run-id]} expected
+                                            {:placement/keys [acting request attempt lease binding state closing? outcome unresolved] :as handoff}]
+  (and (= :settled state) (true? closing?) (= :failed outcome) (empty? unresolved)
+       (nil? lease) (nil? binding) (= (:placement/id expected) (:placement/id handoff) (:environment/placement-id request))
+       (= (:placement/attempt expected) attempt) (= run-id (:environment/run-id request))
+       (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
+       (= (:acting/tenant-id acting) (:environment/tenant-id request))
+       (= (:acting/principal-id acting) (:environment/principal-id request))))
+
 (defn- ^{:stratum 0} same-attachment? [expected actual]
   (let [fields [:placement/id :placement/acting :placement/request :placement/lease :placement/binding]]
     (= (select-keys expected fields) (select-keys actual fields))))
@@ -74,10 +83,13 @@
 (defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation? successor? root-attachment]
   (let [id (:placement/id expected)]
     (placement/with-placement! options id
-      #(anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
-                         _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
+      #(anomaly/let-ok [stored (ledger/read-entry authority-ledger [placement/prefix id :intent])
+                         intent (if (and (= :read mode) (true? (get-in stored [:ledger/entry :placement/no-acquisition?])))
+                                  (select-keys expected [:placement/acting :placement/request :placement/attempt])
+                                  (:ledger/entry stored))
+                         _ (when-not (= id (get-in intent [:placement/request :environment/placement-id]))
                              (credential/denied))
-                         observed (index/read-placement authority-ledger (:ledger/entry intent))
+                         observed (index/read-placement authority-ledger intent)
                          _ (when (and root-attachment (= id root-id)
                                       (not (same-attachment? root-attachment observed)))
                              (credential/denied))
@@ -91,9 +103,11 @@
                                         observed)]
                (cond
                  (contains? (:placement/unresolved handoff) :outcome) (credential/denied)
-                 (and (= :read mode) (= ledger/absent marker) (attached? root expected handoff)
-                      (or (= :completed (:placement/outcome handoff))
-                          (and (not successor?) (= :failed (:placement/outcome handoff)))))
+                 (and (= :read mode) (= ledger/absent marker)
+                      (or (terminal-unattached? root expected handoff)
+                          (and (attached? root expected handoff)
+                               (or (= :completed (:placement/outcome handoff))
+                                   (and (not successor?) (= :failed (:placement/outcome handoff)))))))
                  (record/not-dispatched)
                  (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
                  (and (attached? root expected handoff)
