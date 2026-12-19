@@ -211,6 +211,7 @@
     (is (= :queued (:state (service/queue-control! svc acting run-id (f/provider-control-request :input id)))))
     (is (not (contains? (get-in (store/read-run store run-id) [:job-store/run :run/controls id]) :provider-attempt)))
     (is (= id ((get-in attached [:recovery :reconcile-control!]) svc scope run-id id)))
-    (is (anomaly/anomaly? (hosted/attach (assoc opts :recovery {:reconcile-control! :invalid}) cancellation)))))
+    (is (anomaly/anomaly? (hosted/attach (assoc opts :recovery {:reconcile-control! :invalid}) cancellation)))
+    (is (anomaly/anomaly? (hosted/attach (assoc opts :recovery false) cancellation)))))
 
 (comment (fixture {}))

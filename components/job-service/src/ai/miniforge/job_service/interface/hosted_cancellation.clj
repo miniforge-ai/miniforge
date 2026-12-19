@@ -86,6 +86,7 @@
   (anomaly/let-ok [_ (when-not (and (fn? cancellation-ports!) (fn? (:supervised-placement! authority))
                                    (fn? (:confirm-control-target! service-ports))
                                    (fn? (:write-fence! service-ports))
+                                   (or (nil? recovery) (map? recovery))
                                    (or (not (contains? recovery :reconcile-control!)) (fn? (:reconcile-control! recovery)))
                                    (or (not (contains? service-ports :provider-control-kinds))
                                        (and (control-pair? service-ports) (set? (:provider-control-kinds service-ports))
