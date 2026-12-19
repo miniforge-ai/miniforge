@@ -247,6 +247,47 @@ Where miniforge sends the events it must keep outside its own process.
 5. A target missing a required grant, or granting a forbidden one, fails
    with that need and that check named.
 
+### Owner-run cluster confinement and egress
+
+The opt-in agent-environments project provides a cluster-scoped gate.
+Run from a clean repository checkout:
+
+```sh
+cd projects/agent-environments
+clojure -M:integration -m ai.miniforge.hosting-target.qualification /tmp/fixture-target.edn /tmp/fixture-evidence
+```
+
+The target EDN names a provider-account kubeconfig and context, the exact API
+server they resolve, the target's provenance, and the owner-controlled receivers.
+The following settings use synthetic names and addresses. Replace them with the
+target's actual configuration when running privately.
+
+```edn
+{:target/name "fixture-target"
+ :target/origin :target/local
+ :cluster/server "https://127.0.0.1:6443"
+ :cluster/settings {:kubernetes/kubeconfig "/tmp/fixture-provider.kubeconfig"
+                    :kubernetes/context "kind-fixture"}
+ :cluster/other-class "alternate-runtime"
+ :cluster/allowed {"mirror" {:receiver/host "192.0.2.10" :receiver/port 443}}
+ :cluster/refused {"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}}
+```
+
+The settings merge over the shipped provider defaults. Supply the target's
+configured isolation levels, service templates and image as needed. The
+other RuntimeClass must be installed and outside the configured runtime
+classes. The refused receiver must answer the owner-run process before and
+after the sandbox attempts. For a hosted target, set `:target/origin` to
+`:target/owner`. The egress deadline may be set with
+`:cluster/egress-check-answer-ms`.
+
+The gate id is `:hosting-target/cluster-confinement-egress`. A passing
+report qualifies these cluster checks. Missing receivers or a missing
+RuntimeClass probe produce unrun rows, and no unrun row counts as passed.
+The ledger, registry, publication, key and audit fixtures are additional
+needs for the full hosting-target qualification in #2734. Keep owner-specific
+configuration outside the repository and use synthetic names in public evidence.
+
 ## Delivery
 
 1. This contract.
