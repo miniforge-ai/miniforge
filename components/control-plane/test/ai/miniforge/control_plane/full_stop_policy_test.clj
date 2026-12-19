@@ -25,6 +25,7 @@
                            [[:rbac/constraints :workflow-patterns] ["not-this-run"]]
                            [[:rbac/constraints :time-windows] [{:start (.minusSeconds end 10) :end end}]]
                            [[:target :target-id] (random-uuid)]
+                           [[:policy/digest] (str fixture/digest "\n")]
                            [[:approval/min-approvers] 3]
                            [[:approval/eligible] #{}]]]
       (is (not (permits? (assoc-in valid (into [:access] path) denied))) (str path)))

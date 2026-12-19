@@ -13,7 +13,7 @@
 
 (def ^{:stratum 0 :private true} instant [:fn #(instance? Instant %)])
 
-(def ^{:stratum 0 :private true} digest [:re #"^[0-9a-f]{64}$"])
+(def ^{:stratum 0 :private true} digest [:re #"\A[0-9a-f]{64}\z"])
 
 (defn- ^{:stratum 0} flags [permissions]
   (into [:map {:closed true}] (map #(vector % :boolean)) permissions))
