@@ -33,20 +33,23 @@
            [:check/cleanup-confirmed :check/passed]]
           (mapv (juxt :check/id :check/outcome) results))))
 
+(defn- ^{:stratum 0} installed? [install]
+  (= [:step/grant-applied :outcome/applied]
+     ((juxt :step/name :step/outcome) (peek (:install/steps install)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-native-worker-egress
   (let [{:cluster/keys [settings] :as native} (target/native-target)
-        path (System/getenv refused-env)]
-    (when (or path (:kubernetes/worker-egress settings))
-      (let [refused (receivers path)
-            admin (partial target/pinned-run kubernetes/kubectl-run native)
-            run (partial target/as-provider admin)]
-        (if (and refused (:kubernetes/worker-egress settings)
-                 (get-in settings [:kubernetes/runtimes :isolation/dedicated-kernel]))
-          (let [install (kubernetes/install-access! settings admin)]
-            (if (= [:step/grant-applied :outcome/applied]
-                   ((juxt :step/name :step/outcome) (peek (:install/steps install))))
-              (is (true? (passed? (cluster/probe settings run {:cluster/refused refused} cluster/worker-scope))))
-              (is false "The provider access installation failed.")))
-          (is false "The worker probe requires native dedicated placement, worker egress and refused receivers."))))))
+        path (System/getenv refused-env)
+        refused (receivers path)
+        configured (:kubernetes/worker-egress settings)
+        admin (partial target/pinned-run kubernetes/kubectl-run native)
+        run (partial target/as-provider admin)]
+    (cond
+      (not (or path configured)) nil
+      (not (and refused configured (get-in settings [:kubernetes/runtimes :isolation/dedicated-kernel])))
+      (is false "The worker probe requires native dedicated placement, worker egress and refused receivers.")
+      (not (installed? (kubernetes/install-access! settings admin)))
+      (is false "The provider access installation failed.")
+      :else (is (true? (passed? (cluster/probe settings run {:cluster/refused refused} cluster/worker-scope)))))))
