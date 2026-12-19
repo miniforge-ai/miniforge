@@ -34,6 +34,10 @@ substitute for a deployment that protects the authority store against rollback.
 Exercise two handoffs, stale owners, unbound and foreign identities, exhausted generations, lost acknowledgments,
 reopening the store, and full stop. Run the contract and native integration cases under Babashka and Java 21.
 
+Include the native attempt suite in the Linux ARM64 lock job. Run both
+transfer races and legacy receipt refusal on each runtime. The fixture
+does not qualify the runner's filesystem for deployment.
+
 ## Deployment plan
 
 Follow the offline upgrade requirements in #3112. This change does not enable live dispatch.
