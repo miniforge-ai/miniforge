@@ -85,7 +85,7 @@
       (anomaly/anomaly :unavailable "fixture record confirmation lost" {})
       (confirm! file))))
 
-(defn- ^{:stratum 0} issue! [root acting kind scope now]
+(defn ^{:stratum 0} issue! [root acting kind scope now]
   (let [issued (grant/issue {:principal (str (:acting/principal-id acting)) :effect-class kind
                              :scope scope :constraints {:constraint/max-count 1}
                              :expires-at (.plusSeconds ^Instant now 240)} now)]
