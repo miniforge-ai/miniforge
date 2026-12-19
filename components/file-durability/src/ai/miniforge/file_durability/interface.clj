@@ -32,6 +32,10 @@
     (core/operate-record! root request budget)
     (boundary/invalid-input :record-operation)))
 
+(def ^{:stratum 0} LaunchStopFlag
+  "One host-owned boolean ref per run. Once stopped, never reset it for a new attempt."
+  record-call/LaunchStopFlag)
+
 (defn ^{:stratum 0} with-current-record!
   "Queue a guarded read with the host's shared per-run stop ref. The trusted
    prepare! checks current authority and returns a zero-argument synchronous

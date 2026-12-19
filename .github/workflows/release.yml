@@ -414,8 +414,8 @@ jobs:
 
             ### Before upgrading a durable run-fence store
 
-            **Do not mix old and new writers.** An old writer can bypass the
-            launch lock, so a stop may be recorded while a request still starts.
+            **Do not mix old and new writers.** An old writer may lock a
+            replacement file, allowing a stop to commit while a request starts.
             Disable guarded dispatch, drain launches and stop every controller,
             recovery worker and maintenance writer sharing the store. Upgrade
             them together. Keep unknown versions offline. Legacy records need

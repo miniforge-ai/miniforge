@@ -11,9 +11,6 @@
 
 (defn- ^{:stratum 0} outcome [result] (get-in result [:anomaly/data :launch/outcome]))
 
-(defn- ^{:stratum 0} wait-for [signal]
-  (deref signal (:record/timeout-ms fixture/budget) ::timeout))
-
 (defn- ^{:stratum 0} start! [turn]
   (when (ticket/claim! turn) (:id turn)))
 
@@ -21,11 +18,11 @@
   (when (= :second (:id turn)) (deliver waiting true))
   (await! turn))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} hold! [started release turn]
+(defn- ^{:stratum 0} hold! [started release turn]
   (deliver started (:id turn))
-  (wait-for release))
+  (fixture/await-signal release))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} interrupt-and-wait! [turn]
   (.interrupt (Thread/currentThread))
@@ -63,11 +60,11 @@
   (let [turn (ticket/issue :second (ref false) fixture/budget)
         queued (future (coordinator/submit! turn start!))]
     (try+
-      (is (= true (wait-for waiting)))
+      (is (= true (fixture/await-signal waiting)))
       (is (= :pending @(:phase turn)))
       (is (= :busy (outcome (coordinator/submit! (ticket/issue :third (ref false) fixture/budget) start!))))
       (deliver release :done)
-      (is (= :second (wait-for queued)))
+      (is (= :second (fixture/await-signal queued)))
       (finally (deliver release :done) (future-cancel queued)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -84,10 +81,10 @@
         turn (ticket/issue :first (ref false) fixture/budget)
         first-run (future (coordinator/submit! turn (partial hold! started release)))]
     (try+
-      (is (= :first (wait-for started)))
+      (is (= :first (fixture/await-signal started)))
       (with-redefs [ticket/await! (partial observe! waiting ticket/await!)]
         (check-waiting! waiting release))
-      (is (= :done (wait-for first-run)))
+      (is (= :done (fixture/await-signal first-run)))
       (finally (deliver release :done) (future-cancel first-run)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.launch-coordinator-test))
