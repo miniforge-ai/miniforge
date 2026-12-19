@@ -52,7 +52,7 @@
 
 (def ^{:stratum 0} provider-dispatch-diagnostics
   "Construct closed provider diagnostics from localized unconfirmed and invalid-input messages,
-   or return an invalid-input anomaly. Providers need not duplicate the message-map shape."
+   optionally followed by a known-not-submitted message, or return an invalid-input anomaly."
   dispatch/diagnostics)
 
 (def ^{:stratum 0} call-with-provider-dispatch!

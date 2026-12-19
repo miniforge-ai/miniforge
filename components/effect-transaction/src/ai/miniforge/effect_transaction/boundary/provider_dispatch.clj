@@ -25,9 +25,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} diagnostics [unconfirmed invalid-message]
-  (if (valid-diagnostics? [unconfirmed invalid-message])
-    (report/diagnostics unconfirmed invalid-message)
+(defn ^{:stratum 1} diagnostics [& messages]
+  (if (valid-diagnostics? (vec messages))
+    (apply report/diagnostics messages)
     (invalid)))
 
 (defn ^{:stratum 1} call

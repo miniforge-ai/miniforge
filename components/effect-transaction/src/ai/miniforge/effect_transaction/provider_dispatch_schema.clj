@@ -13,9 +13,10 @@
 (def ^{:stratum 1} Messages
   [:map {:closed true}
    [:dispatch/unconfirmed-message Text]
-   [:dispatch/invalid-message Text]])
+   [:dispatch/invalid-message Text]
+   [:dispatch/not-submitted-message {:optional true} Text]])
 
-(def ^{:stratum 1} DiagnosticArguments [:tuple Text Text])
+(def ^{:stratum 1} DiagnosticArguments [:or [:tuple Text Text] [:tuple Text Text Text]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
