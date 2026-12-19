@@ -286,15 +286,16 @@
       (invalid :run/invalid run-schema/StopArguments args))))
 
 (defn ^{:stratum 1} with-run-attempt!
-  "Class 1: under exclusion against stop and transfer, check the exact
-   controller-verified owner and call launch! synchronously. Recheck live
-   policy and grant authority inside launch!, then start at most one request.
-   Observe completion outside this call. Preserve submission evidence even
-   on cleanup failure. Neither the owner map nor this check authenticates a caller."
-  [root owner launch!]
-  (let [args [root owner launch!]]
+  "Class 1: verify the exact active owner under exclusion against transfer and
+   durable stop. Pass the host's shared stop ref, never a fresh flag per call.
+   The trusted prepare! must recheck grant, policy and revocation and return
+   a zero-argument synchronous handoff or an anomaly. The coordinator claims
+   before handoff. Observe completion outside this call and preserve evidence
+   even on cleanup failure. The owner map does not authenticate a caller."
+  [root owner stopped? prepare!]
+  (let [args [root owner stopped? prepare!]]
     (if (valid-input? run-dispatch/Arguments args)
-      (run-dispatch/invoke! root owner launch!)
+      (run-dispatch/invoke! root owner stopped? prepare!)
       (invalid :run/invalid run-dispatch/Arguments args))))
 
 (defn ^{:stratum 1} register-identified-run-authority!

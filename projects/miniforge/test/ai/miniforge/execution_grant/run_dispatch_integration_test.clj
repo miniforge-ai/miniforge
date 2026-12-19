@@ -30,12 +30,19 @@
   (is (= :conflict (:anomaly/type (stop! root id))))
   ::launched)
 
+(defn- ^{:stratum 1} check-local-stop! [root current stopped?]
+  (let [prepare! (fn [] (dosync (ref-set stopped? true)) unexpected!)
+        result (grant/with-run-attempt! root current stopped? prepare!)]
+    (is (= :withdrawn (get-in result [:anomaly/data :launch/outcome])))
+    (is (true? @stopped?))
+    (is (anomaly/anomaly? (grant/with-run-attempt! root current stopped? unexpected!)))))
+
 (defn- ^{:stratum 1} verify-restart! [root current]
   (let [directory (native/directory root)]
     (is (= :qualified-root-released (durability/release-qualified-root! root)))
     (let [reopened (qualification/qualify! directory)]
       (is (not (anomaly/anomaly? reopened)))
-      (is (= :unauthorized (:anomaly/type (grant/with-run-attempt! reopened current unexpected!)))))))
+      (is (= :unauthorized (:anomaly/type (grant/with-run-attempt! reopened current (ref false) unexpected!)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -43,14 +50,17 @@
   (native/call-with-root
     (fn [root]
       (let [id (random-uuid)
+            stopped? (ref false)
             registration (grant/register-identified-run-authority! root id fixture/identity-digest fixture/now)
             initial (advance! root id :authority/unowned)
             prior (:authority/attempt initial)]
         (is (= :active (:authority/state registration)))
-        (is (= ::launched (grant/with-run-attempt! root (owner initial) (partial guarded-launch! root id prior))))
+        (is (= ::launched (grant/with-run-attempt! root (owner initial) stopped?
+                                                   (constantly (partial guarded-launch! root id prior)))))
         (let [next-owner (owner (advance! root id prior))]
-          (is (= :conflict (:anomaly/type (grant/with-run-attempt! root (owner initial) unexpected!))))
-          (is (= ::launched (grant/with-run-attempt! root next-owner (constantly ::launched))))
+          (is (= :conflict (:anomaly/type (grant/with-run-attempt! root (owner initial) stopped? unexpected!))))
+          (is (= ::launched (grant/with-run-attempt! root next-owner stopped? #(constantly ::launched))))
+          (check-local-stop! root next-owner stopped?)
           (is (= :full-stop (:authority/state (stop! root id))))
           (verify-restart! root next-owner))))))
 

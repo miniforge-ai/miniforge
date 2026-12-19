@@ -21,22 +21,27 @@
 
 (defn- ^{:stratum 0} refuse-call! [& _] (throw (AssertionError.)))
 
-(defn- ^{:stratum 0} present! [reply root id _budget launch!]
+(defn- ^{:stratum 0} present! [expected-stop reply root id _budget stopped? prepare!]
   (is (identical? fixture/root root))
   (is (string? id))
-  (launch! reply))
+  (is (identical? expected-stop stopped?))
+  (anomaly/let-ok [start! (prepare! reply)] (start!)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} malformed-owner-never-enters-the-storage-boundary
-  (let [expected (owner)]
+(deftest ^{:stratum 1} test-malformed-owner-never-enters-the-storage-boundary
+  (let [stopped? (ref false)
+        expected (owner)]
     (with-redefs [durability/with-current-record! refuse-call!]
+      (doseq [invalid [nil (atom false) (ref :open)]]
+        (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root expected invalid refuse-call!)))))
       (doseq [incomplete (map #(dissoc expected %) (keys expected))]
-        (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root incomplete refuse-call!)))))
-      (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root expected nil)))))))
+        (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root incomplete stopped? refuse-call!)))))
+      (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root expected stopped? nil)))))))
 
-(deftest ^{:stratum 1} dispatch-requires-all-four-owner-fields-on-the-observed-active-record
-  (let [expected (owner)
+(deftest ^{:stratum 1} test-dispatch-requires-all-four-owner-fields-on-the-observed-active-record
+  (let [stopped? (ref false)
+        expected (owner)
         id (:workflow/id expected)
         unowned (assoc (fixture/active id) :workflow/identity-digest fixture/identity-digest)
         stopped (assoc (fixture/stopped (fixture/stop-request id)) :workflow/identity-digest fixture/identity-digest)]
@@ -46,10 +51,10 @@
                    (observed (update expected :authority/fence-generation inc))
                    (fixture/observed unowned)
                    (fixture/observed stopped)]]
-      (with-redefs [durability/with-current-record! (partial present! reply)]
-        (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected refuse-call!)))))
-    (with-redefs [durability/with-current-record! (partial present! (observed expected))]
-      (is (= ::started (grant/with-run-attempt! fixture/root expected (constantly ::started))))
-      (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected fixture/io-failure))))))
+      (with-redefs [durability/with-current-record! (partial present! stopped? reply)]
+        (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? refuse-call!)))))
+    (with-redefs [durability/with-current-record! (partial present! stopped? (observed expected))]
+      (is (= ::started (grant/with-run-attempt! fixture/root expected stopped? #(constantly ::started))))
+      (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? fixture/io-failure))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.execution-grant.run-dispatch-test))

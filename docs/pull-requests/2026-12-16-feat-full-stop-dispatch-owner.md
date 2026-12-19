@@ -1,5 +1,6 @@
 <!--
   Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
@@ -17,13 +18,27 @@ identity, an older generation, and the current grant are each insufficient on th
 
 ## Changes in detail
 
-Only an exact active owner can enter the synchronous callback. The trusted controller supplies an authenticated
-owner and must recheck current policy, grant and revocation before transport submission. The callback never waits
-for a provider response. The provider handoff retains actual submission evidence even if cleanup fails.
+Only an exact active owner may prepare a handoff. The trusted controller supplies an authenticated owner and
+one shared stop ref for the run. It rechecks current policy, grant and revocation during preparation, then returns
+a zero-argument handoff. The coordinator checks the stop ref again at claim. No response wait occurs under the lock.
+The provider must retain actual submission evidence even if cleanup fails.
 
 This is the storage boundary, not authorization of an owner map or the higher-level OPSV runtime binding.
 
 ## Testing plan
 
-Exercise malformed owner inputs, mismatches in every field, unowned and stopped records. Exercise real storage
-workers attempting transfer and stop during a launch, then transfer, stop and reopen the store on both runtimes.
+Check malformed inputs, mismatches in every owner field, unowned and stopped records, and a local stop between
+preparation and claim. Race real storage workers against launch, then transfer ownership, stop the run and
+reopen the store on both runtimes.
+
+## Deployment plan
+
+No live rollout. Follow the offline writer upgrade procedure in #3112 before enabling guarded dispatch.
+
+## Related PRs
+
+Depends on #3093 and the launch coordinator in #3085.
+
+## Checklist
+
+- [ ] Require CI and both current-head reviews before merge.
