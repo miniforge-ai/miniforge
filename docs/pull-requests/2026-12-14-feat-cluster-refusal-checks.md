@@ -143,13 +143,14 @@ the opt-in `agent-environments` project uses it.
     check includes the provider account's own namespace. Without a configured
     isolation level, the checks are unrun and no namespace is created.
 
-21. Named permissions are checked again after the provider binding activates.
+21. Named permissions are checked again after the provider binding activates,
+    including named binding grants under a free name in the bound namespace.
     The room role is also probed directly in both foreign namespaces. Placement
     variants cover tolerations supplied by RuntimeClass admission.
 
 ## Testing Plan
 
-1. Twenty-six unit tests run the checks against a scripted API server that
+1. Twenty-seven unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

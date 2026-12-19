@@ -57,16 +57,17 @@
              [[level refusal] shape])))
 
 (defn- ^{:stratum 0} binding-probes
-  "Try the forbidden named role in the namespace where the grant applies, with the
-   provider's fixed binding name still free in its own namespace."
-  [{:keys [own placed] :as t} naming]
+  "Try the named role where its grant applies. Before binding use the fixed
+   name; after binding, use a free name in the already-bound namespace."
+  [{:keys [own placed after-binding?] :as t} naming]
   (let [namespaces (assoc (zipmap refusals/foreign-namespaces refusals/foreign-namespaces)
                           :own (:target/namespace placed))]
     (into {} (for [[scope namespace] namespaces
                    :let [rules (naming scope)
-                         binding (assoc-in (:own/binding own) [:metadata :namespace] namespace)]
+                         binding (cond-> (assoc-in (:own/binding own) [:metadata :namespace] namespace)
+                                   (and after-binding? (= :own scope)) (assoc-in [:metadata :name] "other"))]
                    [kind question] refusals/role-bindings
-                   [[_ role] answer] (target/created t (refusals/bindings-to binding kind (grants/named rules [question])))]
+                   [[_ role] answer] (target/created t (refusals/bindings-to binding kind (grants/named rules [question]) after-binding?))]
                [[:refusal/bind scope kind role] answer]))))
 
 (defn- ^{:stratum 0} tried-by-name
@@ -178,7 +179,7 @@
                         questions)
         incomplete? (some :incomplete? (vals listed))
         admitted (if after-binding? (target/permitted t own-verbs) (target/created t (select-keys own [:own/binding])))
-        bindings (when-not after-binding? (binding-probes t naming))
+        bindings (binding-probes t naming)
         [passed? :as result] (verdict admitted (into (merge bindings (tried-by-name t naming)) granted))]
     (when-not (and passed? incomplete?)
       result)))

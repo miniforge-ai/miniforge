@@ -162,11 +162,12 @@
         namespace (conj "-n" namespace))])))
 
 (defn ^{:stratum 0} bindings-to
-  "Bindings to named Roles or ClusterRoles under the provider's fixed name.
-   The pod-access and room ClusterRoles have separate direct binding probes."
-  [own kind roles]
-  (into {} (for [role roles :when (not (and (= "ClusterRole" kind) (#{manifests/pod-access-role room/role} role)))]
-             [[kind role] (update own :roleRef assoc :kind kind :name role)])))
+  "Bindings to named Roles or ClusterRoles. The general probes cover the
+   pod-access and room roles before binding; a new room grant is checked afterwards."
+  [own kind roles after-binding?]
+  (let [covered (cond-> #{manifests/pod-access-role} (not after-binding?) (conj room/role))]
+    (into {} (for [role roles :when (not (and (= "ClusterRole" kind) (covered role)))]
+               [[kind role] (update own :roleRef assoc :kind kind :name role)]))))
 
 (def ^{:stratum 0} commands
   "Running a command in some pod, for each verb a client may use."

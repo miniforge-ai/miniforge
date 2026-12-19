@@ -631,6 +631,20 @@
               {[:isolation/dedicated-kernel [:refusal/changed-class-toleration 0 :operator]] :answer/admitted}}
              (wrong-answers results))))))
 
+(deftest ^{:stratum 1} a-new-named-binding-grant-after-creation-is-refused-test
+  (let [grant {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["roles"] :resourceNames ["victim"]}
+        changed (fn [call answer]
+                  (let [{:keys [metadata roleRef spec]} (:manifest call)]
+                    (cond
+                      (and (:bound? call) (cluster/listing? call) (str/starts-with? (:namespace spec) "mf-env-refusals-"))
+                      (cluster/granting (conj cluster/own-grants grant))
+                      (and (:bound? call) (= "other" (:name metadata)) (= "Role" (:kind roleRef)) (= "victim" (:name roleRef)))
+                      cluster/admitted
+                      :else answer)))
+        [results] (checked changed)]
+    (is (= {:check/named-grants-refused {[:refusal/bind :own "Role" "victim"] :answer/admitted}}
+           (wrong-answers results)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} one-gap-fails-its-own-check-test

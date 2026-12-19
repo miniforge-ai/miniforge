@@ -106,7 +106,7 @@
         (swap! calls conj call)
         (cond
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
-          (and (dry-run? call) (= "RoleBinding" kind) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
+          (and (dry-run? call) (= "RoleBinding" kind) (= namespace (:namespace metadata)) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
           (listing? call) (change call (granting (cond->> own-grants
                                                    (or (not (:bound? call)) (not= namespace (get-in manifest [:spec :namespace]))) (filter :resourceNames))))
           (dry-run? call) (change call (if (and manifest (providers-own? settings @made manifest)) admitted refused))
