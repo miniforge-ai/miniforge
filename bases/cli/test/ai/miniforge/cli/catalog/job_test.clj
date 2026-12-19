@@ -18,6 +18,7 @@
 (ns ai.miniforge.cli.catalog.job-test
   (:require [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]
+            [ai.miniforge.cli.catalog.command :as command]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.fixtures :as f]
             [ai.miniforge.cli.catalog.github :as github]
@@ -84,7 +85,53 @@
           (is (= "publication_pending_reconciliation" (:reason outcome)))
           (when (= :exists lookup) (is (= 9 (:pr_number outcome)))))))))
 
+(defn ^{:stratum 0} checkpoint-command! [path events fault _directory cmd & args]
+  (case [cmd (first args)]
+    ["git" "branch"] "oss-catalog-state"
+    ["git" "add"] ""
+    ["git" "diff"] "products/miniforge/implementations.json"
+    ["python3" "-I"] f/merged-sha
+    ["git" "push"] (let [saved (first (:attempts (state/json-file path nil)))]
+                     (when (and (= fault :checkpoint) (= "running" (:status saved)))
+                       (throw (ex-info "Checkpoint unavailable" {})))
+                     (swap! events conj [(:status saved) (:signed_head saved)]))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} command-durably-binds-publication-to-the-attempt-before-push
+  (doseq [fault [nil :checkpoint :publication]]
+    (let [root (fs/create-temp-dir {:prefix "catalog-checkpoint-"})
+          config (state/configuration)
+          path #(state/state-path root config %)
+          result (fs/path root "result.json")
+          record (dissoc (f/record :status "running" :started_at "2026-12-19T00:00:00Z" :baseline_commit f/target-sha)
+                         :pr_number :head_commit :adoption_head :experiment_passed :factory_review_passed)
+          events (atom [])]
+      (try
+        (state/atomic-json! (path :catalog) {:schema_version 1 :cards []})
+        (state/atomic-json! (path :assessment) {:target (:target-repo config) :assessments []})
+        (state/atomic-json! (path :ledger) {:schema_version 1 :attempts [record]})
+        (state/atomic-json! result {:schema_version 1 :id (:id record) :status "prepared"
+                                    :factory_review_passed true :prepared {:branch (:branch record) :commit-sha f/source-sha}})
+        (with-redefs [state/verify-source! (constantly nil)
+                      state/execute! (partial checkpoint-command! (path :ledger) events fault)
+                      publisher/import! (constantly nil)
+                      publication/with-checkout! (fn [_ _ prepared _ op] (op "checkout" prepared))
+                      publisher/remote-publication! (fn [_ _ _ prepared]
+                                                      (swap! events conj [:publish (:commit-sha prepared)])
+                                                      (when (= fault :publication) (throw (ex-info "Response lost" {})))
+                                                      (publish! (atom nil) prepared nil))
+                      github/find-pr (constantly nil)
+                      command/published! (constantly nil)
+                      command/write-outputs! (constantly nil)]
+          (with-out-str (command/publish! {:opts {:id (:id record) :state root :source "source" :result result}})))
+        (let [saved (first (get-in (state/snapshot root config) [:ledger :attempts]))]
+          (if (= fault :checkpoint)
+            (is (= [["failed" nil]] @events))
+            (do (is (= f/merged-sha (:signed_head saved)))
+                (is (= [["running" f/merged-sha] [:publish f/merged-sha]
+                        [(if fault "running" "pr_open") f/merged-sha]] @events)))))
+        (finally (fs/delete-tree root))))))
 
 (defn ^{:stratum 1} bundle-fixture! []
   (let [{:keys [root baseline prepared]} (fixtures/fixture! false)
