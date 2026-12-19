@@ -41,8 +41,8 @@
        (= (first scope) (str (get-in entry [:intent :intent/tenant-id])))))
 
 (defn- ^{:stratum 0} record! [svc {:run/keys [id revision] :as run} control-id at target proof]
-  (let [event {:event/dimension :control :event/to target :event/at at
-               :event/control-id control-id :event/control-proof proof}]
+  (let [event (cond-> {:event/dimension :control :event/to target :event/at at :event/control-id control-id}
+                proof (assoc :event/control-proof proof))]
     (anomaly/let-ok [_ (job-run/transition run event)
                      _ (write/require-ready svc)
                      saved (control/write-refusal
@@ -52,19 +52,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} reconcile! [svc {:job-store/keys [run] :as stored} control-id {:keys [state control-proof] :as entry}]
+(defn- ^{:stratum 1} reconcile! [svc {:job-store/keys [run] :as stored} control-id {:keys [state kind control-proof] :as entry}]
   (let [binding (binding-for stored entry)]
     (anomaly/let-ok [_ (write/require-ready svc)
-                     at (injected/now svc)
-                     proof (injected/called :control-proof (:read-control-proof! svc) binding)]
-      (case state
-        :queued (anomaly/let-ok [answer (if (nil? proof) (authority/apply-effect! svc stored binding at) proof)]
-                  (if (nil? answer)
-                    (control/status run control-id)
-                    (record! svc run control-id at :applied answer)))
-        :applied (if (and proof (= control-proof proof))
-                   (record! svc run control-id at :verified proof)
-                   (control/status run control-id))))))
+                     at (injected/now svc)]
+      (let [read (write/commit! svc #(injected/called :control-proof (:read-control-proof! svc) binding))
+            absent? (and (= :cancel kind) (= :anomalies.job-control/not-dispatched (anomaly/subtype read)))]
+        (anomaly/let-ok [proof (if absent? nil read)]
+          (case state
+            :queued (if (and absent? (#{:completed :failed :cancelled} (get-in run [:run/dimensions :execution :state])))
+                      (record! svc run control-id at :refused nil)
+                      (anomaly/let-ok [answer (if (nil? proof) (authority/apply-effect! svc stored binding at) proof)]
+                        (if (nil? answer)
+                          (control/status run control-id)
+                          (record! svc run control-id at :applied answer))))
+            :applied (if (and proof (= control-proof proof))
+                       (record! svc run control-id at :verified proof)
+                       (control/status run control-id))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

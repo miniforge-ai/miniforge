@@ -37,6 +37,7 @@
    [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.provider-control :as provider-control]
+   [ai.miniforge.job-service.provider-control-kinds :as provider-kinds]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
@@ -260,8 +261,10 @@
    trusted pair. Supply both or neither. Both receive the full stored scope, run ID, attempt and
    immutable control intent and its digest. The effect call also supplies
    the confirmed current revision, which can include subsequent queued
-   controls. Return a matching ControlProof,
-   nil for confirmed absence, or an anomaly for an unknown outcome.
+   controls. Return a matching ControlProof, nil for confirmed absence, or an anomaly.
+   A cancellation proof reader may return :anomalies.job-control/not-dispatched
+   only for confirmed absence of any cancellation dispatch or admission.
+   Optional :provider-control-kinds limits the pair to selected control kinds.
    Apply must verify the current authority, policy, run and target
    (including lease, approval and target revisions when applicable) at
    effect time, and deduplicate by scope, run and control ID. Both calls
@@ -299,6 +302,7 @@
     [:confirm-control-target! {:optional true} fn?]
     [:read-control-proof! {:optional true} fn?]
     [:apply-provider-control! {:optional true} fn?]
+    [:provider-control-kinds {:optional true} [:set (into [:enum] provider-kinds/supported)]]
     [:read-pending-approvals! {:optional true} fn?]
     [:read-acceptance-proof! {:optional true} fn?]
     [:apply-acceptance! {:optional true} fn?]
@@ -316,8 +320,8 @@
     [:execution-log {:optional true} fn?]]
    [:fn {:error/message (refusal/t :schema/provider-control-pair)}
     (fn [ports]
-      (= (contains? ports :read-control-proof!)
-         (contains? ports :apply-provider-control!)))]])
+      (and (= (contains? ports :read-control-proof!) (contains? ports :apply-provider-control!))
+           (or (not (contains? ports :provider-control-kinds)) (contains? ports :read-control-proof!))))]])
 
 (defn ^{:stratum 1} artifact-content
   "Read the bytes of a run's artifact after confirming its scope and digest."
