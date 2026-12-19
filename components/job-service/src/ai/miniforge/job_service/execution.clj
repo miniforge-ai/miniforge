@@ -78,4 +78,5 @@
   (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request))))
 
 (comment
-  (launch {} {:run/id (random-uuid) :run/revision 0} {:inputs {}}))
+  (launch {} {:run/id (random-uuid) :run/revision 0 :run/attempt 0
+              :run/workflow {:id "fixture" :version "1.0.0"}} {:inputs {}}))
