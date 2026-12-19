@@ -68,3 +68,34 @@
                  (assoc-in acceptance [:acceptance/binding :candidate/scope :tenant/id] (random-uuid))
                  (assoc-in acceptance [:acceptance/binding :artifact/id] (random-uuid))]]
       (is (denied? (accepted/read! store (assoc (ports f) :read-acceptance! (constantly bad)) request))))))
+
+(deftest ^{:stratum 1} authority-rechecked-after-proof-lookup-test
+  (let [store (artifact/memory-publication-storage)
+        {:keys [request permit acceptance] :as f} (fixture store)
+        current (atom permit)]
+    (doseq [changed [nil (assoc permit :access/allowed-labels #{:fixture/public})
+                     (assoc permit :access/policy-revision "fixture-policy-2")
+                     (assoc permit :access/at f/expiry)
+                     (assoc permit :access/at (.minusSeconds f/now 1))
+                     (assoc-in permit [:access/request :access/reader-id] (random-uuid))]]
+      (reset! current permit)
+      (let [bound (assoc (ports f) :authorize! (fn [_] @current)
+                         :read-acceptance! (fn [_] (reset! current changed) acceptance))]
+        (is (denied? (accepted/read! store bound request)))))))
+
+(deftest ^{:stratum 1} unavailable-authority-and-confirmation-refuse-release-test
+  (let [store (artifact/memory-publication-storage) {:keys [request] :as f} (fixture store)
+        unavailable (fn [_] (throw (java.io.IOException. "synthetic unavailable")))]
+    (doseq [port [:authorize! :read-acceptance!]]
+      (let [answer (accepted/read! store (assoc (ports f) port unavailable) request)]
+        (is (= :unavailable (:anomaly/type answer)))
+        (is (nil? (:accepted/artifact answer)))))))
+
+(deftest ^{:stratum 1} changed-source-with-identical-payload-invalidates-approval-test
+  (let [old (artifact/memory-publication-storage) changed (artifact/memory-publication-storage)
+        {:keys [request digest] :as previously-approved} (fixture old)
+        context (assoc-in (f/context request) [:candidate/inputs 0 :input/sha256]
+                          (artifact/content-digest "different synthetic source"))
+        replacement (artifact/publish-candidate! changed context f/canary)]
+    (is (not= digest (artifact/content-digest replacement)))
+    (is (denied? (accepted/read! changed (ports previously-approved) request)))))
