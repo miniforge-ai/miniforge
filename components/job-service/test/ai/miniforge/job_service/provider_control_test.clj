@@ -71,6 +71,35 @@
         (is (= :verified (:state (reconcile! reopened)))))
       (is (= 1 (count @calls))))))
 
+(deftest ^{:stratum 0} settled-cancel-proof-can-be-recovered-after-terminal-execution
+  (let [ledger (store/memory-store)
+        settled (atom nil)
+        published (atom nil)
+        calls (atom 0)
+        svc (service/service
+             (f/ports {:store ledger :authorizer f/allowing :confirm-control-target! (constantly true)
+                       :read-control-proof! (fn [_] (or @published (when-let [proof @settled] (reset! published proof))))
+                       :apply-provider-control! (fn [binding]
+                                                  (swap! calls inc)
+                                                  (reset! settled (f/provider-proof binding))
+                                                  f/down)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "cancel-proof-recovery" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))
+        control-id (random-uuid)
+        reconcile! #(service/reconcile-provider-control! svc scope run-id control-id)]
+    (f/walked ledger run-id 0 1)
+    (is (= :queued (:state (service/queue-control! svc owner run-id (f/provider-control-request :cancel control-id)))))
+    (is (anomaly/anomaly? (reconcile!)))
+    (is (nil? @published))
+    (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
+    (is (= 3 (get-in (store/append-event! ledger run-id 2 (nth f/walk 2)) [:job-store/run :run/revision])))
+    (is (= :applied (:state (reconcile!))))
+    (is (= :verified (:state (reconcile!))))
+    (is (= @settled @published))
+    (is (= :completed (get-in (service/inspect svc owner run-id) [:execution :state])))
+    (is (= 1 @calls))))
+
 (deftest ^{:stratum 0} provider-supervisors-can-classify-missing-and-unavailable-runs
   (let [svc (service/service (f/ports {}))
         reconcile! #(service/reconcile-provider-control! svc [] (random-uuid) (random-uuid))]

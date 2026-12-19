@@ -37,10 +37,10 @@
 (defn ^{:stratum 1} ports
   [{:keys [environment authority receipt-store receipt-store-pin with-current-placement!] :as options}]
   (if (and (env/durable-lease-store? environment) (ledger/durable? receipt-store)
-           (every? fn? ((juxt :lease-store-pin! :close-placement! :revoke-credential! :finish-placement!) authority))
+           (every? fn? ((juxt :lease-store-pin! :close-placement! :revoke-credential! :finish-placement! :placements-for-run) authority))
            (fn? with-current-placement!))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
-      {:read-control-proof! (partial receipt/read-proof pinned)
+      {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options))
        :apply-provider-control! (partial apply-control! (assoc options :receipt-store pinned))})
     (binding/unavailable)))
 

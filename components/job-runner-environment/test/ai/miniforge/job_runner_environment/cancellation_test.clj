@@ -47,14 +47,16 @@
                 :intent/request {:kind :cancel :control-id (random-uuid) :api-version "1.0" :expected {:job-revision 1} :payload {}}}]
     {:handoff {:placement/id digest :placement/acting acting :placement/request request :placement/lease lease
                :placement/binding worker-binding :placement/attempt 1
-               :placement/grant-id (:worker/grant-id worker-binding) :placement/config-digest digest}
+               :placement/grant-id (:worker/grant-id worker-binding) :placement/config-digest digest
+               :placement/state :pending}
      :binding {:control/scope (mapv str [tenant principal]) :control/run-id run-id :control/attempt 1
                :control/intent intent :control/intent-hash (hash/content-hash intent) :control/observed-job-revision 2}}))
 
 (defn- ^{:stratum 0} callbacks [receipt-store current]
   (cancellation/ports {:environment :fixture :receipt-store receipt-store :receipt-store-pin :fixture
                        :authority {:lease-store-pin! (constantly :fixture) :close-placement! identity
-                                   :revoke-credential! identity :finish-placement! identity}
+                                   :revoke-credential! identity :finish-placement! identity
+                                   :placements-for-run (fn [& _] [@current])}
                        :with-current-placement! (fn [_ apply!] (apply! @current))}))
 
 (defn- ^{:stratum 0} with-fakes [f]

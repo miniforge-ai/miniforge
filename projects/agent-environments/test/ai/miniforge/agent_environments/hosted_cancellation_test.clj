@@ -108,23 +108,25 @@
             renewal ((:issue-turn-credential! authority) id acting worker-binding profile)
             receipt-path (str root "/cancellation-receipts")
             receipt-pin (store/store-identity! (ledger/file-ledger receipt-path) true)
-            callbacks (fn [hosted receipt-store]
+            callbacks (fn [hosted receipt-store current-placement!]
                         (cancellation/ports {:environment environment :authority hosted :receipt-store receipt-store
-                                             :receipt-store-pin receipt-pin :with-current-placement! (fn [_ apply!] (apply! handoff))}))
-            ports (callbacks authority (->ReceiptWriteFault (ledger/file-ledger receipt-path)))
+                                             :receipt-store-pin receipt-pin :with-current-placement! current-placement!}))
+            ports (callbacks authority (->ReceiptWriteFault (ledger/file-ledger receipt-path))
+                             (fn [_ apply!] (apply! handoff)))
             failed ((:apply-provider-control! ports) binding)]
         (is (string? (:credential/token initial)))
         (is (string? (:credential/token renewal)))
         (is (anomaly/anomaly? failed))
         (is (true? (env/placement-deleted? environment acting lease)))
-        (is (nil? ((:read-control-proof! ports) binding)))
+        (is (anomaly/anomaly? ((:read-control-proof! ports) binding)))
         (let [peer (model/hosted-authority authority-options)
-              peer-ports (callbacks peer (ledger/file-ledger receipt-path))
-              proof ((:apply-provider-control! peer-ports) binding)]
+              peer-ports (callbacks peer (ledger/file-ledger receipt-path)
+                                    (fn [& _] (throw (AssertionError. "Read must not reapply cancellation"))))
+              proof ((:read-control-proof! peer-ports) binding)]
           (is (uuid? (:proof/receipt-id proof)))
           (is (true? (env/placement-deleted? environment acting lease)))
           (is (empty? ((:pending-placements peer))))
           (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting worker-binding profile (:credential/id initial))))
           (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting worker-binding profile (:credential/id renewal))))
           (is (= proof ((:read-control-proof! peer-ports) binding)))
-          (is (= proof ((:apply-provider-control! peer-ports) binding))))))))
+          (is (= proof ((:read-control-proof! peer-ports) (dissoc binding :control/observed-job-revision)))))))))

@@ -29,7 +29,8 @@
    exact durable attached handoff. It rechecks current policy, revision,
    ownership and attempt, and serializes the function against replacement.
    A retry can supply the same handoff after cleanup. Return nil or an
-   anomaly when unavailable. Read exposes only an acknowledged final proof.
+   anomaly when unavailable. Read can recover a lost receipt from the
+   authority’s acknowledged settled handoff and verified lease deletion.
    Other control kinds require their own adapter."
   cancellation/ports)
 
