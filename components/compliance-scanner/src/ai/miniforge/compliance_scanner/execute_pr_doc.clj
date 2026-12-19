@@ -19,10 +19,10 @@
   "PR documentation rendering, split out of `execute` (rule 210: a fifth
    real layer there is the signal to split it).
 
-   Layer 0: Date/table-row formatting + PR-doc file write (pure/I/O)
-   Layer 1: PR documentation markdown + GitHub PR body builders"
-  (:require [clojure.java.io :as io]
-            [clojure.string  :as str]))
+   Layer 0: Date/table-row/file-name formatting + PR-doc file write (pure/I/O)
+   Layer 1: PR documentation file name, markdown + GitHub PR body builders"
+  (:require [ai.miniforge.compliance-scanner.symlink :as symlink]
+            [clojure.string                          :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,24 +39,35 @@
        " | " (if-let [s (get v :suggested)] (str "`" s "`") "")
        " |"))
 
+(defn- ^{:stratum 0} file-name-segment
+  "`s` as part of one file name: lower case, each run of characters other
+   than a-z and 0-9 as one `-`, and no `-` at either end. It holds no
+   separator and no `.`, so no `..` and no leading dot."
+  [s]
+  (-> (str/lower-case (str s))
+      (str/replace #"[^a-z0-9]+" "-")
+      (str/replace #"^-+|-+$" "")))
+
 (defn ^{:stratum 0} write-pr-doc!
-  "Write the PR documentation file. Creates parent directories if needed.
-   Returns the relative path written."
+  "Write the PR documentation file at `relative-path` under `repo-path`,
+   creating the directories above it as needed. The scanned repo's tree is
+   untrusted, so the write goes through no link and stays in the repo.
+   Returns the relative path written, or the anomaly of
+   `symlink/create-in-repo!` when nothing was written."
   [repo-path relative-path content]
-  (let [f (io/file repo-path relative-path)]
-    (io/make-parents f)
-    (spit f content)
-    relative-path))
+  (or (symlink/create-in-repo! repo-path relative-path content)
+      relative-path))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} pr-doc-filename
-  "Generate the docs/pull-requests/ filename for a compliance PR."
+  "Generate the docs/pull-requests/ filename for a compliance PR. The
+   rule's `category` and `title` come from its pack, which the scanned repo
+   can supply, so each is reduced to a `file-name-segment`: the name is one
+   segment directly under docs/pull-requests/."
   [category title]
-  (let [slug (-> (str/lower-case title)
-                 (str/replace #"[^a-z0-9]+" "-")
-                 (str/replace #"-+$" ""))]
-    (str "docs/pull-requests/" (today-str) "-fix-" category "-" slug ".md")))
+  (str "docs/pull-requests/" (today-str)
+       "-fix-" (file-name-segment category) "-" (file-name-segment title) ".md"))
 
 (defn ^{:stratum 1} build-pr-doc
   "Generate the PR documentation markdown for a compliance fix.
