@@ -29,6 +29,8 @@
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.hosted-placement-index :as placement-index]
+   [ai.miniforge.worker-model.hosted-successor :as successor]
+   [ai.miniforge.worker-model.hosted-successor-restore :as successor-restore]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
@@ -168,6 +170,15 @@
        :pending-placements (placement-port owner placements open-placement! placement/pending)
        :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
        :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
+       :reserve-successor! (placement-port owner placements open-placement!
+                                           (fn [placement-options & args]
+                                             (apply successor/reserve! placement-options authority-ledger environment args)))
+       :successor-placement! (placement-port owner placements open-placement!
+                                             (fn [placement-options id]
+                                               (successor/lookup! placement-options authority-ledger environment id)))
+       :restore-successor! (placement-port owner placements open-placement!
+                                           (fn [placement-options & args]
+                                             (apply successor-restore/ensure! placement-options authority-ledger args)))
        :reconcile-placement-outcome! (placement-port owner placements open-placement! placement/reconcile-outcome!)
        :record-placement-outcome! (placement-port owner placements open-placement! placement/record-outcome!)
        :revoke-credential! (partial credential/revoke! bound)

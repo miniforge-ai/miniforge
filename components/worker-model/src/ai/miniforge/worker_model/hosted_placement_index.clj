@@ -29,12 +29,12 @@
 
 (def ^{:stratum 0} prefix :worker-model/supervised-placement)
 
-(def ^{:stratum 0} phases [:intent :lease :credential :closing :outcome :settled])
+(def ^{:stratum 0} phases [:intent :lease :credential :restored :closing :outcome :settled])
 
 (defn- ^{:stratum 0} id-of [intent]
   (get-in intent [:placement/request :environment/placement-id]))
 
-(defn- ^{:stratum 0} ensure-entry! [ledger key entry]
+(defn ^{:stratum 0} ensure-entry! [ledger key entry]
   (let [existing (ledger/read-entry ledger key)]
     (cond
       (= entry (:ledger/entry existing)) true
@@ -43,6 +43,11 @@
       (:ledger/revision existing) (credential/denied)
       :else (let [written (ledger/write-entry! ledger key nil entry)]
               (if (:ledger/revision written) true (or written (credential/denied)))))))
+
+(defn ^{:stratum 0} plan-intent [acting request attempt config spend-id {:keys [prompt profile gateway-url]}]
+  (assoc (placement/placement-intent acting request attempt config spend-id)
+         :placement/prompt-digest (hash/content-hash prompt)
+         :placement/launch-digest (hash/content-hash [profile gateway-url])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -53,7 +58,7 @@
   (and (string? (id-of intent)) (= run-id (get-in intent [:placement/request :environment/run-id]))
        (= attempt (:placement/attempt intent))))
 
-(defn- ^{:stratum 1} read-placement [ledger intent]
+(defn ^{:stratum 1} read-placement [ledger intent]
   (let [id (id-of intent)
         rows (mapv (fn [phase]
                      (let [key [placement/prefix id phase]
@@ -63,7 +68,7 @@
                    phases)]
     (merge intent (placement/placement-row [id rows]))))
 
-(defn- ^{:stratum 1} ensure-intent! [ledger intent]
+(defn ^{:stratum 1} ensure-intent! [ledger intent]
   (let [key [placement/prefix (id-of intent) :intent]
         stored (ledger/read-entry ledger key)]
     (if (true? (get-in stored [:ledger/entry :placement/no-acquisition?]))
@@ -72,10 +77,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} begin! [{:keys [authority-ledger] :as options} acting request attempt config spend-id {:keys [prompt profile gateway-url]}]
-  (let [intent (assoc (placement/placement-intent acting request attempt config spend-id)
-                      :placement/prompt-digest (hash/content-hash prompt)
-                      :placement/launch-digest (hash/content-hash [profile gateway-url]))
+(defn ^{:stratum 2} begin! [{:keys [authority-ledger] :as options} acting request attempt config spend-id launch]
+  (let [intent (plan-intent acting request attempt config spend-id launch)
         id (id-of intent)
         key (index-key (:environment/run-id request) attempt)]
     (placement/with-placement! options id
