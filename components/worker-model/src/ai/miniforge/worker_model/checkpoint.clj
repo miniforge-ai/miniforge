@@ -9,13 +9,11 @@
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.worker-model.binding :as binding]
             [ai.miniforge.worker-model.checkpoint.effects :as effects]
-            [ai.miniforge.worker-model.schema :as schema]
-            [malli.core :as m])
+            [ai.miniforge.worker-model.checkpoint.proof :as proof]
+            [ai.miniforge.worker-model.schema :as schema])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} Digest [:re #"\A[0-9a-f]{64}\z"])
 
 (def ^{:stratum 0} Ports
   [:map {:closed true}
@@ -39,17 +37,17 @@
 (defn- ^{:stratum 0} refused [reason]
   (binding/refused :conflict reason))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} Checkpoint
+(def ^{:stratum 0} Checkpoint
   [:map {:closed true}
    [:checkpoint/source worker/Binding]
    [:checkpoint/workflow [:map {:closed true}
                           [:workflow/id :uuid]
                           [:checkpoint/generation schema/nonblank]
-                          [:checkpoint/content-hash Digest]
+                          [:checkpoint/content-hash proof/Digest]
                           [:checkpoint/recorded-at [:fn #(instance? Instant %)]]]]
-   [:checkpoint/artifacts [:map-of :uuid Digest]]])
+   [:checkpoint/artifacts [:map-of :uuid proof/Digest]]])
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} successor? [source destination acting]
   (and (= (task-scope source) (task-scope destination))
@@ -61,14 +59,9 @@
        (not= (:worker/environment-uid source) (:worker/environment-uid destination))))
 
 (defn- ^{:stratum 1} require-accepted! [read-accepted! source checkpoint]
-  (anomaly/let-ok [proof (read-accepted! source)]
-    (if (and (uuid? (:proof/receipt-id proof))
-             (m/validate Digest (:proof/sha256 proof))
-             (= :approve (:proof/decision proof))
-             (= (:worker/run-id source) (:proof/run-id proof))
-             (= (hash/content-hash checkpoint) (:proof/candidate-hash proof)))
-      (select-keys proof [:proof/receipt-id :proof/sha256 :proof/candidate-hash :proof/run-id :proof/decision])
-      (refused :anomalies.worker-model/checkpoint-unaccepted))))
+  (anomaly/let-ok [receipt (read-accepted! source)]
+    (or (proof/matching checkpoint receipt)
+        (refused :anomalies.worker-model/checkpoint-unaccepted))))
 
 (defn- ^{:stratum 1} require-material! [{:keys [read-checkpoint! read-artifact-digest!]} checkpoint]
   (anomaly/let-ok [reference (read-checkpoint! (:checkpoint/workflow checkpoint))]
