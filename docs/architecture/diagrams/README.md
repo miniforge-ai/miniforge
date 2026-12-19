@@ -5,6 +5,13 @@
 -->
 # Architecture Diagrams — As-Built and Target
 
+## Launch coordinator (approved design)
+
+1. [Who holds the key?](launch-coordinator.svg) separates the local launch queue from the shared run lock.
+2. [What if STOP and SEND arrive together?](launch-stop-order.svg) follows both orderings and a storage outage.
+
+See the [design and race checks](../launch-coordinator.md) and [The Last Paper Star](../explainers/the-last-paper-star.html).
+
 ## Attested workflow identity
 
 These panels illustrate the [proposed contract](https://github.com/miniforge-ai/miniforge/pull/2859).
