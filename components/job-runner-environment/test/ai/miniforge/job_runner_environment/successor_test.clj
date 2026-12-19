@@ -124,7 +124,7 @@
                                       :provision-grant (replacement-grant! root acting provision-grant)
                                       :spend-grant (replacement-grant! root acting spend-grant))
             observed (atom nil) restorations (atom 0) launches (atom 0)
-            sessions (atom 0) started (atom nil)
+            sessions (atom 0) started (atom nil) handoffs (atom [])
             ports {:read-accepted! (:read-accepted! accepted) :read-checkpoint! (constantly (:checkpoint/workflow checkpoint))
                    :read-artifact-digest! (constantly nil) :read-effects! (fn [_] @observed) :reconcile! (constantly nil)}
             restore! (fn [controller actor lease prepared]
@@ -134,7 +134,8 @@
                        (when (= 2 @restorations) (reset! observed nil))
                        (= "accepted fixture" (env/read-file controller actor lease "/work/checkpoint.txt")))
             runtime (assoc options :authority authority :recover-plan! (fn [& _] original)
-                                   :continuation-plan! (fn [_ id _ _ _ retained _]
+                                   :continuation-plan! (fn [_ id _ _ _ retained handoff]
+                                                         (swap! handoffs conj handoff)
                                                          (is (= run-id id))
                                                          (is (= checkpoint (:checkpoint/candidate retained)))
                                                          next-plan)
@@ -150,7 +151,13 @@
                       session/execute! (fn [_ _ _ _ id _]
                                          (is (= run-id id))
                                          (if (= 1 (swap! sessions inc)) :pending :completed))]
+          (let [lost? (atom false)
+                outage (anomaly/anomaly :unavailable "fixture successor publication lost" {})]
+            (with-redefs [durability/publish-bytes! (partial lose-publication! ":successor/source-id" lost? outage durability/publish-bytes!)]
+              (is (= :pending (recover!))))
+            (is @lost?))
           (is (= :pending (recover!)))
+          (is (= [nil {:placement/lookup-required? true}] @handoffs))
           (is (= [0 0] [@restorations @launches]))
           (reset! observed [])
           (let [lost? (atom false)
