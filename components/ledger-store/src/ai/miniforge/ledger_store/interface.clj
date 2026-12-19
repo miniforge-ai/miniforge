@@ -24,6 +24,8 @@
    anomaly keywords keep the names they had in agent-environment, where
    these stores began."
   (:require
+   [ai.miniforge.ledger-store.conformance :as conformance]
+   [ai.miniforge.ledger-store.conformance.trial :as trial]
    [ai.miniforge.ledger-store.file :as file]
    [ai.miniforge.ledger-store.interface.protocol :as protocol]
    [ai.miniforge.ledger-store.history-transfer :as history-transfer]
@@ -149,3 +151,22 @@
   [dir file misplaced?]
   (or (v/check v/LocalPath dir v/LocalPath file v/Placement misplaced?)
       (history-transfer/restore! dir file misplaced?)))
+
+(def ^{:stratum 0} write-refused
+  "What a `run-conformance` hook returns when the target refused the
+   write."
+  trial/refused)
+
+(defn ^{:stratum 0} run-conformance
+  "Run the checks every ledger store must pass. `:make-target` makes a
+   target for each check, a map whose `:store` is the store. Three optional
+   hooks. `:reopen` opens another store over the same storage, as after a
+   restart or in another process. `:disconnect!` cuts the target's stores
+   off from their storage. `:write-as-other!` takes a key, a revision and
+   an entry, and tries that write as an identity that is not miniforge's.
+   It returns `write-refused` when the target refused it. Returns one
+   `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`."
+  [opts]
+  (conformance/run opts))
