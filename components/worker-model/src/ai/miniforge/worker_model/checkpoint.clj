@@ -9,7 +9,8 @@
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.worker-model.binding :as binding]
             [ai.miniforge.worker-model.checkpoint.effects :as effects]
-            [ai.miniforge.worker-model.schema :as schema])
+            [ai.miniforge.worker-model.schema :as schema]
+            [malli.core :as m])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -60,17 +61,20 @@
        (not= (:worker/environment-uid source) (:worker/environment-uid destination))))
 
 (defn- ^{:stratum 1} require-accepted! [read-accepted! source checkpoint]
-  (let [digest (hash/content-hash checkpoint)]
-    (anomaly/let-ok [accepted (read-accepted! source)]
-      (if (= digest accepted)
-        digest
-        (refused :anomalies.worker-model/checkpoint-unaccepted)))))
+  (anomaly/let-ok [proof (read-accepted! source)]
+    (if (and (uuid? (:proof/receipt-id proof))
+             (m/validate Digest (:proof/sha256 proof))
+             (= :approve (:proof/decision proof))
+             (= (:worker/run-id source) (:proof/run-id proof))
+             (= (hash/content-hash checkpoint) (:proof/candidate-hash proof)))
+      (select-keys proof [:proof/receipt-id :proof/sha256 :proof/candidate-hash :proof/run-id :proof/decision])
+      (refused :anomalies.worker-model/checkpoint-unaccepted))))
 
 (defn- ^{:stratum 1} require-material! [{:keys [read-checkpoint! read-artifact-digest!]} checkpoint]
   (anomaly/let-ok [reference (read-checkpoint! (:checkpoint/workflow checkpoint))]
     (if (= reference (:checkpoint/workflow checkpoint))
       (reduce-kv (fn [_ id expected]
-                   (let [actual (read-artifact-digest! id)]
+                   (let [actual (read-artifact-digest! (:checkpoint/source checkpoint) id)]
                      (cond
                        (anomaly/anomaly? actual) (reduced actual)
                        (not= expected actual) (reduced (refused :anomalies.worker-model/checkpoint-material-mismatch)))))
@@ -95,12 +99,13 @@
     (if (and (= (:worker/run-id source) (get-in checkpoint [:checkpoint/workflow :workflow/id]))
              (successor? source destination acting)
              (= (:worker/config-digest destination) (hash/content-hash (:submission/config submission))))
-      (anomaly/let-ok [digest (require-accepted! read-accepted! source checkpoint)
+      (anomaly/let-ok [accepted (require-accepted! read-accepted! source checkpoint)
                        _ (require-deleted! environment acting source)
                        _ (require-material! ports checkpoint)
                        ids (effects/require-settled! ports source)
                        _ (require-live! environment acting destination)
-                       _ (require-accepted! read-accepted! source checkpoint)]
-        {:continuation/checkpoint checkpoint :continuation/checkpoint-digest digest
-         :continuation/effect-ids ids :continuation/submission submission})
+                       current (require-accepted! read-accepted! source checkpoint)
+                       _ (when-not (= accepted current) (refused :anomalies.worker-model/checkpoint-unaccepted))]
+        {:continuation/checkpoint checkpoint :continuation/checkpoint-digest (:proof/candidate-hash accepted)
+         :continuation/acceptance accepted :continuation/effect-ids ids :continuation/submission submission})
       (refused :anomalies.worker-model/checkpoint-binding-mismatch))))

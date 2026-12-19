@@ -24,10 +24,13 @@
    of the source lease and reconciliation of its task's governed effects.
 
    The trusted supervisor supplies the pinned environment controller and
-   :read-accepted! (source binding -> independently accepted candidate digest
-   from durable acceptance, nil or anomaly), :read-checkpoint! (reference ->
+   :read-accepted! (source binding -> independently confirmed acceptance proof
+   from durable history, nil or anomaly). The proof uses the existing acceptance
+   receipt fields :proof/receipt-id, :proof/sha256, :proof/run-id,
+   :proof/candidate-hash and :proof/decision. :read-checkpoint! (reference ->
    independently inspected committed reference or anomaly), :read-artifact-digest!
-   (artifact UUID -> verified immutable content digest or anomaly).
+   (source binding and artifact UUID -> verified digest of the immutable
+   source-owned artifact record, or anomaly).
    :read-effects! takes the source binding and returns the complete inventory
    of all governed effects for its task from pinned stores, or an anomaly
    if any store is unavailable. :reconcile! takes an effect ID and returns
