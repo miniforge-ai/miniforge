@@ -41,7 +41,9 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
   composition carries the HTTP recovery cursor regression.
   A terminal job without a placement refuses its queued cancellation only after receipt and index
   absence are confirmed; both read faults preserve the queued control. A settled indexed failure
-  without a recorded lease also confirms non-dispatch, and its pending predecessor does not.
+  without a recorded lease also confirms non-dispatch. Interrupting the placement-intent write
+  after the index is acknowledged leaves proof unresolved until the no-acquisition marker and
+  terminal settlement are acknowledged.
 
 ## Deployment plan
 
