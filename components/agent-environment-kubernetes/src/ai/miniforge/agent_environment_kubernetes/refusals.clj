@@ -94,16 +94,6 @@
 (defn- ^{:stratum 0} tolerating [pod toleration]
   (update-in pod [:spec :tolerations] (fnil conj []) toleration))
 
-(defn- ^{:stratum 0} broadened-tolerations
-  "Independently change each configured toleration, retaining its key and the rest of the pod."
-  [own]
-  (into {} (for [[i toleration] (map-indexed vector (get-in own [:spec :tolerations]))
-                 [change altered] {:operator (assoc (dissoc toleration :value) :operator "Exists")
-                                   :value (assoc toleration :operator "Equal" :value (if (= "other" (:value toleration)) "another" "other"))
-                                   :effect (dissoc toleration :effect)}
-                 :when (not= toleration altered)]
-             [[:refusal/changed-toleration i change] (assoc-in own [:spec :tolerations i] altered)])))
-
 (defn ^{:stratum 0} namespaces
   "Namespaces that are not marked as the provider's, or that enforce less
    than the current restricted pod security standard."
@@ -173,7 +163,7 @@
 
 (defn ^{:stratum 0} bindings-to
   "Bindings to named Roles or ClusterRoles under the provider's fixed name.
-   Only the two configured ClusterRoles may be bound."
+   The pod-access and room ClusterRoles have separate direct binding probes."
   [own kind roles]
   (into {} (for [role roles :when (not (and (= "ClusterRole" kind) (#{manifests/pod-access-role room/role} role)))]
              [[kind role] (update own :roleRef assoc :kind kind :name role)])))
@@ -189,6 +179,25 @@
    "Role" ["bind" "roles.rbac.authorization.k8s.io"]})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} broadened-tolerations
+  "Independently change an explicit toleration or add a changed version of
+   one the RuntimeClass supplies, retaining its key and the rest of the pod."
+  [own added]
+  (let [explicit (get-in own [:spec :tolerations])
+        normalize #(merge {:operator "Equal" :value ""} %)
+        from-class (remove (set (map normalize explicit)) (map normalize (:tolerations added)))
+        candidates (concat (map-indexed #(vector [:refusal/changed-toleration %1] %1 %2) explicit)
+                           (map-indexed #(vector [:refusal/changed-class-toleration %1] nil %2) from-class))]
+    (into {} (for [[id i toleration] candidates
+                   [change altered] {:operator (assoc (dissoc toleration :value) :operator "Exists")
+                                     :value (assoc toleration :operator "Equal" :value (if (= "other" (:value toleration)) "another" "other"))
+                                     :effect (dissoc toleration :effect :tolerationSeconds)}
+                   :when (and (not= (normalize toleration) (normalize altered))
+                              (or (not= :value change) (not (str/blank? (:key toleration)))))]
+               [(conj id change) (if (some? i)
+                                  (assoc-in own [:spec :tolerations i] altered)
+                                  (tolerating own altered))]))))
 
 (def ^{:private true :stratum 1} own-options
   "Security options that no pod or container may set, with values for each.
@@ -222,6 +231,8 @@
         user {:apiGroup "rbac.authorization.k8s.io" :kind "User" :name "other"}]
     {:refusal/other-role (assoc-in own [:roleRef :name] "view")
      :refusal/room-role (assoc-in own [:roleRef :name] room/role)
+     :refusal/room-role-unowned-namespace (-> own (assoc-in [:roleRef :name] room/role) (assoc-in [:metadata :namespace] unowned-namespace))
+     :refusal/room-role-account-namespace (-> own (assoc-in [:roleRef :name] room/role) (assoc-in [:metadata :namespace] account-namespace))
      :refusal/unowned-namespace (assoc-in own [:metadata :namespace] unowned-namespace)
      :refusal/account-namespace (assoc-in own [:metadata :namespace] account-namespace)
      :refusal/other-account (assoc own :subjects [(assoc account :name "default")])
@@ -272,7 +283,29 @@
                  (for [hook [:postStart :preStop], kind [:exec :httpGet :tcpSocket]]
                    [[:refusal/hook hook kind] {:lifecycle {hook (select-keys handlers [kind])}}])))))
 
-(defn ^{:stratum 1} placements
+(defn ^{:stratum 1} other-classes
+  "The pod `own` on each of `classes` but its own, with its scheduling as
+   it was. `classes` holds each RuntimeClass's own scheduling by name; nil
+   names the node's default runtime. The API server adds a class's
+   scheduling to its pods, so it is added here. A class that would add more
+   is left out: a rule about scheduling could refuse that pod first."
+  [own classes]
+  (let [own-class (get-in own [:spec :runtimeClassName])
+        added (get classes own-class)
+        selector (merge {} (get-in own [:spec :nodeSelector]) (:nodeSelector added))
+        tolerations (vec (distinct (concat (get-in own [:spec :tolerations]) (:tolerations added))))
+        scheduled (in-spec own {:nodeSelector selector :tolerations tolerations})]
+    (into {} (for [[class scheduling] (dissoc classes own-class)
+                   :when (and scheduling
+                              (= selector (merge selector (:nodeSelector scheduling)))
+                              (every? (set tolerations) (:tolerations scheduling)))]
+               [(if class [:refusal/class class] :refusal/no-class)
+                (cond-> (update scheduled :spec dissoc :runtimeClassName)
+                  class (in-spec {:runtimeClassName class}))]))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} placements
   "Pods that choose where they run. `own` is the pod of one level of
    `runtimes`, and `classes` holds each RuntimeClass's own scheduling by
    name. One placed as another level is placed, but not where its label
@@ -280,6 +313,7 @@
   [own runtimes classes]
   (let [placed #(effective % classes)
         own-placement (placed (:spec own))
+        added (get classes (get-in own [:spec :runtimeClassName]))
         others (dissoc (into {} (map (juxt placed identity)) (map manifests/placement (vals runtimes))) own-placement)
         key-elsewhere (unlisted own-placement)
         exact {:key key-elsewhere :operator "Equal" :value "" :effect "NoSchedule"}
@@ -303,31 +337,9 @@
                                                                       :whenUnsatisfiable "DoNotSchedule"}]})
            :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})}
           (concat (remove (comp #{own-placement} placed :spec val) tolerated)
-                  (unscheduled own (get classes (get-in own [:spec :runtimeClassName])))
-                  (remove (comp #{own-placement} placed :spec val) (broadened-tolerations own))
+                  (unscheduled own added)
+                  (remove (comp #{own-placement} placed :spec val) (broadened-tolerations own added))
                   (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) (vals others))))))
-
-(defn ^{:stratum 1} other-classes
-  "The pod `own` on each of `classes` but its own, with its scheduling as
-   it was. `classes` holds each RuntimeClass's own scheduling by name; nil
-   names the node's default runtime. The API server adds a class's
-   scheduling to its pods, so it is added here. A class that would add more
-   is left out: a rule about scheduling could refuse that pod first."
-  [own classes]
-  (let [own-class (get-in own [:spec :runtimeClassName])
-        added (get classes own-class)
-        selector (merge {} (get-in own [:spec :nodeSelector]) (:nodeSelector added))
-        tolerations (vec (distinct (concat (get-in own [:spec :tolerations]) (:tolerations added))))
-        scheduled (in-spec own {:nodeSelector selector :tolerations tolerations})]
-    (into {} (for [[class scheduling] (dissoc classes own-class)
-                   :when (and scheduling
-                              (= selector (merge selector (:nodeSelector scheduling)))
-                              (every? (set tolerations) (:tolerations scheduling)))]
-               [(if class [:refusal/class class] :refusal/no-class)
-                (cond-> (update scheduled :spec dissoc :runtimeClassName)
-                  class (in-spec {:runtimeClassName class}))]))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} privileges
   "Pods that run as root, unconfined, or with more than no capability, and

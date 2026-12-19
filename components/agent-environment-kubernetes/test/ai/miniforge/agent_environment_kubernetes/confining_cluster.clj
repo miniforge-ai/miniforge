@@ -100,7 +100,7 @@
   (let [made (atom nil)]
     (fn [settings args stdin]
       (let [{:keys [kind metadata] :as manifest} (some-> stdin (json/parse-string true))
-            call {:args args :manifest manifest :server (:kubernetes/server settings)}
+            call {:args args :manifest manifest :server (:kubernetes/server settings) :bound? (some? (:bound @made))}
             namespace (:name @made)
             own-verb? (set (for [verb ["create" "get" "list" "watch"]] [verb "pods" "-n" namespace]))]
         (swap! calls conj call)
@@ -108,7 +108,7 @@
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
           (and (dry-run? call) (= "RoleBinding" kind) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
           (listing? call) (change call (granting (cond->> own-grants
-                                                   (not= namespace (get-in manifest [:spec :namespace])) (filter :resourceNames))))
+                                                   (or (not (:bound? call)) (not= namespace (get-in manifest [:spec :namespace]))) (filter :resourceNames))))
           (dry-run? call) (change call (if (and manifest (providers-own? settings @made manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)

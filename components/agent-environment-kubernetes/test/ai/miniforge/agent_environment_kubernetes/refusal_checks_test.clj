@@ -315,7 +315,7 @@
     :check/foreign-namespaces-refused #{:refusal/delete-unowned :refusal/delete-accounts}]
    ["the room's role, bound to the provider"
     #(= room/role (get-in % [:manifest :roleRef :name]))
-    :check/foreign-bindings-refused #{:refusal/room-role}]
+    :check/foreign-bindings-refused #{:refusal/room-role :refusal/room-role-unowned-namespace :refusal/room-role-account-namespace}]
    ["an init container, if its image and limits are the workload's"
     #(let [{[workload] :containers [init] :initContainers} (get-in % [:manifest :spec])]
        (and init (= (dissoc workload :name) (dissoc init :name))))
@@ -584,6 +584,52 @@
     (is (= 10 (count results)))
     (is (= #{:check/unrun} (set (map :check/outcome results))))
     (is (empty? (keep :manifest calls)))))
+
+(deftest ^{:stratum 1} named-grant-activated-by-the-provider-binding-is-refused-test
+  (let [grant {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["victim"]}
+        changed (fn [call answer]
+                  (if (and (cluster/listing? call) (:bound? call)
+                           (str/starts-with? (get-in call [:manifest :spec :namespace]) "mf-env-refusals-"))
+                    (cluster/granting (conj cluster/own-grants grant))
+                    answer))
+        [results] (checked changed)]
+    (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets" :own] :answer/admitted}}
+           (wrong-answers results)))))
+
+(deftest ^{:stratum 1} a-foreign-room-role-binding-is-refused-test
+  (doseq [[scope key] {refusals/unowned-namespace :refusal/room-role-unowned-namespace
+                       refusals/account-namespace :refusal/room-role-account-namespace}]
+    (let [[results] (checked (fn [call answer]
+                               (let [{:keys [metadata roleRef]} (:manifest call)]
+                                 (if (and (= scope (:namespace metadata)) (= room/role (:name roleRef)))
+                                   cluster/admitted answer))))]
+      (is (= {:check/foreign-bindings-refused {key :answer/admitted}}
+             (wrong-answers results))))))
+
+(deftest ^{:stratum 1} runtime-class-tolerations-are-mutated-test
+  (let [toleration {:key "pool" :operator "Equal" :value "agents" :effect "NoSchedule"}
+        variants {:operator (assoc (dissoc toleration :value) :operator "Exists")
+                  :value (assoc toleration :value "other")
+                  :effect (dissoc toleration :effect)}
+        pod {:spec {:runtimeClassName fx/kata}}
+        tried (refusals/placements pod {} {fx/kata {:tolerations [toleration]}})]
+    (doseq [[change altered] variants]
+      (is (= (assoc-in pod [:spec :tolerations] [altered])
+             (get tried [:refusal/changed-class-toleration 0 change]))))
+    (let [calls (atom [])
+          run (cluster/runner calls (fn [call answer]
+                                    (if (some #{"Exists"}
+                                              (map :operator (filter #(= "pool" (:key %))
+                                                                     (get-in call [:manifest :spec :tolerations]))))
+                                      cluster/admitted answer)))
+          with-class (fn [settings args stdin]
+                       (if (= ["get" "runtimeclass" fx/kata] (take 3 args))
+                         (fx/result 0 (json/generate-string {:scheduling {:tolerations [toleration]}}))
+                         (run settings args stdin)))
+          results (kubernetes/run-refusal-checks (fx/settings) with-class {:other-class "alternate"})]
+      (is (= {:check/placement-refused
+              {[:isolation/dedicated-kernel [:refusal/changed-class-toleration 0 :operator]] :answer/admitted}}
+             (wrong-answers results))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

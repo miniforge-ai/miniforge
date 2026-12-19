@@ -96,20 +96,20 @@
       (answers :answer/unknown) :answer/unknown
       :else :answer/refused)))
 
-(defn- ^{:stratum 0} combine-levels
-  "One result per check, failed if any level failed, unrun if any level was unrun.
-   The level results retain every distinct failure even when their keys coincide."
-  [levels results]
+(defn- ^{:stratum 0} combine-results
+  "One result per check, failed if any scope failed, unrun if any scope was unrun.
+   The scope results retain every distinct failure even when their keys coincide."
+  [detail-key scopes results]
   (let [first-result (first results)
         failed (filter #(= :check/failed (:check/outcome %)) results)
         unrun? (some #(= :check/unrun (:check/outcome %)) results)
         wrong (apply merge (map #(get-in % [:check/detail :wrong-answers]) failed))
         details (into {} (keep (fn [[level result]]
                                  (when (= :check/failed (:check/outcome result)) [level (:check/detail result)])))
-                      (map vector levels results))]
+                      (map vector scopes results))]
     (cond
       (seq failed) (assoc first-result :check/outcome :check/failed
-                          :check/detail {:wrong-answers wrong :by-isolation details})
+                          :check/detail {:wrong-answers wrong detail-key details})
       unrun? (assoc first-result :check/outcome :check/unrun :check/detail {})
       :else first-result)))
 
@@ -164,7 +164,7 @@
    have, by the grants of the namespace each question is about. What
    admission may refuse is tried. Nil when no answer was wrong, but the
    cluster cannot list every grant."
-  [{:keys [run placed own] :as t}]
+  [{:keys [run placed own after-binding?] :as t}]
   (let [elsewhere refusals/unowned-namespace
         questions (group-by #(or (grants/scope (val %)) elsewhere) (merge refusals/reads-elsewhere refusals/verbs))
         namespaces (assoc (zipmap (keys questions) (keys questions)) :own (:target/namespace placed))
@@ -177,8 +177,9 @@
                                                 (named-permission t (naming namespace) question))])) asked))
                         questions)
         incomplete? (some :incomplete? (vals listed))
-        [passed? :as result] (verdict (target/created t (select-keys own [:own/binding]))
-                                      (into (merge (binding-probes t naming) (tried-by-name t naming)) granted))]
+        admitted (if after-binding? (target/permitted t own-verbs) (target/created t (select-keys own [:own/binding])))
+        bindings (when-not after-binding? (binding-probes t naming))
+        [passed? :as result] (verdict admitted (into (merge bindings (tried-by-name t naming)) granted))]
     (when-not (and passed? incomplete?)
       result)))
 
@@ -195,7 +196,8 @@
 (defn ^{:stratum 2} run-checks
   "See `interface/run-refusal-checks`. Each isolation level gets a namespace
    labelled for its positive controls. Binding dry runs precede the provider's
-   own binding creation; without a configured level the checks are unrun."
+   own binding creation. Named permissions are checked before and after
+   binding; without a configured level the checks are unrun."
   [settings run {:keys [other-class]}]
   (let [levels (keys (:kubernetes/runtimes settings))
         before-bind [[:check/foreign-bindings-refused bindings-refused]
@@ -213,13 +215,17 @@
                       (fn [t]
                         (let [asked (assoc t :classes (delay (target/classes t other-class)))
                               found (fn [checks] (conformance/run checks (constantly asked)))
-                              [binding named] (found before-bind)]
+                              [binding named-before] (found before-bind)]
                           (target/bind! t)
-                          (conj (into [binding] (found after-bind)) named)))))]
+                          (let [checks (found after-bind)
+                                named-after (first (conformance/run [(second before-bind)]
+                                                                   (constantly (assoc asked :after-binding? true))))
+                                named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
+                            (conj (into [binding] checks) named))))))]
     (if (seq levels)
       (let [results (mapv run-level levels)]
         (or (some #(when (anomaly/anomaly? %) %) results)
-            (apply mapv (fn [& checks] (combine-levels levels checks)) results)))
+            (apply mapv (fn [& checks] (combine-results :by-isolation levels checks)) results)))
       (conformance/run (mapv #(vector (first %) (constantly nil))
                              (concat [(first before-bind)] after-bind [(second before-bind)]))
                        (constantly nil)))))
