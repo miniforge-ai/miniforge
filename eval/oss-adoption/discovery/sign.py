@@ -1,4 +1,4 @@
-"""Prepare a verified GitHub App commit without publishing any remote ref.
+"""Verify GitHub-signed commits on a temporary branch before target publication.
 
 Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
 """
@@ -10,12 +10,21 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
+from uuid import uuid4
 
 REPOSITORY = "miniforge-ai/miniforge"
 STATE = "oss-catalog-state"
-BATCH_BYTES = 3_000_000
+BATCH_BYTES = 7_000_000
+BATCH_FILES = 80
+Change = tuple[str, str, str]
+MUTATION = """
+mutation($input: CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input: $input) { commit { oid } }
+}
+"""
 
 
 # Layer 0
@@ -29,14 +38,17 @@ def oid(raw: object) -> str:
     return raw
 
 
-def api(resource: str, **body: object) -> dict[str, Any]:
-    args = ["gh", "api", "--hostname", "github.com", f"repos/{REPOSITORY}/git/{resource}"]
+def api(resource: str, *, delete: bool = False, **body: object) -> dict[str, Any]:
+    endpoint = "graphql" if resource == "graphql" else f"repos/{REPOSITORY}/git/{resource}"
+    args = ["gh", "api", "--hostname", "github.com", endpoint]
+    if delete:
+        args.extend(["--method", "DELETE"])
     payload = None
     if body:
         args.extend(["--input", "-"])
         payload = json.dumps(body, ensure_ascii=False).encode()
     response = subprocess.run(args, input=payload, stdout=subprocess.PIPE, check=True)
-    result: dict[str, Any] = json.loads(response.stdout)
+    result: dict[str, Any] = json.loads(response.stdout) if response.stdout else {}
     return result
 
 
@@ -45,7 +57,7 @@ def value(*args: str) -> str:
     return git(*args).decode().strip()
 
 
-def changes(parent: str, tree: str, state: bool) -> list[tuple[str, str, str]]:
+def changes(parent: str, tree: str, state: bool) -> list[Change]:
     raw = git("diff-tree", "-r", "--no-renames", "--no-abbrev", "--no-commit-id", "--raw", "-z", parent, tree)
     fields = raw.decode().split("\0")
     changed = []
@@ -54,56 +66,64 @@ def changes(parent: str, tree: str, state: bool) -> list[tuple[str, str, str]]:
         if state and not (path.startswith(("cache/", "history/", "site/"))
                           or path == "products/miniforge/implementations.json"):
             raise ValueError("Unexpected catalog path")
-        if {old, mode} - {"000000", "100644", "100755"} or status not in {"A", "M", "D"}:
-            raise ValueError("Only regular file changes can be signed")
+        if {old, mode} - {"000000", "100644"} or status not in {"A", "M", "D"}:
+            raise ValueError("Signing requires regular non-executable files")
         changed.append((path, old if status == "D" else mode, oid(sha)))
     if not changed:
         raise ValueError("Empty catalog change")
     return changed
 
 
-def entry(path: str, mode: str, sha: str) -> dict[str, str | None]:
-    item: dict[str, str | None] = {"path": path, "mode": mode, "type": "blob"}
-    if sha == "0" * 40:
-        return dict(item, sha=None)
-    data = git("cat-file", "blob", sha)
-    try:
-        text = data.decode()
-        if len(json.dumps(text, ensure_ascii=False).encode()) < BATCH_BYTES:
-            return dict(item, content=text)
-    except UnicodeDecodeError:
-        pass
-    blob = api("blobs", content=base64.b64encode(data).decode(), encoding="base64")
-    if blob["sha"] != sha:
-        raise ValueError("Uploaded catalog blob changed")
-    return dict(item, sha=sha)
-
-
-def upload(base: str, tree: str, items: Iterable[dict[str, str | None]]) -> None:
-    batch: list[dict[str, str | None]] = []
+def batches(diff: list[Change], state: bool) -> Iterator[list[Change]]:
+    batch: list[Change] = []
     size = 0
-    for item in items:
-        length = len(json.dumps(item, ensure_ascii=False).encode())
-        if batch and size + length > BATCH_BYTES:
-            base = oid(api("trees", base_tree=base, tree=batch)["sha"])
+    for item in diff:
+        length = 0 if item[2] == "0" * 40 else int(git("cat-file", "-s", item[2]))
+        if state and batch and (size + length > BATCH_BYTES or len(batch) >= BATCH_FILES):
+            yield batch
             batch, size = [], 0
         batch.append(item)
         size += length
-    if api("trees", base_tree=base, tree=batch)["sha"] != tree:
-        raise ValueError("Remote tree differs from local tree")
+    yield batch
 
 
-def signed_commit(parent: str, tree: str, message: str) -> str:
-    # GitHub supplies both identities and the signature for an authenticated App.
-    sha = oid(api("commits", tree=tree, parents=[parent], message=message)["sha"])
+@contextmanager
+def staging(parent: str) -> Iterator[str]:
+    branch = f"mf/catalog-signing-{uuid4()}"
+    api("refs", ref="refs/heads/" + branch, sha=parent)
+    try:
+        yield branch
+    finally:
+        api("refs/heads/" + branch, delete=True)
+
+
+def create(branch: str, parent: str, message: str, batch: list[Change]) -> str:
+    files: dict[str, list[dict[str, str]]] = {"additions": [], "deletions": []}
+    for path, _, sha in batch:
+        if sha == "0" * 40:
+            files["deletions"].append({"path": path})
+        else:
+            content = base64.b64encode(git("cat-file", "blob", sha)).decode()
+            files["additions"].append({"path": path, "contents": content})
+    title, _, body = message.partition("\n")
+    data = {"branch": {"repositoryNameWithOwner": REPOSITORY, "branchName": branch},
+            "expectedHeadOid": parent, "message": {"headline": title, "body": body.strip()}, "fileChanges": files}
+    result = api("graphql", query=MUTATION, variables={"input": data})
+    return oid(result["data"]["createCommitOnBranch"]["commit"]["oid"])
+
+
+def verified_tree(parent: str, sha: str) -> str:
     commit = api("commits/" + sha)
     verification = commit["verification"]
     if verification["verified"] is not True or verification["reason"] != "valid":
         raise ValueError("GitHub did not verify the catalog signature")
-    if (commit["sha"] != sha or commit["tree"]["sha"] != tree
-            or [p["sha"] for p in commit["parents"]] != [parent]):
+    if commit["sha"] != sha or [p["sha"] for p in commit["parents"]] != [parent]:
         raise ValueError("Unexpected signed catalog commit")
-    return sha
+    tree = oid(commit["tree"]["sha"])
+    git("fetch", "--no-tags", "origin", sha)
+    if git("show", "-s", "--format=%H %T %P", "FETCH_HEAD").decode().strip() != f"{sha} {tree} {parent}":
+        raise ValueError("Fetched commit differs from verified commit")
+    return tree
 
 
 # Layer 2
@@ -123,12 +143,17 @@ def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
         parent, tree = head, oid(value("write-tree"))
     if not message:
         raise ValueError("Empty catalog commit message")
-    diff = changes(parent, tree, candidate is None)
-    upload(value("rev-parse", parent + "^{tree}"), tree, (entry(*change) for change in diff))
-    sha = signed_commit(parent, tree, message)
-    git("fetch", "--no-tags", "origin", sha)
-    if value("show", "-s", "--format=%H %T %P", "FETCH_HEAD") != f"{sha} {tree} {parent}":
-        raise ValueError("Fetched commit differs from verified commit")
+    state = candidate is None
+    diff = changes(parent, tree, state)
+    with staging(parent) as branch:
+        for batch in batches(diff, state):
+            sha = create(branch, parent, message, batch)
+            remote = verified_tree(parent, sha)
+            if changes(parent, remote, state) != batch:
+                raise ValueError("Signed changes differ from intended files")
+            parent = sha
+    if remote != tree:
+        raise ValueError("Remote tree differs from local tree")
     git("update-ref", "HEAD", sha, head)
     return sha
 
