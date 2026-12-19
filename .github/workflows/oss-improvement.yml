@@ -72,6 +72,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           OSS_FRESH_AFTER_ID: ${{ inputs.fresh_after_id }}
           OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
@@ -105,9 +106,9 @@ jobs:
         with:
           name: catalog-request
           path: request
-      - name: Configure normal factory commits without catalog access
+      - name: Configure disposable signing for worker commits without catalog access
         working-directory: source
-        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source"
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --worker
       - name: Prepare a reviewed commit with read-only repository access
         working-directory: source
         env:
@@ -119,6 +120,9 @@ jobs:
         run: >-
           bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source"
           --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
+      - name: Verify the worker signature without model credentials
+        working-directory: source
+        run: bb catalog:verify-worker "$GITHUB_WORKSPACE/implementation/result.json"
       - uses: actions/upload-artifact@v4
         if: always() && !cancelled()
         with:
@@ -180,6 +184,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog publish --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -289,6 +294,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog complete --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -297,6 +303,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
       - uses: actions/upload-pages-artifact@v3
         with:
