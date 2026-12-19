@@ -17,6 +17,7 @@
    [clojure.java.io :as io]
    [cheshire.core :as json]
    [ai.miniforge.coerce.interface :as coerce]
+   [ai.miniforge.web-dashboard.messages :as messages]
    [hiccup2.core :refer [html]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -57,11 +58,11 @@
    :body (json/generate-string (coerce/stringify-instants data))})
 
 (defn ^{:stratum 0} not-found-response
-  "Return 404 response."
+  "Return 404 response, its text from the message catalog."
   []
   {:status 404
-   :headers {"Content-Type" "text/plain"}
-   :body "Not Found"})
+   :headers {"Content-Type" "text/plain; charset=utf-8"}
+   :body (messages/t :http/not-found)})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,6 +84,4 @@
     {:status 200
      :headers {"Content-Type" (get-content-type path)}
      :body (io/input-stream resource)}
-    {:status 404
-     :headers {"Content-Type" "text/plain"}
-     :body "Not Found"}))
+    (not-found-response)))

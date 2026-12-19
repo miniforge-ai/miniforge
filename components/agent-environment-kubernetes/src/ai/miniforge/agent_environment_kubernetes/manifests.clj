@@ -37,6 +37,10 @@
 
 (def ^{:stratum 0} container-name "workload")
 
+(def ^{:stratum 0} restart-policy
+  "Neither the workload nor a check Pod may restart after exit."
+  "Never")
+
 (def ^{:stratum 0} check-container-name "check")
 
 (def ^{:stratum 0} check-pod-prefix "The fixed start of every check pod's name; a random UUID follows it." "check-")
@@ -245,7 +249,7 @@
         volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
         owner (cond-> (labels target request) (room/requested? request) (assoc room/label "true"))
         owned-by (namespace-owner (:target/namespace target) (:target/uid target))
-        base {:restartPolicy "Never"
+        base {:restartPolicy restart-policy
               :automountServiceAccountToken false
               :enableServiceLinks false
               :securityContext pod-security
@@ -283,7 +287,7 @@
                                :limits resources}
                    :securityContext container-security
                    :volumeMounts [(mount tmp-volume)]}
-        base {:restartPolicy "Never"
+        base {:restartPolicy restart-policy
               :automountServiceAccountToken false
               :enableServiceLinks false
               :activeDeadlineSeconds deadline-seconds

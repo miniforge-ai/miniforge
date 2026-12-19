@@ -356,7 +356,7 @@
 (defn ^{:stratum 4} workflows-view
   "Workflows list page view."
   [layout workflows]
-  (layout (msg/t :layout/nav-workflows)
+  (layout :workflows (msg/t :layout/nav-workflows)
    [:div.workflows-page
     [:section.workflows-section
      [:div.workflows-header.aggregate-header
@@ -410,8 +410,8 @@
   "Detailed workflow view for direct URL access. Redirects to workflows page."
   [layout workflow events]
   (if (:error workflow)
-    (layout (msg/t :status/error) [:div.error (:error workflow)])
-    (layout (msg/t :workflow/detail-title {:name (:name workflow)})
+    (layout :workflows (msg/t :status/error) [:div.error (:error workflow)])
+    (layout :workflows (msg/t :workflow/detail-title {:name (:name workflow)})
      [:div.workflow-detail
       [:div.workflow-header
        [:a.back-link {:href "/workflows"} (msg/t :workflow/back-link)]

@@ -26,6 +26,12 @@
 
 (def ^{:stratum 0} now (java.util.Date.))
 
+(def ^{:stratum 0} one-hour-ms (* 60 60 1000))
+
+;; A fixed past instant: an SLI computed against the wall clock instead of a
+;; given now-ms sees an entry at this instant far outside a one-hour window.
+(def ^{:stratum 0} fixed-instant-ms 1600000000000)
+
 ;; ---------------------------------------------------------------------------- SLO checking
 (deftest ^{:stratum 0} slo-check-test
   (testing "SLI-1 below standard target is breach"
@@ -72,15 +78,27 @@
       (is (= 0.5 (:error-budget/remaining b)))
       (is (not (rel/budget-exhausted? b))))))
 
-;; ---------------------------------------------------------------------------- compute-all-slis
-(deftest ^{:stratum 0} compute-all-slis-test
-  (testing "returns 7 SLI results"
-    (let [results (rel/compute-all-slis {} :7d)]
-      (is (= 7 (count results)))
-      (is (every? #(contains? % :sli/name) results))
-      (is (every? #(= :7d (:sli/window %)) results)))))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} two-hours-ago
+  (java.util.Date. (- (.getTime ^java.util.Date now) (* 2 one-hour-ms))))
+
+(def ^{:stratum 1} fixed-instant (java.util.Date. fixed-instant-ms))
+
+(defn- ^{:stratum 1} workflow-outcome
+  "A workflow entry as meta.loop/record-workflow-outcome! records it."
+  ([status] (workflow-outcome status now))
+  ([status timestamp] {:status status :timestamp timestamp}))
+
+;; One entry per metrics source, in the shapes sli.clj's computors read.
+(def ^{:stratum 1} one-of-each-source
+  {:workflow-metrics [{:status :completed :timestamp now}]
+   :phase-metrics [{:iterations 1 :success? true
+                    :metrics {:duration-ms 10} :timestamp now}]
+   :gate-metrics [{:passed? true :timestamp now}]
+   :tool-metrics [{:success? true :timestamp now}]
+   :failure-events [{:failure/class :failure.class/timeout :timestamp now}]
+   :context-metrics [{:stale? false :timestamp now}]})
 
 ;; ---------------------------------------------------------------------------- SLI-1: Workflow Success Rate
 (deftest ^{:stratum 1} workflow-success-rate-test
@@ -181,3 +199,38 @@
       (is (contains? #{:nominal :degraded :safe-mode} (:recommendation result)))
       ;; Events should have been emitted
       (is (pos? (count (:events @stream)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;; ---------------------------------------------------------------------------- compute-all-slis
+(deftest ^{:stratum 2} compute-all-slis-test
+  (testing "given no observations in the window → the SLI is left out"
+    (is (= [] (rel/compute-all-slis {} :7d)))
+    (is (= [:SLI-1]
+           (mapv :sli/name (rel/compute-all-slis
+                            {:workflow-metrics [(workflow-outcome :completed)]}
+                            :7d))))
+    (is (= []
+           (rel/compute-all-slis
+            {:workflow-metrics [(workflow-outcome :running)]
+             :phase-metrics [{:phase :plan :timestamp now}]}
+            :7d))
+        "a running workflow and a phase with no duration or iterations are not observations")
+    (is (= []
+           (rel/compute-all-slis
+            {:workflow-metrics [(workflow-outcome :completed two-hours-ago)]}
+            :1h))
+        "an observation outside the window does not count"))
+  (testing "given an observation from every source → all seven SLIs are computed"
+    (let [results (rel/compute-all-slis one-of-each-source :7d)]
+      (is (= [:SLI-1 :SLI-2 :SLI-3 :SLI-4 :SLI-5 :SLI-6 :SLI-7] (mapv :sli/name results)))
+      (is (= [1.0 10.0 1.0 1.0 1.0 0.0 0.0] (mapv :sli/value results)))
+      (is (every? #(= :7d (:sli/window %)) results))))
+  (testing "given a fixed now-ms → the observation check and the value share its cutoff"
+    (let [entry (workflow-outcome :completed fixed-instant)
+          metrics {:workflow-metrics [entry]}]
+      (is (= [{:sli/name :SLI-1 :sli/value 1.0 :sli/window :1h}]
+             (rel/compute-all-slis metrics :1h (+ fixed-instant-ms (dec one-hour-ms))))
+          "an entry one millisecond inside the window is counted at its value")
+      (is (= [] (rel/compute-all-slis metrics :1h (+ fixed-instant-ms one-hour-ms)))
+          "an entry exactly one window old has left it"))))

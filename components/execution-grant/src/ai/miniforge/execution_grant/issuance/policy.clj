@@ -28,6 +28,10 @@
   "Fifteen minutes bounds PR mutation authority while allowing provider latency."
   (* 15 60))
 
+(def ^{:stratum 0} publish-grant-ttl-seconds
+  "Fifteen minutes bounds the authority for one write to a pipeline's target."
+  (* 15 60))
+
 (def ^{:stratum 0} runtime-effect-grant-ttl-seconds
   "Thirty minutes caps provision, deployment, and temporary staging authority."
   (* 30 60))
@@ -88,6 +92,11 @@
    :effect/deploy
    (effect-policy runtime-effect-grant-ttl-seconds
                   [:kustomize-dir :context :namespace :deployment-name])
+
+   :effect/publish
+   (effect-policy publish-grant-ttl-seconds
+                  [:publish/tenant-id :publish/stage-id :publish/operation-key
+                   :publish/target :publish/target-revision :publish/payload-hash])
 
    :opsv/experiment
    (effect-policy runtime-effect-grant-ttl-seconds [:opsv/experiment])})

@@ -34,6 +34,7 @@
 (def ^{:stratum 0 :private true} integration-classpath-roots
   "Keep project scenarios and their shared storage/executor/gate/subprocess/llm fixtures out of production builds."
   ["test" "integration"
+   "../../components/execution-grant/test"
    "../../components/file-durability/test"
    "../../components/dag-executor/test"
    "../../components/gate/test"

@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns catalog-workflow-test
-  (:require [clj-yaml.core :as yaml]
+  (:require [oss-operations :as operations]
+            [clj-yaml.core :as yaml]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
@@ -25,6 +26,9 @@
 (deftest ^{:stratum 0} recovery-is-explicit-and-enters-the-trusted-cycle-as-data
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         turn (first (filter #(= "turn" (:id %)) (get-in workflow [:jobs :cycle :steps])))]
+    (is (= false (get-in workflow [true :workflow_dispatch :inputs :fresh_after_id :required])))
+    (is (= "${{ inputs.fresh_after_id }}" (get-in turn [:env :OSS_FRESH_AFTER_ID])))
+    (is (str/includes? (:run turn) "--fresh-after-id \"$OSS_FRESH_AFTER_ID\""))
     (is (= false (get-in workflow [true :workflow_dispatch :inputs :retry_id :required])))
     (is (= "string" (get-in workflow [true :workflow_dispatch :inputs :retry_id :type])))
     (is (= "${{ inputs.retry_id }}" (get-in turn [:env :OSS_RETRY_ID])))
@@ -79,3 +83,31 @@
         (is (= 1 (count tokens)))
         (is (= "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" (:uses (first tokens))))
         (is (= expected (:with (first tokens))))))))
+
+(deftest ^{:stratum 0} test-check-after-deployment
+  (let [jobs (:jobs (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml")))
+        [deployment check] (take-last 2 (get-in jobs [:publish :steps]))]
+    (is (= "deployment" (:id deployment)))
+    (is (= "${{ needs.cycle.outputs.id }}" (get-in check [:env :ATTEMPT_ID])))
+    (is (= "${{ needs.cycle.outputs.status }}" (get-in check [:env :CYCLE_STATUS])))
+    (is (str/includes? (:run check) "bb catalog:check-outcome"))))
+
+(defn- ^{:stratum 0} attempt [status & {:as fields}]
+  (merge {:id "current" :status status} fields))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-check-current-attempt
+  (let [failed (attempt "failed")
+        passed (attempt "pr_open" :experiment_passed true)
+        old (assoc failed :id "older")
+        accepted? #(operations/successful-turn? % "current" "running")]
+    (is (accepted? [old passed]))
+    (is (accepted? [(attempt "tabled" :reason "baseline_already_satisfied")]))
+    (is (accepted? [(attempt "adopted" :experiment_passed true :merge_commit "merged")]))
+    (doseq [records [[old] [failed] [failed passed] [(attempt "running")] [(attempt "adopted")]
+                     [(attempt "tabled" :reason "ci_failed")] [(attempt "pr_open")]]]
+      (is (false? (accepted? records))))
+    (is (operations/successful-turn? [old] "" "daily_budget"))
+    (is (operations/successful-turn? [] "" "no_candidate"))
+    (is (false? (operations/successful-turn? [] "" "")))))

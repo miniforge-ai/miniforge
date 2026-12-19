@@ -32,7 +32,9 @@
   (provision! [provider target request]
     "Create the environment named by `target` (`:target/namespace`,
      `:target/generation`), recording the generation on what it creates.
-     Returns `{:provision/uid s :provision/steps [Step]}`; a failed step
+     Returns `{:provision/uid s :provision/steps [Step]}`. Optional
+     `:provision/workload-uid` identifies the workload returned by creation,
+     never one inferred from later observations by name. A failed step
      leaves earlier steps applied and later ones unattempted.")
   (observe [provider target]
     "`{:observed/uid s-or-nil :observed/generation n-or-nil :observed/ready?
@@ -55,6 +57,12 @@
     "Delete everything `provision!` created. Returns `{:deprovision/steps
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
+
+(defprotocol ^{:stratum 0} ModelObservationProvider
+  "Read-only hosted model readiness with one overall timeout."
+  (observe-model-target [provider target timeout-ms]
+    "Return the same UID, generation and readiness fields as observe.
+     Finish within timeout-ms or return an observe-timeout anomaly."))
 
 (defprotocol ^{:stratum 0} ReadinessProvider
   "What a provider supplies for the readiness judge, beside
