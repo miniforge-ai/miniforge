@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns catalog-workflow-test
   (:require [oss-operations :as operations]
+            [babashka.fs :as fs]
+            [babashka.process :as process]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
@@ -59,6 +61,42 @@
             step (get-in jobs [job :steps])]
       (is (not= "true" (get-in step [:with :factory])))
       (is (not (re-find #"catalog\s+execute|catalog:experiment" (get step :run "")))))))
+
+(deftest ^{:stratum 0} disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
+  (doseq [fail? [false true]]
+    (fs/with-temp-dir [root {:prefix "mf-key-"}]
+      (let [dir (str root)
+            key (str (fs/path root "catalog-worker"))
+            env (str (fs/path root "runner-env"))
+            pid (atom nil)
+            shell process/shell
+            run (fn [& args]
+                  (when (and fail? (some #{"ssh-add"} args))
+                    (is (fs/regular-file? key))
+                    (throw (ex-info "Simulated ssh-add failure" {})))
+                  (let [result (apply shell args)]
+                    (when (some #{"ssh-agent"} args)
+                      (reset! pid (second (re-find #"SSH_AGENT_PID=(\d+);" (:out result)))))
+                    result))]
+        (try
+          (operations/command! dir "git" "init" "-q" "-b" "fixture")
+          (operations/configure-repository! dir "Fixture" "factory@miniforge.ai")
+          (with-redefs [process/shell run]
+            (if fail?
+              (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir env)))
+              (operations/worker-signing! dir dir env)))
+          (is (not (fs/exists? key)))
+          (if fail?
+            (is (not (fs/exists? env)))
+            (let [socket (str/trim (str/replace-first (slurp env) "SSH_AUTH_SOCK=" ""))
+                  opts {:dir dir :out :string :err :string
+                        :extra-env {"SSH_AUTH_SOCK" socket "GIT_CONFIG_GLOBAL" (str (fs/path root "isolated"))}}]
+              (is (= (str key ".sock") socket))
+              (is (zero? (:exit (shell opts "git" "commit" "--allow-empty" "-m" "Worker fixture"))))
+              (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))))
+          (finally
+            (is (some? @pid))
+            (when @pid (shell {:extra-env {"SSH_AGENT_PID" @pid} :out :string} "ssh-agent" "-k"))))))))
 
 (deftest ^{:stratum 0} only-a-prepared-worker-result-can-supply-a-commit-for-verification
   (let [sha (apply str (repeat 40 "a"))
