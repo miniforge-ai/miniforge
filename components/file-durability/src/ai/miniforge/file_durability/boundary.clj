@@ -36,6 +36,14 @@
     (anomaly/anomaly :fault (t :file/unverified-publication {:path location})
                      {:durability/path location})))
 
+(defn ^{:stratum 1} launch-failure [id outcome]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/launch-failure
+                       (t (case outcome
+                            :uncertain :file/launch-uncertain
+                            :busy :file/launch-busy
+                            :withdrawn :file/launch-withdrawn))
+                       {:record/id id :launch/outcome outcome}))
+
 (defn ^{:stratum 1} unverified-locks [path]
   (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unverified-locks
                        (t :file/unverified-locks)

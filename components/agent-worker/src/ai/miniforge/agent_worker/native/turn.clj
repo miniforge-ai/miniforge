@@ -223,12 +223,13 @@
         recorded (recorded-launch handle config attempt turn)
         launched (when-not recorded
                    (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
-                     (let [{:launch/keys [dispatched? result credential-id]}
-                           (launch-script! native handle staging (shell/launch-script (:config/workdir config) dir staging
-                                                                              (command/argv native config dir native-id)
-                                                                              (when (:native/credential! native) governed/credential-env)))]
-                       (let [pid (cond-> (launched-pid result) dispatched? dispatched)]
-                         (cond-> pid (and credential-id (not (anomaly/anomaly? pid))) (assoc :launch/credential-id credential-id))))))
+                     (let [script (shell/launch-script (:config/workdir config) dir staging
+                                                       (command/argv native config dir native-id)
+                                                       (when (:native/credential! native) governed/credential-env))
+                           {:launch/keys [dispatched? result credential-id]} (launch-script! native handle staging script)
+                           pid (cond-> (launched-pid result) dispatched? dispatched)]
+                       (cond-> pid
+                         (and credential-id (not (anomaly/anomaly? pid))) (assoc :launch/credential-id credential-id)))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
         own (when (and found (not (anomaly/anomaly? found))) (own-launch native handle dir found key))]
