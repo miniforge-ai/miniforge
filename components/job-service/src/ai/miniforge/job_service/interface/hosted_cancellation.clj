@@ -60,10 +60,10 @@
         (= :acceptance-decision (:kind entry)) (service/reconcile-acceptance! svc scope run-id control-id)
         :else (unsupported-recovery)))))
 
-(defn- ^{:stratum 1} route [cancel! other! binding]
+(defn- ^{:stratum 1} route [ports cancel! other! binding]
   (cond
     (cancel-binding? binding) (cancel! binding)
-    other! (other! binding)
+    (and other! (contains? (provider-kinds/configured ports) (get-in binding [:control/intent :intent/request :kind]))) (other! binding)
     :else (unsupported-recovery)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -106,8 +106,8 @@
            :service-ports (assoc service-ports
                                  :confirm-control-target! (partial confirm-control! service-ports (:reconcile-control! recovery))
                                  :provider-control-kinds (conj (provider-kinds/configured service-ports) :cancel)
-                                 :read-control-proof! (partial route (:read-control-proof! callbacks) (:read-control-proof! service-ports))
-                                 :apply-provider-control! (partial route (:apply-provider-control! callbacks) (:apply-provider-control! service-ports)))
+                                 :read-control-proof! (partial route service-ports (:read-control-proof! callbacks) (:read-control-proof! service-ports))
+                                 :apply-provider-control! (partial route service-ports (:apply-provider-control! callbacks) (:apply-provider-control! service-ports)))
            :recovery (assoc recovery :reconcile-control! (partial reconcile! (:reconcile-control! recovery))))))
 
 (comment (attach {} {}))

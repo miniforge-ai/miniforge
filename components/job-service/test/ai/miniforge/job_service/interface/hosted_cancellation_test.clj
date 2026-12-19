@@ -188,12 +188,15 @@
         (fixture {:read-control-proof! (constantly nil) :apply-provider-control! f/provider-proof})
         id (random-uuid)]
     (is (= :queued (:state (queue! :input id))))
-    (let [changed (update opts :service-ports dissoc :read-control-proof! :apply-provider-control!)
-          attached (hosted/attach changed cancellation)
-          reopened (service/service (:service-ports attached))
-          reconcile! (get-in attached [:recovery :reconcile-control!])]
-      (is (= :anomalies.job-service/hosted-control-recovery-unsupported
-             (anomaly/subtype (reconcile! reopened scope run-id id)))))))
+    (doseq [changed [(update opts :service-ports dissoc :read-control-proof! :apply-provider-control!)
+                     (update opts :service-ports assoc :provider-control-kinds #{:cancel}
+                             :read-control-proof! (fn [_] (throw (AssertionError. "Unsupported proof read")))
+                             :apply-provider-control! (fn [_] (throw (AssertionError. "Unsupported effect"))))]]
+      (let [attached (hosted/attach changed cancellation)
+            reopened (service/service (:service-ports attached))
+            reconcile! (get-in attached [:recovery :reconcile-control!])]
+        (is (= :anomalies.job-service/hosted-control-recovery-unsupported
+               (anomaly/subtype (reconcile! reopened scope run-id id))))))))
 
 (deftest ^{:stratum 2} policy-revoked-during-final-readiness-is-refused
   (let [{:keys [queue! reconcile! effects on-fence on-probe policy]} (fixture {})
