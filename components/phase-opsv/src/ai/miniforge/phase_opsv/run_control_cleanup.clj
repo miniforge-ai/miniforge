@@ -25,5 +25,19 @@
           (when (or (:revoked? result) (:absent? result)) (swap! state assoc-in [:revocations id] result))
           result)))))
 
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} revoke-recovery! [run id now]
+  (let [report (revoke! run id now)]
+    (when (or (:revoked? report) (:absent? report))
+      (swap! (:recovery-grants run) dissoc id))
+    report))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} retry-abandoned! [run now]
+  (let [ids (keep (fn [[id status]] (when (= :abandoned status) id)) @(:recovery-grants run))]
+    (mapv #(revoke-recovery! run % now) ids)))
+
 (comment
   (select-keys {} [:abort-confirmed? :revocations]))

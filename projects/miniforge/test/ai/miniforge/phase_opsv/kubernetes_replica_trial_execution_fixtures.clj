@@ -39,11 +39,11 @@
 (defn ^{:stratum 0} execute-response [fixture pending on-read!]
   (wire/execute-response phase/execute-kubernetes-replica-trial! fixture pending on-read!))
 
-(defn- ^{:stratum 0} configured [f fixture]
+(defn- ^{:stratum 0} configured [with-runtime f fixture]
   (let [request (:trial/request fixture)
         [proposal _] (trial/prepare fixture (:trial/routes fixture))]
     (is (map? (:kubernetes/request proposal)))
-    (forward/with-runtime f (assoc fixture :request request :proposal proposal :host/routes (:trial/routes fixture)))))
+    (with-runtime f (assoc fixture :request request :proposal proposal :host/routes (:trial/routes fixture)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -69,7 +69,9 @@
   (let [expires (:grant/expires-at (current-grant fixture))]
     (reset! (:host/clock fixture) (.plusNanos expires 1))))
 
-(defn ^{:stratum 1} with-executable [f] (trial/with-input (partial configured f)))
+(defn ^{:stratum 1} with-executable
+  ([f] (with-executable forward/with-runtime f))
+  ([with-runtime f] (trial/with-input (partial configured with-runtime f))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

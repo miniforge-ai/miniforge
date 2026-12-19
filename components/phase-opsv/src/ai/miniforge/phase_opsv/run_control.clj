@@ -23,33 +23,36 @@
 (defn ^{:stratum 0} bound-to? [handle workflow-id directory fence]
   (let [run (state/record handle)]
     (and (state/registered? run)
+         (not (state/fully-stopped? run))
          (= workflow-id (:workflow-id run))
          (= directory (:authority-directory run))
          (identical? fence (:fence run)))))
 
 (defn- ^{:stratum 0} stop-run! [now run]
-  (actuation/stop-mutations! (:fence run))
+  (state/close-forward! run)
   (actuation/stop-mutations! (:registration-fence run))
   (let [status (actuation/mutation-status (:fence run))
         registrations (actuation/mutation-status (:registration-fence run))
         abort (cleanup/abort! run)
-        revocations (mapv #(cleanup/revoke! run % now) @(:grants run))]
+        revocations (into (mapv #(cleanup/revoke! run % now) @(:grants run))
+                          (cleanup/retry-abandoned! run now))]
     {:workflow/id (:workflow-id run)
      :mutation-status status
      :recovery-in-flight @(:recoveries run)
      :abort-requested? (true? abort)
      :abort-failure (when (anomaly/any-anomaly? abort) abort)
      :grant-revocations revocations
-     :cleanup-confirmed? (and (zero? (:in-flight registrations))
+     :cleanup-confirmed? (and (empty? @(:recovery-grants run))
+                              (zero? (:in-flight registrations))
                               (true? abort) (every? #(or (:revoked? %) (:absent? %)) revocations))}))
 
-(defn ^{:stratum 0} register! [supervisor workflow-id directory request-abort!]
+(defn ^{:stratum 0} register-control! [supervisor workflow-id directory request-abort! ownership]
   (if-not (and (= :supervisor (:kind (state/record supervisor)))
                (uuid? workflow-id) (string? directory) (not (str/blank? directory))
                (fn? request-abort!))
     (boundary/failure :invalid-input :invalid-registration)
-    (if-let [handle (state/register! supervisor workflow-id directory request-abort!)]
-      {:control handle :fence (:fence (state/record handle))}
+    (if-let [handle (state/register! supervisor workflow-id directory request-abort! ownership)]
+      (state/registration handle)
       (boundary/failure :conflict :registration-refused))))
 
 (defn- ^{:stratum 0} locally-settled? [report]
@@ -65,6 +68,9 @@
       (boundary/failure :unavailable :inactive-recovery-run))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} register! [supervisor workflow-id directory request-abort!]
+  (register-control! supervisor workflow-id directory request-abort! :authority/unbound))
 
 (defn ^{:stratum 1} stop-child! [handle now]
   (stop-run! now (state/record handle)))
