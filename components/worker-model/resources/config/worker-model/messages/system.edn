@@ -7,4 +7,5 @@
   :anomalies.worker-model/checkpoint-destination-stale "The continuation environment lease is unavailable or stale"
   :anomalies.worker-model/checkpoint-effects-unsettled "Prior governed effects remain unsettled"
   :anomalies.worker-model/checkpoint-material-mismatch "The stored checkpoint or artifact content differs from the accepted candidate"
+  :anomalies.worker-model/checkpoint-acceptance-conflict "Retained checkpoint acceptance does not match the requested source or candidate"
   :anomalies.worker-model/checkpoint-binding-mismatch "The checkpoint and fresh worker bindings do not match"}}
