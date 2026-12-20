@@ -5,6 +5,8 @@
   "N6 controller-only publication and historical verification of run-owned bundles."
   (:require [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.evidence-bundle.attempt-history :as history]
+            [ai.miniforge.evidence-bundle.canonical-validation :as canonical]
+            [ai.miniforge.evidence-bundle.edn-codec :as codec]
             [ai.miniforge.evidence-bundle.publication-compliance :as compliance]
             [ai.miniforge.evidence-bundle.publication-validation :as publication]
             [ai.miniforge.workflow-identity.interface :as identity]))
@@ -28,8 +30,17 @@
              (not-any? #(contains? candidate %) [:record/binding :evidence/content-hash
                                                   :evidence/sealed-at :compliance/created-at])
              (not-any? #(contains? candidate %) (keys fields)))
-    (assoc (compliance/prepare (merge candidate fields))
-           :evidence/sealed-at sealed-at :compliance/created-at sealed-at)))
+    (let [input (merge candidate fields)]
+      (when (:valid? (canonical/validate-with-exception-handling input))
+        (let [dated (assoc (compliance/prepare input)
+                           :evidence/sealed-at sealed-at :compliance/created-at sealed-at)
+              persisted (codec/decode-with-exception-handling (codec/encode dated))
+              bound-records (fn [bundle]
+                              (frequencies (filter #(and (map? %) (contains? % :record/binding))
+                                                   (tree-seq coll? seq bundle))))]
+          ;; Normalizing an already signed nested record would destroy its authentication.
+          (when (= (bound-records input) (bound-records persisted))
+            persisted))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

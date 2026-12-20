@@ -4,6 +4,7 @@
 (ns ai.miniforge.evidence-bundle.attested-test
   (:require [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.evidence-bundle.attempt-history-test :as fixtures]
+            [ai.miniforge.evidence-bundle.edn-codec :as codec]
             [ai.miniforge.evidence-bundle.interface.attested :as evidence]
             [ai.miniforge.redaction.interface :as redaction]
             [ai.miniforge.workflow-identity.interface :as identity]
@@ -66,5 +67,24 @@
                  (dissoc bundle :record/binding)
                  (assoc-in bundle [:evidence/intent :intent/description] "another")]]
       (is (not (evidence/verified? context (rehash bad)))))))
+
+(deftest ^{:stratum 1} bind-the-persisted-representation
+  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true))
+        base (candidate (get-in context [:expected :workflow/id]) (:bundle-id context))
+        now (java.util.Date.)
+        bundle (evidence/seal context base now)
+        reopened (codec/decode-with-exception-handling (codec/encode bundle))]
+    (is (= (.toInstant now) (:evidence/sealed-at reopened)))
+    (is (= bundle reopened))
+    (is (evidence/verified? context reopened))
+    (is (nil? (evidence/seal context (assoc base :extension/data {:record/binding {} :time now}) now)))))
+
+(deftest ^{:stratum 1} bound-payload-and-metadata-before-scanning
+  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true))
+        base (candidate (get-in context [:expected :workflow/id]) (:bundle-id context))
+        now (java.time.Instant/now)]
+    (doseq [value [(repeat nil) (nth (iterate vector nil) 256)]]
+      (is (nil? (evidence/seal context (assoc base :extension/data value) now)))
+      (is (nil? (evidence/seal context (with-meta base {:extra value}) now))))))
 
 (comment ::bundle)
