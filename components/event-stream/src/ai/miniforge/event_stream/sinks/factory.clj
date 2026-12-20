@@ -38,25 +38,40 @@
    [ai.miniforge.event-stream.sinks.file :as file]
    [ai.miniforge.event-stream.sinks.fleet :as fleet]
    [ai.miniforge.response.interface :as response]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} multi-sink
-  "Create a multi-sink that writes to multiple sinks simultaneously.
+  "Fan out to each sink independently and share one drain deadline across them.
 
    Arguments:
      sinks - Vector of sink functions
 
    Returns: Combined sink function (fn [event] -> nil)"
   [sinks]
-  (fn [event]
-    (doseq [sink sinks]
-      (try
-        (sink event)
-        (catch Exception _e
-          ;; Continue with other sinks even if one fails
-          nil)))))
+  (letfn [(nonfatal? [value] (not (instance? Error value)))
+          (drain-child! [deadline drain]
+            (let [ms (quot (- deadline (System/nanoTime)) 1000000)]
+              (if (pos? ms)
+                (try+ (drain {:timeout-ms ms})
+                      (catch InterruptedException _ (.interrupt (Thread/currentThread))
+                        {:ok? false :reason :interrupted})
+                      (catch nonfatal? _ {:ok? false :reason :sink-error}))
+                {:ok? false :reason :timeout})))
+          (drain-all! [{:keys [timeout-ms]}]
+            (let [deadline (+ (System/nanoTime) (* 1000000 timeout-ms))
+                  results (mapv (partial drain-child! deadline) (keep (comp :drain meta) sinks))]
+              (if (every? :ok? results) {:ok? true}
+                  {:ok? false :reason :sink-error :failed-sinks (filterv (complement :ok?) results)})))]
+    (with-meta
+      (fn [event]
+        (doseq [sink sinks]
+          (try+ (sink event)
+                (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+                (catch nonfatal? _ nil))))
+      {:drain drain-all!})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
