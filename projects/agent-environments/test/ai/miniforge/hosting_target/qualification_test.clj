@@ -82,6 +82,17 @@
       (let [probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
         (is (= [:check/unrun] (mapv :check/outcome probe)))))))
 
+(deftest ^{:stratum 0} inventory-and-check-outcomes-are-independent-test
+  (let [full (results :cluster-egress)
+        statuses #(mapv :criterion/status (criteria/suite-rows :cluster-egress [:a] {:a %} {}))]
+    (is (= [:status/pass :status/unrun :status/pass :status/pass]
+           (statuses (assoc-in full [0 :check/outcome] :check/unrun))))
+    (is (= [:status/fail :status/fail :status/pass :status/unrun]
+           (statuses (assoc-in (pop full) [0 :check/outcome] :check/failed))))
+    (doseq [bad [nil [] (conj full (first full)) (assoc-in full [0 :check/id] :check/unknown)
+                 (assoc-in full [0 :check/outcome] :check/invalid)]]
+      (is (= :status/fail (first (statuses bad)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} status [scenario id]
@@ -127,6 +138,20 @@
                (get-in row [:criterion/observed :check/status-by-scope])))
         (is (not (str/includes? (pr-str (:scenario/results scenario)) "do-not-report")))))))
 
+(deftest ^{:stratum 1} inventory-requires-every-check-in-each-scope-test
+  (doseq [[suite checks] criteria/suites
+          omitted checks]
+    (let [full (results suite)
+          subset (filterv #(not= omitted (:check/id %)) full)
+          rows (criteria/suite-rows suite [:a :b] {:a full :b subset} {})
+          missing (keyword (name suite) (name omitted))
+          row (get (by-id {:scenario/results rows}) missing)]
+      (is (= :status/fail (:criterion/status (first rows))))
+      (is (= :status/unrun (:criterion/status row)))
+      (is (= {:a :status/pass :b :status/unrun}
+             (get-in row [:criterion/observed :check/status-by-scope])))
+      (is (not (str/includes? (pr-str rows) "do-not-report"))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-throwing-fixture-fails-without-emitting-its-message-test
@@ -168,6 +193,7 @@
                   environment/run-egress-conformance unrun]
       (let [scenario (sut/scenario config)]
         (is (= :status/fail (status scenario :cluster-refusal/fixture-results)))
+        (is (= :status/fail (status scenario :cluster-egress/fixture-results)))
         (is (= :status/unrun (status scenario :cluster-egress/egress-confined)))
         (is (= :status/unrun (status scenario :cluster-egress/cleanup-confirmed)))))))
 

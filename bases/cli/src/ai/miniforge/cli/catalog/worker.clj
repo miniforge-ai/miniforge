@@ -19,6 +19,7 @@
   "Unprivileged implementation: produce a reviewed commit bundle, never publish or write catalog state."
   (:require [babashka.fs :as fs]
             [ai.miniforge.cli.catalog.factory :as factory]
+            [ai.miniforge.cli.catalog.proposal :as proposal]
             [ai.miniforge.cli.catalog.publication :as publication]
             [ai.miniforge.cli.catalog.runtime :as runtime]
             [ai.miniforge.cli.catalog.state :as state]
@@ -52,8 +53,10 @@
     (try
       (state/verify-source! source config)
       (state/execute! source "git" "fetch" "origin" (:baseline_commit record))
-      (spit spec-path (pr-str (factory/specification config candidate record)))
-      (let [context (factory/execute! config candidate record source spec-path)
+      (let [input (proposal/worker-input! config source candidate record
+                                          (System/getenv "OSS_RETRY_ID") (System/getenv "OSS_RETRY_PROPOSAL"))
+            _ (spit spec-path (pr-str (factory/specification config input record)))
+            context (factory/execute! config input record source spec-path)
             prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])
             result (if (and prepared (publication/reviewed? context))
                      (publication/with-checkout! config record prepared source (partial export! record output))
