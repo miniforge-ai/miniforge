@@ -111,14 +111,18 @@
 (defn ^{:stratum 0} ollama-request-body
   "Build Ollama API request body. `:num-ctx` sets Ollama's context-window
    option — without it Ollama applies its own small default and silently
-   truncates long prompts."
-  [{:keys [prompt messages model streaming? num-ctx]}]
+   truncates long prompts. Send any system instructions before the user
+   message, as a separate role in the chat request. A request may supply
+   :json-schema to constrain the reply using Ollama's format field."
+  [{:keys [system prompt messages model streaming? num-ctx json-schema]}]
   (let [model (or model "codellama")
         msg-content (or prompt
                         (prompts/build-messages-prompt messages))]
     (cond-> {:model model
-             :messages [{:role "user" :content msg-content}]
+             :messages (conj (if system [{:role "system" :content system}] [])
+                             {:role "user" :content msg-content})
              :stream (boolean streaming?)}
+      (seq json-schema) (assoc :format json-schema)
       num-ctx (assoc :options {:num_ctx (long num-ctx)}))))
 
 (defn- ^{:stratum 0} default-anthropic-max-tokens

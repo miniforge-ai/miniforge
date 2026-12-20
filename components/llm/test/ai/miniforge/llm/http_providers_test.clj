@@ -130,6 +130,26 @@
               {:role "assistant" :content "b"}]
              (:messages body))))))
 
+(deftest ^{:stratum 0} ollama-request-body-system-test
+  (testing "instructions precede the user prompt without changing its content"
+    (let [body (impl/ollama-request-body {:system "cite evidence" :prompt "assess"})]
+      (is (= [{:role "system" :content "cite evidence"}
+              {:role "user" :content "assess"}]
+             (:messages body)))))
+  (testing "a request without instructions has only the user message"
+    (is (= [{:role "user" :content "assess"}]
+           (:messages (impl/ollama-request-body {:prompt "assess"}))))))
+
+(deftest ^{:stratum 0} ollama-request-body-schema-test
+  (testing "only a caller requesting structured output constrains generation"
+    (let [schema {:type "object" :properties {:label {:type "string"}}}
+          body (impl/ollama-request-body {:prompt "classify" :json-schema schema
+                                          :num-ctx 8192 :streaming? true})]
+      (is (= schema (:format body)))
+      (is (= {:num_ctx 8192} (:options body)))
+      (is (true? (:stream body)))
+      (is (not (contains? (impl/ollama-request-body {:prompt "hi"}) :format))))))
+
 (deftest ^{:stratum 0} ollama-request-body-num-ctx-test
   (testing ":num-ctx becomes Ollama's options.num_ctx; absent means no options
             key at all (Ollama then applies its own default)"
