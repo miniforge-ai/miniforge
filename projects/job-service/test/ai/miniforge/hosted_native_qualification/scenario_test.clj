@@ -19,9 +19,12 @@
   (:require
    [ai.miniforge.hosted-native-qualification.fake-target :as fake]
    [ai.miniforge.hosted-native-qualification.scenario :as scenario]
+   [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.http-fixture :as fixture]
+   [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.qualification.interface :as qualification]
    [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -39,6 +42,12 @@
 
 (defn- ^{:stratum 0} statuses [report]
   (into {} (map (juxt :criterion/id :criterion/status)) (:report/criteria report)))
+
+(defn- ^{:stratum 0} substitute-first-job [inspect reads other state svc material id]
+  (let [job (inspect svc material id)
+        foreign (assoc job :run-id other :execution {:state state :attempt 1})]
+    (is (m/validate contract/Job foreign))
+    (if (= 1 (swap! reads inc)) foreign job)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -86,3 +95,24 @@
     (is (= :status/fail (:execution (statuses report))))
     (is (= :verdict/fail (:report/verdict report)))
     (is (some #{:released} @calls))))
+
+(deftest ^{:stratum 1} inspect-must-return-the-requested-run
+  (doseq [state [:running :completed]]
+    (testing (name state)
+      (let [calls (atom [])
+            reads (atom 0)
+            other (random-uuid)
+            substitute (partial substitute-first-job service/inspect reads other state)
+            report (with-redefs [service/inspect substitute]
+                     (run-report (partial fake/factory calls {}) fake/config))
+            rows (into {} (map (juxt :criterion/id :criterion/observed)) (:report/criteria report))
+            requested (get-in rows [:submission :run-id])]
+        (is (= 1 @reads))
+        (is (uuid? requested))
+        (is (= {:run-id requested :execution nil} (:execution rows)))
+        (is (= requested (get-in rows [:cleanup :run-id])))
+        (is (= :status/fail (:execution (statuses report))))
+        (is (= :verdict/fail (:report/verdict report)))
+        (is (= :status/pass (:cleanup (statuses report))))
+        (is (= [:released] (filterv #{:released} @calls)))
+        (is (not (.contains (pr-str report) (str other))))))))
