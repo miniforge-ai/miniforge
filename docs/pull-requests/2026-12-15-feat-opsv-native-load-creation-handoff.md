@@ -31,12 +31,14 @@ the serialized request. Loss of authority here sends no POST.
 
 Use mock transports on Babashka and Java 21. Check admission release
 before observation, accounting across stop, exact creation, refusals,
-and ambiguous results.
+and ambiguous results. A valid Pod with HTTP 200 or a 201 receipt without
+the gate must leave a durable unknown outcome after exactly one POST.
 
 ## Deployment plan
 
-Base: `feat/opsv-owned-replica-handoff` until #3146 merges. Retarget
-to `main` with a clean child-only diff and re-run the gates before merge.
+PR #3146 merged. This PR now targets `main`. Verify the creation-only diff,
+all CI checks and both current-head reviews before merge.
+No deployment or configuration change is required.
 Nothing here releases a scheduling gate, enables a live experiment,
 or claims durable full-stop or restart support.
 
@@ -46,5 +48,5 @@ Depends on [#3146: replica handoff and accounting](https://github.com/miniforge-
 
 ## Checklist
 
-- [ ] Verify both runtimes and normal local gates.
+- [x] Verify both runtimes and normal local gates.
 - [ ] Pass hosted CI and both reviews on the final target.
