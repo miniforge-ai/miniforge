@@ -128,6 +128,7 @@
       (is (string? (signing/sign k nested)))
       (is (< (- (System/nanoTime) started) linear-time-budget-ns)
           "map keys nested 30 deep sign in linear, not exponential, time"))
+    (is (thrown? IllegalArgumentException (signing/canonical-bytes (nth (iterate vector nil) 65))))
     (let [deep (reduce (fn [inner _] [inner]) 1 (range 100000))]
       (is (thrown? IllegalArgumentException (signing/sign k deep)))
       (is (false? (signing/signed? k deep (apply str (repeat 64 "0"))))
