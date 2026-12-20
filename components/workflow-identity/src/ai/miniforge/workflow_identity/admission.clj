@@ -4,8 +4,7 @@
 (ns ai.miniforge.workflow-identity.admission
   "Trusted inputs are resolved by controller ports. Request data cannot install those ports."
   (:require [ai.miniforge.workflow-identity.registration :as registration]
-            [ai.miniforge.workflow-identity.inputs :as inputs]
-            [ai.miniforge.workflow-identity.schema :as schema]))
+            [ai.miniforge.workflow-identity.inputs :as inputs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,7 +53,7 @@
   (let [resolution (resolution-for controller request actor)
         snapshots (inputs/freeze (:inputs resolution))
         claims (when snapshots (resolved-claims controller request resolution snapshots))]
-    (when (and (schema/claims? claims)
+    (when (and (inputs/issuable? claims)
                (true? ((:authorize? controller) :admit claims nil actor))
                (inputs/retain! controller claims snapshots))
       (registration/register! controller claims))))

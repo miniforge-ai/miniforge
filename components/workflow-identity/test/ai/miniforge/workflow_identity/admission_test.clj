@@ -103,6 +103,10 @@
     (doseq [value [(Object.) (str (char 0xD800))]]
       (let [bad (assoc-in (resolution claims) [:inputs :workflow/intent] value)]
         (is (nil? (identity/admit! (assoc c :resolve-inputs (fn [_ _] bad)) request :admit)))))
+    (let [bad (assoc (resolution claims) :policy/revision (str (char 0xD800)))
+          invalid (assoc c :resolve-inputs (fn [_ _] bad))]
+      (is (nil? (identity/admit! invalid request :admit))))
+    (is (nil? (identity/admit! (assoc c :authority/root-id (str (char 0xD800))) request :admit)))
     (is (empty? @state))
     (is (some? (identity/admit! c request :admit)))))
 

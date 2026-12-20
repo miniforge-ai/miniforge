@@ -3,7 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow-identity.registration
   "One immutable admission record per workflow UUID. Execution-grant owns live fencing."
-  (:require [ai.miniforge.workflow-identity.schema :as schema]
+  (:require [ai.miniforge.workflow-identity.inputs :as inputs]
             [ai.miniforge.workflow-identity.seal :as seal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -44,7 +44,7 @@
   "Consume the UUID before signing. A crash or uncertain acknowledgement never allows reissue."
   [{:keys [store ledger] :as controller} claims]
   (let [id (:workflow/id claims)]
-    (when (and (schema/claims? claims) (not (contains? claims :identity/recovery-of))
+    (when (and (inputs/issuable? claims)
                (= (:tenant/id controller) (:tenant/id claims))
                (= (:authority/root-id controller) (:authority/root-id claims))
                (qualified? controller) (reserve! controller id))

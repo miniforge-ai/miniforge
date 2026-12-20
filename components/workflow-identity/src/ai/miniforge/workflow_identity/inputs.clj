@@ -37,6 +37,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} issuable? [claims]
+  (and (schema/claims? claims)
+       (not (contains? claims :identity/recovery-of))
+       (some? (snapshot-bytes claims))))
+
 (defn- ^{:stratum 1} freeze-input [result k value]
   (if-let [snapshot (snapshot-bytes value)]
     (assoc result k snapshot)
