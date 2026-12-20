@@ -147,12 +147,16 @@
     (let [location (announcements/latest events-dir workflow-id)
           announced (:checkpoint/root location)
           local (when (checkpoint-store/checkpoint-present? workflow-id)
-                  (checkpoint-paths/resolve-checkpoint-root {}))]
+                  (str (directory/existing! (checkpoint-paths/resolve-checkpoint-root {}))))
+          root (or announced local)
+          run-dir (when root (checkpoint-paths/workflow-checkpoint-dir root workflow-id))
+          resolved (fn [path]
+                     (if (fs/exists? path {:nofollow-links true}) (str (directory/existing! path)) path))
+          physical-run (when run-dir (resolved run-dir))]
       (if (or (= :unknown location)
               (and announced local (not= announced local))
-              (and announced
-                   (not= (:checkpoint/run-directory location)
-                         (checkpoint-paths/workflow-checkpoint-dir announced workflow-id))))
+              (and announced (not= announced (resolved announced)))
+              (and announced (not= (:checkpoint/run-directory location) physical-run)))
         (anomaly/anomaly :unavailable
                          (messages/t :checkpoint/root-unknown {:run-id (str workflow-id)})
                          {:workflow/run-id workflow-id})

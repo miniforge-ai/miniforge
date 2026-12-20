@@ -7,6 +7,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.workflow.checkpoint-store-gc :as gc]
+            [ai.miniforge.workflow.checkpoint-store-paths :as paths]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
             [ai.miniforge.workflow.interface :as workflow]
             [babashka.fs :as fs]
@@ -70,6 +71,24 @@
         (testing "with none readable the root is unknown, not the default"
           (fs/delete (io/file dir "0000000000000001__000000000000.transit.json"))
           (is (anomaly/anomaly? (gc/run-checkpoint-root id (fs/file events-dir)))))))))
+
+(deftest ^{:stratum 1} resume-checks-the-physical-root-and-run-directory
+  (fixture/call-with-posix-checkpoint-root
+    (fn [base]
+      (let [id (random-uuid)
+            root (fs/create-dirs (fs/path base "physical"))
+            alias (fs/create-sym-link (fs/path base "default") root)
+            target (fs/create-dirs (fs/path base "original"))
+            run-dir (fs/create-sym-link (fs/path root (str id)) target)
+            events (fs/file base "events")
+            location (es/checkpoint-location (str root) (str target))]
+        (spit (fs/file target "manifest.edn") "{}")
+        (archive-event! events id (plan-written location id (str (fs/path target "phases" "plan.edn"))))
+        (with-redefs [paths/default-checkpoint-root (constantly (str alias))]
+          (is (= (str root) (gc/resume-checkpoint-root (str id) events)))
+          (fs/delete run-dir)
+          (fs/create-sym-link run-dir (fs/create-dirs (fs/path base "different")))
+          (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
