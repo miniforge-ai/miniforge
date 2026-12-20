@@ -26,7 +26,7 @@
     :readiness admission/readiness!
     :prepare prepare!
     :issue authority/issue!
-    :invoke dispatch/admit-replica!
+    :invoke dispatch/admit-forward!
     :track-transaction dispatch/track-transaction!
     :material [:native-replica-trial-readiness :opsv-verification-report :opsv/native-replica-trial-readiness]
     :observation-key :trial/observation
