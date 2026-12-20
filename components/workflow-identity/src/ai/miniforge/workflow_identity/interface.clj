@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow-identity.interface
   "API surface class 1. Trusted controller operations on v1 workflow identities."
-  (:require [ai.miniforge.workflow-identity.recovery :as recovery]
+  (:require [ai.miniforge.workflow-identity.checkpoint :as checkpoint]
+            [ai.miniforge.workflow-identity.recovery :as recovery]
             [ai.miniforge.workflow-identity.schema :as schema]
             [ai.miniforge.workflow-identity.seal :as seal]
             [ai.miniforge.workflow-identity.binding :as binding]
@@ -40,6 +41,19 @@
 (def ^{:stratum 0} record-valid?
   "Verify the content, owner, kind, ID and signature of a stored record."
   binding/record-valid?)
+
+(def ^{:stratum 0} prepare-checkpoint
+  "Authenticate a controller draft and a path-to-byte-array map under the checkpoint lock.
+   Context contains :controller, :expected subject, :envelope and independent producer :owner.
+   Return {:manifest :reference} or nil. Publish under exclusion and retain the reference
+   in rollback-resistant storage. The caller must qualify paths and validate file semantics."
+  checkpoint/prepare)
+
+(def ^{:stratum 0} verify-checkpoint
+  "Given the same trusted context, independently selected reference, manifest and files,
+   return private byte copies or nil. Only use those copies. This operation checks historical
+   authenticity, never ownership, location, restore eligibility or permission to rewind."
+  checkpoint/verify)
 
 (def ^{:stratum 0} admit!
   "Reserve and publish an immutable identity from resolved inputs. No execution authority.
