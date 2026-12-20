@@ -3,7 +3,10 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.evidence-bundle.artifact-binding
   "Bind exact binary content to its producer and canonical artifact descriptor."
-  (:require [ai.miniforge.evidence-bundle.schema.domain :as domain]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.evidence-bundle.portable-metadata :as metadata]
+            [ai.miniforge.evidence-bundle.schema.domain :as domain]
             [ai.miniforge.evidence-bundle.schema.optional-key :as optional]
             [ai.miniforge.evidence-bundle.schema.validation :as validation]
             [ai.miniforge.workflow-identity.interface :as identity])
@@ -30,7 +33,10 @@
 (defn- ^{:stratum 1} produced? [owner descriptor]
   (let [origin (:artifact/provenance descriptor)
         tools (:provenance/tool-executions origin)]
-    (and (map? descriptor) (conforms? descriptor-schema (dissoc descriptor :record/binding))
+    (and (map? descriptor)
+         (not (anomaly/anomaly? (artifact/content-digest descriptor)))
+         (metadata/valid? descriptor)
+         (conforms? descriptor-schema (dissoc descriptor :record/binding))
          (conforms? domain/provenance-schema origin)
          (uuid? (:workflow/attempt-id owner)) (pos-int? (:authority/fence-generation owner))
          (= (:workflow/id owner) (:provenance/workflow-id origin))

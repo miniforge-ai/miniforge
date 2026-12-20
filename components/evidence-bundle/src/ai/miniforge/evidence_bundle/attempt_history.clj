@@ -19,7 +19,8 @@
 
 (defn- ^{:stratum 0} ordered? [owners]
   (and (vector? owners) (seq owners)
-       (= (map :authority/fence-generation owners) (range 1 (inc (count owners))))
+       (let [generations (map :authority/fence-generation owners)]
+         (and (every? pos-int? generations) (apply < generations)))
        (apply distinct? (map :workflow/attempt-id owners))))
 
 ;------------------------------------------------------------------------------ Layer 1

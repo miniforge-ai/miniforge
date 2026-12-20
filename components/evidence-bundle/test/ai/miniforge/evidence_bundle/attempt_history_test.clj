@@ -102,4 +102,28 @@
                  (assoc-in record [:artifact/provenance :provenance/unknown] true)]]
       (is (nil? (bind bad))))))
 
+(deftest ^{:stratum 2} descriptor-bounds-precede-record-processing
+  (let [{:keys [controller owners]} (fixture)
+        owner (first owners)
+        record (descriptor (:workflow/id owner))
+        data (.getBytes "abc" "UTF-8")
+        signed (artifact/bind-artifact controller owner record data)]
+    (doseq [value [(repeat nil) (nth (iterate vector nil) 256)]
+            edit [#(assoc % :artifact/metadata {:data value})
+                  #(with-meta % {:extra value})
+                  #(assoc-in % [:artifact/provenance :provenance/tool-executions]
+                             [(assoc (tool-record) :tool/args {:data value})])]]
+      (is (nil? (artifact/bind-artifact controller owner (edit record) data)))
+      (is (not (artifact/artifact-valid? controller owner (:artifact/id record) (edit signed) data))))))
+
+(deftest ^{:stratum 2} protected-generations-may-have-gaps
+  (let [{:keys [owners envelope] :as context} (fixture)
+        runtime (observation (:identity/claims envelope))]
+    (doseq [[generations valid?] [[[1 3] true] [[2 4] true] [[2 2] false] [[3 1] false]]]
+      (let [attempts (mapv #(assoc %1 :authority/fence-generation %2) owners generations)
+            records (mapv #(history/observe context % runtime) attempts)]
+        (is (every? some? records))
+        (is (= valid? (some? (history/verified-fields
+                             (assoc context :owners attempts :observations records)))))))))
+
 (comment (fixture))

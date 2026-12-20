@@ -3,13 +3,15 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.evidence-bundle.attested
   "N6 controller-only publication and historical verification of run-owned bundles."
-  (:require [ai.miniforge.content-hash.interface :as hash]
+  (:require [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.evidence-bundle.attempt-history :as history]
             [ai.miniforge.evidence-bundle.canonical-validation :as canonical]
             [ai.miniforge.evidence-bundle.edn-codec :as codec]
             [ai.miniforge.evidence-bundle.publication-compliance :as compliance]
             [ai.miniforge.evidence-bundle.publication-validation :as publication]
-            [ai.miniforge.workflow-identity.interface :as identity]))
+            [ai.miniforge.workflow-identity.interface :as identity]
+            [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,12 +36,19 @@
       (when (:valid? (canonical/validate-with-exception-handling input))
         (let [dated (assoc (compliance/prepare input)
                            :evidence/sealed-at sealed-at :compliance/created-at sealed-at)
-              persisted (codec/decode-with-exception-handling (codec/encode dated))
+              persisted (try (codec/decode-with-exception-handling (codec/encode dated))
+                             (catch IllegalArgumentException _ nil))
+              normalized (walk/postwalk #(if (instance? java.util.Date %)
+                                           (.toInstant ^java.util.Date %) %) dated)
+              digest (artifact/content-digest normalized)
               bound-records (fn [bundle]
                               (frequencies (filter #(and (map? %) (contains? % :record/binding))
                                                    (tree-seq coll? seq bundle))))]
           ;; Normalizing an already signed nested record would destroy its authentication.
-          (when (= (bound-records input) (bound-records persisted))
+          (when (and (= normalized persisted) (string? digest)
+                     (= digest (artifact/content-digest persisted))
+                     (= (count (tree-seq coll? seq dated)) (count (tree-seq coll? seq normalized)))
+                     (= (bound-records input) (bound-records persisted)))
             persisted))))))
 
 ;------------------------------------------------------------------------------ Layer 1
