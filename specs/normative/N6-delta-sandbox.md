@@ -21,16 +21,40 @@ infer authority from that join.
 ## Evidence contract
 
 A sandbox report MUST name the target class (synthetic, real local or hosted), revision, adapter versions,
-qualification inventory revision, start/end times, configuration fingerprint and independent observer. Record
-redacted references to logical request, operation, acting principal, authority decision and revisions, resolved
-definition, dataset, provider and relevant lease generations. Workflow cases add verified workflow and attempt
-references. Keep private correlation records separate from public synthetic reports.
+qualification inventory revision, start/end times, configuration fingerprint and independent observer.
+In the linked evidence record redacted references to the logical request, operation, acting principal,
+authority decision and revisions, resolved definition, dataset, provider and relevant lease generations
+where applicable. Workflow cases add verified workflow and attempt references.
+Keep private correlation records separate from public synthetic reports.
 
 Each required row includes scope, check, expected observation, observed status (pass, fail or unrun), source and
 evidence reference or bounded missing reason. Missing, duplicate, foreign or conflicting evidence MUST NOT
 qualify a scope. Preserve individual failures. An unrun check is never a pass. Independently observe resources,
 applied isolation and application behavior. A provider capability declaration, worker assertion or successful
 command exit is insufficient.
+
+### Report format
+
+Use one data-only UTF-8 EDN map per immutable report under N6 §5.3. Reject tags, duplicate keys, trailing
+forms and unknown fields. The following keys are required unless marked optional. Strings are nonblank,
+timestamps are UTC strings in `Instant.toString` form and digests are lowercase SHA-256 hex strings.
+
+- `:report/version` is exactly `"sandbox/v1.0"`. A new minor version may add optional descriptive entries
+  under `:metadata` only. Changed requirements or semantics require a new major version. Verify the exact
+  supported version before qualification. Never interpret an unknown version as v1.0.
+- `:target` is `:synthetic`, `:real-local` or `:hosted`. `:revision`, `:inventory-revision` and `:observer`
+  are strings. `:adapters` maps adapter name strings to version strings. `:started-at` and `:ended-at`
+  are ordered timestamps. `:configuration-digest` is a digest.
+- `:checks` is a vector of closed maps with `:scope` and `:check` string identifiers from the frozen inventory,
+  `:expected` and `:source` strings, and `:status` of `:pass`, `:fail` or `:unrun`. Include exactly one of
+  `:evidence-ref` (opaque string) or `:missing-reason` (string up to 256 characters). A pass requires evidence.
+  Resolve evidence against the protected records for that target and check, including the applicable
+  correlation references above. A missing or mismatched record cannot support a pass.
+- Optional `:metadata` maps string keys to string values. It cannot change any qualification decision.
+
+Record the digest of the exact redacted report bytes in the trusted inventory receipt, outside the report.
+Verify it before accepting the report. Workflow artifact and bundle integrity rules apply separately.
+Test malformed encoding, unsupported versions, substituted evidence and changed bytes.
 
 ## Acceptance matrix
 
@@ -56,7 +80,7 @@ preview and native pilot results separately. An omitted profile confers no suppo
 | A10 | Real provider on each claimed target | Per-target confinement, separate tenant isolation and cleanup observations from #2734. Run #2516 separately for the native pilot. |
 
 Record denominators, completion horizon, incomplete sources, failed attempts, unpriced costs and unresolved
-resources. Preserve unknown cost independently of outcome. See #3153–#3155. Publish no private identifiers,
-endpoint names, credentials, raw fixture payloads or customer records. The release summary MUST distinguish
-pass, failed, unrun and explicitly unsupported optional profiles. A supported profile cannot be relabeled
-optional after failure.
+resources in the linked inventory receipt. Preserve unknown cost independently of outcome. See #3153–#3155.
+Publish no private identifiers, endpoint names, credentials, raw fixture payloads or customer records.
+The release summary MUST distinguish passed, failed, unrun and explicitly unsupported optional profiles.
+A supported profile cannot be relabeled optional after failure.

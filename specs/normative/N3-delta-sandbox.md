@@ -76,6 +76,21 @@ producer and event ID. Reject conflicting repeats. Detect gaps and stale snapsho
 requires an authorized snapshot and watermark, followed by replay. Recheck authorization before every page and
 after revocation. Never infer success from silence or use a subscription as an execution lease.
 
+### Delivery and redaction
+
+The registry carries identifiers, codes and measurements only. No field carries free text or raw content
+of class `:payload` under N3 §8.4, including inside the JSON `payload` object. Use safe references at
+construction. For this stream only, the following rule replaces N3 §8.2.
+If a field would require a secret or a redaction marker, refuse the observation before sequencing.
+Block dependent effects and record the failure separately without the sensitive value.
+Never put a marker in a typed field.
+
+For a field classified as restricted by deployment policy, enforce access at delivery for each recipient.
+Sandbox replay requires authorization for the complete envelope. If any field is withheld, refuse the
+whole page under N5 access rules with no cursor or watermark. Do the same for a restricted snapshot.
+Never emit a partial envelope, skip a position or advance past withheld data. Test two recipients with
+different field permissions and revocation between pages. Workflow projections retain N3 §8 unchanged.
+
 ## Conformance
 
 `N3D.SB.1` — Test duplicate delivery, lost acknowledgement, out-of-order and late observations, missing
