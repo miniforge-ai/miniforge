@@ -66,7 +66,35 @@
       (is (nil? @consumed))
       (is (zero? @writes)))))
 
+(defn- ^{:stratum 1} check-acknowledgment! [change root]
+  (let [{:keys [host pin run]} (scenario root)
+        {:workflow/keys [id identity-digest]} (:subject run)
+        start (initial/starter host pin)
+        current grant/read-identified-run-authority
+        observed (atom nil)]
+    (with-redefs [grant/read-identified-run-authority
+                  (fn [store key digest]
+                    (let [prior (:authority/attempt (current store key digest))]
+                      (reset! observed prior)
+                      (case change
+                        :transfer (grant/advance-run-attempt! store key digest prior)
+                        :stop (grant/full-stop-identified-run-authority!
+                               store (assoc (authority/stop-request key) :workflow/identity-digest digest))
+                        :missing nil
+                        :offline (throw (ex-info "Unavailable" {})))))]
+      (is (= :unavailable (:anomaly/type (start id)))))
+    (is (= 1 (:authority/fence-generation @observed)))
+    (let [after (current root id identity-digest)]
+      (case change
+        :transfer (is (= 2 (get-in after [:authority/attempt :authority/fence-generation])))
+        :stop (is (= :full-stop (:authority/state after)))
+        (is (= @observed (:authority/attempt after)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} never-acknowledge-unconfirmed-ownership
+  (doseq [change [:transfer :stop :missing :offline]]
+    (native/call-with-root (partial check-acknowledgment! change))))
 
 (deftest ^{:stratum 2 :integration true} only-the-first-attempt-can-be-admitted
   (native/call-with-root check-first-owner))
