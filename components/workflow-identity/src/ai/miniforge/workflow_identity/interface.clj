@@ -7,7 +7,8 @@
             [ai.miniforge.workflow-identity.recovery :as recovery]
             [ai.miniforge.workflow-identity.schema :as schema]
             [ai.miniforge.workflow-identity.seal :as seal]
-            [ai.miniforge.workflow-identity.binding :as binding]))
+            [ai.miniforge.workflow-identity.binding :as binding]
+            [ai.miniforge.workflow-identity.admission :as admission]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,5 +54,18 @@
    return private byte copies or nil. Only use those copies. This operation checks historical
    authenticity, never ownership, location, restore eligibility or permission to rewind."
   checkpoint/verify)
+
+(def ^{:stratum 0} admit!
+  "Reserve and publish an immutable identity from resolved inputs. No execution authority.
+   The trusted controller supplies :store and :ledger functions. :durable? takes the store,
+   :read-entry takes store and key, :write-entry! takes store, key, expected revision and entry.
+   Writes must atomically compare revisions, with nil meaning create only. Beyond LedgerStore,
+   :one-based-contiguous? must certify that this store starts each key at revision 1 and
+   increments it by exactly one per write. Only revision 2 is a first publication."
+  admission/admit!)
+
+(def ^{:stratum 0} load-admission
+  "Verify the protected identity and return exact private copies of its admitted inputs."
+  admission/load-admission)
 
 (comment (claims? {}))

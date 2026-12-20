@@ -89,6 +89,7 @@
         (cond
           (>= (.toMillis TimeUnit/NANOSECONDS (- (System/nanoTime) start)) timeout-ms) nil
           (not (m/validate contract/Job job)) nil
+          (not= id (:run-id job)) nil
           (#{:completed :failed :cancelled} (get-in job [:execution :state])) job
           :else (do (Thread/sleep (min poll-ms timeout-ms)) (recur)))))))
 
