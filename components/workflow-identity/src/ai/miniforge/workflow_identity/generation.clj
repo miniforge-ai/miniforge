@@ -12,10 +12,11 @@
 (defn- ^{:stratum 0} slot [id]
   [:workflow/checkpoint id])
 
-(defn- ^{:stratum 0} context [controller owner]
+(defn- ^{:stratum 0} context [controller owner admission]
   (let [{:workflow/keys [id identity-digest]} owner
-        signed (:identity (admission/load-admission controller id))]
-    (when (and signed (= identity-digest (:identity/digest signed)))
+        signed (:identity admission)]
+    (when (and signed (= id (get-in signed [:identity/claims :workflow/id]))
+               (= identity-digest (:identity/digest signed)))
       {:controller controller :owner owner :envelope signed
        :expected (merge (select-keys controller [:tenant/id :authority/root-id])
                         (select-keys owner [:workflow/id :workflow/identity-digest]))})))
@@ -52,16 +53,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} load-current [controller id read!]
-  (when (and (uuid? id) (fn? read!) (admission/load-admission controller id))
+  (when-let [verified-run (and (uuid? id) (fn? read!) (admission/load-admission controller id))]
     (let [{:keys [producer reference] :as selection} (current controller id)]
       (when (map? selection)
-        (when-let [trusted (context controller producer)]
+        (when-let [trusted (context controller producer verified-run)]
           (when-let [verified (readback trusted reference (read! selection))]
-            (when (and (= trusted (context controller producer)) (= selection (current controller id)))
+            (when (and (= trusted (context controller producer (admission/load-admission controller id)))
+                       (= selection (current controller id)))
               (assoc verified :selection selection))))))))
 
 (defn ^{:stratum 2} commit! [controller owner prior draft files publish!]
-  (when-let [trusted (context controller owner)]
+  (when-let [trusted (context controller owner (admission/load-admission controller (:workflow/id owner)))]
     (let [id (:workflow/id owner)]
       (when (and (map? draft) (fn? publish!) (some? prior) (= prior (current controller id))
                  (not (contains? draft :checkpoint/generation)))
@@ -70,7 +72,7 @@
           (let [pending {:producer owner :reference reference :state :pending}]
             (when-let [revision (advance! controller id (:revision prior) pending)]
               (when (and (readback trusted reference (publish! manifest files))
-                         (= trusted (context controller owner))
+                         (= trusted (context controller owner (admission/load-admission controller id)))
                          (advance! controller id revision (assoc pending :state :committed)))
                 (let [selection {:producer owner :reference reference :revision (inc revision)}]
                   (when (= selection (current controller id)) selection))))))))))

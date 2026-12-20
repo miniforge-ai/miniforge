@@ -85,6 +85,12 @@
     (is (nil? (commit! changed)))
     (is (nil? @disk))
     (is (some? (commit! controller)))
+    (let [reads (atom [])
+          read! (:read-snapshot controller)
+          target (assoc controller :read-snapshot (fn [k digest] (swap! reads conj k) (read! k digest)))]
+      (is (some? (generations/load-current target id (fn [_] @disk))))
+      (is (= 6 (count (distinct @reads))))
+      (is (every? #(= 2 %) (vals (frequencies @reads)))))
     (let [online (atom true)
           target (assoc controller :qualified-target? (fn [_] @online))]
       (is (nil? (generations/load-current target id (fn [_] (reset! online false) @disk)))))
