@@ -81,6 +81,11 @@
       (is (not (evidence/verified? context (assoc typed :extension/data (list :first :second))))))
     (doseq [lossy [#{1 1.0} {1 :integer 1.0 :double} (list :first :second)]]
       (is (nil? (evidence/seal context (assoc base :extension/data lossy) now))))
+    (let [typed (evidence/seal context (assoc base :extension/data {[:first :second] :value}) now)
+          changed {(list :first :second) :value}]
+      (is (evidence/verified? context typed))
+      (is (nil? (evidence/seal context (assoc base :extension/data changed) now)))
+      (is (not (evidence/verified? context (rehash (assoc typed :extension/data changed))))))
     (is (evidence/verified? context reopened))
     (is (nil? (evidence/seal context (assoc base :extension/data {:record/binding {} :time now}) now)))))
 

@@ -5,6 +5,7 @@
   "Bind exact binary content to its producer and canonical artifact descriptor."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.evidence-bundle.attested-wire :as wire]
             [ai.miniforge.evidence-bundle.portable-metadata :as metadata]
             [ai.miniforge.evidence-bundle.schema.domain :as domain]
             [ai.miniforge.evidence-bundle.schema.optional-key :as optional]
@@ -37,7 +38,7 @@
          (not (anomaly/anomaly? (artifact/content-digest descriptor)))
          (metadata/valid? descriptor)
          ;; The signing profile has one encoding for lists and vectors.
-         (not-any? seq? (tree-seq coll? seq descriptor))
+         (wire/vector-sequences? descriptor)
          (conforms? descriptor-schema (dissoc descriptor :record/binding))
          (conforms? domain/provenance-schema origin)
          (uuid? (:workflow/attempt-id owner)) (pos-int? (:authority/fence-generation owner))
