@@ -116,6 +116,10 @@
       (factory/execute! (state/configuration) {:card (f/card) :assessment (f/assessment)} record "/tmp/source" "/tmp/spec.edn"))
     (let [[spec opts] @seen
           input (runner-context/spec->workflow-input spec)]
+      (is (re-find #"read-only GitHub access" (:description input)))
+      (is (some #(re-find #"Do not seek credentials, push" %) (:constraints input)))
+      (is (some #(re-find #"current-head Copilot review and independent paired experiments" %)
+                (:constraints input)))
       (is (= record (get-in input [:metadata :catalog/attempt])))
       (is (= f/source-sha (:spec/branch spec)))
       (is (= f/source-sha (get-in opts [:execution-opts :expected-start-commit])))
