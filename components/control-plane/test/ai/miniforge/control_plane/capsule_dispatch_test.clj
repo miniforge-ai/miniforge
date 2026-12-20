@@ -1,0 +1,108 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.control-plane.capsule-dispatch-test
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.control-plane.capsule-fixtures :as capsule]
+            [ai.miniforge.control-plane.full-stop-host-fixtures :as fixture]
+            [ai.miniforge.control-plane.interface.capsule-identity :as identity]
+            [ai.miniforge.control-plane.interface.full-stop :as stop]
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+ throw+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} target [authority owner]
+  (let [run ((:read-run! authority) (:workflow/id owner))
+        {:keys [host receipt live]} (capsule/acquired (:identity-verifier authority) run)
+        record (identity/issue host receipt live)]
+    {:record record :current! (constantly host) :observe! (constantly live)}))
+
+(defn- ^{:stratum 0} controller [{:keys [host owner]} capsules calls]
+  (let [local! (fn [& _] (swap! calls conj :local))
+        stream! #(do (swap! calls conj :audit) nil)]
+    (stop/capsule-controller host stream! {owner {:fence-local! local! :capsules capsules}})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-each-action-needs-current-ownership-even-in-an-audit-outage
+  (let [{:keys [host owner action] :as context} (fixture/setup)
+        {:keys [record observe!] :as entry} (target host owner)
+        id (:capsule/id record)
+        calls (atom [])
+        attempt! #(do (swap! calls conj %) :submitted)
+        live (atom (observe!))
+        binding (assoc entry :observe! #(deref live)
+                       :quarantine-credentials! (fn [command]
+                                                  (swap! live assoc-in [:pod "metadata" "uid"] "replacement")
+                                                  (attempt! command))
+                       :isolate-egress! attempt! :terminate! attempt!)
+        execute! (controller context {id binding} calls)]
+    (is (anomaly/anomaly? (execute! (assoc action :action/id (random-uuid)))))
+    (is (empty? @calls))
+    (let [result (execute! action)]
+      (is (= :fence/audit-unavailable (:fence/durable result)))
+      (is (= {:quarantine-credentials! :submitted :isolate-egress! :unverified :terminate! :unverified}
+             (get-in result [:containment/dispatch id])))
+      (is (= [:local :audit {:intervention/id (:action/id action) :workflow/owner owner
+                             :capsule/identity (dissoc record :record/binding)
+                             :job-version "17" :pod-version "17"}] @calls)))))
+
+(deftest ^{:stratum 1} test-submission-never-assumes-termination-or-suppresses-other-controls
+  (let [{:keys [host owner action] :as context} (fixture/setup)
+        entry (target host owner)
+        id (get-in entry [:record :capsule/id])
+        calls (atom [])
+        binding (assoc entry
+                       :quarantine-credentials! (fn [_] (throw+ (InterruptedException.)))
+                       :isolate-egress! (fn [_] (throw+ {:problem :unavailable}))
+                       :terminate! (fn [_] (swap! calls conj (Thread/interrupted)) :terminated))
+        execute! (controller context {id binding} calls)]
+    (try+
+      (let [result (execute! action)]
+        (is (Thread/interrupted))
+        (is (= [:local :audit false] @calls))
+        (is (= {:quarantine-credentials! :interrupted :isolate-egress! :unconfirmed :terminate! :unconfirmed}
+               (get-in result [:containment/dispatch id]))))
+      (finally (Thread/interrupted)))))
+
+(deftest ^{:stratum 1} test-a-valid-capsule-cannot-be-transplanted-between-runs-or-reservations
+  (let [{:keys [host owner] :as context} (fixture/setup)
+        calls (atom [])
+        entry (assoc (target host owner) :terminate! #(swap! calls conj %))
+        id (get-in entry [:record :capsule/id])]
+    (doseq [[request key] [[context (random-uuid)] [(fixture/setup) id]]]
+      (reset! calls [])
+      (let [execute! (controller request {key entry} calls)
+            result (execute! (:action request))]
+        (is (= [:local :audit] @calls))
+        (is (= {:quarantine-credentials! :unsupported :isolate-egress! :unsupported :terminate! :unverified}
+               (get-in result [:containment/dispatch key])))))))
+
+(deftest ^{:stratum 1} test-missing-inventory-does-not-masquerade-as-an-empty-run
+  (let [{:keys [action] :as context} (fixture/setup)]
+    (doseq [[inventory expected] [[nil :inventory-unavailable] [{} {}]]]
+      (let [calls (atom [])
+            execute! (controller context inventory calls)]
+        (is (= expected (:containment/dispatch (execute! action))))
+        (is (= [:local :audit] @calls))))))
+
+(deftest ^{:stratum 1} test-each-control-gets-its-own-current-preconditions
+  (let [{:keys [host owner action] :as context} (fixture/setup)
+        {:keys [record observe!] :as entry} (target host owner)
+        id (:capsule/id record)
+        calls (atom [])
+        version (atom 17)
+        observe #(assoc-in (observe!) [:pod "metadata" "resourceVersion"] (str @version))
+        submit! (fn [command]
+                  (swap! calls conj (:pod-version command))
+                  (swap! version inc)
+                  :submitted)
+        binding (assoc entry :observe! observe :quarantine-credentials! submit!
+                       :isolate-egress! submit! :terminate! submit!)
+        execute! (controller context {id binding} calls)
+        result (execute! action)]
+    (is (= [:local :audit "17" "18" "19"] @calls))
+    (is (= {:quarantine-credentials! :submitted :isolate-egress! :submitted :terminate! :submitted}
+           (get-in result [:containment/dispatch id])))))
+
+(comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-dispatch-test))
