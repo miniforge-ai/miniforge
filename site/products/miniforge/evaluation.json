@@ -24,8 +24,7 @@
     "attempts": 3,
     "distinct_cards": 2,
     "statuses": {
-      "failed": 2,
-      "running": 1
+      "failed": 3
     },
     "reviewed_pr_per_attempt": {
       "count": 0,
