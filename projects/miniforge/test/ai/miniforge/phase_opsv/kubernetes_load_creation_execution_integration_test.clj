@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.opsv-actuation.interface :as actuation]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
@@ -96,6 +97,11 @@
   (deliver observing @returned?)
   (apply observe! args))
 
+(defn- ^{:stratum 0} stop-before-success! [stop! record! ctx directory effect-id decision]
+  (when (= :succeeded (:effect/state (effect/read-record directory effect-id)))
+    (stop!))
+  (record! ctx directory effect-id decision))
+
 (defn- ^{:stratum 0} check-settled! [stop! creating]
   (let [[result calls] (deref creating worker/timeout-ms nil)]
     (is (= :succeeded (:effect/state result)))
@@ -116,6 +122,16 @@
         (worker/join! finished stopping)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-final-audit! [{:keys [host/supervisor] :as fixture}]
+  (let [report (promise)
+        stop! (partial phase/stop-supervised-runs! supervisor clock/now)]
+    (with-redefs [audit/record! (partial stop-before-success! #(deliver report (stop!)) audit/record!)]
+      (let [[result calls] (fixtures/execute fixture)]
+        (is (= :succeeded (:effect/state result)))
+        (is (= 1 (count (fixtures/posts calls))))
+        (is (false? (:effects-settled? (deref report 0 nil))))
+        (is (true? (:effects-settled? (stop!))))))))
 
 (defn- ^{:stratum 1} check-handoff [{:keys [host/supervisor] :as fixture}]
   (let [returned? (atom false)
@@ -172,6 +188,9 @@
   (fixtures/with-creatable check-success))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} creation-remains-active-until-the-success-audit-finishes
+  (fixtures/with-creatable check-final-audit!))
 
 (deftest ^{:stratum 2} inert-creation-observes-outside-admission-and-counts-until-settlement
   (fixtures/with-creatable check-handoff))
