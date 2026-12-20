@@ -15,25 +15,12 @@
 (defn- ^{:stratum 0} verifier [issuer]
   {:issuer issuer :custody (signing/memory-custody)})
 
-(defn- ^{:stratum 0} run [controller]
-  (let [subject {:workflow/id (random-uuid) :tenant/id (random-uuid) :authority/root-id "trusted"}
-        digest fixture/digest
-        claims (assoc subject :principal/id (random-uuid)
-                      :workflow/definition-id :test/build :workflow/definition-version "1"
-                      :workflow/definition-digest digest :workflow/spec-digest digest
-                      :workflow/contract-digest digest :workflow/intent-digest digest
-                      :execution/mode :governed :execution/isolation :capsule
-                      :execution/allowed-runtime-classes #{:k8s} :execution/constraints-digest digest
-                      :policy/revision "v1" :policy/digest digest)
-        envelope (identity/issue controller (str fixture/now) claims)]
-    {:subject (assoc subject :workflow/identity-digest (:identity/digest envelope)) :envelope envelope}))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} setup []
   (let [controller (verifier "workflow")
         approver (verifier "approval")
-        {:keys [subject] :as registered} (run controller)
+        {:keys [subject] :as registered} (fixture/signed-run controller :k8s)
         owner (select-keys subject [:workflow/id :workflow/identity-digest])
         {:keys [action session access decision]} (fixture/scenario owner)
         id (:action/id action)
