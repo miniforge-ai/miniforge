@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.interface.full-stop
   "Host-only N4 authorization boundary. Never expose host ports as request data."
-  (:require [ai.miniforge.control-plane.boundary.full-stop :as boundary]))
+  (:require [ai.miniforge.control-plane.boundary.full-stop :as boundary]
+            [ai.miniforge.control-plane.boundary.full-stop-request :as request]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,5 +20,14 @@
    as a grant. It neither dispatches a command nor proves a durable stop."
   [host]
   (partial boundary/authorize! host))
+
+(defn ^{:stratum 0} request-recorder
+  "Host only. Authenticate the action before attempting a current N3 audit.
+   Supply a trusted zero-argument current stream reader. Never serialize the
+   private result or return it to an operator. If publication fails, retain
+   this original failure and evidence. The zero-argument retry only journals
+   that request; it cannot turn failure into authorization or a successful stop."
+  [host current-stream!]
+  (partial request/record! host current-stream!))
 
 (comment ::containment-only)

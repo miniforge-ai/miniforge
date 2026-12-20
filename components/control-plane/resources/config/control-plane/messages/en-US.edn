@@ -1,5 +1,6 @@
 {:control-plane/messages
  {;; full stop
+  :full-stop/requested "Full stop requested for this workflow."
   :full-stop/refused "Full stop requires current authorization and verified approval for this run."
   :full-stop/unavailable "Full-stop authorization could not be verified."
 
