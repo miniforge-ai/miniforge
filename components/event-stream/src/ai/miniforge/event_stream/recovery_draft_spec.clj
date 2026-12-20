@@ -53,7 +53,7 @@
      [:and workflow/ScopeIdentity Resumed
       [:multi {:dispatch :event/version}
        ["1.0.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]]]
-       ["1.1.0" [:map [:from-phase [:= :workflow/no-phase]]]]]]]
+       ["1.1.0" [:map [:from-phase :keyword]]]]]]
     [:workflow/spec-hash-mismatch [:and workflow/Identity Drift]]])
 
 (comment ::workflow-recovery-contracts)
