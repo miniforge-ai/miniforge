@@ -1,0 +1,136 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.event-stream.fleet-delivery-test
+  (:require [ai.miniforge.event-stream.core :as core]
+            [ai.miniforge.event-stream.sinks.factory :as factory]
+            [ai.miniforge.event-stream.sinks.fleet :as fleet]
+            [ai.miniforge.event-stream.test-helpers.http-mock :as http]
+            [cheshire.core :as json]
+            [clojure.test :refer [deftest is]])
+  (:import [java.util.concurrent Flow$Subscriber]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} sender [post opts]
+  (fleet/fleet-sink (merge {:url "https://fleet.invalid" :api-key "offline" :batch-size 2
+                            :flush-interval-ms 60000 :http-client (http/mock-http-client post)} opts)))
+
+(defn- ^{:stratum 0} response [status]
+  (reify java.net.http.HttpResponse (statusCode [_] status)))
+
+(defn- ^{:stratum 0} payload [request]
+  (let [data (java.io.ByteArrayOutputStream.)
+        body (promise)]
+    (.subscribe (.get (.bodyPublisher request))
+                (reify Flow$Subscriber
+                  (onSubscribe [_ sub] (.request sub Long/MAX_VALUE))
+                  (onNext [_ buf] (let [chunk (byte-array (.remaining buf))] (.get buf chunk) (.write data chunk)))
+                  (onError [_ _] (deliver body nil))
+                  (onComplete [_] (deliver body (.toString data "UTF-8")))))
+    (some-> (deref body 2000 nil) (json/parse-string true) :events)))
+
+(defn- ^{:stratum 0} drain [sink ms]
+  (core/drain! (core/create-event-stream {:sinks [sink]}) {:timeout-ms ms}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} one-deadline-per-batch
+  (let [clock (atom [])
+        sent (promise)
+        posts (atom [])
+        sink (sender (fn [req _] (swap! posts conj (payload req)) (deliver sent true) (response 200))
+                     {:schedule #(swap! clock conj [%1 %2])})
+        event {:sequence 1 :message "intact"}]
+    (sink event)
+    (is (empty? @posts))
+    (is (= [60000] (mapv second @clock)))
+    (some-> @clock first first (.complete true))
+    (is (true? (deref sent 2000 false)))
+    (is (= [[event]] @posts))
+    (sink {:sequence 2})
+    (sink {:sequence 3})
+    (is (= 2 (count @posts)))
+    (is (true? (some-> @clock second first .isCancelled)))
+    (sink {:sequence 4})
+    (some-> @clock second first (.complete true))
+    (is (:ok? (drain (factory/multi-sink [sink]) 2000)))
+    (is (= [[event] [{:sequence 2} {:sequence 3}] [{:sequence 4}]] @posts))))
+
+(deftest ^{:stratum 1} blocked-transport-serializes-publishers-and-bounds-drain
+  (let [started (promise) release (promise) overlap (promise)
+        posts (atom [])
+        sink (sender (fn [req _]
+                       (when (and (realized? started) (not (realized? release))) (deliver overlap true))
+                       (swap! posts conj (payload req))
+                       (deliver started true)
+                       (deref release 5000 nil)
+                       (response 200)) {:batch-size 1})
+        first-send (future (sink {:n 1}))]
+    (is (true? (deref started 2000 false)))
+    (let [ready (promise)
+          second-send (future (deliver ready true) (sink {:n 2}))
+          shutdown (future (drain (factory/multi-sink [sink]) 50))]
+      (is (deref ready 2000 false))
+      (is (false? (:ok? (deref shutdown 1500 nil))))
+      (is (false? (deref overlap 100 false)))
+      (deliver release true)
+      (is (nil? (deref first-send 2000 :timeout)))
+      (is (nil? (deref second-send 2000 :timeout)))
+      (is (:ok? (drain sink 2000)))
+      (is (= [[{:n 1}] [{:n 2}]] @posts)))))
+
+(deftest ^{:stratum 1} drain-forces-a-partial-batch-once-even-after-timeout
+  (let [release (promise) started (promise) calls (atom 0)
+        sink (sender (fn [_ _] (swap! calls inc) (deliver started true)
+                       (deref release 5000 nil) (response 200)) {})
+        combined (factory/multi-sink [(factory/multi-sink [sink])])]
+    (combined {:n 1})
+    (let [shutdown (future (drain combined 100))]
+      (is (true? (deref started 1500 false)))
+      (is (false? (:ok? (deref shutdown 1500 nil))))
+      (deliver release true)
+      (is (:ok? (drain combined 2000)))
+      (is (= 1 @calls)))))
+
+(deftest ^{:stratum 1} failures-surface-without-replay
+  (doseq [failure [503 (java.io.IOException.) (InterruptedException.)]]
+    (let [calls (atom 0)
+          sink (sender (fn [_ _] (swap! calls inc)
+                         (if (number? failure) (response failure) (throw failure))) {:batch-size 1})]
+      (sink {})
+      (is (= (instance? InterruptedException failure) (Thread/interrupted)))
+      (is (false? (:ok? (drain (factory/multi-sink [sink]) 2000))))
+      (is (:ok? (drain sink 2000)) "a completed drain acknowledged this failure")
+      (is (= 1 @calls)))))
+
+(deftest ^{:stratum 1} later-success-does-not-hide-an-unreported-failure
+  (let [calls (atom 0)
+        sink (sender (fn [_ _] (response (if (= 1 (swap! calls inc)) 503 200))) {:batch-size 1})]
+    (sink {})
+    (sink {})
+    (is (false? (:ok? (drain sink 2000))))
+    (sink {})
+    (is (:ok? (drain sink 2000)))))
+
+(deftest ^{:stratum 1} scheduler-rejection-sends-inline
+  (let [calls (atom 0)
+        sink (sender (fn [_ _] (swap! calls inc) (response 200))
+                     {:schedule (fn [_ _] (throw (java.util.concurrent.RejectedExecutionException.)))})]
+    (sink {})
+    (is (= 1 @calls))
+    (is (:ok? (drain sink 2000)))))
