@@ -30,7 +30,9 @@
                         ai.miniforge.file-durability.launch-handoff-test
                         ai.miniforge.file-durability.launch-queue-integration-test
                         ai.miniforge.file-durability.record-guard-integration-test
-                        ai.miniforge.execution-grant.run-attempt-integration-test]
+                        ai.miniforge.execution-grant.run-attempt-integration-test
+                        ai.miniforge.execution-grant.run-dispatch-test
+                        ai.miniforge.execution-grant.run-dispatch-integration-test]
               _ (clojure.core/run! require suites)
               result (apply clojure.test/run-tests suites)]
           (when-not (and (pos? (:test result)) (pos? (:pass result)) (clojure.test/successful? result))
