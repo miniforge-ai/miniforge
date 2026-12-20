@@ -205,8 +205,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} requires-controller? [checkpoint events]
-  (boolean (or (identity-marked? (:manifest checkpoint))
+(defn- ^{:stratum 1} requires-controller? [manifest checkpoint events]
+  (boolean (or (anomaly/anomaly? manifest)
+               (identity-marked? manifest)
                (identity-marked? (:machine-snapshot checkpoint))
                (some identity-marked? events))))
 
@@ -380,7 +381,8 @@
               completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
               workspace-checkpoint (restored-workspace-checkpoint events)
-              controller? (requires-controller? checkpoint-data raw-events)]
+              manifest (or (:manifest checkpoint-data) (workflow-checkpoints/read-checkpoint-manifest workflow-id))
+              controller? (requires-controller? manifest checkpoint-data raw-events)]
           {:phase-results phase-results
            :completed-phases completed-phases
            :workflow-spec workflow-spec

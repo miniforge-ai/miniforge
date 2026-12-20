@@ -29,6 +29,10 @@
   "True when anything is stored under a run's checkpoint directory."
   checkpoint-store/checkpoint-present?)
 
+(def ^{:stratum 0} read-checkpoint-manifest
+  "Read the manifest independently of the snapshot. Return nil for absence or an anomaly on read failure."
+  checkpoint-store/read-checkpoint-manifest)
+
 (defn ^{:stratum 0} load-checkpoint-data
   "Load checkpoint data and validate it at the public boundary. An
    unreadable checkpoint comes back as the store's anomaly, unvalidated:
