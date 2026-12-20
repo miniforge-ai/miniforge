@@ -27,22 +27,36 @@ Publishing a workflow correlation requires a separately registered extension und
 and 6.1, including its schema, emission point, scope and retention. Until then, emit no new workflow event. The
 Sandbox stream is authoritative for resource observations. A mirrored event is not a second effect.
 
-| Sandbox event | Required additional payload |
-|---|---|
-| sandbox.requested | action, logical request reference, intent digest, policy revision |
-| sandbox.decided | allow, deny or indeterminate, bounded reason, decision reference |
-| sandbox.transition | previous and resulting state, observed revision, attempt reference |
-| sandbox.verified | verifier reference, check ID, passed, failed or unrun, evidence reference |
-| sandbox.access | capability, grant reference, activation or withdrawal, result |
-| sandbox.cleanup | resource reference, confirmed, pending or unknown, observation reference |
-| sandbox.usage | accounting reference, interval, reported, estimated or unknown |
+### V1 resource registry
 
-Each row belongs to one tenant and operation. Emit it when the corresponding fact is durably recorded. Retain it
-through reconciliation and any applicable evidence hold. All rows MUST carry version, unique event ID, tenant
-scope, service-assigned operation ID, occurrence and recording times, producer and monotonically increasing
-stream position. Add environment ID after allocation and lease generation for lease effects. A denied request
-MUST NOT disclose whether a foreign object exists. Use opaque references, never bearer credentials or raw
-claims.
+Use UTF-8 JSON objects. Reject duplicate keys, unknown fields, nulls and wrong types. All fields are required
+unless explicitly conditional. Strings are nonblank. A reference is an opaque string of 1–256 ASCII letters,
+digits, hyphens or underscores. A UUID is a canonical lowercase UUID string. A time is a UTC RFC 3339 string
+with a `Z` suffix.
+Integers use decimal tokens from zero through the largest safe JSON integer (9007199254740991).
+
+The envelope contains `version` (literal string `1.0`), `type` (the exact dotted string below), `eventId` (unique UUID),
+`tenantId` and `operationId` (UUIDs), `occurredAt` and `recordedAt` (times), `producer` (reference),
+`position` (positive integer) and `payload` (the closed object for that type). Include `environmentId`
+(reference) exactly when an environment has been allocated for the operation and `leaseGeneration` (positive
+integer) exactly for lease effects. Retain the original binding after release. An inaccessible foreign
+resource MUST NOT appear in the requester's stream.
+
+Each table entry gives the exact payload keys and types. Alternatives in backticks are literal strings.
+
+| Sandbox event | Payload |
+|---|---|
+| sandbox.requested | `action` reference, `requestRef` reference, `intentDigest` 64 lowercase hex characters (SHA-256), `policyRevision` reference |
+| sandbox.decided | `decision` one of `allow`, `deny`, `indeterminate`, `reasonCode` reference, `decisionRef` reference |
+| sandbox.transition | `from` and `to` state references, `revision` integer, `attemptRef` reference |
+| sandbox.verified | `verifierRef` and `checkId` references, `status` one of `passed`, `failed`, `unrun`, `evidenceRef` reference |
+| sandbox.access | `capability` and `grantRef` references, `change` one of `activate`, `withdraw`, `result` one of `applied`, `refused`, `unknown` |
+| sandbox.cleanup | `resourceRef` reference, `status` one of `confirmed`, `pending`, `unknown`, `observationRef` reference |
+| sandbox.usage | `accountingRef` reference, `start` and `end` times defining a nonempty half-open interval, `status` one of `reported`, `estimated`, `unknown` |
+
+Emit each observation when its fact is durably recorded. Positions start at one and advance by one within
+each tenant and operation. Retain observations through reconciliation and applicable evidence holds.
+References MUST NOT carry bearer credentials or raw claims. A denial MUST NOT reveal foreign object existence.
 
 Atomically record intent before external effects. Replay from a durable cursor is at least once. Deduplicate by
 producer and event ID. Reject conflicting repeats. Detect gaps and stale snapshots. A cursor outside retention

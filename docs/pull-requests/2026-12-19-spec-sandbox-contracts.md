@@ -21,6 +21,7 @@ on the actual environment, even after a retry or reconnect.
 - Index N16 and its N3 observations, N5 controls and N6 qualification matrix for opt-in consumers.
 - Separate standalone operations from attested workflow attempts. Preserve Jobs actions and resource schemas.
 - Require independent observations of seeded data, revoked access, clone isolation and resource removal.
+- Define closed network and preview settings, typed resource events and replay before environment allocation.
 
 ## Testing Plan
 

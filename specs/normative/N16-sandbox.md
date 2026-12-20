@@ -142,6 +142,29 @@ typed values. Readers MUST agree on canonical identity.
   features. Reject a stale plan if its relevant inputs changed. A mutable tag changing after approval cannot
   change the bytes dispatched. Recheck provider capabilities and live preflight before allocation.
 
+### 4.1 Network and preview policy
+
+V1 MUST normalize omitted `:egress` to `:none` and omitted `:preview` to `:disabled` before hashing.
+These defaults and their explicit forms are equivalent.
+
+- `:egress` accepts only `:none` or `:restricted`. These bound outbound access beyond the declared service
+  graph. For governed capsules use the stricter of this bound and the operator profile under
+  [N11 egress §§1–3](N11-delta-2-egress-control.md). Standalone providers MUST enforce equivalent restrictions.
+  Definitions cannot supply destinations or widen operator policy. If the resulting profile cannot support
+  the service graph or required agent connectivity, reject the plan before allocation.
+- `:preview` accepts only `:disabled` or a closed map with exactly `:service` (a declared service name keyword)
+  and `:port` (an integer from 1 through 65535 declared by that service). The map selects an eligible endpoint.
+  It grants no access. Issuance requires separate authorization under §5.
+
+For JSON or YAML accept only the JSON data model, with exact case-sensitive strings for keys and keyword
+values, without the leading colon. Convert only schema-designated keywords. For example, `"restricted"`
+maps to `:restricted` and `{"service":"api","port":8080}` to `{:service :api :port 8080}`. Reject null,
+duplicate or unknown keys, YAML aliases, tags and merges, quoted or fractional ports and implicit coercions.
+Refuse any input that cannot reproduce the same typed EDN. Pin equal normalized digests across supported
+readers and test extra fields, unknown services, undeclared ports and attempts to request unrestricted egress.
+
+### 4.2 Local fixture
+
 The following local fixture requires trusted catalog resolution.
 
 ```clojure

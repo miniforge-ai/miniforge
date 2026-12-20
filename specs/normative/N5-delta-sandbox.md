@@ -49,6 +49,27 @@ references an operation, never provides an authorization decision. Disconnect do
 grant. Reattach after reauthentication and a new scoped read check. Avoid duplicate work across transport
 changes.
 
+### Operation replay
+
+Every durable operation, including a create that fails before allocation, has a service-assigned UUID.
+An authorized asynchronous acceptance or recorded failure response MUST include `operationId` and
+`operationUrl` (`/v1/operations/{id}`). An authorized retry of the same intent recovers these references.
+Authentication failures and undiscoverable targets return no operation references.
+
+`GET /v1/operations/{id}` returns the authorized state snapshot with its inclusive `position` watermark
+(zero before the first observation), `eventsUrl` (`/v1/operations/{id}/events`) and an opaque `cursor`
+encoding that same watermark, all from a consistent read. No environment ID is required. A GET on that URL without
+a cursor starts at position one. With `?cursor=...` it resumes strictly after the encoded watermark.
+Return a bounded ordered `events` array of N3 Sandbox envelopes and a `nextCursor` after the last returned
+position. Empty pages keep the input watermark (zero for the initial request).
+Bind cursors to tenant, resource, caller and authorization scope.
+Reauthorize every read, including snapshot recovery. Reject invalid or mismatched cursors without disclosing
+another stream. For an authorized cursor or starting position outside retention, return 410 and
+`operationUrl`. Fetch a new snapshot and resume with its cursor. An observed gap also requires resynchronization.
+
+The environment activity route is a separate authorized projection. It MUST NOT substitute for operation
+replay. Test a pre-allocation failure, lost response, expired cursor and revocation during replay.
+
 ## Supervisory integration
 
 Provide separate opt-in Sandbox, Jobs and MFC tool surfaces. Jobs delegates submission, status, incremental
