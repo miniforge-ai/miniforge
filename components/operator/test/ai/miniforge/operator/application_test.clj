@@ -144,7 +144,7 @@
   (let [dir (io/file events-dir "live" (str workflow-id))]
     (.mkdirs dir)
     (doseq [[i event] (map-indexed vector events)]
-      (spit (io/file dir (format "%03d-event.json" i))
+      (spit (io/file dir (format "20261219T000000%03dZ-event.json" i))
             (es/serialize-event event)
             :encoding "UTF-8"))
     workflow-id))
