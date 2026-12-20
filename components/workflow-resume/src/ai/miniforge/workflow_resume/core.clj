@@ -198,6 +198,12 @@
                        {:resource resume-config-resource
                         :config/error :invalid-config}))))
 
+(defn- ^{:stratum 0} read-at-root [reader id root]
+  (cond
+    (anomaly/anomaly? root) root
+    (nil? root) (reader id)
+    :else (reader id {:checkpoint/root root})))
+
 (defn- ^{:stratum 0} identity-marked? [record]
   (and (map? record)
        (some #(contains? record %) [:workflow/identity-digest :workflow/attempt-id
@@ -355,7 +361,8 @@
                                             :workflow-id workflow-id}
                                            {:message "Invalid reconstruct-context input"
                                             :schema-name :workflow-resume/reconstruct-context})]
-    (let [loaded (workflow-checkpoints/load-checkpoint-data workflow-id)
+    (let [root (workflow-checkpoints/run-checkpoint-root workflow-id events-dir)
+          loaded (read-at-root workflow-checkpoints/load-checkpoint-data workflow-id root)
           unreadable-checkpoint (when (anomaly/anomaly? loaded) loaded)
           checkpoint-data (when-not unreadable-checkpoint loaded)
           read-failures (or (get-in unreadable-checkpoint [:anomaly/data :checkpoint/read-failures])
@@ -381,8 +388,10 @@
               completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
               workspace-checkpoint (restored-workspace-checkpoint events)
-              manifest (or (:manifest checkpoint-data) (workflow-checkpoints/read-checkpoint-manifest workflow-id))
-              controller? (requires-controller? manifest checkpoint-data raw-events)]
+              manifest (or (:manifest checkpoint-data)
+                           (read-at-root workflow-checkpoints/read-checkpoint-manifest workflow-id root))
+              controller? (or (some? unreadable-checkpoint)
+                              (requires-controller? manifest checkpoint-data raw-events))]
           {:phase-results phase-results
            :completed-phases completed-phases
            :workflow-spec workflow-spec

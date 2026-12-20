@@ -362,16 +362,10 @@
 
 (defn- ^{:stratum 1} refuse-live-run!
   "Throw when run `workflow-id` is still running (its runner holds the
-   owner lock under its checkpoint root) or when the root or lock cannot be
-   looked up; with `force?`, an unknown root is checked at the default root."
-  [workflow-id force?]
+   owner lock under its checkpoint root) or when the root or lock cannot be looked up."
+  [workflow-id]
   (let [run-id (str workflow-id)
-        found  (workflow/run-checkpoint-root run-id events-dir)
-        root   (if (and force? (anomaly/anomaly? found))
-                 (do (display/print-info (messages/t :resume/root-unknown-forced
-                                                     {:run-id run-id :error (:anomaly/message found)}))
-                     nil)
-                 found)
+        root   (workflow/run-checkpoint-root run-id events-dir)
         _      (resume-anomaly/throw-resume-anomaly! root)
         owner  (workflow/run-owner run-id root)]
     (resume-anomaly/throw-resume-anomaly! owner)
@@ -482,7 +476,7 @@
         _ (when-not quiet
             (display/print-info (messages/t :resume/resuming
                                             {:workflow-id workflow-id})))
-        _ (refuse-live-run! workflow-id (:force opts))
+        _ (refuse-live-run! workflow-id)
         recorded (wr/reconstruct-context events-dir (str workflow-id))
         _ (resume-anomaly/throw-resume-anomaly! recorded)
         _ (resume-anomaly/throw-resume-anomaly! (unowned-resume-anomaly recorded))

@@ -508,7 +508,7 @@
                                             :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}
                                            {}))))
       (is (false? @ran))))
-  (testing "a root that cannot be looked up refuses the resume; --force checks the default root"
+  (testing "an unknown root refuses resume even with --force"
     (let [roots (atom [])
           unknown (anomaly/anomaly :unavailable "events unreadable" {})
           recorded {:completed-phases [:plan] :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}]
@@ -516,8 +516,8 @@
                     workflow/run-owner (fn [_ root] (swap! roots conj root) nil)]
         (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {})))
         (is (= [] @roots) "no lock is looked up under an unknown root")
-        (is (map? (resume-with recorded {:force true})))
-        (is (= [nil] @roots) "with --force the default root is checked")))))
+        (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {:force true})))
+        (is (empty? @roots) "force cannot substitute the default root")))))
 
 (deftest ^{:stratum 1} new-attempt-keeps-the-run-lineage-test
   (let [snapshot-id (random-uuid)
