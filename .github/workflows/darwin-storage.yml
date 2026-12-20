@@ -3,7 +3,9 @@ name: Darwin storage verification
 on:
   pull_request:
     paths:
+      - 'components/execution-grant/**'
       - 'components/file-durability/**'
+      - 'projects/miniforge/test/ai/miniforge/execution_grant/**'
       - 'projects/miniforge/test/ai/miniforge/file_durability/**'
       - 'tasks/darwin_storage_test.clj'
       - 'tasks/storage_guard_check.clj'

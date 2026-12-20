@@ -4,6 +4,8 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
@@ -22,23 +24,33 @@
   (anomaly/anomaly :invalid-input (msg/ts :replicas/invalid-provider) {}))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :replicas/unconfirmed) (msg/ts :replicas/invalid-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :replicas/unconfirmed)
+                                        (msg/ts :replicas/invalid-provider)
+                                        (msg/ts :replicas/submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} admit [runtime record dispatch]
   (anomaly/let-ok [_bounded (reporting/admit [runtime record])]
     (if (valid-arguments? [runtime record dispatch])
-      (settings/load-settings runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources])
+      (anomaly/let-ok [configured (settings/load-settings
+                                   runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources])]
+        (if (binding/matches? configured record) configured (invalid)))
       (invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} submit! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
-    (if (binding/matches? configured record)
-      (send! dispatch configured record #{transport/success-status}
-             outcome/report outcome/refused (diagnostics))
-      (invalid))))
+    (send! dispatch configured record #{transport/success-status}
+           outcome/report outcome/refused (diagnostics))))
+
+(defn ^{:stratum 2} prepare-handoff
+  "Prepare the trial's code-owned handoff without entering dispatch, or return a preflight refusal."
+  [runtime record dispatch]
+  (anomaly/let-ok [configured (admit runtime record dispatch)]
+    (partial handoff/call! configured record dispatch
+             #(outcome/report record (http/observe! configured % #{transport/success-status}))
+             (diagnostics))))
 
 (comment ::required-trusted-dispatch-no-default-admission-or-experiment-activation)

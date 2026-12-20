@@ -44,7 +44,8 @@
   (let [input (fixtures/input)]
     (doseq [[dispatch expected count] [[nil :invalid-input 0] [fixtures/refuse! :failed 0]
                                       [fixtures/twice! :succeeded 1] [dispatch/threaded! :failed 0]
-                                      [dispatch/after-result! :succeeded 1]]]
+                                      [dispatch/after-result! :succeeded 1]
+                                      [(fn [] nil) :invalid-input 0]]]
       (let [[result calls] (fixtures/apply! (:runtime input) (:record input) (fixtures/response input) dispatch)]
         (is (= expected (or (:anomaly/type result) (:effect/outcome result))))
         (is (= count (clojure.core/count calls)))))))

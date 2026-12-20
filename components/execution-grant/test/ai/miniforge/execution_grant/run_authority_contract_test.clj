@@ -56,6 +56,26 @@
                (:anomaly/type (grant/full-stop-identified-run-authority!
                                fixture/root (assoc request :workflow/identity-digest digest)))))))))
 
+(deftest ^{:stratum 0} test-transfer-refuses-unbound-foreign-or-exhausted-ownership-before-writing
+  (let [id (random-uuid)
+        unbound (fixture/active id)
+        foreign (assoc unbound :workflow/identity-digest fixture/other-identity-digest)
+        exhausted {:workflow/attempt-id (random-uuid) :authority/fence-generation Long/MAX_VALUE}
+        last-owner (assoc unbound :workflow/identity-digest fixture/identity-digest :authority/attempt exhausted)]
+    (doseq [[record expected result] [[unbound :authority/unowned :unauthorized]
+                                      [foreign :authority/unowned :unauthorized]
+                                      [last-owner exhausted :fault]]]
+      (with-redefs [durability/operate-record! (fn [_ request _]
+                                               (is (= :read (:record/operation request)))
+                                               (fixture/observed record))]
+        (is (= result (:anomaly/type (grant/advance-run-attempt! fixture/root id fixture/identity-digest expected))))))))
+
+(deftest ^{:stratum 0} test-a-partial-owner-is-never-an-initial-claim
+  (with-redefs [durability/operate-record! (fn [& _] (throw (AssertionError.)))]
+    (doseq [expected [nil {} {:workflow/attempt-id (random-uuid)} {:authority/fence-generation 1}]]
+      (is (= :invalid-input (:anomaly/type (grant/advance-run-attempt!
+                                            fixture/root (random-uuid) fixture/identity-digest expected)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-stop-compares-against-the-exact-observed-checksum-or-explicit-absence

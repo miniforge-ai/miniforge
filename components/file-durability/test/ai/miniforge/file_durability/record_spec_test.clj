@@ -27,6 +27,9 @@
     (is (some? (request/decode body (alength ^bytes fixture/original))))))
 
 (deftest ^{:stratum 0} test-fixed-record-operations-and-closed-path-vocabulary
+  (let [checksum (:record/checksum (reply/snapshot :observed fixture/original))]
+    (is (m/validate spec/Request (fixture/request :compare-bound {:record/expected checksum})))
+    (is (not (m/validate spec/Request (fixture/request :compare-bound {:record/expected :absent})))))
   (doseq [operation [:read :reserve :compare-and-write]]
     (is (m/validate spec/Request (fixture/request operation))))
   (doseq [overrides [{:record/id "../foreign"} {:record/id (str fixture/id "\n")}

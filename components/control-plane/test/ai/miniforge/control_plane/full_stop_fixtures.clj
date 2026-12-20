@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.full-stop-fixtures
+  (:require [ai.miniforge.workflow-identity.interface :as identity])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -22,6 +23,18 @@
    :approvals {:gate-override false :budget-escalation false}})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} signed-run [controller runtime]
+  (let [subject {:workflow/id (random-uuid) :tenant/id (random-uuid) :authority/root-id "trusted"}
+        claims (assoc subject :principal/id (random-uuid)
+                      :workflow/definition-id :test/build :workflow/definition-version "1"
+                      :workflow/definition-digest digest :workflow/spec-digest digest
+                      :workflow/contract-digest digest :workflow/intent-digest digest
+                      :execution/mode :governed :execution/isolation :capsule
+                      :execution/allowed-runtime-classes #{runtime} :execution/constraints-digest digest
+                      :policy/revision "v1" :policy/digest digest)
+        envelope (identity/issue controller (str now) claims)]
+    {:subject (assoc subject :workflow/identity-digest (:identity/digest envelope)) :envelope envelope}))
 
 (defn ^{:stratum 1} vote [principal]
   {:principal principal :decision :approved :timestamp now})

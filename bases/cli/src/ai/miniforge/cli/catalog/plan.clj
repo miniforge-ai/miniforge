@@ -38,7 +38,9 @@
 (defn ^{:stratum 0} work-spec [config candidate record evidence]
   (let [template (:template config)
         {:keys [card assessment]} candidate
-        description (str (:description template) "\n\n" evidence)
+        ;; Only the trusted template supplies retry instructions. Prior output stays data.
+        guidance (when (seq (:retry_history record)) (:retry-guidance template))
+        description (str (:description template) (when guidance (str "\n\n" guidance)) "\n\n" evidence)
         criteria (conj (:acceptance-criteria template) (:experiment assessment))]
     {:spec/title (:title card)
      :spec/description description
