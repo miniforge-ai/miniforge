@@ -22,6 +22,7 @@ on the actual environment, even after a retry or reconnect.
 - Separate standalone operations from attested workflow attempts. Preserve Jobs actions and resource schemas.
 - Require independent observations of seeded data, revoked access, clone isolation and resource removal.
 - Define closed network and preview settings, typed resource events and replay before environment allocation.
+- Specify nested data shapes, immutable fixture checks, stream version negotiation and resource bindings.
 
 ## Testing Plan
 

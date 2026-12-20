@@ -12,10 +12,19 @@
 **Conformance:** Proposed requirements for opt-in Sandbox implementations only
 **Spec ID:** `N3-delta-sandbox-v1`
 
-Base [N3 §§2–9](N3-event-stream.md). Scope [N16](N16-sandbox.md) only. Draft v1.0 payloads inherit N3 delivery,
-redaction and extension rules. No existing journal changes meaning. An incompatible change requires a new major
+Base [N3 §§2–9](N3-event-stream.md). Scope [N16](N16-sandbox.md) only. Draft v1.0 payloads inherit N3 delivery
+and redaction rules. No existing journal changes meaning. An incompatible change requires a new major
 version. Implementations MUST validate the resource stream against the registry below. Unknown major versions
 cannot drive actions.
+
+For this independent stream only, the closed registry replaces the additive reader rules of N3 §§7.2–7.3.
+Workflow event compatibility is unchanged. Advertise supported exact versions in `sandboxEventVersions`
+(a string array) on N5 Sandbox capabilities. Clients select one advertised exact version using the
+`Sandbox-Event-Version` request header for snapshots and replay. Version `1.0` is the sole v1 profile here.
+Return 406 before streaming for missing or unsupported versions. Bind cursors to that version.
+Producers and consumers MUST reject unexpected types, fields or versions within the selected profile.
+On rejection, stop replay before advancing the cursor and report the incompatible observation.
+New optional fields require a separately negotiated minor version. Never silently downgrade.
 
 ## Lifecycle stream
 
@@ -37,10 +46,14 @@ Integers use decimal tokens from zero through the largest safe JSON integer (900
 
 The envelope contains `version` (literal string `1.0`), `type` (the exact dotted string below), `eventId` (unique UUID),
 `tenantId` and `operationId` (UUIDs), `occurredAt` and `recordedAt` (times), `producer` (reference),
-`position` (positive integer) and `payload` (the closed object for that type). Include `environmentId`
-(reference) exactly when an environment has been allocated for the operation and `leaseGeneration` (positive
-integer) exactly for lease effects. Retain the original binding after release. An inaccessible foreign
-resource MUST NOT appear in the requester's stream.
+`position` (positive integer) and `payload` (the closed object for that type).
+Include `environmentId` (reference) whenever the observation concerns an existing environment, including
+reset, exec, expiry and destroy, or a newly allocated target. Keep this binding through cleanup.
+Omit it only for observations without an environment, including create before allocation.
+For clone operations include `sourceEnvironmentId` (reference) once the source is authorized. Use
+`environmentId` for the destination once allocated. Include `leaseGeneration` (positive integer) exactly for
+lease effects on the identified target. An inaccessible foreign resource MUST NOT appear in the requester's
+stream. Test all three bindings, pre-allocation failure, incompatible versions and cursor reuse across profiles.
 
 Each table entry gives the exact payload keys and types. Alternatives in backticks are literal strings.
 

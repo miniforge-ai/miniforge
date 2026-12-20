@@ -126,14 +126,35 @@ A v1 definition is a closed, data-only EDN map. Required keys are `:id`, `:versi
 fields, duplicate keys, unbounded expansion and dependency cycles. JSON or YAML inputs MAY normalize to the same
 typed values. Readers MUST agree on canonical identity.
 
-- `:id` is a namespaced keyword and `:version` is immutable. Isolation selects shared-kernel or dedicated-kernel
-  using the environment vocabulary. Limits are positive integers. Translate `:cpu-millicores`, `:memory-mib` and
-  `:storage-mib` to `:limits/cpu-millicores`, `:limits/memory-mib` and `:limits/ephemeral-storage-mib`
-  respectively. Persistent storage requires separate authorization. Lifetime is a bounded positive number of
-  seconds. Defaults deny outbound access and preview.
-- Services have unique names, approved artifact references, optional dependency names and declared ports.
-  Resolve references to immutable digests before admission. Readiness checks reference declared services and
-  bounded deadlines.
+All maps are closed. Fields are required unless marked optional. Integers use decimal notation without a
+fraction or exponent and fit the JSON safe integer range. Normalize them to signed 64-bit integers.
+A catalog reference is a namespaced keyword. Resolve each reference in the trusted catalog and pin the
+immutable version and SHA-256 digest in the plan. Reject unresolved references and content mismatches.
+
+- `:id` is a namespaced keyword and `:version` an immutable nonblank string. Optional `:description` is a
+  string. `:isolation` is either `:isolation/shared-kernel` or `:isolation/dedicated-kernel`.
+  `:lifetime-seconds` is a positive integer within the deployment limit.
+- `:limits` contains positive integers `:cpu-millicores`, `:memory-mib` and `:storage-mib`. Translate them to
+  `:limits/cpu-millicores`, `:limits/memory-mib` and `:limits/ephemeral-storage-mib` respectively.
+  Persistent storage requires separate authorization.
+- `:services` is a nonempty vector of maps with unique unqualified keyword `:name` and catalog reference
+  `:artifact`. Optional `:depends-on` is a vector of distinct declared service names. Optional `:ports`
+  is a vector of distinct integers from 1 through 65535. Normalize each missing vector to `[]`.
+  Reject cycles and undeclared dependencies. Resolve ties in topological order by declaration order.
+- `:readiness` is a nonempty vector of maps with `:service` (declared service name), `:check` (catalog
+  reference) and `:timeout-seconds` (positive integer within the lifetime). Every check must pass.
+- `:data` is exactly one of the shapes below, selected by the keyword `:kind`. Reject fields from other kinds.
+
+| Kind | Fields required in addition to `:kind` |
+|---|---|
+| `:empty` | None. Initialize only the schema pinned by the service artifacts. |
+| `:static` | `:fixture` catalog reference, `:schema-version` nonblank string and `:sha256` string of 64 lowercase hex digits. Verify the exact fixture bytes against this digest and the catalog pin before use. |
+| `:synthetic` | `:profile` catalog reference, `:generator-version` and `:schema-version` nonblank strings, `:seed` integer and `:clock` UTC string in `Instant.toString` form. Pin the profile, generator and schema by digest. |
+
+Compute the definition digest over the normalized EDN map, preserving vector order, using SHA-256 over
+the `:miniforge/canonical-v1` bytes of N1 §2.34.1. Retain the definition and resolved inputs separately.
+Test valid and invalid examples of all three data kinds, including fixture tampering and missing pins.
+
 - A resolved plan pins service order, digests, generation recipe, declared clock, verified provider class,
   policy revision, network and access restrictions, expiry ceiling and definition digest. Use existing
   canonicalization contracts. Never hash secret values into public references. Bind immutable logical inputs

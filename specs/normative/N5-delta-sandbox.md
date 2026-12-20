@@ -51,6 +51,7 @@ changes.
 
 ### Operation replay
 
+Negotiate the [N3 Sandbox stream version](N3-delta-sandbox.md) for snapshots and replay.
 Every durable operation, including a create that fails before allocation, has a service-assigned UUID.
 An authorized asynchronous acceptance or recorded failure response MUST include `operationId` and
 `operationUrl` (`/v1/operations/{id}`). An authorized retry of the same intent recovers these references.
