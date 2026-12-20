@@ -198,7 +198,17 @@
                        {:resource resume-config-resource
                         :config/error :invalid-config}))))
 
+(defn- ^{:stratum 0} identity-marked? [record]
+  (and (map? record)
+       (some #(contains? record %) [:workflow/identity-digest :workflow/attempt-id
+                                    :authority/fence-generation :record/binding])))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} requires-controller? [checkpoint events]
+  (boolean (or (identity-marked? (:manifest checkpoint))
+               (identity-marked? (:machine-snapshot checkpoint))
+               (some identity-marked? events))))
 
 (defn ^{:stratum 1} extract-completed-phases
   [events]
@@ -327,6 +337,7 @@
      :completed-dag-artifacts — recovered artifacts from completed DAG tasks
      :dag-paused?          — boolean
      :dag-pause-reason     — keyword or nil
+     :resume/requires-controller? — any identity marker forbids host execution
      :checkpoint-read-failures — vector of anomalies, one per checkpoint
                              file that exists but could not be read;
                              what it held was not restored
@@ -368,7 +379,8 @@
               dag-pause-info (restored-dag-pause-info checkpoint-data events)
               completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
-              workspace-checkpoint (restored-workspace-checkpoint events)]
+              workspace-checkpoint (restored-workspace-checkpoint events)
+              controller? (requires-controller? checkpoint-data raw-events)]
           {:phase-results phase-results
            :completed-phases completed-phases
            :workflow-spec workflow-spec
@@ -384,5 +396,6 @@
            :dag-paused? (boolean dag-pause-info)
            :dag-pause-reason (:pause-reason dag-pause-info)
            :machine-snapshot machine-snapshot
+           :resume/requires-controller? controller?
            :checkpoint-manifest (:manifest checkpoint-data)
            :checkpoint-read-failures read-failures})))))

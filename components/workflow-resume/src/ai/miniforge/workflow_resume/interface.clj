@@ -112,7 +112,9 @@
    :workflow-spec :workflow-id :completed? bool :failed? bool
    :event-count int :completed-dag-tasks set :completed-dag-artifacts vector
    :workspace-checkpoint :dag-paused? bool :dag-pause-reason keyword-or-nil
-   :machine-snapshot :checkpoint-manifest :checkpoint-read-failures}.
+   :machine-snapshot :checkpoint-manifest :checkpoint-read-failures
+   :resume/requires-controller?}. A true flag forbids legacy host execution.
+   A false flag cannot establish authorization or prove local mode.
    `:checkpoint-read-failures` holds one anomaly per checkpoint file that
    exists but could not be read; adapters should tell the user, since
    what those files held was not restored.

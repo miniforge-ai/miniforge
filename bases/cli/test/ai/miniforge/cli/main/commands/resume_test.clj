@@ -352,7 +352,36 @@
   "The spec's example pipeline: explore, plan, implement, verify, release."
   (mapv #(hash-map :phase %) [:explore :plan :implement :verify :release]))
 
+(defn- ^{:stratum 0} marked-history [id field]
+  (let [local {:machine-snapshot {:execution/id id :execution/mode :local}}
+        started {:event/type :workflow/started :workflow/id id}]
+    [[(assoc local :manifest {field nil}) [started]]
+     [(assoc-in local [:machine-snapshot field] nil) [started]]
+     [local [(assoc started field nil)]]
+     [local [started {field nil}]]]))
+
+(defn- ^{:stratum 0} attempt-host-resume [id opts]
+  (try+ (sut/resume-workflow id opts)
+        (catch map? a (:anomaly/category a))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} local-mode-cannot-downgrade-attested-history
+  (let [effects (atom [])
+        id (random-uuid)
+        opts {:quiet true :pin true :force true :execution-mode "local"}]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (doseq [field [:record/binding :workflow/identity-digest :workflow/attempt-id :authority/fence-generation]
+              [checkpoint events] (marked-history id field)]
+        (with-redefs [checkpoints/load-checkpoint-data (constantly checkpoint)
+                      es/read-workflow-events-by-id (constantly events)]
+          (is (true? (:resume/requires-controller? (wr/reconstruct-context "events" (str id)))))
+          (is (= :anomalies/forbidden (attempt-host-resume id opts)))
+          (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
+    (is (empty? @effects))))
 
 (deftest ^{:stratum 1} resume-requires-a-recorded-local-mode
   (with-redefs [config/user-config-requires-governed? (constantly false)]

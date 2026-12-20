@@ -798,6 +798,7 @@
   :workflow-runner/resuming "\n🔄 Resuming workflow {workflow-id}"
 
   :resume/mode-conflict "Cannot resume a governed run with --execution-mode local. Governed runs cannot be resumed yet."
+  :resume/attested-history "A trusted controller must verify this workflow before resume."
   :resume/mode-unknown "Cannot resume because the checkpoint has no recognized execution mode. Start a new run."
   :resume/resuming "Resuming workflow: {workflow-id}"
   :resume/operator-required "Refusing to resume: [:tenancy :require-operator?] is set and the recorded run has no valid operator identity ({reason})."

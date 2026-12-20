@@ -255,6 +255,10 @@
    host check rejects governed requests, so any explicit mode left here
    requests local execution. A flag cannot establish the original mode."
   [recorded opts]
+  (when (:resume/requires-controller? recorded)
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :resume/attested-history)
+                             {:resume/reason :attested-history}))
   (case (get-in recorded [:machine-snapshot :execution/mode])
     :local :local
     :governed
