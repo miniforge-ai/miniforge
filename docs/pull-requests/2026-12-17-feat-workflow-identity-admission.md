@@ -8,7 +8,7 @@
 
 ## Overview
 
-The trusted controller reserves a workflow UUID and retains its signed admission record.
+This class 1 API builds on main. The trusted controller reserves a workflow UUID and retains its signed admission record.
 
 ## Motivation
 
@@ -25,6 +25,7 @@ Retrying an interrupted request must never issue a second identity for the same 
 
 ## Testing Plan
 
+Reject unsupported values and malformed text before retaining bytes or reserving a UUID.
 Race initial registration, reopen the ledger and check missing keys, rewrites and interrupted issuance.
 
 Change each retained input, deny policy and request invalid versions. Verify that none permits an admission or trusted read.

@@ -25,9 +25,15 @@
 (defn ^{:stratum 0} load-admission
   "Independently verify the protected identity and all six retained inputs. No live authority."
   [controller id]
-  (when-let [signed (registration/lookup controller id)]
-    (when-let [copies (inputs/verified-copies controller (:identity/claims signed))]
+  (let [signed (registration/lookup controller id)]
+    (when-let [copies (and signed (inputs/verified-copies controller (:identity/claims signed)))]
       {:identity signed :snapshots copies})))
+
+(defn- ^{:stratum 0} resolution-for [{:keys [resolve-inputs authorize?] :as controller} request actor]
+  (when (and (registration/qualified? controller) (fn? resolve-inputs) (fn? authorize?)
+             (map? request) (uuid? (:workflow/id request))
+             (not (contains? request :identity/recovery-of)))
+    (resolve-inputs request actor)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -44,17 +50,13 @@
 (defn ^{:stratum 2} admit!
   "Issue a fresh identity only after pinning every admitted input. :resolve-inputs authenticates
    the actor, resolves exact revisions and enforces task and policy restrictions in the controller."
-  [{:keys [resolve-inputs authorize?] :as controller} request actor]
-  (when (and (registration/qualified? controller) (fn? resolve-inputs) (fn? authorize?)
-             (map? request)
-             (uuid? (:workflow/id request))
-             (not (contains? request :identity/recovery-of)))
-    (when-let [resolution (resolve-inputs request actor)]
-      (when-let [snapshots (inputs/freeze (:inputs resolution))]
-        (let [claims (resolved-claims controller request resolution snapshots)]
-          (when (and (schema/claims? claims)
-                     (true? (authorize? :admit claims nil actor))
-                     (inputs/retain! controller claims snapshots))
-            (registration/register! controller claims)))))))
+  [controller request actor]
+  (let [resolution (resolution-for controller request actor)
+        snapshots (inputs/freeze (:inputs resolution))
+        claims (when snapshots (resolved-claims controller request resolution snapshots))]
+    (when (and (schema/claims? claims)
+               (true? ((:authorize? controller) :admit claims nil actor))
+               (inputs/retain! controller claims snapshots))
+      (registration/register! controller claims))))
 
 (comment (admit! {} {} nil))

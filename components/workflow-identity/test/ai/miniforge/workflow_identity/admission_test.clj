@@ -95,4 +95,15 @@
           (is (nil? (read!)))
           (reset! state old))))))
 
+(deftest ^{:stratum 2} unencodable-input-never-reserves-the-subject
+  (let [claims (sample/example)
+        request (select-keys claims [:workflow/id])
+        state (atom {})
+        c (target claims state)]
+    (doseq [value [(Object.) (str (char 0xD800))]]
+      (let [bad (assoc-in (resolution claims) [:inputs :workflow/intent] value)]
+        (is (nil? (identity/admit! (assoc c :resolve-inputs (fn [_ _] bad)) request :admit)))))
+    (is (empty? @state))
+    (is (some? (identity/admit! c request :admit)))))
+
 (comment (resolution (sample/example)))
