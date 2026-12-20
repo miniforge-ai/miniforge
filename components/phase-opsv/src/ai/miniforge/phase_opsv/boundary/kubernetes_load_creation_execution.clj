@@ -3,25 +3,19 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-execution
   "API surface class 1: governed inert Pod creation, never gate release or whole-trial success."
-  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-load-forward :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-authority :as authority]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as native]
-            [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.kubernetes-load-outcome :as outcome]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-load-creation-schema :as input]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.kubernetes-load-creation-schema :as input]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} preflight! [interrupted? input record dispatch]
-  (try+
-    (native/prepare-handoff (:creation/provider input) record dispatch)
-    (catch InterruptedException _ (vreset! interrupted? true) nil)
-    (catch exceptions/nonfatal? _ nil)))
+(defn- ^{:stratum 0} prepare! [_ctx input record dispatch]
+  (native/prepare-handoff (:creation/provider input) record dispatch))
 
 (def ^{:stratum 0 :private true} operation
   (kind/definition input/Input
@@ -36,22 +30,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} create-pod! [interrupted? permit! ctx input record dispatch]
-  (let [launch! (preflight! interrupted? input record dispatch)]
-    (if (or (handoff/defer-interruption! interrupted?) (not (fn? launch!)))
-      (outcome/refused)
-      (try+ (launch! (partial permit! ctx record))
-        (finally (handoff/defer-interruption! interrupted?))))))
+(defn ^{:stratum 1} create! [runtime input]
+  (execution/execute! operation prepare! outcome/refused runtime input))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} create! [runtime input]
-  (let [interrupted? (volatile! false)
-        permit! (partial dispatch/launch-if-current! runtime)
-        creation (assoc operation :native (partial create-pod! interrupted? permit!))]
-    (try+
-      (execution/execute-forward! creation runtime input)
-      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
-
-(comment
-  (create! {} {}))
+(comment (create! {} {}))

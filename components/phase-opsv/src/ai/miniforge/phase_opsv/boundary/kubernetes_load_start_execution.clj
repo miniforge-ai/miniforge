@@ -3,13 +3,13 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-start-execution
   "API surface class 1: trusted-host orchestration of one exact governed load start."
-  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-load-forward :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-authority :as authority]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-provider :as native]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
+            [ai.miniforge.phase-opsv.kubernetes-load-start-outcome :as outcome]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
             [ai.miniforge.phase-opsv.kubernetes-provider-runtime :as provider]
             [ai.miniforge.phase-opsv.kubernetes-load-stop-schema :as input]))
@@ -19,8 +19,8 @@
 (defn- ^{:stratum 0} prepare! [ready input]
   (proposal/prepare! (:context ready) input))
 
-(defn- ^{:stratum 0} patch! [ctx input record dispatch]
-  (native/submit! handoff/dispatch! (provider/from-input ctx input) record dispatch))
+(defn- ^{:stratum 0} prepare-handoff [ctx input record dispatch]
+  (native/prepare-handoff (provider/from-input ctx input) record dispatch))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -29,16 +29,16 @@
     :effect-id :effect/id
     :readiness admission/readiness!
     :prepare prepare!
-    :native patch!
     :issue authority/issue!
-    :invoke dispatch/invoke!
+    :invoke dispatch/admit-forward!
     :track-transaction dispatch/track-transaction!
     :material [:native-load-start-readiness :opsv-verification-report :opsv/native-load-start-readiness]
     :observation-key :ownership/observation))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} start! [runtime input] (execution/execute-forward! operation runtime input))
+(defn ^{:stratum 2} start! [runtime input]
+  (execution/execute! operation prepare-handoff outcome/refused runtime input))
 
 (comment
   (start! {} {}))

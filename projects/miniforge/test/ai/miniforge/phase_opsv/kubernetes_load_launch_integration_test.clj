@@ -12,6 +12,7 @@
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
+            [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as start]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -105,5 +106,9 @@
                                 [:prepare [:proposed :committing :failed] 0]
                                 [:start submitted 0] [:observe submitted 1]]]
       (creation/with-creatable (partial interrupted! stage states posts)))))
+
+(deftest ^{:stratum 2} authority-loss-during-preparation-refuses-gate-release
+  (doseq [change [:stop :expiry :revoke :policy]]
+    (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))
