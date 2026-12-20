@@ -240,6 +240,25 @@
             {:role "user" :content "data"}] (get-in captured [:body :messages])))
     (is (= {:temperature 0.0} (get-in captured [:body :options])))))
 
+(deftest ^{:stratum 1} ollama-preserves-optional-output-schema-test
+  (testing "structured chat carries the schema alongside the prompt and model options"
+    (let [schema {:type "object" :properties {:label {:type "string"}}}
+          {:keys [captured]}
+          (capture-http (http-200 {:message {:content "ok"}})
+                        #(llm/complete (llm/create-client {:backend :ollama :model "m"})
+                                       {:system "rules" :prompt "data" :temperature 0.0
+                                        :num-ctx 8192 :json-schema schema}))
+          body (:body captured)]
+      (is (= schema (:format body)))
+      (is (= [{:role "system" :content "rules"}
+              {:role "user" :content "data"}] (:messages body)))
+      (is (= {:temperature 0.0 :num_ctx 8192} (:options body)))))
+  (testing "unconstrained requests keep the default format and streaming flag"
+    (doseq [request [{:prompt "hi"} {:prompt "hi" :json-schema {}}]]
+      (let [body (impl/ollama-request-body (assoc request :streaming? true))]
+        (is (true? (:stream body)))
+        (is (not (contains? body :format)))))))
+
 (deftest ^{:stratum 1} openai-compat-wiring-test
   (testing "the generic backend rides the OpenAI wire shape, carries an
             OPTIONAL api key (so a key is sent when present but never
