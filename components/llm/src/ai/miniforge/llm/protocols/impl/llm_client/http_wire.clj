@@ -110,8 +110,9 @@
 ;------------------------------------------------------------------------------ HTTP Backend Support
 (defn ^{:stratum 0} ollama-request-body
   "Preserve the system role and explicit sampling temperature. Omit
-   unspecified options so the server keeps its configured defaults."
-  [{:keys [prompt messages model streaming? num-ctx system temperature]}]
+   unspecified options so the server keeps its configured defaults.
+   Pass a requested JSON schema to Ollama as the output format."
+  [{:keys [prompt messages model streaming? num-ctx system temperature json-schema]}]
   (let [content (or prompt (prompts/build-messages-prompt messages))
         options (cond-> {}
                   num-ctx (assoc :num_ctx (long num-ctx))
@@ -121,6 +122,7 @@
                          (not (str/blank? system)) (conj {:role "system" :content system})
                          true (conj {:role "user" :content content}))
              :stream (boolean streaming?)}
+      (seq json-schema) (assoc :format json-schema)
       (seq options) (assoc :options options))))
 
 (defn- ^{:stratum 0} default-anthropic-max-tokens
