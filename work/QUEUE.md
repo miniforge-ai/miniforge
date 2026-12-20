@@ -45,6 +45,24 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
 
+## Theme — Independent Miniforge Sandbox (`sandbox`, status: planned)
+
+Deliver reproducible isolated environments with scoped authority for people and agents.
+
+**Informative spec:** `specs/informative/I-SANDBOX.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| blocker | ● | sandbox | `sandbox-3163-relations.spec.edn` — Resolve versioned Sandbox relations on scoped objects | correctness+observation |
+| blocker | ● | sandbox | `sandbox-3166-definitions.spec.edn` — Resolve reproducible Sandbox definitions and data plans | correctness |
+| blocker | ○ | sandbox | `sandbox-3164-federation.spec.edn` — Map verified assignments to revocable Sandbox relations | correctness+observation |
+| blocker | ○ | sandbox | `sandbox-3165-authority.spec.edn` — Bind Sandbox admission and delegation to current authority | correctness |
+| blocker | ○ | sandbox | `sandbox-3167-service.spec.edn` — Compose the standalone Sandbox service and client | correctness+observation |
+| high | ○ | sandbox | `sandbox-3168-admin.spec.edn` — Administer Sandbox locally and remotely with one client | correctness+ux |
+| high | ○ | sandbox | `sandbox-3169-tools.spec.edn` — Expose delegated Sandbox and Jobs tools independently | correctness+ux |
+| high | ○ | sandbox | `sandbox-3170-distribution.spec.edn` — Package Sandbox independently and make mf discovery optional | correctness+ux |
+| high | ○ | sandbox | `sandbox-3171-incus.spec.edn` — Qualify Incus VM and container capabilities separately | correctness+observation |
+
 ## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
 
 The DAG executor fires for LLM-generated plans: planner output
