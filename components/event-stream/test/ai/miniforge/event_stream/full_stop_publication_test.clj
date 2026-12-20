@@ -20,6 +20,16 @@
            :action/approval {:approval-status :approved :required-approvers 1
                              :approvers [{:principal "incident-lead" :timestamp at :decision :approved}]})))
 
+(defn- ^{:stratum 0} failure [stream parent]
+  (let [draft (events/create-event-draft stream :control-action/executed (:workflow/id parent) "Stop incomplete")
+        observations {:status :failure :executed-at (:event/timestamp draft)
+                      :error {:reason :audit-unavailable}
+                      :stop/local-admission :confirmed :stop/durable-fence :unavailable
+                      :stop/egress :not-attempted :stop/access-revocation :unconfirmed
+                      :stop/termination :confirmed :stop/unresolved-effects :unknown}]
+    (merge draft (select-keys parent [:scope/type :action/id :action/type :action/target])
+           {:event/parent-id (:event/id parent) :action/result observations})))
+
 (defn- ^{:stratum 0} verify-replay! [draft receipt stream _options]
   (is (= [receipt] (events/get-events stream)))
   (is (= receipt (events/publish! stream draft)))
@@ -45,6 +55,27 @@
     (is (empty? (events/get-events stream)))
     (is (= 0 (:event/sequence-number (events/publish! stream draft))))))
 
+(defn- ^{:stratum 1} verify-outcome! [stream options]
+  (let [parent (request stream)
+        draft (failure stream parent)]
+    (is (anomaly/any-anomaly? (events/publish! stream draft)))
+    (is (= 0 (:event/sequence-number (events/publish! stream parent))))
+    (doseq [bad [(dissoc draft :event/parent-id)
+                 (assoc draft :action/id (random-uuid))
+                 (assoc-in draft [:action/result :status] :success)
+                 (assoc-in draft [:action/result :stop/termination] :requested)
+                 (assoc-in draft [:action/result :stop/unresolved-effects] nil)
+                 (assoc-in draft [:action/result :provider-response] {})
+                 (assoc-in draft [:action/target :target-context :workflow/identity-digest] (format "%064x" 2))]]
+      (is (anomaly/any-anomaly? (events/publish! stream bad))))
+    (let [event (events/publish! stream draft)]
+      (is (= (assoc draft :event/sequence-number 1) event))
+      (events/close-current-event-stream! stream)
+      (journal/with-options options
+        (fn [reopened _]
+          (is (= event (events/publish! reopened draft)))
+          (is (= 2 (count (events/get-events reopened)))))))))
+
 (defn- ^{:stratum 1} record-request! [stream options]
   (let [draft (request stream)
         receipt (events/publish! stream draft)
@@ -62,5 +93,8 @@
 
 (deftest ^{:stratum 2} test-durable-receipt-is-idempotent-and-never-authority
   (journal/with-stream record-request!))
+
+(deftest ^{:stratum 2} test-failed-full-stop-outcome-needs-the-original-request-even-after-restart
+  (journal/with-stream verify-outcome!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.event-stream.full-stop-publication-test))
