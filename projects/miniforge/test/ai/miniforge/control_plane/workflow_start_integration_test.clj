@@ -77,11 +77,37 @@
                                  (swap! submitted conj [@recorded owner claims snapshots])
                                  ::launched))}}))
 
+(defn- ^{:stratum 1} check-refusal! [sample fault]
+  (let [{:keys [host request actor consumed copies submitted recorded stopped?]} sample
+        target (case fault
+                 :unqualified (assoc-in host [:controller :qualified-target?] (constantly false))
+                 :mismatched (assoc-in host [:pin :tenant/id] (random-uuid))
+                 :journal (assoc host :directory (constantly nil))
+                 :unsupported (assoc-in host [:controller :resolve-inputs]
+                                        (fn [input principal]
+                                          (assoc-in (resolution input principal)
+                                                    [:inputs :workflow/spec] (byte-array 1))))
+                 :revoked (assoc host :authorize-start? (fn [_ _] (nil? @recorded)))
+                 :corrupt (assoc host :consume-start! (fn [_] (reset! copies {}) true))
+                 :lost (assoc host :retain-start! (fn [owner receipt] (reset! recorded [owner receipt]) nil))
+                 :stop (assoc host :prepare-launch!
+                              (fn [& args]
+                                (dosync (ref-set stopped? true))
+                                (apply (:prepare-launch! host) args))))]
+    (is (anomaly/any-anomaly? ((start/launcher target) request actor)))
+    (is (empty? @submitted))
+    (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded)))
+    (when (contains? #{:unqualified :mismatched :unsupported} fault)
+      (is (nil? @consumed))
+      (is (empty? @copies)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} start-before-handoff
   (native/call-with-root
     (fn [root]
-      (support/with-directory (fn [dir] (check-start! (scenario root dir) dir))))))
+      (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
+      (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]
+        (support/with-directory (fn [dir] (check-refusal! (scenario root dir) fault)))))))
 
 (comment ::controller-qualification)
