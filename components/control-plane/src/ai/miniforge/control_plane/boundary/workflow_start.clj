@@ -44,7 +44,9 @@
                      :workflow/id id :scope/type :workflow :message (messages/t :workflow-start/started))]
     ;; The publication identity includes both spec and intent. Neither may be silently redacted.
     (when (and (map? (:workflow/spec inputs)) (map? (:workflow/intent inputs))
-               (vector? (events/prepare-current-publication event)))
+               (vector? (events/prepare-current-publication event))
+               ;; The event adds one level beyond each individually encodable snapshot.
+               (bytes? (signing/canonical-bytes event)))
       event)))
 
 (defn- ^{:stratum 0} publish! [{:keys [controller directory]} owner event]

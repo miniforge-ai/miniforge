@@ -87,10 +87,16 @@
                                         (fn [input principal]
                                           (assoc-in (resolution input principal)
                                                     [:inputs :workflow/spec] (byte-array 1))))
+                 :depth (assoc-in host [:controller :resolve-inputs]
+                                  (fn [input principal]
+                                    (let [leaf (nth (iterate vector :leaf) 63)
+                                          snapshot {:nested leaf}]
+                                      (is (bytes? (signing/canonical-bytes snapshot)))
+                                      (assoc-in (resolution input principal) [:inputs (:field sample)] snapshot))))
                  :sensitive (assoc-in host [:controller :resolve-inputs]
                                     (fn [input principal]
                                       (assoc-in (resolution input principal)
-                                                [:inputs (:sensitive-field sample) :password] "sensitive")))
+                                                [:inputs (:field sample) :password] "sensitive")))
                  :revoked (assoc host :authorize-start? (fn [_ _] (nil? @recorded)))
                  :corrupt (assoc host :consume-start! (fn [_] (reset! copies {}) true))
                  :lost (assoc host :retain-start! (fn [owner receipt] (reset! recorded [owner receipt]) nil))
@@ -101,9 +107,10 @@
     (is (anomaly/any-anomaly? ((start/launcher target) request actor)))
     (is (empty? @submitted))
     (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded)))
-    (when (contains? #{:unqualified :mismatched :unsupported :sensitive} fault)
+    (when (contains? #{:unqualified :mismatched :unsupported :sensitive :depth} fault)
       (is (nil? @consumed))
-      (is (empty? @copies)))))
+      (is (empty? @copies))
+      (is (empty? @(get-in target [:controller :store]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -111,9 +118,10 @@
   (native/call-with-root
     (fn [root]
       (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
-      (doseq [field [:workflow/spec :workflow/intent]]
+      (doseq [field [:workflow/spec :workflow/intent]
+              fault [:sensitive :depth]]
         (support/with-directory
-          (fn [dir] (check-refusal! (assoc (scenario root dir) :sensitive-field field) :sensitive))))
+          (fn [dir] (check-refusal! (assoc (scenario root dir) :field field) fault))))
       (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]
         (support/with-directory (fn [dir] (check-refusal! (scenario root dir) fault)))))))
 
