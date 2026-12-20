@@ -87,6 +87,10 @@
                                         (fn [input principal]
                                           (assoc-in (resolution input principal)
                                                     [:inputs :workflow/spec] (byte-array 1))))
+                 :sensitive (assoc-in host [:controller :resolve-inputs]
+                                    (fn [input principal]
+                                      (assoc-in (resolution input principal)
+                                                [:inputs (:sensitive-field sample) :password] "sensitive")))
                  :revoked (assoc host :authorize-start? (fn [_ _] (nil? @recorded)))
                  :corrupt (assoc host :consume-start! (fn [_] (reset! copies {}) true))
                  :lost (assoc host :retain-start! (fn [owner receipt] (reset! recorded [owner receipt]) nil))
@@ -97,7 +101,7 @@
     (is (anomaly/any-anomaly? ((start/launcher target) request actor)))
     (is (empty? @submitted))
     (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded)))
-    (when (contains? #{:unqualified :mismatched :unsupported} fault)
+    (when (contains? #{:unqualified :mismatched :unsupported :sensitive} fault)
       (is (nil? @consumed))
       (is (empty? @copies)))))
 
@@ -107,6 +111,9 @@
   (native/call-with-root
     (fn [root]
       (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
+      (doseq [field [:workflow/spec :workflow/intent]]
+        (support/with-directory
+          (fn [dir] (check-refusal! (assoc (scenario root dir) :sensitive-field field) :sensitive))))
       (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]
         (support/with-directory (fn [dir] (check-refusal! (scenario root dir) fault)))))))
 

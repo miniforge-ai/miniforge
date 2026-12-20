@@ -7,6 +7,7 @@
             [ai.miniforge.control-plane.boundary.initial-attempt :as initial]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.messages :as messages]
+            [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.event-stream.interface.attested :as journal]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.runtime-signing.interface :as signing]
@@ -36,11 +37,18 @@
                    (Arrays/equals ^bytes (key snapshots) ^bytes (signing/canonical-bytes value)))))
           [:workflow/spec :workflow/intent]))
 
-(defn- ^{:stratum 0} publish! [{:keys [controller clock directory]} owner payload]
-  (let [id (:workflow/id owner)
+(defn- ^{:stratum 0} start-draft [id inputs clock]
+  (let [payload (select-keys inputs [:workflow/spec :workflow/intent])
         event (assoc payload :event/id (random-uuid) :event/type :workflow/started
                      :event/version "1.0.0" :event/timestamp (Date/from (clock))
                      :workflow/id id :scope/type :workflow :message (messages/t :workflow-start/started))]
+    ;; The publication identity includes both spec and intent. Neither may be silently redacted.
+    (when (and (map? (:workflow/spec inputs)) (map? (:workflow/intent inputs))
+               (vector? (events/prepare-current-publication event)))
+      event)))
+
+(defn- ^{:stratum 0} publish! [{:keys [controller directory]} owner event]
+  (let [id (:workflow/id owner)]
     (anomaly/let-ok [store (journal/open! (directory id) controller id 0 (constantly nil))]
       (let [closed (volatile! nil)
             receipt (try+
@@ -66,6 +74,7 @@
              (matched? snapshots payload) (true? (authorize-start? subject claims)))
       (anomaly/let-ok [receipt (publish! host owner payload)]
         (if (and (= :workflow/started (:event/type receipt))
+                 (= (:event/id payload) (:event/id receipt))
                  (= 0 (:event/sequence-number receipt))
                  (journal/verified? controller owner receipt)
                  (matched? snapshots receipt)
@@ -90,8 +99,8 @@
             capture (fn [input principal]
                       (let [result (resolve-inputs input principal)
                             inputs (:inputs result)]
-                        (when (and (map? (:workflow/spec inputs)) (map? (:workflow/intent inputs)))
-                          (vreset! payload (select-keys inputs [:workflow/spec :workflow/intent]))
+                        (when-let [draft (start-draft (:workflow/id input) inputs (:clock host))]
+                          (vreset! payload draft)
                           result)))
             id (:workflow/id request)]
         (if-let [signed (identity/admit! (assoc controller :resolve-inputs capture) request actor)]
