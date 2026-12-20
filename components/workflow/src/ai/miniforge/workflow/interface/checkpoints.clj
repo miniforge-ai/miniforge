@@ -31,8 +31,8 @@
   checkpoint-store/checkpoint-present?)
 
 (def ^{:stratum 0} run-checkpoint-root
-  "Resolve a run UUID string and events directory to the recorded root, nil for absence or an anomaly."
-  gc/run-checkpoint-root)
+  "Resolve a run UUID string and events directory to the recorded root. Refuse conflicting roots."
+  gc/resume-checkpoint-root)
 
 (def ^{:stratum 0} read-checkpoint-manifest
   "Read the manifest independently of the snapshot. Return nil for absence or an anomaly on read failure."

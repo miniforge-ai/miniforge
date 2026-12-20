@@ -213,6 +213,7 @@
 
 (defn- ^{:stratum 1} requires-controller? [manifest checkpoint events]
   (boolean (or (anomaly/anomaly? manifest)
+               (seq (:event-stream/unreadable-files (meta events)))
                (identity-marked? manifest)
                (identity-marked? (:machine-snapshot checkpoint))
                (some identity-marked? events))))

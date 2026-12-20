@@ -162,4 +162,19 @@
         (is (true? (es/retention-hold ::gc/checkpoint (str id) (fs/file events-dir))))
         (is (= (str alternate) (gc/run-checkpoint-root id (fs/file events-dir))))))))
 
+(deftest ^{:stratum 2} resume-refuses-a-stale-default-root
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (fs/with-temp-dir [alternate {:prefix "alternate-root-"}]
+        (fs/with-temp-dir [events-dir {:prefix "root-events-"}]
+          (let [id (checkpointed-run! root 1 "{}")
+                manifest (io/file (str alternate) (str id) "manifest.edn")
+                events (fs/file events-dir)]
+            (io/make-parents manifest)
+            (spit manifest "{:record/binding {}}")
+            (is (= root (gc/resume-checkpoint-root (str id) events)))
+            (archive-event! events id (plan-written (str alternate) id
+                                                     (str (fs/path alternate (str id) "phases" "plan.edn"))))
+            (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events))))))))))
+
 (comment ::checkpoint-store-gc)

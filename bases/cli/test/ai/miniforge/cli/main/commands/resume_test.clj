@@ -383,6 +383,25 @@
           (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
     (is (empty? @effects))))
 
+(deftest ^{:stratum 1} partial-event-history-blocks-a-local-default-checkpoint
+  (let [effects (atom [])
+        id (random-uuid)
+        local {:machine-snapshot {:execution/id id :execution/mode :local} :manifest {}}
+        events (with-meta [{:event/type :workflow/started :workflow/id id}]
+                 {:event-stream/unreadable-files ["truncated.json"]})]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/default")
+                  checkpoints/load-checkpoint-data (constantly local)
+                  es/read-workflow-events-by-id (constantly events)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (let [recorded (wr/reconstruct-context "events" (str id))]
+        (is (= 1 (:event-count recorded)))
+        (is (true? (:resume/requires-controller? recorded))))
+      (is (= :anomalies/forbidden (attempt-host-resume id {:quiet true :pin true :force true})))
+      (is (empty? @effects)))))
+
 (deftest ^{:stratum 1} resume-requires-a-recorded-local-mode
   (with-redefs [config/user-config-requires-governed? (constantly false)]
     (let [local {:completed-phases [:plan] :phase-results {:plan {}}
