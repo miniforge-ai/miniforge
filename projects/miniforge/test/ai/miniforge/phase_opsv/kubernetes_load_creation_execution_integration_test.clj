@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.opsv-actuation.interface :as actuation]
+            [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
@@ -47,8 +48,8 @@
     (is (= first-result (get-in result [:anomaly/data :effect/transaction])))
     (is (empty? calls))))
 
-(defn- ^{:stratum 0} check-unknown [{:keys [host/runtime] :as fixture}]
-  (let [[result calls] (fixtures/execute-response fixture (wire/failed-future (java.io.IOException.)) (constantly nil))
+(defn- ^{:stratum 0} check-unknown [response {:keys [host/runtime] :as fixture}]
+  (let [[result calls] (fixtures/execute-response fixture (response fixture) (constantly nil))
         record (get-in result [:anomaly/data :effect/transaction])]
     (is (= :unknown-outcome (:effect/state record)))
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
@@ -168,7 +169,17 @@
   (fixtures/with-creatable check-replay))
 
 (deftest ^{:stratum 1} uncertain-creation-is-durable-fenced-and-revoked-without-retry-test
-  (fixtures/with-creatable check-unknown))
+  (fixtures/with-creatable (partial check-unknown (fn [_] (wire/failed-future (java.io.IOException.))))))
+
+(deftest ^{:stratum 1} valid-pod-without-created-status-is-not-a-creation-receipt
+  (let [ok-response (fn [fixture]
+                      (wire/completed (wire/response (json/generate-string (native/native-response fixture))
+                                                     {:status transport/success-status})))]
+    (fixtures/with-creatable (partial check-unknown ok-response))))
+
+(deftest ^{:stratum 1} created-pod-without-scheduling-gate-is-not-an-inert-creation-receipt
+  (let [ungated #(native/response-for (update (native/native-response %) "spec" dissoc "schedulingGates"))]
+    (fixtures/with-creatable (partial check-unknown ungated))))
 
 (defn- ^{:stratum 1} check-substituted-intent [change fixture]
   (let [prepare proposal/prepare execute fixtures/execute next? (atom false)
