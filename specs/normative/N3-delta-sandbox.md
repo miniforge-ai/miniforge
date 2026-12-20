@@ -68,13 +68,27 @@ Each table entry gives the exact payload keys and types. Alternatives in backtic
 | sandbox.usage | `accountingRef` reference, `start` and `end` times defining a nonempty half-open interval, `status` one of `reported`, `estimated`, `unknown` |
 
 Emit each observation when its fact is durably recorded. Positions start at one and advance by one within
-each tenant and operation. Retain observations through reconciliation and applicable evidence holds.
+each tenant and operation.
 References MUST NOT carry bearer credentials or raw claims. A denial MUST NOT reveal foreign object existence.
 
 Atomically record intent before external effects. Replay from a durable cursor is at least once. Deduplicate by
 producer and event ID. Reject conflicting repeats. Detect gaps and stale snapshots. A cursor outside retention
 requires an authorized snapshot and watermark, followed by replay. Recheck authorization before every page and
 after revocation. Never infer success from silence or use a subscription as an execution lease.
+
+### Retention and recording failure
+
+This registry assigns all seven Sandbox types to `:audit` under N3 §4.3.1. Retain each observation for at
+least one year from recording or longer under documented deployment policy. Do not expire any while the
+operation is live, reconciliation is pending or evidence holds apply. Once all constraints have elapsed,
+only whole prefixes of an operation stream may expire. Track the earliest available position under N3 §4.3.2.
+
+Apply N3 §§9.1–9.4. A recording failure MUST fail the triggering operation and consume no position.
+Before dispatch, block the effect. If recording fails after dispatch, treat the effect as uncertain,
+fence further use and reconcile independently before retry. Surface failure to the caller and through
+the workflow failure path when applicable and available. A slow reader alone is not a recording failure.
+Only the existing authorized workflow full-stop exception in N3 §9.1.1 may proceed within its stated limits.
+Test failed writes before and after dispatch, extended holds and prefix expiry using a controlled clock.
 
 ### Delivery and redaction
 

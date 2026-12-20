@@ -24,6 +24,7 @@ on the actual environment, even after a retry or reconnect.
 - Define closed network and preview settings, typed resource events and replay before environment allocation.
 - Specify nested data shapes, immutable fixture checks, stream version negotiation and resource bindings.
 - Refuse incomplete replay pages and define the evidence format and verification rules.
+- Assign audit retention to every resource observation and require failure on lost recording.
 
 ## Testing Plan
 

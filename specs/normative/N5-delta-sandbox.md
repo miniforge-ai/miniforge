@@ -65,8 +65,9 @@ Return a bounded ordered `events` array of N3 Sandbox envelopes and a `nextCurso
 position. Empty pages keep the input watermark (zero for the initial request).
 Bind cursors to tenant, resource, caller and authorization scope.
 Reauthorize every read, including snapshot recovery. Reject invalid or mismatched cursors without disclosing
-another stream. For an authorized cursor or starting position outside retention, return 410 and
-`operationUrl`. Fetch a new snapshot and resume with its cursor. An observed gap also requires resynchronization.
+another stream. For an authorized cursor or starting position outside retention, return 410 with
+`operationUrl` and `oldestAvailable` (the earliest retained position, or the next position if none remain).
+Fetch a new snapshot and resume with its cursor. An observed gap also requires resynchronization.
 
 The environment activity route is a separate authorized projection. It MUST NOT substitute for operation
 replay. Test a pre-allocation failure, lost response, expired cursor and revocation during replay.
