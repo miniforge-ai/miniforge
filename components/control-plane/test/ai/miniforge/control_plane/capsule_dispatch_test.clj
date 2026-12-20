@@ -22,6 +22,21 @@
         stream! #(do (swap! calls conj :audit) nil)]
     (stop/capsule-controller host stream! {owner {:fence-local! local! :capsules capsules}})))
 
+(defn- ^{:stratum 0} fail-first [read! failure]
+  (let [pending? (atom true)]
+    (fn []
+      (if (compare-and-set! pending? true false)
+        (throw+ failure)
+        (read!)))))
+
+(defn- ^{:stratum 0} recording-controls [entry calls]
+  (let [submit (fn [operation command]
+                 (swap! calls conj [operation (get-in command [:capsule/identity :capsule/id])])
+                 :submitted)]
+    (assoc entry :quarantine-credentials! (partial submit :quarantine)
+           :isolate-egress! (partial submit :isolate)
+           :terminate! (partial submit :terminate))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-owner-change! [change]
@@ -105,7 +120,30 @@
     (is (= {:quarantine-credentials! :submitted :isolate-egress! :submitted :terminate! :submitted}
            (get-in result [:containment/dispatch id])))))
 
+(defn- ^{:stratum 1} check-reader-failure! [port failure expected]
+  (let [{:keys [host owner action] :as context} (fixture/setup)
+        calls (atom [])
+        first-entry (update (target host owner) port fail-first failure)
+        next-entry (target host owner)
+        id (get-in first-entry [:record :capsule/id])
+        next-id (get-in next-entry [:record :capsule/id])
+        entries (array-map id (recording-controls first-entry calls)
+                           next-id (recording-controls next-entry calls))
+        execute! (controller context entries calls)]
+    (try+
+      (let [result (execute! action)]
+        (is (= (= :interrupted expected) (Thread/interrupted)))
+        (is (= expected (get-in result [:containment/dispatch id :quarantine-credentials!])))
+        (is (= [:local :audit [:isolate id] [:terminate id]
+                [:quarantine next-id] [:isolate next-id] [:terminate next-id]] @calls)))
+      (finally (Thread/interrupted)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-precheck-failure-skips-only-the-affected-mutation
+  (doseq [port [:current! :observe!]]
+    (check-reader-failure! port {:problem :unavailable} :unconfirmed)
+    (check-reader-failure! port (InterruptedException.) :interrupted)))
 
 (deftest ^{:stratum 2} test-each-action-needs-current-ownership-even-in-an-audit-outage
   (check-owner-change! #(assoc-in % [:live :pod "metadata" "uid"] "replacement")))
