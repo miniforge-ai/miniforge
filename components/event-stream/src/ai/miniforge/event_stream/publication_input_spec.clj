@@ -49,7 +49,7 @@
   "Only these reconciled profiles are supported; no generic envelope fallback."
   [:and EnvelopeDraft
    [:or chain/Payload supervisory/InterventionPayload SpecDraft opsv/Draft workflow/Draft gate/Draft
-    recovery/Draft heartbeat/Draft (full-stop/request-draft EnvelopeDraft)]])
+    recovery/Draft heartbeat/Draft (full-stop/drafts EnvelopeDraft)]])
 
 (comment
   CurrentDraft)
