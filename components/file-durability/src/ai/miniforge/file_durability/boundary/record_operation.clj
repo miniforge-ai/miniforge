@@ -45,7 +45,7 @@
         handler (case operation
                   (:read :snapshot) read-at!
                   :reserve reserve-at!
-                  :compare-and-write compare-at!)]
+                  (:compare-and-write :compare-bound) compare-at!)]
     (cond
       (not (paths/open-runs! create?)) (reply/snapshot :missing nil)
       (= :snapshot operation) (read-at! request limit-bytes)

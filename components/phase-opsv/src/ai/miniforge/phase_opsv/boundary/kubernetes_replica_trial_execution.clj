@@ -10,7 +10,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-effect :as native]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]))
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -24,9 +25,8 @@
     :effect-id :effect/id
     :readiness admission/readiness!
     :prepare prepare!
-    :native native/patch!
     :issue authority/issue!
-    :invoke dispatch/invoke!
+    :invoke dispatch/admit-replica!
     :track-transaction dispatch/track-transaction!
     :material [:native-replica-trial-readiness :opsv-verification-report :opsv/native-replica-trial-readiness]
     :observation-key :trial/observation
@@ -34,7 +34,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} apply! [runtime input] (execution/execute-forward! operation runtime input))
+(defn ^{:stratum 2} apply! [runtime input]
+  (let [interrupted? (volatile! false)
+        permit! (partial dispatch/launch-if-current! runtime)
+        trial (assoc operation :native (partial native/patch! interrupted? permit!))]
+    (try+ (execution/execute-forward! trial runtime input)
+      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
 
 (comment
   (apply! {} {}))
