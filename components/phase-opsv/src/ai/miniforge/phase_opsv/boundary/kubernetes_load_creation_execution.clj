@@ -4,7 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-execution
   "API surface class 1: governed inert Pod creation, never gate release or whole-trial success."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-authority :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as native]
@@ -25,7 +25,7 @@
     :readiness admission/readiness!
     :prepare admission/prepare!
     :native create-pod!
-    :issue authority/issue!
+    :issue issuer/forward!
     :invoke dispatch/invoke!
     :track-transaction dispatch/track-transaction!
     :material [:native-load-creation-readiness :opsv-verification-report :opsv/native-load-creation-readiness]

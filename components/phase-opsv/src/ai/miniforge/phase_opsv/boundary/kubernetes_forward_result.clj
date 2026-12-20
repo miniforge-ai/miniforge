@@ -4,10 +4,10 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-forward-result
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.interface :as grant]
-            [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.effect-authority :as authority]
             [ai.miniforge.phase-opsv.kubernetes-forward-outcome :as outcome]
             [ai.miniforge.phase-opsv.run-control :as control]
+            [ai.miniforge.phase-opsv.run-control-state :as state]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+ throw+]]))
 
@@ -17,7 +17,7 @@
   (when (and (control/run? (:control runtime))
              (control/bound-to? (:control runtime) (get-in input [:recovery/input :load :declaration :workflow/id])
                                (:authority-directory runtime) (:fence runtime)))
-    (actuation/stop-mutations! (:fence runtime))))
+    (state/close-forward! (state/record (:control runtime)))))
 
 (defn- ^{:stratum 0} revoke! [runtime issued now]
   (let [revoked (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)]

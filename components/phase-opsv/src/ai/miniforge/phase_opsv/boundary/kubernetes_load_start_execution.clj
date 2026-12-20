@@ -4,7 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-start-execution
   "API surface class 1: trusted-host orchestration of one exact governed load start."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-authority :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-admission :as admission]
@@ -30,7 +30,7 @@
     :readiness admission/readiness!
     :prepare prepare!
     :native patch!
-    :issue authority/issue!
+    :issue issuer/forward!
     :invoke dispatch/invoke!
     :track-transaction dispatch/track-transaction!
     :material [:native-load-start-readiness :opsv-verification-report :opsv/native-load-start-readiness]
