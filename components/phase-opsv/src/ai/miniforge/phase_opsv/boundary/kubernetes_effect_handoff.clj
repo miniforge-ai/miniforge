@@ -24,7 +24,9 @@
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
   (let [owned (volatile! nil)
         submit! #(when (compare-and-set! stage ::admitting ::starting)
-                   (vreset! owned (http/start! prepared)))]
+                   (let [handle (http/start! prepared)]
+                     (when (nil? handle) (reset! stage ::not-submitted))
+                     (vreset! owned handle)))]
     (try+
       (permit! submit!)
       @owned
@@ -36,7 +38,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch! [stage settings record permit!]
-  ;; Authority can lapse during preparation. After start! a throw cannot prove non-submission.
+  ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
     (when-let [prepared (http/prepare settings record)]
       (with-permit! stage prepared permit!))

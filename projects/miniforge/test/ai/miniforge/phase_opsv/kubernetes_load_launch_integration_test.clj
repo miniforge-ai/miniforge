@@ -54,6 +54,24 @@
             (is (.isCancelled pending))
             (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
 
+(deftest ^{:stratum 0} test-expired-start-stays-unsubmitted-when-permit-release-fails
+  (creation/with-creatable
+    (fn [{:keys [host/runtime] :as fixture}]
+      (let [permit! dispatch/launch-if-current!
+            start! http/start!
+            starts (atom 0)
+            fail! (fn [& args] (apply permit! args) (throw (java.io.IOException.)))]
+        (with-redefs [dispatch/launch-if-current! fail!
+                      http/start! (fn [prepared]
+                                    (swap! starts inc)
+                                    (start! (assoc prepared ::http/until (System/nanoTime))))]
+          (let [[result calls] (creation/execute fixture)
+                record (get-in result [:anomaly/data :effect/transaction])]
+            (is (= 1 @starts))
+            (is (empty? (creation/posts calls)))
+            (is (= :failed (:effect/state record)))
+            (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))))))))
+
 (deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
   (creation/with-creatable
     (fn [fixture]
