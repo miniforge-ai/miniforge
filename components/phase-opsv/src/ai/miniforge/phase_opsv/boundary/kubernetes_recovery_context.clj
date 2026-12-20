@@ -13,6 +13,10 @@
 
 (def ^{:stratum 0 :private true} valid-context? (m/validator schema/Context))
 
+(defn ^{:stratum 0} control-bound? [runtime ctx]
+  (control/bound-to? (:control runtime) (:execution/id ctx)
+                     (:authority-directory runtime) (:fence runtime)))
+
 (defn- ^{:stratum 0} fenced [runtime ctx]
   (let [status (state/close-forward! (state/record (:control runtime)))]
     (if (zero? (:in-flight status)) ctx (forward/refused))))
@@ -22,8 +26,7 @@
 (defn ^{:stratum 1} current! [runtime]
   (anomaly/let-ok [ctx ((:current-context runtime))]
     (if (and (valid-context? ctx)
-             (control/bound-to? (:control runtime) (:execution/id ctx)
-                                (:authority-directory runtime) (:fence runtime)))
+             (control-bound? runtime ctx))
       (fenced runtime ctx)
       (forward/refused))))
 
