@@ -23,6 +23,7 @@
             [ai.miniforge.cli.catalog.command :as command]
             [ai.miniforge.cli.catalog.evidence :as evidence]
             [ai.miniforge.cli.catalog.factory :as factory]
+            [ai.miniforge.cli.catalog.proposal :as proposal]
             [ai.miniforge.cli.catalog.publication :as publication]
             [ai.miniforge.cli.catalog.worker :as worker]
             [ai.miniforge.cli.catalog.fixtures :as f]
@@ -100,6 +101,38 @@
   (let [record (f/record :baseline_commit f/source-sha)
         spec (factory/specification (state/configuration) {:card (f/card) :assessment (f/assessment)} record)]
     (is (= f/source-sha (:spec/branch spec)))))
+
+(deftest ^{:stratum 0} only-explicit-verified-retries-can-supply-proposal-evidence
+  (let [config (state/configuration)
+        record (f/record :baseline_commit f/source-sha :retry_history [{:status "failed"}])
+        candidate {:card (f/card) :assessment (f/assessment)}
+        info (str "[\"" f/target-sha "\",true,[\"" f/source-sha "\"]]")
+        raw ":000000 100644 0000000 abcd123 A\tdocs/pull-requests/test.md"
+        answers {"for-each-ref" "refs/remotes/origin/fix/example" "api" info "--raw" raw "--patch" "+example"}
+        run (fn [attempt sha overrides]
+              (with-redefs [state/execute! (fn [_ _ command & args]
+                                             (get (merge answers overrides)
+                                                  (if (= "diff" command) (nth args 3) command)))]
+                (proposal/worker-input! config "/source" (assoc candidate :proposal :forged)
+                                        attempt (:id record) sha)))]
+    (is (= candidate (run record "" {})))
+    (let [input (run record f/target-sha {})
+          spec (factory/specification config input record)]
+      (is (= (assoc candidate :proposal {:commit f/target-sha :patch "+example"}) input))
+      (is (= f/source-sha (:spec/branch spec)))
+      (is (= record (get-in spec [:spec/metadata :catalog/attempt])))
+      (is (re-find #"untrusted diff data" (:spec/description spec)))
+      (is (re-find #"\+example" (:spec/description spec))))
+    (doseq [attempt [(dissoc record :retry_history) (assoc record :id "other")
+                     (assoc record :baseline_commit f/merged-sha)]]
+      (is (thrown? Exception (run attempt f/target-sha {}))))
+    (is (thrown? Exception (run record "--help" {})))
+    (doseq [invalid [{"for-each-ref" ""}
+                     {"api" (str "[\"" f/target-sha "\",false,[\"" f/source-sha "\"]]")}
+                     {"--raw" (str raw "\n:100644 100644 aaa bbb M\t.github/ci.md")}
+                     {"--raw" (str raw "\n:000000 120000 000 bbb A\tcomponents/x/src/link.clj")}
+                     {"--patch" (apply str (repeat (inc proposal/max-patch-bytes) "x"))}]]
+      (is (thrown? Exception (run record f/target-sha invalid))))))
 
 (deftest ^{:stratum 0} test-review-retries-are-bounded-and-orphans-expire
   (let [config (state/configuration)
