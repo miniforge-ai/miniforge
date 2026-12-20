@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.evidence-bundle.interface.attested
-  "Trusted controller operations for N6. Keep the controller and original records outside workloads."
+  "API surface class 1. Trusted controller operations for N6. Keep the controller and original records outside workloads."
   (:require [ai.miniforge.evidence-bundle.artifact-binding :as artifact]
             [ai.miniforge.evidence-bundle.attempt-history :as history]
             [ai.miniforge.evidence-bundle.attested :as bundle]))
@@ -18,7 +18,8 @@
   artifact/artifact-valid?)
 
 (def ^{:stratum 0} observe
-  "Bind a verified runtime observation to one attempt."
+  "Supply trusted controller, expected subject and envelope plus owner and observed runtime.
+   Return a bound observation or nil on a claim or owner mismatch."
   history/observe)
 
 (def ^{:stratum 0} seal

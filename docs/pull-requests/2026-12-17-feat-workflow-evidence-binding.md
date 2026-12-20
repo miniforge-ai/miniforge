@@ -8,6 +8,7 @@
 
 ## Overview
 
+This class 1 API builds on main.
 The trusted publisher joins verified admission claims with one runtime observation per attempt.
 
 ## Motivation
@@ -16,6 +17,7 @@ A declared mode cannot prove that work ran in a capsule. A new attempt must pres
 
 ## Changes in Detail
 
+- Verify the admission envelope before signing observations. Reject malformed tool records and extra provenance fields.
 - Verify the exact binary artifact, descriptor and producing attempt together.
 - Check observed runtime IDs, classes, modes and constraint digests against protected history.
 - Preserve the original producer when the controller later resumes the run.

@@ -3,7 +3,10 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.evidence-bundle.artifact-binding
   "Bind exact binary content to its producer and canonical artifact descriptor."
-  (:require [ai.miniforge.workflow-identity.interface :as identity])
+  (:require [ai.miniforge.evidence-bundle.schema.domain :as domain]
+            [ai.miniforge.evidence-bundle.schema.optional-key :as optional]
+            [ai.miniforge.evidence-bundle.schema.validation :as validation]
+            [ai.miniforge.workflow-identity.interface :as identity])
   (:import [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -12,20 +15,28 @@
   (let [digest (.digest (MessageDigest/getInstance "SHA-256") content)]
     (apply str (map #(format "%02x" (bit-and 255 %)) digest))))
 
-(defn- ^{:stratum 0} produced? [owner descriptor]
-  (let [origin (:artifact/provenance descriptor)]
-    (and (map? descriptor) (uuid? (:artifact/id descriptor))
-         (keyword? (:artifact/type descriptor)) (inst? (:artifact/created-at descriptor))
-         (uuid? (:workflow/attempt-id owner)) (pos-int? (:authority/fence-generation owner))
-         (= (:workflow/id owner) (:provenance/workflow-id origin))
-         (uuid? (:provenance/created-by-event-id origin))
-         (keyword? (:provenance/phase origin)) (keyword? (:provenance/agent origin))
-         (uuid? (:provenance/agent-instance-id origin)) (inst? (:provenance/created-at origin))
-         (vector? (:provenance/source-artifacts origin)) (every? uuid? (:provenance/source-artifacts origin))
-         (vector? (:provenance/tool-executions origin))
-         (not (contains? descriptor :artifact/content)))))
+(def ^{:stratum 0} descriptor-schema
+  {:artifact/id uuid? :artifact/type keyword? :artifact/created-at inst?
+   :artifact/content-hash string? :artifact/size-bytes nat-int? :artifact/provenance map?
+   (optional/optional-key :artifact/metadata) map?})
+
+(defn- ^{:stratum 0} conforms? [schema value]
+  (let [allowed (set (map #(if (optional/optional-key? %) (:key %) %) (keys schema)))]
+    (and (map? value) (every? allowed (keys value))
+         (:valid? (validation/validate-schema schema value)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} produced? [owner descriptor]
+  (let [origin (:artifact/provenance descriptor)
+        tools (:provenance/tool-executions origin)]
+    (and (map? descriptor) (conforms? descriptor-schema (dissoc descriptor :record/binding))
+         (conforms? domain/provenance-schema origin)
+         (uuid? (:workflow/attempt-id owner)) (pos-int? (:authority/fence-generation owner))
+         (= (:workflow/id owner) (:provenance/workflow-id origin))
+         (contains? origin :provenance/created-by-event-id)
+         (contains? origin :provenance/source-artifacts)
+         (vector? tools) (every? (partial conforms? domain/tool-execution-schema) tools))))
 
 (defn- ^{:stratum 1} matches? [descriptor content]
   (and (bytes? content) (= (alength ^bytes content) (:artifact/size-bytes descriptor))

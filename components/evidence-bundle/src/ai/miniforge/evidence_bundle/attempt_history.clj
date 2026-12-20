@@ -26,9 +26,12 @@
 
 (defn ^{:stratum 1} observe
   "Sign an independently checked substrate observation. Never use requested configuration."
-  [controller claims owner runtime]
-  (let [observation (merge owner runtime)]
-    (when (and (identity/claims? claims) (observation? claims owner observation)
+  [{:keys [controller expected envelope]} owner runtime]
+  (let [claims (identity/verified-claims controller expected envelope)
+        subject (select-keys expected [:workflow/id :workflow/identity-digest])
+        observation (when (and (map? runtime) (map? owner)) (merge owner runtime))]
+    (when (and claims observation (= subject (select-keys owner (keys subject)))
+               (observation? claims owner observation)
                (= #{:evidence/execution-mode :evidence/runtime-class :evidence/runtime-id
                     :execution/constraints-digest} (set (keys runtime))))
       (identity/bind-record controller owner :evidence/runtime (str (:workflow/attempt-id owner)) observation))))

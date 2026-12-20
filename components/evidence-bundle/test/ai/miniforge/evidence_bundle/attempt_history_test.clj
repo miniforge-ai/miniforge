@@ -35,6 +35,10 @@
                            :provenance/source-artifacts [] :provenance/tool-executions []
                            :provenance/content-hash digest}}))
 
+(defn- ^{:stratum 0} tool-record []
+  {:tool/name :test :tool/version "v1" :tool/args {} :tool/invoked-at (java.util.Date.)
+   :tool/duration-ms 1 :tool/exit-code 0})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} fixture []
@@ -42,10 +46,10 @@
         controller {:issuer "test" :custody (signing/memory-custody)}
         envelope (identity/issue controller "2026-12-17T00:00:00Z" claims)
         subject {:workflow/id (:workflow/id claims) :workflow/identity-digest (:identity/digest envelope)}
-        owners (mapv #(assoc subject :workflow/attempt-id (random-uuid) :authority/fence-generation %) [1 2])]
-    {:controller controller :envelope envelope :owners owners
-     :expected (merge subject (select-keys claims [:tenant/id :authority/root-id]))
-     :observations (mapv #(history/observe controller claims % (observation claims)) owners)}))
+        owners (mapv #(assoc subject :workflow/attempt-id (random-uuid) :authority/fence-generation %) [1 2])
+        expected (merge subject (select-keys claims [:tenant/id :authority/root-id]))
+        context {:controller controller :envelope envelope :owners owners :expected expected}]
+    (assoc context :observations (mapv #(history/observe context % (observation claims)) owners))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -64,8 +68,12 @@
     (is (nil? (artifact/bind-artifact controller source record (byte-array 3))))))
 
 (deftest ^{:stratum 2} history-is-exact-and-ordered
-  (let [{:keys [controller owners envelope observations] :as context} (fixture)
+  (let [{:keys [owners envelope observations] :as context} (fixture)
         claims (:identity/claims envelope)]
+    (is (nil? (history/observe context (assoc (first owners) :workflow/identity-digest (:policy/digest claims))
+                               (observation claims))))
+    (is (nil? (history/observe (assoc-in context [:envelope :identity/claims :policy/revision] "edited")
+                               (first owners) (observation claims))))
     (is (= observations (:evidence/attempts (history/verified-fields context))))
     (doseq [bad [(assoc context :owners (vec (reverse owners)))
                  (update context :observations pop)
@@ -75,6 +83,23 @@
       (is (nil? (history/verified-fields bad))))
     (doseq [field [{:evidence/runtime-class :worktree} {:evidence/execution-mode :local}
                    {:evidence/runtime-id ""} {:execution/constraints-digest "different"}]]
-      (is (nil? (history/observe controller claims (first owners) (merge (observation claims) field)))))))
+      (is (nil? (history/observe context (first owners) (merge (observation claims) field)))))))
+
+(deftest ^{:stratum 2} only-canonical-provenance-can-be-attested
+  (let [{:keys [controller owners]} (fixture)
+        source (first owners)
+        path [:artifact/provenance :provenance/tool-executions]
+        record (assoc-in (descriptor (:workflow/id source)) path [(tool-record)])
+        data (.getBytes "abc" "UTF-8")
+        bind #(artifact/bind-artifact controller source % data)]
+    (is (some? (bind record)))
+    (doseq [bad [(assoc record :artifact/content "abc")
+                 (assoc record :unknown true)
+                 (assoc-in record path [nil])
+                 (assoc-in record path [(dissoc (tool-record) :tool/name)])
+                 (assoc-in record path [(assoc (tool-record) :extra true)])
+                 (update record :artifact/provenance dissoc :provenance/created-by-event-id)
+                 (assoc-in record [:artifact/provenance :provenance/unknown] true)]]
+      (is (nil? (bind bad))))))
 
 (comment (fixture))
