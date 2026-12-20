@@ -35,14 +35,17 @@
         registrations (actuation/mutation-status (:registration-fence run))
         abort (cleanup/abort! run)
         revocations (into (mapv #(cleanup/revoke! run % now) @(:grants run))
-                          (cleanup/retry-abandoned! run now))]
+                          (cleanup/retry-abandoned! run now))
+        recovering @(:recoveries run)
+        outstanding (count @(:recovery-grants run))]
     {:workflow/id (:workflow-id run)
      :mutation-status status
-     :recovery-in-flight @(:recoveries run)
+     :recovery-in-flight recovering
+     :outstanding-recovery-grants outstanding
      :abort-requested? (true? abort)
      :abort-failure (when (anomaly/any-anomaly? abort) abort)
      :grant-revocations revocations
-     :cleanup-confirmed? (and (empty? @(:recovery-grants run))
+     :cleanup-confirmed? (and (zero? recovering) (zero? outstanding)
                               (zero? (:in-flight registrations))
                               (true? abort) (every? #(or (:revoked? %) (:absent? %)) revocations))}))
 
@@ -57,7 +60,8 @@
 
 (defn- ^{:stratum 0} locally-settled? [report]
   (and (zero? (get-in report [:mutation-status :in-flight]))
-       (zero? (:recovery-in-flight report))))
+       (zero? (:recovery-in-flight report))
+       (zero? (:outstanding-recovery-grants report))))
 
 (defn ^{:stratum 0} track-recovery! [handle operation]
   ;; Not permission: the caller must still verify independent exact recovery authority.

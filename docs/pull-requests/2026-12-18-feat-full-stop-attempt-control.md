@@ -29,8 +29,8 @@ signal or choose a path in a request. Each code-owned path shares its signal acr
   The issuer and registration rules for exact authority remain in force.
 - After a lost reply, the same supervisor can recover the registered control for
   the authenticated owner, live root and directory. Recovery issuance counts as
-  active work until registration finishes. Unclaimed grants block retirement.
-  The supervisor retries cleanup if it cannot confirm revocation.
+  active work until registration finishes. Every outstanding grant blocks retirement.
+  The caller holds the grant through proposal, audit and completion. The supervisor retries unconfirmed revocations.
 
 This local fence does not authenticate the operator, persist full stop, terminate a runtime, or reconcile an
 external request. Other controllers and restarts need the durable stop. Issuance is not permission to submit:

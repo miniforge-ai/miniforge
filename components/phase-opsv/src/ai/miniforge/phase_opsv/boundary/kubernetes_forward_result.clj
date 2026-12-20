@@ -6,6 +6,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.effect-authority :as authority]
             [ai.miniforge.phase-opsv.kubernetes-forward-outcome :as outcome]
+            [ai.miniforge.phase-opsv.recovery-delivery :as delivery]
             [ai.miniforge.phase-opsv.run-control :as control]
             [ai.miniforge.phase-opsv.run-control-state :as state]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
@@ -36,7 +37,8 @@
   (try+ (finish! runtime input issued now (operation))
     (catch Object _
       (fence! runtime input)
-      (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))))
+      (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))
+    (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
 
 (comment
   (fence! {} {}))

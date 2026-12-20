@@ -9,13 +9,14 @@
 
 (defn- ^{:stratum 0} record! [{:keys [receipt run now]} side id]
   ;; Only the second participant sees both keys. Never perform I/O inside swap!.
-  (let [{:keys [issued received] :as pair} (swap! receipt assoc side id)
-        pending (:recovery-grants run)]
-    (when (and issued (contains? pair :received))
-      (if (= issued received)
-        (swap! pending dissoc issued)
-        (do (swap! pending assoc issued :abandoned)
-            (cleanup/revoke-recovery! run issued now))))))
+  (let [{:keys [issued received] :as pair} (swap! receipt assoc side id)]
+    (when (and issued (contains? pair :received) (not= issued received))
+      (cleanup/revoke-recovery! run issued now))))
+
+(defn ^{:stratum 0} finish! [handle id now]
+  (let [run (state/record handle)]
+    (when (= :pending (some-> run :recovery-grants deref (get id)))
+      (cleanup/revoke-recovery! run id now))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

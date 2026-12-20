@@ -28,6 +28,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} revoke-recovery! [run id now]
+  (swap! (:recovery-grants run) #(if (contains? % id) (assoc % id :abandoned) %))
   (let [report (revoke! run id now)]
     (when (or (:revoked? report) (:absent? report))
       (swap! (:recovery-grants run) dissoc id))

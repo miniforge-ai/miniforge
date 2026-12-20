@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-attempt-control-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.file-durability.interface :as durability]
@@ -29,6 +30,30 @@
         (is (anomaly/anomaly? result))
         (is (zero? @requests))
         (is (empty? (mutations calls)))))))
+
+(deftest ^{:stratum 0} test-retirement-between-delivery-and-proposal
+  (recovery/with-input
+    (fn [{:keys [host/runtime ctx] :as fixture}]
+      (let [control (:control runtime)
+            retire! #(phase/retire-run-control! control ((:clock runtime)))
+            propose! effect/propose!
+            delivered (atom nil)
+            pause! (fn [directory options now]
+                     (reset! delivered (:grant-id options))
+                     (is (= :locally-fenced (phase/fence-attempt-control!
+                                             control (:execution/id ctx) authority/identity-digest)))
+                     (let [early (retire!)]
+                       (is (= 1 (:outstanding-recovery-grants early)))
+                       (is (false? (:cleanup-confirmed? early)))
+                       (is (false? (:retired? early))))
+                     (propose! directory options now))]
+        (with-redefs [effect/propose! pause!]
+          (let [[result calls] (recovery/execute fixture)]
+            (is (anomaly/anomaly? result))
+            (is (empty? (recovery/mutations calls)))))
+        (is (uuid? @delivered))
+        (is (some? (:grant/revoked-at (recovery/current-grant fixture @delivered))))
+        (is (true? (:retired? (retire!))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
