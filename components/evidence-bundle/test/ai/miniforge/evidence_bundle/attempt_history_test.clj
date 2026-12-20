@@ -61,6 +61,12 @@
         signed (artifact/bind-artifact controller source record data)
         valid? #(artifact/artifact-valid? controller %1 (:artifact/id record) %2 %3)]
     (is (valid? source signed data))
+    (let [path [:artifact/metadata :steps]
+          typed (artifact/bind-artifact controller source (assoc-in record path [:first :second]) data)
+          list-steps (list :first :second)]
+      (is (valid? source typed data))
+      (is (not (valid? source (assoc-in typed path list-steps) data)))
+      (is (nil? (artifact/bind-artifact controller source (assoc-in record path list-steps) data))))
     (is (not (valid? (second owners) signed data)))
     (is (not (valid? source signed (.getBytes "abd" "UTF-8"))))
     (is (not (valid? source (assoc-in signed [:artifact/provenance :provenance/phase] :plan) data)))

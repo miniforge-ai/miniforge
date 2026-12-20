@@ -76,6 +76,9 @@
         reopened (codec/decode-with-exception-handling (codec/encode bundle))]
     (is (= (.toInstant now) (:evidence/sealed-at reopened)))
     (is (= bundle reopened))
+    (let [typed (evidence/seal context (assoc base :extension/data [:first :second]) now)]
+      (is (evidence/verified? context typed))
+      (is (not (evidence/verified? context (assoc typed :extension/data (list :first :second))))))
     (doseq [lossy [#{1 1.0} {1 :integer 1.0 :double} (list :first :second)]]
       (is (nil? (evidence/seal context (assoc base :extension/data lossy) now))))
     (is (evidence/verified? context reopened))

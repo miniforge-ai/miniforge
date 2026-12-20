@@ -36,6 +36,8 @@
     (and (map? descriptor)
          (not (anomaly/anomaly? (artifact/content-digest descriptor)))
          (metadata/valid? descriptor)
+         ;; The signing profile has one encoding for lists and vectors.
+         (not-any? seq? (tree-seq coll? seq descriptor))
          (conforms? descriptor-schema (dissoc descriptor :record/binding))
          (conforms? domain/provenance-schema origin)
          (uuid? (:workflow/attempt-id owner)) (pos-int? (:authority/fence-generation owner))

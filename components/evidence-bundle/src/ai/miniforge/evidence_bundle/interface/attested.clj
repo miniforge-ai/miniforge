@@ -10,7 +10,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} bind-artifact
-  "Authenticate the producing owner, canonical descriptor and binary digest."
+  "Authenticate the producing owner, canonical descriptor and binary digest. Use vectors for sequences."
   artifact/bind-artifact)
 
 (def ^{:stratum 0} artifact-valid?
