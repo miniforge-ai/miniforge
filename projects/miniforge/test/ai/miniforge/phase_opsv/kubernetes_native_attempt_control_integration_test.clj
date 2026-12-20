@@ -65,7 +65,30 @@
             (deliver release :abort)
             (future-cancel worker)))))))
 
+(defn- ^{:stratum 1} stop-during-issuance! [{:keys [host/runtime ctx] :as fixture}]
+  (let [{:keys [control clock]} runtime
+        issue! grant/issue-for-effect
+        interrupted (atom false)
+        retire! #(phase/retire-run-control! control (clock))]
+    (with-redefs [grant/issue-for-effect
+                  (fn [directory request now]
+                    (reset! interrupted true)
+                    (is (= :locally-fenced (phase/fence-attempt-control!
+                                            control (:execution/id ctx) authority/identity-digest)))
+                    (let [early (retire!)]
+                      (is (pos? (get-in early [:mutation-status :in-flight])))
+                      (is (false? (:retired? early))))
+                    (issue! directory request now))]
+      (confirm-refusal! (trial/execute fixture)))
+    (is @interrupted)
+    (is (true? (:retired? (retire!))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-full-stop-during-issuance-retains-the-root
+  (native/call-with-root
+    (fn [root]
+      (trial/with-executable (partial registered! root) stop-during-issuance!))))
 
 (deftest ^{:stratum 2 :integration true} test-full-stop-after-claim-before-durable-grant-publication
   (native/call-with-root

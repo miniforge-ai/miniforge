@@ -27,9 +27,9 @@
           (state/fence-attempt! run))
         (boundary/failure :unauthorized :unbound-attempt))))
 
-(defn- ^{:stratum 0} tracked [handle prepare!]
+(defn- ^{:stratum 0} tracked [admit! handle prepare!]
   (let [start! (prepare!)]
-    (if (fn? start!) #(control/track-recovery! handle start!) start!)))
+    (if (fn? start!) #(admit! handle start!) start!)))
 
 (defn- ^{:stratum 0} invoke! [handle signal prepare!]
   (let [{:keys [ownership] :as run} (state/record handle)
@@ -41,10 +41,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} forward! [handle prepare!]
-  (invoke! handle :forward-stop prepare!))
+  (invoke! handle :forward-stop (partial tracked control/at-boundary! handle prepare!)))
 
 (defn ^{:stratum 1} recovery! [handle prepare!]
   ;; Independent, exact recovery authority is still required inside prepare!.
-  (invoke! handle :full-stop (partial tracked handle prepare!)))
+  (invoke! handle :full-stop (partial tracked control/track-recovery! handle prepare!)))
 
 (comment ::a-local-fence-never-proves-durability-or-containment)
