@@ -26,6 +26,8 @@ Retrying an interrupted request must never issue a second identity for the same 
 ## Testing Plan
 
 Reject unsupported values and malformed text before retaining bytes or reserving a UUID.
+Require one-based contiguous revisions before the first write. Inject failed and lost publication acknowledgements,
+unavailable reads and mismatched records. Reopen each store and verify that issuance stays closed.
 Race initial registration, reopen the ledger and check missing keys, rewrites and interrupted issuance.
 
 Change each retained input, deny policy and request invalid versions. Verify that none permits an admission or trusted read.

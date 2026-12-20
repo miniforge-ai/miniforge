@@ -21,12 +21,27 @@
       (try (f)
            (finally (doseq [^java.io.File item (reverse (file-seq dir))] (.delete item)))))))
 
+(defn- ^{:stratum 0} faulty-ledger [fault]
+  {:write-entry! (fn [store k revision entry]
+                   (cond
+                     (nil? revision) (ledger/write-entry! store k revision entry)
+                     (= :refused fault) nil
+                     :else (let [ack (ledger/write-entry! store k revision entry)]
+                             (when-not (= :lost-ack fault) ack))))
+   :read-entry (fn [store k]
+                 (let [readback (ledger/read-entry store k)]
+                   (case fault
+                     :unavailable nil
+                     :mismatch (assoc-in readback [:ledger/entry :identity/digest] "changed")
+                     readback)))})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} controller [claims]
   (merge (select-keys claims [:tenant/id :authority/root-id])
          {:issuer "test" :store (stores/file-ledger *directory*) :custody (signing/memory-custody)
-          :ledger {:durable? stores/durable? :read-entry ledger/read-entry :write-entry! ledger/write-entry!}
+          :ledger {:one-based-contiguous? (constantly true)
+                   :durable? stores/durable? :read-entry ledger/read-entry :write-entry! ledger/write-entry!}
           :qualified-target? (constantly true)
           :authorize? (fn [action _ _ actor] (= action actor))}))
 
@@ -61,10 +76,32 @@
 (deftest ^{:stratum 2} registration-requires-a-complete-trusted-store-port
   (let [claims (sample/example)
         c (controller claims)]
-    (doseq [field [:durable? :read-entry :write-entry!]]
+    (doseq [field [:durable? :one-based-contiguous? :read-entry :write-entry!]]
       (is (nil? (registration/register! (update c :ledger dissoc field) claims))))
     (is (nil? (registration/register! (assoc-in c [:ledger :durable?] (constantly {:error :unavailable})) claims)))
     (is (some? (registration/register! c claims)))))
+
+(deftest ^{:stratum 2} refuse-unsupported-revisions-before-reserving
+  (let [claims (sample/example)
+        c (controller claims)
+        writes (atom 0)]
+    (doseq [qualification [false nil {:error :unknown}]]
+      (let [port {:one-based-contiguous? (constantly qualification)
+                  :write-entry! (fn [& _] (swap! writes inc) {:ledger/revision 10})}]
+        (is (nil? (registration/register! (update c :ledger merge port) claims)))))
+    (is (zero? @writes))
+    (is (some? (registration/register! c claims)))))
+
+(deftest ^{:stratum 2} uncertain-publication-never-reissues
+  (doseq [fault [:refused :lost-ack :unavailable :mismatch]]
+    (let [claims (sample/example)
+          c (controller claims)
+          faulty (update c :ledger merge (faulty-ledger fault))]
+      (is (nil? (registration/register! faulty claims)) (name fault))
+      (let [reopened (assoc c :store (stores/file-ledger *directory*))
+            retained (registration/lookup reopened (:workflow/id claims))]
+        (is (= (if (= :refused fault) nil claims) (:identity/claims retained)) (name fault))
+        (is (nil? (registration/register! reopened claims)) (name fault))))))
 
 (use-fixtures :each isolated)
 

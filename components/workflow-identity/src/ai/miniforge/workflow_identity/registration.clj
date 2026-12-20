@@ -9,11 +9,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} qualified?
-  "The trusted host must independently establish isolation, custody and rollback protection."
+  "The trusted host must independently establish isolation, custody, rollback protection and revision semantics."
   [{:keys [qualified-target? store custody ledger] :as controller}]
-  (let [{:keys [durable? read-entry write-entry!]} ledger]
+  (let [{:keys [durable? one-based-contiguous? read-entry write-entry!]} ledger]
     (and (some? store) (some? custody)
          (fn? read-entry) (fn? write-entry!) (fn? durable?) (fn? qualified-target?)
+         (fn? one-based-contiguous?) (true? (one-based-contiguous? store))
          (true? (durable? store)) (true? (qualified-target? controller)))))
 
 (defn- ^{:stratum 0} slot [id]

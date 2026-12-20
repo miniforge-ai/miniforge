@@ -45,7 +45,9 @@
   "Reserve and publish an immutable identity from resolved inputs. No execution authority.
    The trusted controller supplies :store and :ledger functions. :durable? takes the store,
    :read-entry takes store and key, :write-entry! takes store, key, expected revision and entry.
-   Writes must atomically compare revisions, with nil meaning create only. See LedgerStore."
+   Writes must atomically compare revisions, with nil meaning create only. Beyond LedgerStore,
+   :one-based-contiguous? must certify that this store starts each key at revision 1 and
+   increments it by exactly one per write. Only revision 2 is a first publication."
   admission/admit!)
 
 (def ^{:stratum 0} load-admission
