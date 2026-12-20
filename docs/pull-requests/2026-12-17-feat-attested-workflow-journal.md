@@ -8,7 +8,7 @@
 
 ## Overview
 
-A controller can now retain signed workflow receipts in the existing durable event journal.
+This class 1 API builds on main. A controller can now retain signed workflow receipts in the existing durable event journal.
 
 ## Motivation
 
@@ -18,6 +18,7 @@ The final event includes redaction and a sequence number. Signing an earlier dra
 
 - Bind the validated event under the journal lock after sequence allocation. Verify it before acknowledging the receipt.
 - Encode resumes outside a phase using the reserved placeholder and payload version 1.1.0.
+- Preserve the original timestamp on retry, including after reopen. Refuse a second start and a resume at sequence zero.
 - Require matching run and attempt ownership. Reject pre-bound drafts.
 - Check every reopened record against the expected run, event count and independently retained historical owners.
 

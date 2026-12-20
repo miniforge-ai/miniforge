@@ -37,6 +37,7 @@
                       (is (= 0 (:event/sequence-number event)))
                       (is (= (redaction/marker) (:password event)))
                       (is (= event (append! draft)))
+                      (is (anomaly/any-anomaly? (append! (assoc draft :event/id (random-uuid)))))
                       (is (= event (append! (assoc draft :event/timestamp (java.util.Date. 0)))))
                       (is (anomaly/any-anomaly?
                            (append! (assoc draft :event/timestamp (java.util.Date. 0) :message "changed"))))
@@ -76,7 +77,7 @@
 (deftest ^{:stratum 1} non-phase-resume-requires-the-new-version
   (support/with-directory
     (fn [directory]
-      (let [{:keys [id controller first-owner]} (fixture)
+      (let [{:keys [id controller first-owner draft]} (fixture)
             store (journal/open! directory controller id 0 (constantly nil))
             append! (partial journal/append! store controller first-owner)]
         (try
@@ -85,7 +86,9 @@
              (let [event (events/workflow-resumed stream id :paused :workflow/no-phase [])]
                (is (= "1.1.0" (:event/version event)))
                (is (anomaly/any-anomaly? (append! (assoc event :event/version "1.0.0"))))
-               (is (= 0 (:event/sequence-number (append! event)))))))
+               (is (anomaly/any-anomaly? (append! event)))
+               (is (= 0 (:event/sequence-number (append! draft))))
+               (is (= 1 (:event/sequence-number (append! event)))))))
           (finally (journal/close! store)))))))
 
 (comment (fixture))

@@ -7,96 +7,70 @@
             [ai.miniforge.event-stream.boundary.publication-input :as input]
             [ai.miniforge.event-stream.commit-model :as model]
             [ai.miniforge.event-stream.journal-storage :as storage]
-            [ai.miniforge.workflow-identity.interface :as identity]))
+            [ai.miniforge.event-stream.attested-receipt :as receipt]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} refused [event]
-  (model/failure :conflict :commit/identity-conflict event))
-
-(defn ^{:stratum 0} verified?
-  "The caller supplies the attempt from protected history, never from the event."
-  [controller owner event]
-  (and (uuid? (:workflow/attempt-id owner))
-       (pos-int? (:authority/fence-generation owner))
-       (uuid? (:event/id event)) (nat-int? (:event/sequence-number event))
-       (= :workflow (:scope/type event))
-       (= owner (select-keys event [:workflow/id :workflow/identity-digest
-                                        :workflow/attempt-id :authority/fence-generation]))
-       (identity/record-valid? controller owner (:event/type event) (str (:event/id event)) event)))
 
 (defn- ^{:stratum 0} clean-draft? [draft]
   (and (map? draft)
        (not-any? #(contains? draft %) [:record/binding :workflow/identity-digest
                                        :workflow/attempt-id :authority/fence-generation])))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} candidate [controller owner state scope draft]
-  (let [id (:event/id draft)
-        prior (model/recorded state id)
+(defn- ^{:stratum 0} candidate [controller owner state scope draft]
+  (let [prior (model/recorded state (:event/id draft))
         event (merge draft owner)]
     (if prior
-      (let [original (:event prior)
-            receipt-fields (select-keys original [:record/binding :event/timestamp :event/sequence-number])]
-        (when (and (= scope (:scope prior))
-                   (verified? controller owner (merge event receipt-fields))
-                   (verified? controller owner original))
-          original))
-      (let [allocated (model/candidate state scope event)]
-        (when-not (anomaly/any-anomaly? allocated)
-          (identity/bind-record controller owner (:event/type draft) (str id) allocated))))))
+      (receipt/retry-receipt controller owner scope event prior)
+      (receipt/new-receipt controller owner state scope event))))
 
-(defn- ^{:stratum 1} checked-history [store controller owner-at scope expected-next]
+(defn- ^{:stratum 0} checked-history [store controller owner-at scope expected-next]
   (let [records (vals (:committed @(get-in store [:journal :state])))
         ordered (sort-by (comp :event/sequence-number :event) records)]
     (when (and (nat-int? expected-next) (= expected-next (count ordered))
-               (every? (fn [{:keys [event] :as record}]
-                         (and (= scope (:scope record) [:workflow (:workflow/id event)])
-                              (verified? controller (owner-at (:event/sequence-number event)) event)))
-                       ordered))
+               (every? (partial receipt/retained? controller owner-at scope) ordered))
       (mapv :event ordered))))
+
+(defn- ^{:stratum 0} persist! [store controller owner scope signed]
+  (let [receipt (storage/commit! store scope (dissoc signed :event/sequence-number))]
+    (cond
+      (anomaly/any-anomaly? receipt) receipt
+      (and (= signed receipt) (receipt/verified? controller owner receipt)) receipt
+      :else (receipt/refused signed))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} publish! [store controller owner [scope clean]]
+  (let [state (get-in store [:journal :state])]
+    (if-not (and state (= scope [:workflow (:workflow/id owner)] (:attested/scope store)))
+      (receipt/refused clean)
+      (locking state
+        (let [signed (candidate controller owner @state scope clean)]
+          (if (receipt/verified? controller owner signed)
+            (persist! store controller owner scope signed)
+            (receipt/refused clean)))))))
+
+(defn- ^{:stratum 1} check-store! [store controller id expected-next owner-at]
+  (let [scope [:workflow id]
+        accepted? (volatile! false)]
+    (try+
+      (if-let [events (checked-history store controller owner-at scope expected-next)]
+        (let [opened (assoc store :attested/scope scope :attested/history events)]
+          (vreset! accepted? true)
+          opened)
+        (receipt/refused nil))
+      (finally (when-not @accepted? (storage/close! store))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} append!
-  "Only pass controller-produced drafts, under live dispatch exclusion. Verify the final
-   redacted receipt before acknowledging it. The store retains no key or callback."
-  [store controller owner draft]
-  (if-not (clean-draft? draft)
-    (refused nil)
-    (let [prepared (input/prepare draft)]
-      (if (anomaly/any-anomaly? prepared)
-        prepared
-        (let [[scope clean] prepared
-              state (get-in store [:journal :state])]
-          (if-not (= scope [:workflow (:workflow/id owner)] (:attested/scope store))
-            (refused clean)
-            (locking state
-              (let [signed (candidate controller owner @state scope clean)]
-                (if-not (verified? controller owner signed)
-                  (refused clean)
-                  (let [receipt (storage/commit! store scope (dissoc signed :event/sequence-number))]
-                    (cond
-                      (anomaly/any-anomaly? receipt) receipt
-                      (and (= signed receipt) (verified? controller owner receipt)) receipt
-                      :else (refused clean))))))))))))
+(defn ^{:stratum 2} append! [store controller owner draft]
+  (let [prepared (if (clean-draft? draft) (input/prepare draft) (receipt/refused nil))]
+    (if (anomaly/any-anomaly? prepared) prepared (publish! store controller owner prepared))))
 
-(defn ^{:stratum 2} open!
-  "Read a single run directory against independently retained sequence and attempt history.
-   The host protects the journal, reconciles uncertain writes and closes every accepted store."
-  [directory controller id expected-next owner-at]
-  (let [store (storage/open! directory)]
-    (if (anomaly/any-anomaly? store)
-      store
-      (let [scope [:workflow id]
-            accepted? (volatile! false)]
-        (try
-          (if-let [events (and (uuid? id) (fn? owner-at)
-                               (checked-history store controller owner-at scope expected-next))]
-            (do (vreset! accepted? true)
-                (assoc store :attested/scope scope :attested/history events))
-            (refused nil))
-          (finally (when-not @accepted? (storage/close! store))))))))
+(defn ^{:stratum 2} open! [directory controller id expected-next owner-at]
+  (if (and (uuid? id) (fn? owner-at))
+    (anomaly/let-ok [store (storage/open! directory)]
+      (check-store! store controller id expected-next owner-at))
+    (receipt/refused nil)))
 
 (comment ::attested-journal)
