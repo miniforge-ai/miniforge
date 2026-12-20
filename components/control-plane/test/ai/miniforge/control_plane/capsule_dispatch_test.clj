@@ -24,16 +24,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-each-action-needs-current-ownership-even-in-an-audit-outage
+(defn- ^{:stratum 1} check-owner-change! [change]
   (let [{:keys [host owner action] :as context} (fixture/setup)
-        {:keys [record observe!] :as entry} (target host owner)
+        {:keys [record current! observe!] :as entry} (target host owner)
         id (:capsule/id record)
         calls (atom [])
         attempt! #(do (swap! calls conj %) :submitted)
-        live (atom (observe!))
-        binding (assoc entry :observe! #(deref live)
+        state (atom {:host (current!) :live (observe!)})
+        binding (assoc entry :current! #(:host @state) :observe! #(:live @state)
                        :quarantine-credentials! (fn [command]
-                                                  (swap! live assoc-in [:pod "metadata" "uid"] "replacement")
+                                                  (swap! state change)
                                                   (attempt! command))
                        :isolate-egress! attempt! :terminate! attempt!)
         execute! (controller context {id binding} calls)]
@@ -104,5 +104,14 @@
     (is (= [:local :audit "17" "18" "19"] @calls))
     (is (= {:quarantine-credentials! :submitted :isolate-egress! :submitted :terminate! :submitted}
            (get-in result [:containment/dispatch id])))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-each-action-needs-current-ownership-even-in-an-audit-outage
+  (check-owner-change! #(assoc-in % [:live :pod "metadata" "uid"] "replacement")))
+
+(deftest ^{:stratum 2} test-host-ownership-is-read-again-even-when-provider-state-is-unchanged
+  (check-owner-change! #(assoc-in % [:host :attempt :workflow/attempt-id] (random-uuid)))
+  (check-owner-change! #(update-in % [:host :reservation :capsule/generation] inc)))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-dispatch-test))
