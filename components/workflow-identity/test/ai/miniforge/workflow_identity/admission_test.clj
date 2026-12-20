@@ -100,7 +100,7 @@
         request (select-keys claims [:workflow/id])
         state (atom {})
         c (target claims state)]
-    (doseq [value [(Object.) (str (char 0xD800))]]
+    (doseq [value [(Object.) (str (char 0xD800)) (nth (iterate vector nil) 65)]]
       (let [bad (assoc-in (resolution claims) [:inputs :workflow/intent] value)]
         (is (nil? (identity/admit! (assoc c :resolve-inputs (fn [_ _] bad)) request :admit)))))
     (let [bad (assoc (resolution claims) :policy/revision (str (char 0xD800)))
