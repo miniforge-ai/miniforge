@@ -539,6 +539,7 @@ These documents provide guidance, examples, and context but do NOT define contra
 
 ### Design and Contract Notes
 
+- [Sandbox walkthrough](informative/I-SANDBOX.md) - Local orders example and server revocation scenario for N16
 - [informative/CONFIG-SYSTEM.md](informative/CONFIG-SYSTEM.md) - Configuration precedence and ownership
 - [informative/tool-registry.md](informative/tool-registry.md) - Tool registry guidance
 - [Workflow supervision architecture](informative/I-WORKFLOW-SUPERVISION-MACHINE-ARCHITECTURE.md) - Design note

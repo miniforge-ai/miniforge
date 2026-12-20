@@ -362,4 +362,20 @@
   :theme/completed #inst "2026-11-15"
   :theme/completion-note
   "The last two unmeasured slots landed: the consultation match rate
-   (#2519) and learning latency from miss to harvest decision (#2520)."}}
+   (#2519) and learning latency from miss to harvest decision (#2520)."}
+
+ :sandbox
+ {:theme/id :sandbox
+  :theme/title "Independent Miniforge Sandbox"
+  :theme/description "Deliver reproducible isolated environments with scoped authority for people and agents."
+  :theme/informative-spec "specs/informative/I-SANDBOX.md"
+  :theme/normative-refs
+  [{:doc "specs/normative/N16-sandbox.md" :relation :primary}
+   {:doc "specs/normative/N3-delta-sandbox.md" :relation :supporting}
+   {:doc "specs/normative/N5-delta-sandbox.md" :relation :supporting}
+   {:doc "specs/normative/N6-delta-sandbox.md" :relation :supporting}]
+  :theme/completion-criteria
+  ["Independent install and qualified teardown are reproducible on a clean target."
+   "All declared profiles pass their applicable N6 Sandbox rows."]
+  :theme/status :planned
+  :theme/owner :christopher}}
