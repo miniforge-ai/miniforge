@@ -3,7 +3,8 @@
 (ns ai.miniforge.control-plane.capsule-job-exit-test
   (:require [ai.miniforge.control-plane.capsule-fixtures :as fixture]
             [ai.miniforge.control-plane.interface.capsule-identity :as identity]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -147,7 +148,7 @@
   (let [read! (partial read-through! (stopped) (atom []))]
     (is (= unknown (read! (fn [_] (throw (java.io.IOException.))))))
     (is (thrown? AssertionError (read! (fn [_] (throw (AssertionError.))))))
-    (try
+    (try+
       ;; Capture the caller's interrupt flag before any test reporting runs.
       (let [result (read! (fn [_] (throw (InterruptedException.))))
             interrupted? (Thread/interrupted)]
