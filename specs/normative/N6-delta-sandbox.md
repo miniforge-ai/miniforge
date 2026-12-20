@@ -74,7 +74,7 @@ preview and native pilot results separately. An omitted profile confers no suppo
 | A4 | Unsupported isolation, invalid dependency cycle, changed digest | Zero allocations and explicit refusal. |
 | A5 | Recreate and clone the seeded sample, mutate one copy, fail a reset and retry | Matching baseline fingerprints, independent app read, no partial reset visible and no shared credentials, storage or writes. |
 | A6 | Lost reply, duplicate request, controller restart | One logical operation and independently counted effects. Uncertain work stays visible. |
-| A7 | Expire lease during use, stale retry, failed cleanup | Access fenced. No stale write. Cleanup confirmed by independent inventory or reported outstanding. |
+| A7 | Expire a lease during use, repeat expiry and revocation with recording unavailable, stale retry, failed cleanup | Access fenced. No stale write. Record failed audit and retry debt. Cleanup confirmed by independent inventory or reported outstanding. |
 | A8 | UI/CLI/API/MCP parity, MFC optional supervisor | Equivalent denials, decision references and resume behavior without extra authority. |
 | A9 | Install, upgrade, drain, rollback and remove | No implicit dependency, lost lease or silent data removal. Required unavailable provider refuses. |
 | A10 | Real provider on each claimed target | Per-target confinement, separate tenant isolation and cleanup observations from #2734. Run #2516 separately for the native pilot. |

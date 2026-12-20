@@ -221,6 +221,7 @@ expose partial state. Cloning the pinned baseline MUST allocate new resource ide
 and lease. Preview access requires a new grant. Copying mutable data requires a separate authorized snapshot
 capability.
 
+Standalone access requires the preauthorized outage fences in the [N3 Sandbox delta](N3-delta-sandbox.md).
 On release or expiry the controller MUST fence execution and preview first, then reconcile provider resources
 under independent cleanup authority bound to the exact resource UID and generation. Confirm absence
 independently before reporting released. Unreachable providers yield unknown cleanup and visible retry debt.
