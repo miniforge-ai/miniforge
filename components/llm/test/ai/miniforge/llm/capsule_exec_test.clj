@@ -1,0 +1,274 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under Apache 2.0.
+(ns ai.miniforge.llm.capsule-exec-test
+  "The capsule exec functions, with a recording stand-in executor. The
+   streaming cases start `sh` on the host: one prints a line, reads one from
+   its stdin and prints it; the others run `true`."
+  (:require
+   [ai.miniforge.llm.messages :as msg]
+   [ai.miniforge.llm.network-monitor :as nnm]
+   [ai.miniforge.llm.progress-monitor :as pm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
+   [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as sut]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
+   [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} capsule
+  "A capsule map whose executor functions record into `calls` (copy-to!
+   records the host file's text) and answer with the given results."
+  [calls & {:keys [execute-result argv-result copy-result]
+            :or {execute-result {:ok? true :data {:stdout "out" :stderr "err" :exit-code 3}}
+                 argv-result    {:ok? true :data {:argv ["sh" "-c" "printf 'a\\n'; read x; printf '%s\\n' \"$x\""]}}
+                 copy-result    {:ok? true :data {}}}}]
+  {:executor ::executor :env-id "env-1" :workdir "/workspace"
+   :execute! (fn [executor env-id cmd opts]
+               (swap! calls conj [:execute! executor env-id cmd opts])
+               execute-result)
+   :exec-argv (fn [executor env-id cmd opts]
+                (swap! calls conj [:exec-argv executor env-id cmd opts])
+                argv-result)
+   :copy-to! (fn [executor env-id local remote]
+               (swap! calls conj [:copy-to! executor env-id local remote (slurp local)])
+               copy-result)})
+
+(def ^{:stratum 0} agent-env
+  "A stand-in agent environment, unlike this process's."
+  {"MINIFORGE_TEST_AGENT_ENV" "1"})
+
+(defn- ^{:stratum 0} calls-of [calls kind]
+  (filter #(= kind (first %)) @calls))
+
+(deftest ^{:stratum 0} test-the-workdir-wrapper-reads-the-prompt-file
+  (testing "given the wrapper run by sh → the command runs in the workdir with the file as stdin, and the file is gone"
+    (let [dir (.toFile (java.nio.file.Files/createTempDirectory "capsule-exec-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+          prompt (io/file dir "prompt.txt")]
+      (spit prompt "the prompt")
+      (let [{:keys [exit out]} (apply shell/sh (sut/capsule-command (str dir) (str prompt)
+                                                                    ["sh" "-c" "pwd -P; cat"]))]
+        (is (zero? exit))
+        (is (= [(.getCanonicalPath dir) "the prompt"] (str/split-lines out)))
+        (is (not (.exists prompt))))
+      (testing "and given a workdir that does not exist → the command does not run, with or without a prompt file"
+        (doseq [prompt-path [nil (str prompt)]]
+          (spit prompt "p")
+          (let [{:keys [exit out]} (apply shell/sh (sut/capsule-command (str dir "/missing") prompt-path
+                                                                        ["sh" "-c" "echo ran"]))]
+            (is (= 1 exit) (pr-str prompt-path))
+            (is (not (str/includes? out "ran")) (pr-str prompt-path))
+            (when prompt-path
+              (is (not (.exists prompt)) "the prompt is removed though the command did not run"))))
+        (.delete prompt))
+      (.delete dir))))
+
+(deftest ^{:stratum 0} test-the-capsule-deadline-is-never-unbounded
+  (testing "given no monitor, or a monitor made with a nil, zero or negative :max-total-ms → the default most total time"
+    (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil}) (pm/create-progress-monitor {:max-total-ms 0})
+                     (pm/create-progress-monitor {:max-total-ms -1})]]
+      (is (= (stream-exec/default-max-total-ms) (sut/stream-deadline-ms monitor)))
+      (is (pos-int? (sut/stream-deadline-ms monitor)))))
+  (testing "given no monitor → the stream's own setting, not another default of the same value"
+    (with-redefs [stream-exec/default-max-total-ms (constantly 4321)]
+      (is (= 4321 (sut/stream-deadline-ms nil)))))
+  (testing "given a monitor with a most total time → that time"
+    (is (= 1234567 (sut/stream-deadline-ms (pm/create-progress-monitor {:max-total-ms 1234567}))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-both-functions-are-marked-as-capsule-exec
+  (is (completion/capsule-exec? (sut/capsule-exec-fn (capsule (atom [])))))
+  (is (completion/capsule-exec? (sut/capsule-stream-exec-fn (capsule (atom []))))))
+
+(deftest ^{:stratum 1} test-the-buffered-call-runs-in-the-capsule
+  (testing "given a prompt on stdin → copied into the capsule, the CLI reads it there in the workdir"
+    (let [calls (atom [])
+          result ((sut/capsule-exec-fn (capsule calls)) ["codex" "exec" "-"] {:stdin "the prompt"})
+          [[_ _ _ local remote text]] (calls-of calls :copy-to!)
+          [[_ executor env-id cmd opts]] (calls-of calls :execute!)]
+      (is (= {:out "out" :err "err" :exit 3} result))
+      (is (= {:timeout-ms (completion/default-exec-timeout-ms)} opts) "bounded as the host call is")
+      (is (= "the prompt" text))
+      (is (not (.exists (io/file local))) "the host copy is removed")
+      (is (str/starts-with? remote "/tmp/miniforge-prompt-"))
+      (is (= [::executor "env-1"] [executor env-id]))
+      (is (= ["sh" "-c" sut/run-in-workdir-reading "sh" "/workspace" remote "codex" "exec" "-"] cmd))))
+  (testing "given no stdin → nothing copied, the CLI runs in the workdir"
+    (let [calls (atom [])]
+      ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p" "x"])
+      (is (empty? (calls-of calls :copy-to!)))
+      (is (= ["sh" "-c" sut/run-in-workdir "sh" "/workspace" "claude" "-p" "x"]
+             (nth (first (calls-of calls :execute!)) 3)))))
+  (testing "given a failed copy → a failed result, and the CLI does not run"
+    (let [calls (atom [])
+          result ((sut/capsule-exec-fn (capsule calls :copy-result {:ok? false :error {:message "disk full"}}))
+                  ["codex" "exec" "-"] {:stdin "p"})]
+      (is (= 1 (:exit result)))
+      (is (= (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) (:err result)))
+      (is (not (.exists (io/file (nth (first (calls-of calls :copy-to!)) 3)))) "the host copy is removed")
+      (is (empty? (calls-of calls :execute!)))))
+  (testing "given a success with no exit code, or one that is not an integer → a failed result naming it"
+    (doseq [reply [{:ok? true :data {:stdout "out"}} {:ok? true :data {:stdout "out" :exit-code "0"}}
+                   {:ok? true :data {:stdout "out" :exit-code 0.0}}]]
+      (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result reply)) ["claude" "-p" "x"])]
+        (is (= [1 (msg/t :capsule/exec-result-malformed {:result (pr-str reply)})] [(:exit result) (:err result)])
+            (pr-str reply)))))
+  (testing "given an executor error → a failed result naming it"
+    (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result {:ok? false :error {:message "gone"}}))
+                  ["claude" "-p" "x"])]
+      (is (= [1 (msg/t :capsule/exec-failed {:reason "gone"})] [(:exit result) (:err result)])))))
+
+(deftest ^{:stratum 1} test-env-entries-are-refused-before-anything-runs
+  (doseq [[label run!] [["buffered" #((sut/capsule-exec-fn %) ["opencode" "run"] {:env {"K" "secret"} :stdin "p"})]
+                        ["streaming" #((sut/capsule-stream-exec-fn %) ["opencode" "run"] identity
+                                       {:env {"K" "secret"} :stdin "p"})]]]
+    (testing label
+      (let [calls (atom [])
+            result (run! (capsule calls))]
+        (is (= 1 (:exit result)))
+        (is (= (msg/t :capsule/env-refused {:names ["K"]}) (:err result)))
+        (is (not (str/includes? (:err result) "secret")))
+        (is (empty? @calls))))))
+
+(deftest ^{:stratum 1} test-the-streaming-call-runs-only-the-exec-argv-on-the-host
+  (testing (str "given a stream call with a workdir and a prompt → the host runs the exec argv with this process's"
+                " environment, no host working directory, nothing written to its stdin, and the stdin held open")
+    (let [calls (atom [])
+          starts (atom [])
+          env (atom nil)
+          process (atom nil)
+          stdin-writes (atom 0)
+          lines (atom [])
+          start! agent-processes/start!
+          monitor (pm/create-progress-monitor {:max-total-ms 1234567})
+          ;; The process prints "a", then reads a line from its stdin: it
+          ;; prints "b" only if the held stdin is still open when "a" arrives.
+          on-line (fn [line]
+                    (swap! lines conj line)
+                    (when (= "a" line)
+                      (doto (.getOutputStream ^Process @process)
+                        (.write (.getBytes "b\n"))
+                        (.flush))))]
+      (with-redefs [agent-processes/start! (fn [^ProcessBuilder builder]
+                                             (reset! env (into {} (.environment builder)))
+                                             (swap! starts conj {:directory (.directory builder)
+                                                                 :command (vec (.command builder))})
+                                             (reset! process (start! builder)))
+                    subprocess/agent-env (constantly agent-env)
+                    subprocess/write-process-stdin! (fn [& _] (swap! stdin-writes inc) nil)]
+        (let [result ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] on-line
+                      {:workdir "/workspace" :stdin "the prompt" :progress-monitor monitor})
+              [[_ _ _ cmd opts]] (calls-of calls :exec-argv)
+              [[_ _ _ _ remote text]] (calls-of calls :copy-to!)]
+          (is (zero? (:exit result)))
+          (is (= ["a" "b"] @lines))
+          (is (= [{:directory nil :command ["sh" "-c" "printf 'a\\n'; read x; printf '%s\\n' \"$x\""]}] @starts))
+          (is (zero? @stdin-writes))
+          (is (= (into {} (System/getenv)) @env) "the runtime CLI gets the environment execute! has, KUBECONFIG included")
+          (is (= "the prompt" text))
+          (is (= ["sh" "-c" sut/run-in-workdir-reading "sh" "/workspace" remote "claude" "-p"] cmd))
+          (is (= {:timeout-ms 1234567} opts) "the capsule deadline is the stream's own")
+          (is (= 1234567 (:max-total-ms @monitor)) "and the host keeps it")))))
+  (doseq [[label opts err copies] [["no exec argv from the executor" [:argv-result {:ok? false :error {:message "no pod"}}]
+                                    (msg/t :capsule/exec-argv-failed {:reason "no pod"}) 0]
+                                   ["a failed prompt copy" [:copy-result {:ok? false :error {:message "disk full"}}]
+                                    (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) 1]]]
+    (testing (str "given " label " → a failed result, nothing starts on the host, and no prompt is left behind it")
+      (let [starts (atom 0)
+            calls (atom [])]
+        (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
+          (let [result ((sut/capsule-stream-exec-fn (apply capsule calls opts)) ["codex" "exec" "-"] identity {:stdin "p"})]
+            (is (= [1 err] [(:exit result) (:err result)]))
+            (is (zero? @starts))
+            (is (= copies (count (calls-of calls :copy-to!))) "the prompt is copied only once the argv is known")))))))
+
+(deftest ^{:stratum 1} test-a-stream-with-no-deadline-gets-the-default-in-the-capsule
+  (testing "given no monitor, or one with a nil or zero :max-total-ms → the exec argv carries the default deadline"
+    (doseq [opts [{} {:progress-monitor (pm/create-progress-monitor {:max-total-ms nil})}
+                  {:progress-monitor (pm/create-progress-monitor {:max-total-ms 0})}]]
+      (let [calls (atom [])]
+        ((sut/capsule-stream-exec-fn (capsule calls :argv-result {:ok? false :error {:message "stop"}}))
+         ["claude" "-p"] identity opts)
+        (is (= {:timeout-ms (stream-exec/default-max-total-ms)} (nth (first (calls-of calls :exec-argv)) 4))
+            (pr-str (keys opts)))))))
+
+(deftest ^{:stratum 1} test-a-stream-with-no-deadline-starts-and-ends-on-the-host
+  (testing "given a monitor with a nil, zero or negative :max-total-ms → the stream runs to its end, the monitor gets the default"
+    (doseq [ms [nil 0 -1]]
+      (let [monitor (doto (pm/create-progress-monitor {:max-total-ms ms}) (swap! update :started-at - 5000))
+            started (:started-at @monitor)
+            lines   (atom [])
+            result  ((sut/capsule-stream-exec-fn (capsule (atom []) :argv-result {:ok? true :data {:argv ["sh" "-c" "printf 'ok\\n'"]}}))
+                     ["claude" "-p"] #(swap! lines conj %) {:progress-monitor monitor})]
+        (is (= [0 ["ok"]] [(:exit result) @lines]) (pr-str ms))
+        (is (= [(stream-exec/default-max-total-ms) started] ((juxt :max-total-ms :started-at) @monitor)) (pr-str ms))))))
+
+(deftest ^{:stratum 1} test-a-capsule-stream-starts-no-host-network-monitor
+  (let [monitors (atom 0)
+        opts     {:backend-key :anthropic :network-monitor-opts {:probe-fn (constantly false)}}]
+    (with-redefs [nnm/start-network-monitor! (fn [_] (swap! monitors inc) (fn []))]
+      (testing "given a host stream with a :backend-key → the monitor starts"
+        (stream-exec/stream-exec-fn ["sh" "-c" "true"] identity opts)
+        (is (= 1 @monitors)))
+      (testing "given a capsule stream with the same opts → it does not"
+        (is (zero? (:exit ((sut/capsule-stream-exec-fn (capsule (atom []) :argv-result {:ok? true :data {:argv ["sh" "-c" "true"]}}))
+                           ["claude" "-p"] identity opts))))
+        (is (= 1 @monitors))))))
+
+(deftest ^{:stratum 1} test-a-host-staging-failure-is-a-failed-result
+  (testing "given a prompt the host cannot write → the cataloged failure, nothing run in the capsule or on the host"
+    (let [stdin  (reify Object (toString [_] (throw (java.io.IOException. "disk full"))))
+          err    (msg/t :capsule/prompt-copy-failed {:reason "java.io.IOException: disk full"})
+          calls  (atom [])
+          starts (atom 0)]
+      (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
+        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p"] {:stdin stdin}))))
+        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] identity {:stdin stdin})))))
+      (is (= [] (calls-of calls :execute!) (calls-of calls :copy-to!)))
+      (is (zero? @starts)))))
+
+(deftest ^{:stratum 1} test-only-the-named-runtime-binary-keeps-this-process-environment
+  (testing "given :runtime-exec → only a command that runs that binary keeps this process's environment and its stdin"
+    (doseq [[runtime-exec env-of writes] [["/bin/sh" :host 0] ["podman" :agent 1] [nil :agent 1]]]
+      (let [env (atom nil)
+            stdin-writes (atom 0)
+            start! agent-processes/start!]
+        (with-redefs [agent-processes/start! (fn [^ProcessBuilder builder]
+                                               (reset! env (into {} (.environment builder)))
+                                               (start! builder))
+                      subprocess/agent-env (constantly agent-env)
+                      subprocess/write-process-stdin! (fn [& _] (swap! stdin-writes inc) nil)]
+          (is (zero? (:exit (stream-exec/stream-exec-fn ["/bin/sh" "-c" "true"] identity
+                                                        {:runtime-exec runtime-exec :stdin "p"}))))
+          (is (= [({:host (into {} (System/getenv)) :agent agent-env} env-of) writes] [@env @stdin-writes])
+              (pr-str runtime-exec)))))))
+
+(deftest ^{:stratum 1} test-the-host-and-capsule-calls-share-one-limit
+  (is (pos-int? (completion/default-exec-timeout-ms)))
+  (testing "given the client defaults → the limit is their [:exec :default-timeout-ms]"
+    (with-redefs [settings/client-default (fn [path] (when (= [:exec :default-timeout-ms] path) 777))]
+      (is (= 777 (completion/default-exec-timeout-ms)))))
+  (with-redefs [completion/default-exec-timeout-ms (constantly 4321)]
+    (testing "given a capsule call → its execute! gets the limit"
+      (let [calls (atom [])]
+        ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p" "x"])
+        (is (= {:timeout-ms 4321} (nth (first (calls-of calls :execute!)) 4)))))
+    (testing "given a host call → its process is stopped at the same limit"
+      (let [stopped (atom nil)]
+        (with-redefs-fn {#'llm-client/start-capture-process! (fn [& _] ::process)
+                         #'llm-client/stop-capture-process! (fn [_ timeout-ms] (reset! stopped timeout-ms) {:exit 0})}
+          #(llm-client/default-exec-fn ["true"]))
+        (is (= 4321 @stopped))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests 'ai.miniforge.llm.capsule-exec-test)
+  :leave-this-here)
