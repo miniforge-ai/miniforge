@@ -105,7 +105,8 @@ stop when the host process is stopped.
    catalog message.
 3. The wrapper run by the host's `sh`: the command runs in the workdir with the prompt file as stdin, and the
    file is gone afterwards; a missing workdir runs nothing, with or without a prompt file, and removes the prompt file.
-4. The capsule deadline: the monitor's `:max-total-ms`; the default with no monitor, or a nil or zero one.
+4. The capsule deadline: the monitor's `:max-total-ms`; the stream's own default setting with no monitor, or a nil,
+   zero or negative one.
    A stream call with no monitor, or a nil or zero one, passes that default to `exec-argv`.
 5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
    argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
@@ -147,7 +148,10 @@ After merging main (`f16ac2d7d`), which changes none of this PR's files, again u
 (30 of 33 namespaces load; 265 tests, 1613 assertions, 0 failures) and the workflow brick (217 of 218 namespaces load;
 1197 tests, 4585 assertions; only `the-announced-path-is-absolute-for-a-relative-root` fails, as above).
 The namespaces that do not load use Java classes babashka lacks: `agent-process-exit-test`, `interface-test`,
-`network-health-test` and `checkpoint-usage-test`. The mutants were not run again after the merge.
+`network-health-test` and `checkpoint-usage-test`. Mutants 1 to 20 were not run again after the merge.
+The commit after the merge adds three test cases and mutants 21 to 23, under babashka: `capsule-exec-test`
+(9 tests, 72 assertions, 0 failures) and the llm brick (30 of 33 namespaces load; 265 tests, 1617 assertions,
+0 failures).
 
 Each mutant below replaced one function, or one form in a source file, for a run of
 the new tests, and each made them fail:
@@ -174,6 +178,9 @@ the new tests, and each made them fail:
 19. `completion/default-exec-timeout-ms` returning `600000` without reading the setting.
 20. `capsule-stream-exec-fn` passing the monitor's `:max-total-ms` to `exec-argv` as it is, not through
     `stream-deadline-ms`.
+21. `stream-deadline-ms` falling back to a `600000` literal, not the stream's own setting.
+22. `capsule-exec-fn` accepting any number as an exit code, `0.0` included.
+23. `stream-deadline-ms` passing a negative deadline through.
 
 ## Deployment Plan
 

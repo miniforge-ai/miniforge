@@ -70,10 +70,14 @@
       (.delete dir))))
 
 (deftest ^{:stratum 0} test-the-capsule-deadline-is-never-unbounded
-  (testing "given no monitor, or a monitor made with a nil or zero :max-total-ms → the default most total time"
-    (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil}) (pm/create-progress-monitor {:max-total-ms 0})]]
+  (testing "given no monitor, or a monitor made with a nil, zero or negative :max-total-ms → the default most total time"
+    (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil}) (pm/create-progress-monitor {:max-total-ms 0})
+                     (pm/create-progress-monitor {:max-total-ms -1})]]
       (is (= (stream-exec/default-max-total-ms) (sut/stream-deadline-ms monitor)))
       (is (pos-int? (sut/stream-deadline-ms monitor)))))
+  (testing "given no monitor → the stream's own setting, not another default of the same value"
+    (with-redefs [stream-exec/default-max-total-ms (constantly 4321)]
+      (is (= 4321 (sut/stream-deadline-ms nil)))))
   (testing "given a monitor with a most total time → that time"
     (is (= 1234567 (sut/stream-deadline-ms (pm/create-progress-monitor {:max-total-ms 1234567}))))))
 
@@ -111,7 +115,8 @@
       (is (not (.exists (io/file (nth (first (calls-of calls :copy-to!)) 3)))) "the host copy is removed")
       (is (empty? (calls-of calls :execute!)))))
   (testing "given a success with no exit code, or one that is not an integer → a failed result naming it"
-    (doseq [reply [{:ok? true :data {:stdout "out"}} {:ok? true :data {:stdout "out" :exit-code "0"}}]]
+    (doseq [reply [{:ok? true :data {:stdout "out"}} {:ok? true :data {:stdout "out" :exit-code "0"}}
+                   {:ok? true :data {:stdout "out" :exit-code 0.0}}]]
       (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result reply)) ["claude" "-p" "x"])]
         (is (= [1 (msg/t :capsule/exec-result-malformed {:result (pr-str reply)})] [(:exit result) (:err result)])
             (pr-str reply)))))
