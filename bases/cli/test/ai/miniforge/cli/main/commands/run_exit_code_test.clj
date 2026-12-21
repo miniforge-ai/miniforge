@@ -165,5 +165,5 @@
                                   (temp-file ".md" "---\ntitle: t\n---\nbody")
                                   (fn [& _] (throw (ex-info "handoff failed for agent implementer" {}))))]
       (is (= 1 exit))
-      (is (str/includes? err "Agent System Error"))
-      (is (not (str/includes? out "Agent System Error"))))))
+      (is (str/includes? err "Agent system error"))
+      (is (not (str/includes? out "Agent system error"))))))

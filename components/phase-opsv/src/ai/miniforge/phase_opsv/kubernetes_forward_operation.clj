@@ -8,7 +8,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} definition
-  [input-schema & {:keys [effect-id readiness prepare native issue invoke admit track-commit
+  [input-schema & {:keys [effect-id readiness prepare native issue invoke admit track-commit track-transaction
                           material observation-key material-observation-key]
                    :or {admit identity
                         material-observation-key :load/observation}}]
@@ -23,6 +23,7 @@
      :issue issue
      :invoke invoke
      :track-commit track-commit
+     :track-transaction track-transaction
      :material material
      :observation-key observation-key
      :material-observation-key material-observation-key}))

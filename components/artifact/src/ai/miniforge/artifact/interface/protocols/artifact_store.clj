@@ -24,20 +24,31 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defprotocol ^{:stratum 0} ArtifactStore
-  "Protocol for artifact persistence and retrieval."
+  "Miniforge's mutable artifacts. An adapter may store a change after it
+   returns: `close` says whether all of them were stored."
 
   (save [this artifact]
-    "Persist an artifact. Returns the artifact ID.")
+    "Store `artifact` under its `:artifact/id` and return the id. It
+     replaces the one stored there, except for its links: the parents and
+     children already stored are kept, and its own are added to them.")
 
   (load-artifact [this id]
-    "Retrieve an artifact by ID. Returns nil if not found.")
+    "The artifact stored under `id`, or nil when there is none. It equals
+     the one saved but for its links: each is listed once, in no promised
+     order, and a field without any may be missing.")
 
   (query [this criteria]
-    "Find artifacts matching criteria. Returns vector of artifacts.")
+    "A vector of the stored artifacts whose `:artifact/id`,
+     `:artifact/type` and `:artifact/version` equal those that `criteria`
+     names. An empty map names none, so it finds them all.")
 
   (link [this parent-id child-id]
-    "Establish provenance link between parent and child artifacts.
-     Returns true on success.")
+    "Add `child-id` to the parent's children and `parent-id` to the child's
+     parents, and return true. Linking the two again changes nothing.
+     Returns false, and changes nothing, when either is not stored or they
+     are the same.")
 
   (close [this]
-    "Close the store and release resources."))
+    "Finish storing the saves and links made so far, and release the store.
+     Returns true when a store opened next has them all, and false when it
+     may not."))

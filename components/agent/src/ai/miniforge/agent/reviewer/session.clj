@@ -47,7 +47,7 @@
                                    :disallowed-tools reviewer-disallowed-tools))
                ;; Thread the worktree cwd like the other roles — CWD-dependent
                ;; backends (e.g. Cursor's project-scoped .cursor/*) need it to
-               ;; read the session's permission allowlist and the right repo root.
+               ;; read the session's permission rules and the right repo root.
                (:workdir session) (assoc :workdir (:workdir session)))
         refusal (artifact-session/cursor-allowlist-refusal session llm-client opts)]
     (cond

@@ -8,8 +8,7 @@
 
 ## Overview
 
-PR 1b of 17 that replace PR #2263. Based on main, which holds PR 1 (`fix/pr-fix-agent-config-files`, #2824, merged
-as 95f76ec09). Cursor runs with `--force`, and
+PR 1b of 17 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). Cursor runs with `--force`, and
 the only limit on its tools is the `.cursor/cli.json` allowlist in the directory it starts in. PR 1 refuses Cursor
 when that file has a link on its path. This PR refuses it in every other case where the allowlist the session
 installed is not the one Cursor would read. One check, `artifact-session/cursor-allowlist-refusal`, now takes the LLM

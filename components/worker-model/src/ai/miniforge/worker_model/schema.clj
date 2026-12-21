@@ -39,6 +39,7 @@
    [:model/audience [:= :worker/codex-model]]
    [:model/acting tenancy/ActingContext]
    [:model/invocation-grant-id :uuid]
+   [:model/context-sha256 {:optional true} [:re #"\A[0-9a-f]{64}\z"]]
    [:model/binding worker/Binding]])
 
 (defn ^{:stratum 0} utf8-text? [x]
@@ -48,6 +49,7 @@
   [:map {:closed true}
    [:effect-directory :string]
    [:authenticate! fn?]
+   [:admit! {:optional true} fn?]
    [:current-lease! fn?]
    [:current-grant! fn?]
    [:authorize! fn?]

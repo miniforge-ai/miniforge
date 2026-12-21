@@ -18,6 +18,7 @@
 (ns ai.miniforge.job-service.execution-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.fixtures :as fixtures]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as store]
@@ -254,6 +255,27 @@
       (is (= {:readiness/write? true} (service/readiness svc)))
       (is (true? ((:launch/claim! @queued)))))))
 
+(deftest ^{:stratum 2} test-runner-store-outage-blocks-admissions-and-claims
+  (let [backing (store/memory-store)
+        queued (atom nil)
+        available? (atom true)
+        adapter (reify runner/JobRunner
+                  (start! [_ launch] (reset! queued launch) (queued-answer launch))
+                  (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+                  runner/WriteReadiness
+                  (write-ready? [_] @available?))
+        svc (service/service (fixtures/ports {:store backing :runner adapter}))
+        run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+    (reset! available? false)
+    (is (= {:readiness/write? false} (service/readiness svc)))
+    (is (= :anomalies.job-service/not-write-ready
+           (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "initial")))))
+    (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @queued)))))
+    (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
+    (reset! available? true)
+    (is (= {:readiness/write? true} (service/readiness svc)))
+    (is (true? ((:launch/claim! @queued))))))
+
 (deftest ^{:stratum 2} test-recovery-can-recheck-a-single-exact-candidate
   (let [ledger (store/memory-store)
         refused (fixtures/recording-runner (constantly fixtures/down))
@@ -287,6 +309,38 @@
     (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch)))))
     (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
     (is (empty? (execution-states ledger run-id)))))
+
+(deftest ^{:stratum 2} test-running-recovery-keeps-the-original-attempt-and-reauthorizes
+  (let [ledger (store/memory-store)
+        initial-launch (atom nil)
+        recovered-launch (atom nil)
+        allowed? (atom true)
+        adapter (reify runner/JobRunner
+                  (start! [_ launch] (reset! initial-launch launch) (queued-answer launch))
+                  (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+                  runner/RunningRecovery
+                  (recover! [_ launch] (reset! recovered-launch launch) (queued-answer launch)))
+        svc (service/service (fixtures/ports {:store ledger :runner adapter}))
+        id (get-in (submit svc "recover") [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger id))
+        authorize! (fn [_] @allowed?)]
+    (is (= :not-running (:recovery/result (service/recover-running-run! svc scope id authorize!))))
+    (is (= 1 (:launch/attempt @initial-launch)))
+    (is (true? ((:launch/claim! @initial-launch))))
+    (is (= :anomalies.job-service/recovery-scope-mismatch
+           (anomaly/subtype (:recovery/result (service/recover-running-run! svc (pop scope) id authorize!)))))
+    (is (= {:job-runner/run-id id} (:recovery/result (service/recover-running-run! svc scope id authorize!))))
+    (is (= 1 (:launch/recovery-attempt @recovered-launch)))
+    (reset! allowed? false)
+    (is (not (true? ((:launch/claim! @recovered-launch)))))
+    (is (nil? ((:launch/finish! @recovered-launch) :failed)))
+    (is (= [:running] (execution-states ledger id)))
+    (reset! allowed? true)
+    (is (true? ((:launch/claim! @recovered-launch))))
+    ((:launch/finish! @recovered-launch) :completed)
+    (is (= [:running :completed] (execution-states ledger id)))
+    (is (= 1 (get-in (store/read-run ledger id) [:job-store/run :run/attempt])))
+    (is (= :not-running (:recovery/result (service/recover-running-run! svc scope id authorize!))))))
 
 (comment
   (test-submit-launches-only-the-winning-admission))

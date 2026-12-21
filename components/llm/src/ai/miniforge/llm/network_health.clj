@@ -18,13 +18,12 @@
 (ns ai.miniforge.llm.network-health
   "URL-driven network connectivity probe.
 
-   Detects connectivity loss to an upstream HTTP endpoint before the
-   per-phase progress monitor's stagnation timer would (2-3 minutes of
-   dead air). The 2026-06-04 eliminate-requiring-resolve dogfood post-
-   mortem identified network drops as an undetected failure mode — a
-   CLI agent waits on socket I/O indefinitely when its provider goes
-   away, looking identical to a model 'thinking' until the slow
-   stagnation cutoff fires.
+   Detects connectivity loss to an upstream HTTP endpoint well before the
+   stream's idle timeout would. The 2026-06-04 eliminate-requiring-resolve
+   dogfood post-mortem identified network drops as an undetected failure
+   mode — a CLI agent waits on socket I/O indefinitely when its provider
+   goes away, looking identical to a model 'thinking' until a slow
+   timeout fires.
 
    This namespace is intentionally backend-agnostic. The caller (e.g.
    `stream-exec-fn` in PR-B) resolves the provider-specific probe URL
@@ -52,7 +51,7 @@
   "Maximum time a single probe is allowed to wait for an HTTP response
    before being considered failed. 3s is a generous ceiling — a healthy
    provider responds in <500ms; a 3s ceiling tolerates a slow CDN edge
-   without making the probe itself a stagnation source."
+   without making the probe itself a source of false drops."
   3000)
 
 (def ^{:stratum 0} ^:private https-proxy-env-vars

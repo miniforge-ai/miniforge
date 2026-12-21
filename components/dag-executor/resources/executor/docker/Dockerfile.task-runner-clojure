@@ -1,12 +1,39 @@
 # Clojure Task Runner Container Image
 # Extended image with Clojure tooling for Clojure/ClojureScript projects
 #
-# Build: docker build -t miniforge/task-runner-clojure:latest -f Dockerfile.task-runner-clojure .
+# Build: podman build -t docker.io/miniforge/task-runner-clojure:latest -f Dockerfile.task-runner-clojure .
+#   (or docker build; the name is the :clojure entry of runtime/images.edn)
 #
-# Note: Uses Debian-based image (not Alpine) for glibc compatibility with
-# babashka and clj-kondo native binaries on ARM64.
+# Note: Uses an Ubuntu-based JDK image (not Alpine) for glibc compatibility
+# with the clj-kondo native binary on ARM64.
+#
+# Every download is pinned: the base image by digest (its multi-arch index),
+# each tool by version and by the sha256 its project publishes for that
+# release file, checked before the file is used. Nothing is piped into a
+# shell. To update a tool, change its version and both sums together. The
+# RUN steps are POSIX sh: podman's default OCI image format ignores SHELL.
 
-FROM eclipse-temurin:21-jdk
+FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d
+
+# Node.js: nodejs.org/dist/v<version>/SHASUMS256.txt
+ARG NODE_VERSION=22.24.0
+ARG NODE_SHA256_ARM64=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152
+ARG NODE_SHA256_AMD64=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+# Clojure CLI: the release's linux-install.sh, which checks its own tarball's sha256
+ARG CLOJURE_VERSION=1.12.8.1686
+ARG CLOJURE_INSTALL_SHA256=c688df4b6a1308e9361d04592ccca57b4c206c1bf9cb77e65fc814954ecdf86e
+# Babashka: babashka-<version>-linux-<arch>-static.tar.gz.sha256
+ARG BB_VERSION=1.13.231
+ARG BB_SHA256_ARM64=e8aec8434509c49bc9b608f674a859cbb479ba62e92e70d73016068bfce377a2
+ARG BB_SHA256_AMD64=9ab4211e8570044ce0d92521393ee38a15a5acacbf694f9cce98a88c5cdcbfa8
+# clj-kondo: clj-kondo-<version>-linux-<arch>.zip.sha256
+ARG CLJ_KONDO_VERSION=2026.12.07
+ARG CLJ_KONDO_SHA256_ARM64=a7f3b2572906740bc6522d7b9fb3ec39880c7d1ecf2497611d2fec3c7d0384dd
+ARG CLJ_KONDO_SHA256_AMD64=017d945ab796fc47b72a155d3dd4d5d5377f898d2582a77c356d2a229239138f
+# GitHub CLI: gh_<version>_checksums.txt
+ARG GH_VERSION=2.107.0
+ARG GH_SHA256_ARM64=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+ARG GH_SHA256_AMD64=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
 
 # Install essential tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -18,38 +45,121 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     ca-certificates \
     unzip \
+    xz-utils \
     # For native compilation
     build-essential \
-    # Node.js for ClojureScript (use NodeSource for newer version)
-    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Clojure CLI tools
-RUN curl -L -O https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh && \
-    chmod +x linux-install.sh && \
-    ./linux-install.sh && \
-    rm linux-install.sh
+# Node.js, for ClojureScript
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) arch=arm64; sum="$NODE_SHA256_ARM64" ;; \
+      amd64) arch=x64;   sum="$NODE_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="node-v${NODE_VERSION}-linux-${arch}.tar.xz" && \
+    curl -fsSLo "/tmp/$file" "https://nodejs.org/dist/v${NODE_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    tar -xJf "/tmp/$file" -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude CHANGELOG.md --exclude LICENSE --exclude README.md && \
+    rm "/tmp/$file" && \
+    node --version
 
-# Install Babashka for scripting
-RUN curl -sLO https://raw.githubusercontent.com/babashka/babashka/master/install && \
-    chmod +x install && \
-    ./install && \
-    rm install
+# Clojure CLI
+RUN curl -fsSLo /tmp/linux-install.sh \
+      "https://github.com/clojure/brew-install/releases/download/${CLOJURE_VERSION}/linux-install.sh" && \
+    echo "${CLOJURE_INSTALL_SHA256}  /tmp/linux-install.sh" | sha256sum -c - && \
+    cd /tmp && bash /tmp/linux-install.sh && \
+    rm /tmp/linux-install.sh && \
+    command -v clojure
 
-# Install clj-kondo for linting
-RUN curl -sLO https://raw.githubusercontent.com/clj-kondo/clj-kondo/master/script/install-clj-kondo && \
-    chmod +x install-clj-kondo && \
-    ./install-clj-kondo && \
-    rm install-clj-kondo
+# Babashka, for scripting
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) arch=aarch64; sum="$BB_SHA256_ARM64" ;; \
+      amd64) arch=amd64;   sum="$BB_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="babashka-${BB_VERSION}-linux-${arch}-static.tar.gz" && \
+    curl -fsSLo "/tmp/$file" "https://github.com/babashka/babashka/releases/download/v${BB_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    tar -xzf "/tmp/$file" -C /usr/local/bin --no-same-owner bb && \
+    rm "/tmp/$file" && \
+    bb --version
 
-# Install GitHub CLI (for PR creation inside container)
-RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg && \
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-      | tee /etc/apt/sources.list.d/github-cli.list > /dev/null && \
-    apt-get update && apt-get install -y --no-install-recommends gh && \
-    rm -rf /var/lib/apt/lists/*
+# clj-kondo, for linting
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) arch=aarch64; sum="$CLJ_KONDO_SHA256_ARM64" ;; \
+      amd64) arch=amd64;   sum="$CLJ_KONDO_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="clj-kondo-${CLJ_KONDO_VERSION}-linux-${arch}.zip" && \
+    curl -fsSLo "/tmp/$file" "https://github.com/clj-kondo/clj-kondo/releases/download/v${CLJ_KONDO_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    unzip -o "/tmp/$file" clj-kondo -d /usr/local/bin && \
+    chmod 755 /usr/local/bin/clj-kondo && \
+    rm "/tmp/$file" && \
+    clj-kondo --version
+
+# GitHub CLI, for PR creation inside the container. The release tarball, not
+# the apt repository: its index carries only the newest gh, so a pinned apt
+# version stops resolving at the next gh release.
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) arch=arm64; sum="$GH_SHA256_ARM64" ;; \
+      amd64) arch=amd64; sum="$GH_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="gh_${GH_VERSION}_linux_${arch}.tar.gz" && \
+    curl -fsSLo "/tmp/$file" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    tar -xzf "/tmp/$file" -C /tmp --no-same-owner && \
+    install -m 755 "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh && \
+    rm -rf "/tmp/$file" "/tmp/gh_${GH_VERSION}_linux_${arch}" && \
+    gh --version
+
+# Agent CLIs, at the fixed paths the task-capsule image contract names:
+# /opt/miniforge/bin/claude and /opt/miniforge/bin/codex. Each is pinned by
+# version, and each sum below is the one its publisher lists for that
+# version and platform: claude's from
+# https://downloads.claude.ai/claude-code-releases/<version>/manifest.json,
+# codex's from the rust-v<version> release's codex-package_SHA256SUMS on
+# github.com/openai/codex. Codex ships static musl builds, which run on
+# glibc too.
+ARG CLAUDE_VERSION=2.1.332
+ARG CLAUDE_SHA256_ARM64=50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0
+ARG CLAUDE_SHA256_AMD64=a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026
+ARG CODEX_VERSION=0.177.4
+ARG CODEX_SHA256_ARM64=708fa553af00bb0ced3695b4d461517a27274aa95bb0d4431061e71f962c0f94
+ARG CODEX_SHA256_AMD64=5723c51c71532ed4b14f842a1378b1662ec893164613f639aa61a6bdb13248e9
+
+ENV PATH=/opt/miniforge/bin:$PATH \
+    DISABLE_AUTOUPDATER=1
+
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) platform=linux-arm64; sum="$CLAUDE_SHA256_ARM64" ;; \
+      amd64) platform=linux-x64; sum="$CLAUDE_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSLo /tmp/claude \
+      "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/$platform/claude" && \
+    echo "$sum  /tmp/claude" | sha256sum -c - && \
+    install -D -m 755 /tmp/claude /opt/miniforge/bin/claude && \
+    rm /tmp/claude && \
+    /opt/miniforge/bin/claude --version
+
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) target=aarch64-unknown-linux-musl; sum="$CODEX_SHA256_ARM64" ;; \
+      amd64) target=x86_64-unknown-linux-musl; sum="$CODEX_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="codex-package-$target.tar.gz" && \
+    curl -fsSLo "/tmp/$file" \
+      "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    mkdir -p /opt/miniforge/codex /opt/miniforge/bin && \
+    tar -xzf "/tmp/$file" -C /opt/miniforge/codex && \
+    rm -rf "/tmp/$file" /opt/miniforge/codex/codex-resources/voice && \
+    chown -R 0:0 /opt/miniforge/codex && \
+    ln -s /opt/miniforge/codex/bin/codex /opt/miniforge/bin/codex && \
+    /opt/miniforge/bin/codex --version
 
 # Configure git
 RUN git config --global user.email "miniforge@miniforge.ai" && \

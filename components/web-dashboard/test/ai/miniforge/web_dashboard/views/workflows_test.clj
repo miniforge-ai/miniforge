@@ -38,7 +38,7 @@
 (defn- ^{:stratum 0} workflows-page-html
   "The workflows page for `workflows`, rendered without the layout."
   [workflows]
-  (str (h/html (sut/workflows-view (fn [_title body] body) workflows))))
+  (str (h/html (sut/workflows-view (fn [_pane _title body] body) workflows))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,7 +60,7 @@
                                           :dependency/kind :provider
                                           :dependency/status :unavailable}}
           result (render-str (sut/workflow-detail-panel workflow []))]
-      (is (str/includes? result "Dependency Health"))
+      (is (str/includes? result "Dependency health"))
       (is (str/includes? result "Anthropic"))
       (is (str/includes? result "Unavailable"))
       (is (str/includes? result "Provider"))
@@ -109,7 +109,7 @@
 (deftest ^{:stratum 1} workflow-list-fragment-empty-state-is-text-only
   (let [result (render-str (sut/workflow-list-fragment []))]
     (testing "empty list explains how to start a run"
-      (is (str/includes? result "No Workflows Yet"))
+      (is (str/includes? result "No workflows yet"))
       (is (str/includes? result "miniforge workflow run")))
     (testing "no emoji icon above the heading"
       (is (not (str/includes? result "⚙")))

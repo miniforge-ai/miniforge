@@ -4,22 +4,13 @@
 (ns ai.miniforge.runtime-signing.hmac
   "HMAC-SHA256 over the lossless canonical encoding of a value."
   (:require
-   [ai.miniforge.runtime-signing.canonical :as canonical])
+   [ai.miniforge.runtime-signing.canonical :as canonical]
+   [ai.miniforge.runtime-signing.mac :as mac])
   (:import
    [java.nio CharBuffer]
-   [java.nio.charset CodingErrorAction StandardCharsets]
-   [java.security MessageDigest]
-   [javax.crypto Mac]
-   [javax.crypto.spec SecretKeySpec]))
+   [java.nio.charset CodingErrorAction StandardCharsets]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} algorithm "HmacSHA256")
-
-(defn ^{:stratum 0} hex
-  "Lowercase hex of a byte array."
-  [^bytes bs]
-  (apply str (map #(format "%02x" (bit-and (int %) 0xff)) bs)))
 
 (defn- ^{:stratum 0} utf8
   "Strict UTF-8 bytes of `s`. Throws on malformed text, such as an
@@ -35,24 +26,27 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} sign
+(defn ^{:stratum 1} canonical-bytes
+  "Encode one v1 signing value as strict UTF-8."
+  [value]
+  (utf8 (canonical/encode value)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} sign
   "Hex HMAC-SHA256 of `value`'s canonical encoding under `key-bytes`.
    Throws when `value` cannot be encoded losslessly: signing it is a
    programmer error."
-  [^bytes key-bytes value]
-  (let [mac (Mac/getInstance algorithm)]
-    (.init mac (SecretKeySpec. key-bytes algorithm))
-    (hex (.doFinal mac (utf8 (canonical/encode value))))))
-
-;------------------------------------------------------------------------------ Layer 2
+  [key-bytes value]
+  (mac/code key-bytes (canonical-bytes value)))
 
 (defn ^{:stratum 2} signed?
   "True only when `signature` is the signature of `value` under `key-bytes`.
    Compared in constant time; never throws on untrusted input."
-  [^bytes key-bytes value signature]
+  [key-bytes value signature]
   (try
     (and (string? signature)
-         (MessageDigest/isEqual (utf8 (sign key-bytes value)) (utf8 signature)))
+         (mac/code? key-bytes (canonical-bytes value) signature))
     (catch Exception _ false)))
 
 (comment

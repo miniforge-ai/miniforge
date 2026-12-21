@@ -21,7 +21,12 @@
             [clojure.string :as str]
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
-            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]))
+            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+            [ai.miniforge.agent.implementer.session :as implementer-session]
+            [ai.miniforge.agent.planner.session :as planner-session]
+            [ai.miniforge.agent.releaser :as releaser]
+            [ai.miniforge.agent.reviewer.session :as reviewer-session]
+            [ai.miniforge.agent.tester :as tester]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -160,6 +165,14 @@
       (spit (io/file wt ".miniforge" "plan.edn") plan-edn-str))
     (.getPath wt)))
 
+(defn- ^{:stratum 0} writing-plan
+  "A with-session body that writes `plan-edn-str` to .miniforge/plan.edn
+   in the session's worktree, as an agent does, and returns `result`."
+  [plan-edn-str result]
+  (fn [session]
+    (spit (io/file (:workdir session) ".miniforge" "plan.edn") plan-edn-str)
+    result))
+
 (deftest ^{:stratum 0} read-worktree-artifact-nil-args-test
   (testing "returns nil for nil workdir or nil role (no throw)"
     (is (nil? (session/read-worktree-artifact nil :plan)))
@@ -262,7 +275,7 @@
       (is (some #(= "Write(**)" %) allow))
       (testing "Write/Edit/MultiEdit collapse to a single Write(**) rule"
         (is (= 1 (count (filter #(= "Write(**)" %) allow)))))))
-  (testing "default-deny: disallowing all write tools drops the write rule"
+  (testing "disallowing all write tools drops the write allow"
     (let [allow (session/cursor-permission-allow session/mcp-tools ["Write" "Edit" "MultiEdit"])]
       (is (not (some #(= "Write(**)" %) allow)))
       (is (some #(str/starts-with? % "Mcp(") allow))))
@@ -286,6 +299,44 @@
                  (set (get-in config ["permissions" "deny"])))))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
+
+(deftest ^{:stratum 0} write-cursor-permissions-role-deny-test
+  (let [tmp     (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-deny-" (random-uuid)))
+        managed (set session/cursor-permission-deny)
+        deny-of (fn [disallowed]
+                  (let [root (io/file tmp (str (random-uuid)))]
+                    (.mkdirs root)
+                    (-> (session/write-cursor-permissions! (str root) session/mcp-tools disallowed)
+                        slurp
+                        json/parse-string
+                        (get-in ["permissions" "deny"])
+                        set)))]
+    (try
+      (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
+        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
+               (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))))
+      (testing "a role that keeps Write(**) gets no Read(**): Cursor's edit tool reads the file it edits"
+        (is (= managed (deny-of ["Read" "Grep" "Glob" "LS" "Agent"])) "implementer-shaped")
+        (is (= managed (deny-of ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])) "tester-shaped")
+        (is (= (conj managed "Shell(*)") (deny-of ["Read" "Bash" "Grep" "Glob" "Agent" "LS"])) "planner-shaped"))
+      (testing "a role that drops any write tool loses Write(**) and keeps the Read(**) deny"
+        (is (= (into managed ["Read(**)" "Write(**)"]) (deny-of ["Read" "Edit"]))))
+      (testing "a role with no disallowed tools adds no role deny"
+        (is (= managed (deny-of nil)))
+        (is (= managed (deny-of []))))
+      (testing "a dropped tool with no Cursor rule form adds no deny"
+        (is (= managed (deny-of ["Grep" "Glob" "LS" "Agent" "WebSearch" "WebFetch"]))))
+      (finally
+        (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
+
+(deftest ^{:stratum 0} cursor-role-deny-from-each-roles-own-list-test
+  (testing "each role's own disallowed-tools give its Cursor deny rules; only the reviewer, which cannot write, denies Read(**)"
+    (doseq [[tools expected] [[#'reviewer-session/reviewer-disallowed-tools #{"Read(**)" "Shell(*)" "Write(**)"}]
+                              [#'planner-session/planner-disallowed-tools #{"Shell(*)"}]
+                              [#'implementer-session/implementer-disallowed-tools #{}]
+                              [#'tester/tester-disallowed-tools #{}]
+                              [#'releaser/releaser-disallowed-tools #{"Shell(*)"}]]]
+      (is (= expected (set (cli-config/cursor-permission-role-deny @tools))) (str (symbol tools))))))
 
 (deftest ^{:stratum 0} write-cursor-permissions-narrows-on-rewrite-test
   (testing "rewriting with a narrower disallow set shrinks the allowlist"
@@ -342,6 +393,37 @@
           (cleanup-fn (str cli) (.getBytes original))
           (is (= original (slurp cli)) "cleanup restores the exact original")
           (is (= ["cli.json"] (vec (.list dir))) "no other file is left in .cursor"))
+        (finally
+          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
+
+(deftest ^{:stratum 0} session-allow-list-is-the-roles-only-test
+  (testing "a project cli.json with broad allows and another key: the session file holds the role's allow and only permissions; cleanup restores it"
+    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
+                       (str "cursor-perms-broad-" (random-uuid)))
+          cli (io/file tmp ".cursor" "cli.json")
+          original (json/generate-string {"permissions" {"allow" ["Shell(*)" "Write(**)" "Read(**)"]
+                                                         "deny" ["Shell(rm)"]
+                                                         "comment" "a project note"}
+                                          "approvalMode" "unrestricted"})
+          disallowed ["Write" "Edit" "MultiEdit"]]
+      (try
+        (.mkdirs (.getParentFile cli))
+        (spit cli original)
+        (let [s (session/write-mcp-config! (session/create-session! {:workdir (str tmp)}))]
+          (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
+                 (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
+              "the session's first write, with no role's disallowed tools, adds no project allow")
+          (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "the first write keeps no other project key")
+          (session/write-cursor-permissions-for-session! s disallowed)
+          (let [perms (get (json/parse-string (slurp cli)) "permissions")]
+            (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
+            (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
+            (is (= (set (concat ["Shell(rm)" "Write(**)"] session/cursor-permission-deny)) (set (get perms "deny")))
+                "the project's deny, the role's write deny and the managed denies")
+            (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
+            (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
+          (session/cleanup-session! s))
+        (is (= original (slurp cli)) "cleanup restores the project's exact bytes")
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
@@ -620,12 +702,12 @@
     ;; If the agent wrote plan.edn but it contains malformed EDN, the parse
     ;; warning (:warn/worktree-artifact-parse) is the correct diagnostic.
     ;; :warn/no-artifact-found must NOT also fire — the file DID exist.
-    (let [wt  (make-worktree-with-plan "{{{invalid edn not parseable")
+    (let [wt  (make-worktree-with-plan nil)
           err (java.io.StringWriter.)
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :bad-edn)))
+          (session/with-session ctx (writing-plan "{{{invalid edn not parseable" :bad-edn)))
         (let [stderr (str err)]
           (is (str/includes? stderr "failed to parse worktree artifact")
               "parse WARN must still fire to alert on the malformed file")
@@ -665,7 +747,7 @@
   [calls outputs-stdout]
   (fn [_executor _env-id cmd _opts]
     (swap! calls conj cmd)
-    {:data {:stdout (if (outputs-read? cmd) outputs-stdout "")}}))
+    {:ok? true :data {:exit-code 0 :stdout (if (outputs-read? cmd) outputs-stdout "")}}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -839,11 +921,11 @@
     ;; Container-promotion path: agent wrote .miniforge/plan.edn into the
     ;; worktree but did not call MCP submit_artifact. WARN must be suppressed
     ;; because the primary submission channel was satisfied.
-    (let [wt     (make-worktree-with-plan (pr-str (plan-artifact)))
+    (let [wt     (make-worktree-with-plan nil)
           err    (java.io.StringWriter.)
           ctx    {:execution/worktree-path wt}
           result (binding [*err* err]
-                   (session/with-session ctx (constantly :worktree-only)))]
+                   (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))]
       (try
         (is (= :worktree-only (:llm-result result)))
         (is (map? (get (:worktree-artifacts result) :plan))
@@ -885,12 +967,12 @@
     ;; Normal Write-based submission: agent wrote .miniforge/plan.edn, skipped
     ;; MCP submit_artifact. Should surface a diagnostic INFO (not a WARN) so
     ;; operators can confirm the worktree-promotion path was used.
-    (let [wt  (make-worktree-with-plan (pr-str (plan-artifact)))
+    (let [wt  (make-worktree-with-plan nil)
           err (java.io.StringWriter.)
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :worktree-only)))
+          (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))
         (let [stderr (str err)]
           (is (str/includes? stderr "MCP artifact not submitted")
               "INFO must note that MCP was skipped and worktree-promotion succeeded")

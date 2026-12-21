@@ -28,7 +28,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} mock-layout [title body]
+(defn ^{:stratum 0} mock-layout [_pane title body]
   [:html [:head [:title title]] [:body body]])
 
 (defn ^{:stratum 0} flat-strings
@@ -143,9 +143,9 @@
   (testing "fleet-view contains action buttons"
     (let [fleet-state {:summary {} :trains [] :last-sync nil}
           result (sut/fleet-view mock-layout fleet-state)]
-      (is (contains-string? result "Run Workflow"))
+      (is (contains-string? result "Run workflow"))
       (is (contains-string? result "Repo"))
-      (is (contains-string? result "Discover Repos"))
+      (is (contains-string? result "Discover repos"))
       (is (contains-string? result "Sync PRs"))))
   (testing "no button stands in for an action the server cannot run"
     (let [result (sut/fleet-view mock-layout {:summary {} :trains [] :last-sync nil})]
@@ -252,7 +252,7 @@
                  :train/ready-to-merge [5]}
           result (sut/train-detail-view mock-layout train)]
       (is (contains-string? result "Pause"))
-      (is (contains-string? result "Merge Next"))
+      (is (contains-string? result "Merge next"))
       ;; API endpoints include train-id
       (is (contains-string? result (str train-id))))))
 

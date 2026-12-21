@@ -15,6 +15,13 @@ stickers, passes) across repos; the tenancy/routing stories live in
    the wiggle test (gates), the two notebooks (evidence bundles +
    event stream), the porch (operator console). Grown-up translation
    table at the end.
+2. [The Moon That Nearly Had Two Noses](the-moon-with-two-noses.html) —
+   Pip and Dot take turns painting the moon. The dragon team paints next door.
+   Each robot needs a current pass, and each painting job gets its own booth.
+   See the [workflow identity diagrams](../diagrams/README.md#attested-workflow-identity).
+3. [The Last Paper Star](the-last-paper-star.html) — The red button stops the silver star.
+   Why does Bea’s gold star keep flying?
+   See the [launch coordinator design](../launch-coordinator.md).
 
 These files are CANONICAL here and projected to
 `https://miniforge.ai/architectures/` by

@@ -61,7 +61,7 @@
   "Attach the anomaly for a review that produced no verdict, as
    `attach-stagnated-anomaly` does for its verdict, so the workflow runner
    and evidence bundle report what happened. The message is the reviewer's
-   own error (the `stream-idle` or `stagnation` detail of a timeout, or why
+   own error (the `stream-idle` or `hard-limit` detail of a timeout, or why
    the reviewer never ran), else the catalog text under `fallback-key`."
   [ctx category fallback-key]
   (let [msg (or (get-in ctx [:phase :result :error :message])

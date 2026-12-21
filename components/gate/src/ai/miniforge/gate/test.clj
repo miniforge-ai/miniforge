@@ -55,8 +55,10 @@
    test command), and on a success that counted no tests — a verify that
    could not count its tests has not passed them. The one zero-test pass is
    a change-aware runner reporting nothing to test (`:no-tests?`), recorded
-   as a :nothing-to-test warning. The verify :failures ride on the gate
-   error so the implementer's gate-denial section names the tests to fix."
+   as a :nothing-to-test warning, unless the task was reported already done
+   (`:already-done-claim?`): a claim no test ran for is not verified. The
+   verify :failures ride on the gate error so the implementer's gate-denial
+   section names the tests to fix."
   [result]
   (let [metrics    (:metrics result)
         fail-count (get metrics :fail-count 0)
@@ -82,6 +84,14 @@
                  :message (or (get-in result [:error :message])
                               (:summary result)
                               (messages/t :tests-pass/verify-error))
+                 :failures failures}]}
+
+      (and (zero? pass-count) (:no-tests? metrics) (:already-done-claim? metrics))
+      {:passed? false
+       :pass-count 0
+       :fail-count 0
+       :errors [{:type :claim-untested
+                 :message (messages/t :tests-pass/claim-untested)
                  :failures failures}]}
 
       (and (zero? pass-count) (:no-tests? metrics))

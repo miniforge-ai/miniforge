@@ -5,6 +5,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.runtime-signing.fixtures :as fixtures]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.key-file :as key-file]
    [ai.miniforge.runtime-signing.key-material :as material]
@@ -35,19 +36,19 @@
   "How long a key load may take on a FIFO before the test counts it as hung."
   5000)
 
-(defn- ^{:stratum 0} key-file []
-  (io/file (.toFile (Files/createTempDirectory "signing" (into-array FileAttribute [])))
-           "keys" "runtime-signing.key"))
+(def ^{:stratum 0} key-file fixtures/key-file)
+
+(def ^{:stratum 0} mode fixtures/mode)
 
 (defn- ^{:stratum 0} nan
   "A NaN boxed afresh on each call, so two of them are distinct objects."
   []
   (Double/valueOf (/ 0.0 (double (count [])))))
 
-(defn- ^{:stratum 0} mode [file]
-  (PosixFilePermissions/toString
-   (Files/getPosixFilePermissions (.toPath file)
-                                  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
+(deftest ^{:stratum 0} a-known-key-gives-a-known-signature-test
+  (testing "given a key of 32 zero bytes → the HMAC-SHA256 another implementation computes over {#keyword[nil \"a\"] 1}, so a stored signature keeps verifying"
+    (is (= "278f83ad9001b49c86804026bb1a23da00fc5c9f845021e0e83a4ca57458e7e3"
+           (signing/sign (byte-array 32) {:a 1})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -127,6 +128,7 @@
       (is (string? (signing/sign k nested)))
       (is (< (- (System/nanoTime) started) linear-time-budget-ns)
           "map keys nested 30 deep sign in linear, not exponential, time"))
+    (is (thrown? IllegalArgumentException (signing/canonical-bytes (nth (iterate vector nil) 65))))
     (let [deep (reduce (fn [inner _] [inner]) 1 (range 100000))]
       (is (thrown? IllegalArgumentException (signing/sign k deep)))
       (is (false? (signing/signed? k deep (apply str (repeat 64 "0"))))
