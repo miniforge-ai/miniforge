@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent.artifact-session-test
   (:require [clojure.test :as test :refer [deftest testing is]]
             [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
@@ -413,6 +414,8 @@
                        (str "cursor-perms-session-" (random-uuid)))]
       (try
         (.mkdirs tmp)
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
         (let [path (session/write-cursor-permissions-for-session!
                     {:config-root (str tmp) :mcp-allowed-tools session/mcp-tools}
                     ["Write" "Edit" "MultiEdit"])
@@ -430,6 +433,9 @@
                           slurp json/parse-string (#(get-in % ["permissions" "deny"]))
                           (filterv #(str/starts-with? % "Mcp("))))]
       (try
+        (.mkdirs tmp)
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
         (is (= ["Mcp(artifact:context_write)"] (mcp-deny :reviewer)))
         (is (= [] (mcp-deny :implementer)))
         (finally
@@ -468,6 +474,8 @@
           disallowed ["Write" "Edit" "MultiEdit"]]
       (try
         (.mkdirs (.getParentFile cli))
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
         (spit cli original)
         (let [s (session/write-mcp-config! (assoc (session/create-session! {:workdir (str tmp)}) :role :implementer))]
           (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
@@ -478,8 +486,10 @@
           (let [perms (get (json/parse-string (slurp cli)) "permissions")]
             (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
             (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
-            (is (= (set (concat ["Shell(rm)" "Write(**)"] (cli-config/cursor-managed-deny))) (set (get perms "deny")))
-                "the project's deny, the role's write deny and the managed denies")
+            (is (= (set (concat ["Shell(rm)" "Write(**)"] (cli-config/cursor-managed-deny)
+                                (cli-config/cursor-git-dir-deny (str tmp))))
+                   (set (get perms "deny")))
+                "the project's deny, the role's write deny, the managed denies and the git dir denies")
             (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
             (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
           (session/cleanup-session! s))
@@ -503,6 +513,8 @@
                       (session/cleanup-session! s))]
       (try
         (.mkdirs (.getParentFile mcp))
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
         (spit mcp original)
         (run-session!)
         (is (= original (slurp mcp)) "the project's exact bytes, not a reformatted copy")

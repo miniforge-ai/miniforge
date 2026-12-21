@@ -31,6 +31,7 @@
    [cheshire.core :as json]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -231,6 +232,49 @@
          distinct
          vec)))
 
+(defn ^{:stratum 0} git-metadata-dirs
+  "The git dir and common dir of the repository `root` is in, as git run
+   in `root` prints them: `[git-dir common-dir]`, the first absolute, the
+   second absolute or relative to `root`. Nil when git cannot answer: not
+   a repository, git missing, or any other failure, and when the first is
+   not absolute: a git that does not know `--absolute-git-dir` prints it
+   back and exits 0. A `.git` file
+   (`gitdir: <path>`, as in a linked worktree or a submodule), a linked
+   worktree's `commondir` and the environment all move them, so git is
+   asked and no file is parsed here, as in pr-lifecycle's
+   `policy-eval.git-dir/metadata`. Git runs with hooks off and with `env`
+   (a map) less the variables that bind git to one repository, so a
+   GIT_DIR this process inherited (a git hook exports one) does not answer
+   for another repository. Those are release-executor's
+   `repository-env-vars`: what `git rev-parse --local-env-vars` prints,
+   and GIT_INTERNAL_SUPER_PREFIX of git 2.11 through 2.39. A copy, as a
+   local, because release-executor depends on this component through
+   workflow."
+  [root env]
+  (try+
+   (let [repository-env-vars ["GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS"
+                              "GIT_CONFIG_COUNT" "GIT_OBJECT_DIRECTORY" "GIT_DIR" "GIT_WORK_TREE"
+                              "GIT_IMPLICIT_WORK_TREE" "GIT_GRAFT_FILE" "GIT_INDEX_FILE"
+                              "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_PREFIX"
+                              "GIT_SHALLOW_FILE" "GIT_COMMON_DIR" "GIT_INTERNAL_SUPER_PREFIX"]
+         {:keys [exit out]} (shell/sh "git" "-c" "core.hooksPath=/dev/null" "rev-parse"
+                                      "--absolute-git-dir" "--git-common-dir"
+                                      :dir (str root)
+                                      :env (apply dissoc (into {} env) repository-env-vars))
+         ;; One path per line, spaces kept: git treats them as part of the name.
+         dirs (str/split-lines (str out))]
+     (when (and (zero? exit) (= 2 (count dirs)) (.isAbsolute (io/file ^String (first dirs))))
+       dirs))
+   (catch Exception _ nil)))
+
+(defn- ^{:stratum 0} write-deny-rules
+  "`Write(T)` and `Write(T/**)` for path `T`, with `Write(T*)` when `T`
+   ends in whitespace, which Cursor trims (as `cursor-linked-path-deny`
+   writes its rules)."
+  [t]
+  [(str "Write(" t (when (re-find #"(?U)[\s\x{FEFF}]$" t) "*") ")")
+   (str "Write(" t "/**)")])
+
 (def ^{:stratum 0} ^:private cursor-write-tools
   "Native tools that Cursor collapses into the single Write(**) permission.
    Cursor cannot express a partial write restriction, so disallowing any one
@@ -374,6 +418,35 @@
   (tool-supervisor/role-tools @tool-supervisor/tool-policy role))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cursor-git-dir-deny
+  "Cursor `deny` rules for the git dir and common dir of the repository at
+   `root` (`git-metadata-dirs`, run in the canonical `root` with this
+   process's environment), or nil when git cannot say where they are. A
+   `.git` file is not a link, and the `**/.git` rules of
+   `cursor-protected-path-deny` cover only a dir named `.git`, so a git
+   dir by another name had no rule: `gitdir: metadata`, a
+   `--separate-git-dir`, or a worktree of a bare repository
+   (`main.git/worktrees/<name>`, whose common dir `main.git` holds the
+   repository's config and hooks). For each dir, `write-deny-rules` of its
+   canonical path and, when that is under the canonical `root`, of the same
+   path under `root` as written: Cursor matches the path a call writes,
+   with no link followed."
+  [root]
+  (let [^java.nio.file.Path root (-> root fs/absolutize fs/normalize)
+        canon (fn [^java.nio.file.Path p]
+                (try+ (.toPath (.getCanonicalFile (.toFile p)))
+                      (catch java.io.IOException _ p)))
+        ^java.nio.file.Path croot (canon root)]
+    (when-let [dirs (git-metadata-dirs croot (System/getenv))]
+      (->> dirs
+           (mapcat (fn [d] (let [^java.nio.file.Path c (canon (.normalize (.resolve croot ^String d)))]
+                             (cond-> [c]
+                               (.startsWith c croot) (conj (.resolve root (.relativize croot c)))))))
+           (map str)
+           distinct
+           (mapcat write-deny-rules)
+           vec))))
 
 (defn ^{:stratum 1} write-cursor-mcp-config!
   "Write or update .cursor/mcp.json with mcpServers.artifact entry.
@@ -640,7 +713,12 @@
    MCP tool its tool policy does not list (`cursor-mcp-role-deny`), next
    to the project's deny rules, the managed ones (`cursor-managed-deny`)
    and those for where links lead from the managed paths
-   (`cursor-linked-path-deny`). A rewrite keeps the denies already in
+   (`cursor-linked-path-deny`), and `git-deny`, the rules for the
+   repository's git dir and common dir (`cursor-git-dir-deny`, computed
+   when not passed). When git cannot say where those are, `git-deny` is
+   nil and the file has none of them; Cursor's check
+   (`artifact-session/write-cursor-permissions-for-session!`) then writes
+   no file and refuses Cursor. A rewrite keeps the denies already in
    the file, so within a session they only grow. The allow list is
    `cursor-permission-allow` of `allowed-tools` and `disallowed-tools`
    only; the project's allows are not carried in.
@@ -652,25 +730,28 @@
    in memory (`:mcp-config-restore`) and cleanup puts them back
    (`cleanup-cursor-permissions!`), so the project's file comes back
    byte-for-byte. Returns the path to the config file."
-  [config-root role allowed-tools disallowed-tools]
-  (let [root          (or config-root (System/getProperty "user.dir"))
-        dir           (io/file root ".cursor")
-        config-file   (io/file dir "cli.json")
-        allow         (cursor-permission-allow allowed-tools disallowed-tools)
-        role-deny     (cursor-permission-role-deny disallowed-tools)
-        mcp-deny      (cursor-mcp-role-deny (role-allowed-tools role))
-        managed-deny  (cursor-managed-deny)
-        linked-deny   (cursor-linked-path-deny root (:tool/managed-config-paths @tool-supervisor/tool-policy))
-        existing      (when (.exists config-file)
-                        (try (json/parse-string (slurp config-file))
-                             (catch Exception _ {})))
-        user-deny     (remove (set managed-deny) (get-in existing ["permissions" "deny"] []))
-        config        {"permissions" {"allow" allow
-                                      "deny" (vec (distinct (concat user-deny role-deny mcp-deny
-                                                                    managed-deny linked-deny)))}}]
-    (.mkdirs dir)
-    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
-    (str config-file)))
+  ([config-root role allowed-tools disallowed-tools]
+   (write-cursor-permissions! config-root role allowed-tools disallowed-tools
+                              (cursor-git-dir-deny (or config-root (System/getProperty "user.dir")))))
+  ([config-root role allowed-tools disallowed-tools git-deny]
+   (let [root          (or config-root (System/getProperty "user.dir"))
+         dir           (io/file root ".cursor")
+         config-file   (io/file dir "cli.json")
+         allow         (cursor-permission-allow allowed-tools disallowed-tools)
+         role-deny     (cursor-permission-role-deny disallowed-tools)
+         mcp-deny      (cursor-mcp-role-deny (role-allowed-tools role))
+         managed-deny  (cursor-managed-deny)
+         linked-deny   (cursor-linked-path-deny root (:tool/managed-config-paths @tool-supervisor/tool-policy))
+         existing      (when (.exists config-file)
+                         (try (json/parse-string (slurp config-file))
+                              (catch Exception _ {})))
+         user-deny     (remove (set managed-deny) (get-in existing ["permissions" "deny"] []))
+         config        {"permissions" {"allow" allow
+                                       "deny" (vec (distinct (concat user-deny role-deny mcp-deny
+                                                                     managed-deny linked-deny git-deny)))}}]
+     (.mkdirs dir)
+     (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
+     (str config-file))))
 
 (defn ^{:stratum 2} write-claude-settings!
   "Write Claude CLI settings JSON with PreToolUse hook for supervision.

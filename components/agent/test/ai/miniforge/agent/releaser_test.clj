@@ -20,6 +20,7 @@
   (:require
    [cheshire.core :as json]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :as test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
@@ -84,6 +85,8 @@
     (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "releaser-cursor-" (random-uuid)))]
       (try
         (.mkdirs tmp)
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
         (let [session (artifact-session/write-mcp-config!
                        (assoc (artifact-session/create-session! {:workdir (str tmp)}) :role :releaser))]
           (try
@@ -92,7 +95,9 @@
                 (#'releaser/invoke-releaser-session session {:type :fake} "prompt" "system" {} {} nil))
               (is (= ["Bash"] (:disallowed-tools @chat-opts)) "the LLM call gets the same disallowed tools"))
             (let [perms (get (json/parse-string (slurp (io/file tmp ".cursor" "cli.json"))) "permissions")]
-              (is (= (conj (set (cli-config/cursor-managed-deny)) "Shell(*)") (set (get perms "deny"))))
+              (is (= (conj (set (concat (cli-config/cursor-managed-deny) (cli-config/cursor-git-dir-deny (str tmp))))
+                           "Shell(*)")
+                     (set (get perms "deny"))))
               (is (contains? (set (get perms "allow")) "Write(**)")))
             (finally
               (artifact-session/cleanup-session! session))))
