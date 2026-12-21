@@ -132,7 +132,9 @@ Its stage run lists every record under `:publish/deliveries` as `:delivered`,
 2. A receipt that is missing, malformed, repeated, contradicted by another or
    for a record the sink was not given means the answer cannot be trusted.
    Every delivery is `:unknown`, and `:error-kind` is `:receipts`. A result
-   holding only counts has every receipt missing.
+   holding only counts has every receipt missing. One that holds something
+   other than a list under `:publish/receipts` is malformed, even with no
+   records.
 3. When the sink throws or returns an anomaly, every delivery is `:unknown`:
    it may have written some records first.
 4. When the connector does not connect, no record was sent and there are no
