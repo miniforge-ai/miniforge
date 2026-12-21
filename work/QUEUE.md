@@ -147,6 +147,19 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
 | medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
 
+## Theme — Git provider support (`git-providers`, status: planned)
+
+The PR lifecycle (create, CI status, reviews, merge) runs against
+   GitHub only: pr-lifecycle calls the gh CLI directly. N1 and N9 require
+   at least one provider, which GitHub meets, and their data contracts
+   already name more than one (:pr/provider :github, :gitlab). This theme
+   puts the PR lifecycle behind a provider protocol so GitLab-hosted repos
+   can use it.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ● | git-providers | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | scale |
+
 ## Theme — Reliability taxonomy (`reliability-taxonomy`, status: planned)
 
 A canonical failure taxonomy + reliability event schema + SLI/SLO
@@ -171,8 +184,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `control-plane-completion.spec.edn` — Control Plane Completion — Decision Wiring, Events, and Dashboard | - |
 | medium | ● | unassigned | `external-dependency-health-and-failure-attribution.spec.edn` — External dependency health and failure attribution | - |
 | medium | ● | unassigned | `fleet-supervisory-deferred.spec.edn` —  | - |
-| medium | ● | unassigned | `gitlab-support-tasks.spec.edn` — GitLab Support — Detailed Implementation Tasks | - |
-| medium | ● | unassigned | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | - |
 | medium | ● | unassigned | `knowledge-mcp-query.spec.edn` — Agent-driven rule query via lookup_policy MCP tool | - |
 | medium | ● | unassigned | `meta-agent-repair-loop-intervention.spec.edn` — Meta-agent intervention on repair-loop temporal stagnation | - |
 | medium | ● | unassigned | `migrate-runner-println-to-structured-logging.spec.edn` — Migrate workflow runner println calls to structured logging | - |
