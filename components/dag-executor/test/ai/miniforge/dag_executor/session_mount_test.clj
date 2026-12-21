@@ -106,6 +106,8 @@
       (is (= host-dir (:session-host-dir config))))
     (testing "given no root → no mount"
       (is (= {:workdir "/workspace"} (sut/with-session-mount {:workdir "/workspace"} nil "miniforge-task-1"))))
+    (testing "given a container name that is not plain → no directory, though the root's parent exists"
+      (is (= [nil nil] (map #(sut/mounted-dir root %) [".." "."]))))
     (testing "given a container that has no session directory → refused"
       (is (= :no-session-mount (get-in (sut/write-files! root "miniforge-task-1" "s-1" {"a.json" "{}"})
                                        [:error :code]))))
@@ -120,14 +122,17 @@
              (map mode [host-dir (str host-dir "/s-1") (str host-dir "/s-1/a.json")]))))
     (testing "given a session id or file name that is not plain → refused, for writes and removals"
       (doseq [r [(sut/write-files! root "miniforge-task-1" "s-1" {"../x" ""})
+                 (sut/write-files! root "miniforge-task-1" "s-1" {"a/b" ""})
                  (sut/write-files! root "miniforge-task-1" ".." {"a.json" "{}"})
+                 (sut/write-files! root "miniforge-task-1" "a/b" {"a.json" "{}"})
                  (sut/remove-files! root "miniforge-task-1" "..")]]
         (is (= :invalid-session-files (get-in r [:error :code]))))
       (is (.exists (io/file host-dir "s-1" "a.json")) "nothing under the root was removed"))
-    (testing "given a session directory made owner-only → written readable by all again"
+    (testing "given a session directory and file made owner-only → written readable by all again"
       (sut/set-mode! (.toPath (io/file host-dir "s-1")) "rwx------")
+      (sut/set-mode! (.toPath (io/file host-dir "s-1" "a.json")) "rw-------")
       (sut/write-files! root "miniforge-task-1" "s-1" {"a.json" "{}"})
-      (is (= "rwxr-xr-x" (mode (str host-dir "/s-1")))))
+      (is (= ["rwxr-xr-x" "rw-r--r--"] (map mode [(str host-dir "/s-1") (str host-dir "/s-1/a.json")]))))
     (testing "given removal → the session's directory is gone, the container's kept"
       (sut/remove-files! root "miniforge-task-1" "s-1")
       (is (not (.exists (io/file host-dir "s-1"))))
@@ -197,6 +202,9 @@
               (proto/release-environment! executor env-id)
               (is (not (.exists (io/file root env-id))))
               (is (.isDirectory (io/file root other)))
+              (with-redefs [oci-ctr/remove-container (constantly (result/ok {:released? false}))]
+                (proto/release-environment! executor other))
+              (is (.isDirectory (io/file root other)) "kept while the container is not gone")
               (proto/release-environment! executor other)
               (is (not (.exists (io/file root other)))))))))
     (sut/delete-tree! root)))

@@ -105,19 +105,21 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 1. `dag-executor.session-mount-test` (unit, no runtime):
    1. The OCI fs arguments carry the HOME tmpfs and `HOME=/home/agent`; the gate passes the session mount
       without review, and the launch plan carries it.
-   2. OCI session files on a real temp directory: the read-only mount entry, no mount without a root, a
-      container without a directory refused, an existing container directory not claimed again, modes
-      0755/0755/0644, a session id or file name that is not plain refused for writes and removals (`..`
-      included, with nothing removed), an owner-only session directory made readable by all again, removal
+   2. OCI session files on a real temp directory: the read-only mount entry, no mount without a root, no
+      directory for a container name that is not plain (`..`, `.`), a container without a directory refused, an existing
+      container directory not claimed again, modes
+      0755/0755/0644, a session id or file name that is not plain refused for writes and removals (`..` and
+      `a/b` included, with nothing removed), an owner-only session directory and file made readable by all again, removal
       keeps the container's directory, a write after the container's directory is removed fails and makes
       nothing, a new root readable by all. New directories and files get those
       modes from the usual umask (022) too; the root and the owner-only directory show that the code sets
-      them.
+      them. For a new container directory (`claim-dir!`) and a file (`write-files!` removes it and writes it
+      again) no test here tells the code's mode from the umask's.
    3. Acquire with the runtime calls stubbed: the gate checks the read-only session mount and the container
       is launched with it; an existing container directory is refused before create, and its files kept; a
       create that fails or throws and a bootstrap that fails leave no directory (the bootstrap failure also
       removes the container); two started capsules each have their directory, and releasing one removes
-      only its own.
+      only its own; a release whose container is not gone keeps its directory.
    4. `delete-tree!` removes a link, not what it points to.
    5. Worktree and Kubernetes are unsupported, and an unavailable executor returns its selection error,
       for writes and removals; host-guarded passes both calls to its delegate.
@@ -142,13 +144,13 @@ These ran under babashka on the head after merging main (`f16ac2d7d`); CI runs t
 The run first reloads `oci-cli.acquisition` with `(Boolean/valueOf (Thread/interrupted))` unboxed: babashka
 resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it does not.
 
-1. dag-executor brick suite: 53 of 53 namespaces, 598 tests, 2779 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 53 of 53 namespaces, 598 tests, 2783 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which also errors under babashka on
    main and passes on the JVM.
-2. The session-mount unit tests alone: 6 tests, 51 assertions, 0 failures. The Podman test passed (1 test) on
+2. The session-mount unit tests alone: 6 tests, 55 assertions, 0 failures. The Podman test passed (1 test) on
    `6fb85c693`, before the merge with main and the last round of review fixes; Podman's VM is down now, so it
    has not run since.
-3. 26 mutants, each run against the tests that cover it, all killed:
+3. 29 mutants, each run against the tests that cover it, all killed:
    1. The session mount read-write.
    2. No session mount.
    3. The session directory left off the gate allowlist (`with-session-mount`).
@@ -175,6 +177,9 @@ resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it 
    24. An unavailable executor's removal answering ok.
    25. A worktree executor's removal answering ok.
    26. Release removing every container's directory under the root.
+   27. `mounted-dir` not checking the container name.
+   28. Release removing the directory when the container is not gone.
+   29. `/` allowed in session ids and file names.
 
 ## Deployment Plan
 
