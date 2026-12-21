@@ -23,5 +23,13 @@
   [checks make-target]
   (core/run checks make-target))
 
+(defn ^{:stratum 0} at-once
+  "Call each of `fs`, functions of no arguments, on a thread of its own,
+   all let go at once. Their results in order. One that has not returned
+   within `timeout-ms` of the start is interrupted and gives nil. For a
+   check that races callers against each other."
+  [fs timeout-ms]
+  (core/at-once fs timeout-ms))
+
 (comment
   (run [[:check/example (constantly [true {}])]] (constantly {})))

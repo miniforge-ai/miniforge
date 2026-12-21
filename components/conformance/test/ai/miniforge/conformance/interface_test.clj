@@ -4,7 +4,9 @@
 (ns ai.miniforge.conformance.interface-test
   (:require
    [ai.miniforge.conformance.interface :as sut]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,3 +38,18 @@
            (map (juxt :check/id :check/outcome)
                 (sut/run [[:a (constantly [true {}])] [:b (constantly nil)]]
                          #(throw (ex-info "down" {}))))))))
+
+(deftest ^{:stratum 0} callers-run-at-the-same-time-test
+  (testing "given callers that each wait for all the others → none waits in vain, and results keep their order"
+    (let [others (CountDownLatch. 3)
+          caller (fn [n]
+                   (fn []
+                     (.countDown others)
+                     [n (.await others 1 TimeUnit/SECONDS)]))]
+      (is (= [[0 true] [1 true] [2 true]] (sut/at-once (map caller (range 3)) 5000))))))
+
+(deftest ^{:stratum 0} a-caller-that-does-not-return-is-interrupted-test
+  (let [stopped (promise)
+        stuck (fn [] (try @(promise) (catch InterruptedException _ (deliver stopped :stopped))))]
+    (is (= [nil :answer] (deref (future (sut/at-once [stuck (constantly :answer)] 20)) 2000 :waiting)))
+    (is (= :stopped (deref stopped 5000 :running)))))
