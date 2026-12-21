@@ -422,6 +422,14 @@
   "Alias of `cli-config/server-command`."
   cli-config/server-command)
 
+(defn- ^{:stratum 0} codex-read-root
+  "Where a host session's Codex context server reads: the explicit worktree,
+   else the source root. A Codex role without a shell reads only through
+   that server, so a server reading the source root would show a reviewer
+   the code before the work in the worktree."
+  [{:keys [explicit-workdir? workdir source-root]}]
+  (if explicit-workdir? workdir source-root))
+
 (def ^{:stratum 0} uuid-str?
   "Alias of `parsing/uuid-str?`."
   parsing/uuid-str?)
@@ -521,6 +529,7 @@
    Returns: session (for threading)"
   [session]
   (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
+        codex-cmd     (server-command (:dir session) (codex-read-root session) (:workdir session))
         config-root   (:config-root session)
         ;; A config file with a link on its path is not written, so that
         ;; neither the write nor the restore follows the link.
@@ -550,7 +559,7 @@
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
-                         :codex (cli-config/codex-supervision (:role session) srv-cmd)
+                         :codex (cli-config/codex-supervision (:role session) codex-cmd)
                          :policy :workspace-write
                          :task-context (:task-context session)
                          :phase (:phase session)})))

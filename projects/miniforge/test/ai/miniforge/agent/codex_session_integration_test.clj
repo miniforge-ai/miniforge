@@ -23,6 +23,9 @@
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.mcp-context-server.context-cache :as context-cache]
+   [ai.miniforge.mcp-context-server.main :as server-main]
+   [babashka.fs :as fs]
    [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -61,6 +64,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} codex-read
+  "What `path` reads as through the context server a Codex call `written`
+   makes starts with, parsed as the server parses its arguments."
+  [written path]
+  (let [{:keys [artifact-dir source-root workdir]} (server-main/parse-args (setting (argv written) "args"))]
+    (try
+      (context-cache/load-cache! artifact-dir source-root)
+      (context-cache/set-workdir! workdir)
+      (get-in (context-cache/handle-context-read {"path" path}) [:content 0 :text])
+      (finally (context-cache/reset-state!)))))
+
 (deftest ^{:stratum 1} codex-starts-with-the-grants-of-the-role-test
   (doseq [[where open] {"host" host-session "capsule" capsule-session}]
     (testing (str where ": the reviewer has no shell, writes nothing, and reads through the context server")
@@ -81,3 +95,18 @@
       (let [args (argv (first (open nil)))]
         (is (some #{"--sandbox=read-only"} args))
         (is (= [] (setting args "enabled_tools")))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} codex-reads-the-worktree-it-works-in-test
+  (testing "a host session whose source root is not its worktree: Codex reads the worktree"
+    (let [source (str (fs/create-temp-dir)) worktree (str (fs/create-temp-dir))]
+      (spit (str source "/notes.txt") "before the work")
+      (spit (str worktree "/notes.txt") "after the work")
+      (try
+        (let [written (session/write-mcp-config!
+                       (assoc (session/create-session! {:workdir worktree :source-root source}) :role :reviewer))]
+          (try
+            (is (= "after the work" (codex-read written "notes.txt")))
+            (finally (session/cleanup-session! written))))
+        (finally (run! fs/delete-tree [source worktree]))))))

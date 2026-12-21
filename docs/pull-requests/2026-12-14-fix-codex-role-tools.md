@@ -31,6 +31,10 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
    neither.
 3. `artifact_session.clj`, `cli_config.clj`: host and capsule sessions pass those grants
    on, with the command that starts the context server.
+   1. A host session with its own worktree starts Codex's server reading that worktree.
+      The other backends' servers still read the source root. A Codex reviewer reads
+      only through its server, so the source root would show it the code before the
+      work.
 4. `cli_args.clj`, `codex-args`:
    1. The sandbox is `workspace-write` only for a call that may write, else `read-only`.
    2. Each missing ability is turned off by its own switch.
@@ -69,6 +73,9 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
 4. 22 deliberate faults were tried one at a time, and the tests caught each one.
 5. The governed worker's own switches left `spawn_agent` in place for `gpt-5.6-luna`.
    With the new one it is gone.
+6. A host session whose source root and worktree hold different copies of a file: Codex's
+   server reads the worktree's copy. With the source root as its read root, the test
+   fails.
 
 ## Known Limits
 
