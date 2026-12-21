@@ -132,6 +132,15 @@
       (is (some? (entry-of-type :gate-metrics e-impl)))
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
+(deftest ^{:stratum 2} sli-4-event-phase-over-tracked-test
+  (testing "an event's own phase wins over the tracked phase it differs from"
+    (let [s1           (phase-step (sli-feed/initial-state) "wf-1" :implement)
+          [s2 tracked] (sli-feed/process-event s1 (gate-event :gate/passed "wf-1" :lint))
+          [_ explicit] (sli-feed/process-event
+                        s2 (gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
+      (is (some? (entry-of-type :gate-metrics tracked)))
+      (is (some? (entry-of-type :gate-metrics explicit))))))
+
 (deftest ^{:stratum 2} sli-4-different-workflow-ids-test
   (testing "each workflow id keeps its own phase and its own first evaluations"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-A" :verify)

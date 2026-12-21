@@ -47,11 +47,13 @@ gives none; the same gate in two phases gives one entry each; two workflow ids
 in different phases each keep their own phase and first evaluations; a gate
 event before any phase-started event is still counted once; two gate events
 that carry their own `:workflow/phase` give one entry each with no phase
-start; every entry's
+start, and a gate event's own phase wins over a different tracked phase;
+every entry's
 timestamp is the event's. Each of these changes fails a test: keying the
 first-attempt check without the phase, or without the workflow id; a phase
 start that replaces the other workflow ids' phases; remembering only passed
-evaluations; ignoring the event's own phase.
+evaluations; ignoring the event's own phase; preferring the tracked phase
+to the event's.
 
 ## Deployment plan
 
