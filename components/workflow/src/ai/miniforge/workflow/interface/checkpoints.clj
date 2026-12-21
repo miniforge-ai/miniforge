@@ -19,6 +19,7 @@
   "Workflow checkpointing and resume data APIs."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.workflow.checkpoint-recovery :as recovery]
    [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
    [ai.miniforge.workflow.schemas :as schemas]))
 
@@ -43,3 +44,12 @@
 (def ^{:stratum 0} pin-checkpoint!
   "Pin a run's checkpoint so the checkpoint GC keeps it."
   checkpoint-store/pin-checkpoint!)
+
+(def ^{:stratum 0} inspect-current-checkpoint-reference!
+  "Read the current committed generation on a qualified checkpoint root.
+   Return an inspection reference only. Neither a digest nor the manifest
+   timestamp authenticates the writer, verifies workspace state, or proves
+   publication preceded stop. The reference cannot authorize recovery.
+   Interrupted lock waits preserve the interrupt flag and return an
+   :unavailable anomaly, whether waiting on a process or file lock."
+  recovery/current-published-reference!)

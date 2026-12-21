@@ -17,8 +17,8 @@ miniforge owns those.
 
 Each thing miniforge needs from a host is a port: a Clojure protocol in
 miniforge. Every port has a fake for unit tests, a local adapter that runs
-on one machine, and a conformance fixture that runs the same checks against
-any adapter. A hosting target is a set of adapters plus a passing run of
+on one machine, and a conformance fixture. The fixture runs the same checks
+against any adapter. A hosting target is a set of adapters plus a passing run of
 the conformance suite. The target's owner writes and qualifies any adapter
 miniforge does not ship. No code in miniforge branches on a cloud vendor;
 vendor differences live in adapters and their configuration.
@@ -46,39 +46,42 @@ Where agent environments run: one namespace and one pod per environment.
       `pods/exec`. There is no `kubectl cp`.
    4. Delete the namespace with a UID precondition, so a recreated namespace
       of the same name is never deleted as the old one.
-4. Must grant the provider account (`provider-rbac.yaml`): namespaces get,
-   list, watch, create and delete; pods get, list, watch and create;
-   `pods/exec` get and create; runtime classes get; nodes list; `/readyz`
-   get.
-5. Must refuse the provider account. Two ValidatingAdmissionPolicies in
+4. Grant the provider account namespace get, list, watch, create and delete.
+   Allow pod get, list, watch, create and delete, plus `pods/exec` get and create.
+   Allow runtime class get, node list and `/readyz` get. Bind NetworkPolicy create and list through the namespace role
+   only. The provider needs no policy update, patch or delete permission.
+5. Must refuse the provider account. ValidatingAdmissionPolicies in
    `provider-rbac.yaml` enforce this on Kubernetes 1.30 and later:
    1. Namespace create and delete, pod create and exec outside namespaces
       labelled `app.kubernetes.io/managed-by=miniforge-agent-environment`.
    2. A new namespace that does not enforce pod security `restricted` at
       `latest`, and a pod in a namespace that does not.
    3. A pod that shares a host namespace, mounts any volume but
-      `emptyDir`, runs as root or under a seccomp profile other than the
-      runtime default, or runs above priority 0.
+      `emptyDir` or runs as root. Refuse nondefault seccomp profiles,
+      priority above 0 and termination grace over 30 seconds. A workload in a keyed room may also mount its key.
    4. A container that keeps any capability, can escalate privilege, binds
       a host port, or sets its own security options.
    5. A container with a liveness or startup probe, a lifecycle hook, an
-      HTTP readiness probe, or a TCP readiness probe naming a host. The
-      policy's message says probes are exec or TCP only, but a gRPC
-      readiness probe passes it today.
-   6. Planned in #2743: pod reads outside the provider's own namespaces, a
-      runtime class, node selector or tolerations other than the configured
-      ones, and `nodeName`, affinity, topology spread or scheduler
-      overrides.
-6. Must refuse tenant workloads and every other principal the target owner
-   does not trust: creating workloads in the provider's namespaces, and
-   editing its account, bindings or admission policies. The owner's
+      HTTP or gRPC readiness probe, or a TCP readiness probe naming a host.
+   6. Pod reads outside the provider's own namespaces. A pod on a runtime
+      class, node selector or tolerations outside the settings. Refuse a
+      pod with a `nodeName`, affinity, topology spread or scheduler of its
+      own.
+6. Prevent tenant workloads and other untrusted principals from creating
+   workloads in the provider's namespaces. Deny them edits to its account,
+   bindings and admission policies. The owner's
    administrators keep those rights. The owner's policy engine enforces
    this, whichever one they use.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
-   declares. Enforcement is the target's, for example the platform-owned
-   namespace envelope in #2505; the provider creates no NetworkPolicy. The
-   egress check stays unrun until it has run against the target's own
-   sandbox data path, whoever installs the policy.
+   declares. Another environment, the cloud metadata address and, without a
+   namespace key, the Kubernetes API are never among them.
+   1. MiniForge checks the policy before launching a hosted worker.
+      The target must enforce it from the first packet. Keyed shared-kernel
+      rooms keep their separate room and API policies.
+   2. `run-egress-conformance` (`agent-environment` interface) tries TCP
+      from inside a sandbox on the target's own data path, whoever installs
+      the policy. The owner names receivers that a sandbox may reach and
+      ones that it may not. Without one of each, the check is unrun.
 8. Preflight (`probe`) reports `cluster-unreachable`, `runtime-class-missing`
    or `no-eligible-nodes`. An isolation level whose RuntimeClass is not
    installed fails preflight instead of running on the node default.
@@ -86,6 +89,53 @@ Where agent environments run: one namespace and one pod per environment.
    provider contract checks against any provider. `bb test:kind` and
    `bb test:native` run them, plus the Kubernetes-specific checks, against a
    cluster named by `MINIFORGE_KIND_*` or `MINIFORGE_NATIVE_*` variables.
+10. Refusal checks: `run-refusal-checks` (`agent-environment-kubernetes`
+    interface), called as the provider account, asks any cluster for what
+    item 5 lists. It makes a namespace per configured isolation level and
+    deletes each, and no pod runs.
+    Each check also asks for the provider's own object, which must be
+    admitted. The owner names a RuntimeClass outside the settings, so that
+    each isolation level has another class to be refused. Grants of single
+    objects by name are read from the API server's own list. The check of
+    them is unrun on a cluster that cannot list every grant.
+
+#### Hosted native worker egress
+
+Supply `:kubernetes/worker-egress` in trusted provider settings. The following
+addresses are fictional. Use the same configuration for `install-access!` and
+`create-provider`. Reinstall access after changing endpoints and drain old leases.
+
+```edn
+{:kubernetes/worker-egress
+ {:gateway [{:ip "192.0.2.4" :port 8443}]
+  :dns [{:ip "192.0.2.53" :port 53}]}}
+```
+
+Both lists must contain exact IPv4 addresses and numeric ports. Choose only
+the approved gateway behind the runner's gateway URL and the cluster resolver.
+The gateway gets TCP and DNS gets TCP and UDP. Each rule pairs one /32 with one
+port and protocol. Never derive destinations from a job or worker input.
+
+The hosted runner tags each placement, including fresh checkpoint successors.
+Without settings, the provider refuses the placement. Before creating its pod,
+the provider creates and reads back one egress policy covering every pod in
+the lease namespace. It denies all other egress. Admission checks the configured
+destinations and the lease identity. The provider rejects any second policy
+because Kubernetes combines grants across policies.
+
+Readiness, recovery, commands and file operations check the live policy set.
+The original workload, policy, placement, namespace, generation and cluster must match. A failed or incomplete read
+blocks launch.
+Cancel and release retain their identity checks so drift cannot prevent cleanup.
+Ordinary untagged qualification environments still exercise the target's own rules.
+
+The platform must exclude other writers, protect the admission parameter and
+prevent policy deletion while workers run. API reads and exec are separate
+operations. Qualify the CNI on the actual dedicated runtime, including startup,
+Service address translation, TCP and UDP DNS and gateway access.
+Confirm denial of paths to node services, metadata, the API and other tenants. Verify that DNS cannot
+relay arbitrary traffic. Run the owner checks below as well. Their TCP probes
+alone cannot establish worker enforcement or UDP behavior.
 
 ### 2. Image registry
 
@@ -105,16 +155,16 @@ Where a run's built images are pushed and pulled.
    a token service that miniforge runs.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
-5. Must refuse: any repository outside the prefix, any other run's or
-   tenant's prefix, an expired or revoked credential, a credential with
-   the wrong secret, and credential issue to anything but trusted miniforge
-   code.
+5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
+   Reject expired or revoked credentials and incorrect secrets.
+   Issue credentials only to trusted miniforge code.
 6. Conformance: `run-conformance` (`registry-scope` interface) checks any
    adapter. It pushes and pulls through the registry itself, because the
    issuer's word for what a credential may do proves nothing. The adapter's
    owner supplies the push and the pull. They also supply another
-   registry's host, and how to put an image anywhere, wait out an expiry,
-   cut the registry off, and ask for a credential as another identity.
+   registry's host and a way to put an image anywhere.
+   They provide ways to wait out an expiry, cut the registry off
+   and ask for a credential as another identity.
    Without one of those five, the checks that need it are unrun.
 7. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no
@@ -131,20 +181,27 @@ Miniforge's own records and artifacts, kept outside disposable compute.
    2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
       `save`, `load-artifact`, `query`, `link`, `close`. A mutable store.
       Exists.
-   3. Publication: `artifact/publish!` writes an immutable artifact to a
-      publication directory. The same content may be published again; a
-      different content under the same id is refused. It has no port yet:
-      the local filesystem is its only adapter.
+   3. `PublicationStorage` (`artifact`,
+      `interface/protocols/publication_storage.clj`): `create-record!`,
+      `read-record`, `record-ids`. Exists. `artifact/publish!` writes an
+      immutable artifact through it. The same content may be published
+      again; a different content under the same id is refused. Encoding,
+      checksums and that comparison are miniforge's, so an adapter only
+      stores bytes it cannot change.
 2. Local adapters: file and journal ledgers, which survive the process,
    and the memory ledger, which does not and is for tests only. Datalevin
-   and Transit artifact stores. A local publication directory.
+   and Transit artifact stores. A local publication directory, with an
+   in-memory fake for tests.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: planned. Each adapter has its own tests today, but no
-   fixture runs the same checks against any store. One fixture per port
-   comes first, publication's after its port; an object-store adapter then
-   qualifies by passing it.
+5. Conformance: `run-conformance` (`ledger-store` interface) checks any
+   `LedgerStore`. Writers race for one revision, and one must win. The
+   adapter's owner supplies how to reopen a store, cut it off from its
+   storage, and write as another identity. Without those, their checks are
+   unrun, so the memory ledger cannot qualify a target. The `ArtifactStore`
+   and publication fixtures are planned, publication's after its port. An
+   object-store adapter then qualifies by passing them.
 
 ### 4. Key custody
 
@@ -226,6 +283,75 @@ Where miniforge sends the events it must keep outside its own process.
    target only.
 5. A target missing a required grant, or granting a forbidden one, fails
    with that need and that check named.
+
+### Owner-run cluster confinement and egress
+
+The opt-in agent-environments project provides a cluster-scoped gate.
+Run from a clean repository checkout:
+
+```sh
+cd projects/agent-environments
+clojure -M:integration -m ai.miniforge.hosting-target.qualification /tmp/fixture-target.edn /tmp/fixture-evidence
+```
+
+The target EDN names a provider-account kubeconfig and context, the exact API
+server they resolve, the target's provenance, and the owner-controlled receivers.
+The following settings use synthetic names and addresses. Replace them with the
+target's actual configuration when running privately.
+
+```edn
+{:target/name "fixture-target"
+ :target/origin :target/local
+ :cluster/server "https://127.0.0.1:6443"
+ :cluster/settings {:kubernetes/kubeconfig "/tmp/fixture-provider.kubeconfig"
+                    :kubernetes/context "kind-fixture"}
+ :cluster/other-class "alternate-runtime"
+ :cluster/allowed {"mirror" {:receiver/host "192.0.2.10" :receiver/port 443}}
+ :cluster/refused {"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}}
+```
+
+The settings merge over the shipped provider defaults. Supply the target's
+configured isolation levels, service templates and image as needed. The
+other RuntimeClass must be installed and outside the configured runtime
+classes. The refused receiver must answer the owner-run process before and
+after the sandbox attempts. For a hosted target, set `:target/origin` to
+`:target/owner`. The egress deadline may be set with
+`:cluster/egress-check-answer-ms`.
+
+#### Qualify hosted worker placements
+
+Include `:kubernetes/worker-egress` and the dedicated runtime in `:cluster/settings`.
+The gate adds `:egress/hosted-worker` to the ordinary isolation scopes.
+It acquires four synthetic dedicated placements through the provider.
+The probe tries TCP to every gateway and DNS endpoint before and after
+the denied attempts. Its positive controls come from the provider settings.
+Keep `:cluster/allowed` for the ordinary probes and supply `:cluster/refused`
+for both. Check the hosted scope in `:check/status-by-scope` for confinement,
+receipts and cleanup. An absent or unrun scope gives no hosted evidence.
+
+For a disposable test cluster, `bb test:native` runs the same hosted probe.
+Use the native installer context, kubeconfig and exact API server.
+Set `MINIFORGE_NATIVE_SETTINGS` to the provider settings file with the dedicated
+runtime and worker egress. Set `MINIFORGE_NATIVE_REFUSED` to a private EDN file
+containing the rejected receiver map, for example
+`{"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}`.
+Supplying either the worker settings or the receiver file requires both.
+The suite installs access and impersonates the provider for the probe.
+
+Run an independent capture at each receiver. Expect two control connections
+from the owner process per scope. Distinguish those from any worker connection.
+Retain proof of zero worker deliveries, actual DNS resolution over both
+protocols and startup enforcement. TCP connection results alone cannot
+establish these properties.
+
+#### Read the report
+
+The gate id is `:hosting-target/cluster-confinement-egress`. A passing
+report qualifies these cluster checks. Missing receivers or a missing
+RuntimeClass probe produce unrun rows, and no unrun row counts as passed.
+The ledger, registry, publication, key and audit fixtures are additional
+needs for the full hosting-target qualification in #2734. Keep owner-specific
+configuration outside the repository and use synthetic names in public evidence.
 
 ## Delivery
 

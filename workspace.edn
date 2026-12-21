@@ -33,6 +33,7 @@
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
+                                              "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
@@ -44,7 +45,7 @@
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"
-                           :necessary ["anomaly" "caller-identity" "content-hash" "file-durability" "fsm" "job-contract"
+                           :necessary ["anomaly" "caller-identity" "conformance" "content-hash" "file-durability" "fsm" "job-contract"
                                        "job-run" "job-runner" "job-service" "job-service-http" "job-store" "ledger-store"
                                        "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
@@ -73,7 +74,7 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]
+                                          "workflow-compliance-scanner" "workflow-identity"]
                               ;; cli's tests assume the full product: workflow-runner's
                               ;; context-test requires phase-software-factory, which this
                               ;; project does not contain, and home-agreement-test expects

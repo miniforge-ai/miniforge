@@ -27,6 +27,16 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_focus_reserves_one_inspection_slot_and_respects_prior_decisions(self) -> None:
+        cards = [{"key": str(n), "last_seen": f"2026-12-{n:02d}"} for n in range(1, 19)]
+        recent = app.assessment_cards(cards, {}, "")
+        self.assertEqual(cards[:1:-1], recent)
+        self.assertEqual(recent, app.assessment_cards(cards, {}, "11"))
+        self.assertEqual(recent[:-1] + [cards[0]], app.assessment_cards(cards, {}, "1"))
+        for blocked in ("missing", "1"):
+            with self.assertRaises(ValueError):
+                app.assessment_cards(cards, {"1": {"decision": "table"}}, blocked)
+
     def test_projection_before_first_discovery_publishes_an_honest_empty_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -105,7 +115,8 @@ class CatalogTest(unittest.TestCase):
                             "next-intake.json": {"round": 8, "visits": {}}, "intake.json": {"query": "example"}}
                 for name, value in fixtures.items():
                     app.write_json(batch / name, value)
-            def assess(cache, output, cards, client, implementations=None):
+            def assess(cache, output, cards, client, implementations=None, **kwargs):
+                self.assertEqual(key, kwargs["focus"])
                 return {"commit": "b" * 40, "assessments": [{"id": cards[0]["id"], "source_commit": "b" * 40,
                         "disposition": "defer", "priority": 0}]}
             def fail_render(output, *args):
@@ -150,6 +161,9 @@ class CatalogTest(unittest.TestCase):
                 model.assert_not_called()
             self.assertEqual(catalog, app.read(state / "site/catalog.json", {}))
             published = app.read(state / "site/products/miniforge/implementations.json", {})
+            report = app.read(state / "site/products/miniforge/evaluation.json", {})
+            self.assertEqual(0, report["lifetime"]["adopted_per_attempt"]["count"])
+            self.assertIn("evaluation.json", (state / "site/index.html").read_text())
             self.assertNotIn("runtime_handle", published["attempts"][0])
             self.assertIn("Frozen regression comparison passed", (state / "site/index.html").read_text())
             self.assertIn("/pull/42", (state / "site/index.html").read_text())

@@ -1,0 +1,12 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:hosted-native-qualification/messages
+ {:gate/live-title "Hosted native worker happy path"
+  :gate/synthetic-title "Synthetic hosted worker happy path"
+  :criterion/submission "Authenticated submission and same-key replay name one run"
+  :criterion/execution "The service records one completed execution attempt"
+  :criterion/fixture "The independently observed fixture and service artifact match the expected bytes"
+  :criterion/native "Correlated native session, guest, governed tool and usage receipts"
+  :criterion/cleanup "Target verifies release and placement credential withdrawal"}}

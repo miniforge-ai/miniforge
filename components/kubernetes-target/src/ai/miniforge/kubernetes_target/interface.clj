@@ -4,7 +4,8 @@
 (ns ai.miniforge.kubernetes-target.interface
   "API surface class 1: internal Kubernetes identities and observed controller edges.
    Matching an edge does not confer execution authority."
-  (:require [ai.miniforge.kubernetes-target.controller-identity :as identity]
+  (:require [ai.miniforge.kubernetes-target.container-exit :as exit]
+            [ai.miniforge.kubernetes-target.controller-identity :as identity]
             [ai.miniforge.kubernetes-target.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,5 +29,11 @@
 (def ^{:stratum 0} owns?
   "Does the observed child have this exact managing controller in the same named namespace?"
   identity/owns?)
+
+(def ^{:stratum 0} containers-exited?
+  "For an independently verified, string-keyed Pod, require the named
+   workload and current exits for every regular, init and ephemeral
+   container. This does not establish ownership or rule out sibling Pods."
+  exit/confirmed?)
 
 (comment ::shared-native-target-contract)

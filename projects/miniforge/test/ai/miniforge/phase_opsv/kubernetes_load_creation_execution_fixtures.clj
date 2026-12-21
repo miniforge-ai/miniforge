@@ -21,9 +21,7 @@
 
 (defn ^{:stratum 0} posts [calls] (filterv #(= :post (:method %)) calls))
 
-(defn ^{:stratum 0} disabled [fixture]
-  (swap! (:host/context fixture) update :execution/opts dissoc :opsv/experiment-execution)
-  fixture)
+(def ^{:stratum 0} disabled forward/disabled)
 
 (defn ^{:stratum 0} revoke-current-grant! [{:keys [host/runtime] :as fixture}]
   (let [id (get-in (first (forward/dispositions fixture)) [:opsv/governed-effect :evidence/grant-id])]

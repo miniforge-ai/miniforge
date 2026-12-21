@@ -29,7 +29,8 @@
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,14 +45,10 @@
    :cleanup/applied? false
    :cleanup/verified? false})
 
-(defn- ^{:stratum 0} requested-under-lease
-  "`entry` releasing under `cleanup`, unless it no longer admits a release
-   under `lease`. A lease holder's release carries no claim, so no acquire
-   reconciles it while the holder retries."
-  [lease now cleanup entry]
-  (if (lease/lease-refusal entry :environment/release lease now)
-    entry
-    (assoc entry :entry/state :state/releasing :entry/cleanup cleanup :entry/claim nil)))
+(defn ^{:stratum 0} verified-cleanup? [entry lease]
+  (let [{:cleanup/keys [uid generation applied? verified?]} (:entry/cleanup entry)]
+    (and applied? verified?
+         (= [uid generation] [(:lease/environment-uid lease) (:lease/generation lease)]))))
 
 (defn- ^{:stratum 0} releasing
   [entry environment cleanup claim]
@@ -62,18 +59,35 @@
   [entry]
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
+(defn- ^{:stratum 0} ended-model-calls [c entry]
+  ;; The original physical marker and local lock domain must match.
+  ;; A copied marker or an unqualified remote lock domain proves no drain.
+  (let [store (:controller/model-authority c)]
+    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id model-backend]}]]
+                      (when (and (uuid? model-store-id) (= model-store-id (:store/id store))
+                                 (true? (grant/with-model-owner! store model-effect-id false
+                                          #(grant/model-recovery-allowed? store model-backend % model-effect-id))))
+                        id)))
+          (support/model-admissions entry))))
+
 (defn- ^{:stratum 0} outcome-recorded
-  "The entry once `cleanup`'s deletes ran: released when they applied and
-   the UID is verified gone, which ends every call admitted in it, else
-   cleanup-uncertain to retry. Unchanged when it no longer holds `cleanup`,
-   as when a later release replaced it."
-  [cleanup applied? verified? entry]
-  (let [state (if (and applied? verified?) :state/released :state/cleanup-uncertain)
+  "Once deletion is verified, calls running inside the environment end.
+   Host model calls retain their admissions until the gateway settles them."
+  [cleanup applied? verified? ended entry]
+  (let [deleted? (and applied? verified?)
+        live (apply dissoc (support/model-admissions entry) ended)
+        state (if (and deleted? (empty? live)) :state/released :state/cleanup-uncertain)
         recorded (assoc cleanup :cleanup/applied? applied? :cleanup/verified? verified?)]
     (if (= cleanup (:entry/cleanup entry))
       (cond-> (assoc entry :entry/state state :entry/cleanup recorded)
-        (= :state/released state) (dissoc :entry/admissions))
+        deleted? (support/with-admissions live))
       entry)))
+
+(defn- ^{:stratum 0} cleanup-steps [steps recorded before]
+  (cond-> steps
+    (or (seq (support/model-admissions (:ledger/after recorded)))
+        (and (anomaly/anomaly? recorded) (seq (support/model-admissions before))))
+    (conj (receipt/step :step/admitted-calls-ended :outcome/uncertain))))
 
 (defn- ^{:stratum 0} superseded
   "Nil when `recorded` holds this attempt's outcome or left the entry
@@ -98,6 +112,15 @@
     (and (not (anomaly/anomaly? seen)) (not= uid (:observed/uid seen)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} requested-under-lease
+  "`entry` releasing under `cleanup`, unless it no longer admits a release
+   under `lease`. A lease holder's release carries no claim, so no acquire
+   reconciles it while the holder retries."
+  [lease now cleanup entry]
+  (if (or (lease/lease-refusal entry :environment/release lease now) (verified-cleanup? entry lease))
+    entry
+    (assoc entry :entry/state :state/releasing :entry/cleanup cleanup :entry/claim nil)))
 
 (defn ^{:stratum 1} for-reservation
   "Ownership for what a reservation's own provision created: the
@@ -124,33 +147,37 @@
                             {})))
 
 (defn ^{:stratum 1} deleted
-  "Send the deletes for `uid` at `target` and verify them: the steps, with
-   whether the deletes applied and whether the UID is gone."
-  [c target uid]
-  (let [at (assoc target :target/uid uid)
-        steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
-        verified? (gone? c at uid)
-        verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
-    {:steps (conj steps (receipt/step :step/verified verify-outcome))
-     :applied? (= :outcome/applied (receipt/steps-outcome steps))
-     :verified? verified?}))
+  "Reuse verified deletion evidence or send and verify the deletes for uid."
+  [c target uid & [cleanup]]
+  (if (and (:cleanup/applied? cleanup) (:cleanup/verified? cleanup))
+    {:steps [(receipt/step :step/verified :outcome/applied)] :applied? true :verified? true}
+    (let [at (assoc target :target/uid uid)
+          steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
+          verified? (gone? c at uid)
+          verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
+      {:steps (conj steps (receipt/step :step/verified verify-outcome))
+       :applied? (= :outcome/applied (receipt/steps-outcome steps))
+       :verified? verified?})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} released!
-  "Release `lease`'s environment at `target` under a cleanup intent. The
-   call result for its receipt, applied only when the deletes are verified;
-   or, when the ledger did not take the intent, its anomaly, and nothing
-   was deleted."
+  "Release under the recorded cleanup intent. Once deletion is confirmed,
+   a retry checks only whether the model admissions have drained."
   [c lease target]
   (let [now (support/now c)
-        cleanup (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
-    (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now cleanup))
-                     _ (unowned cleanup changed lease now)]
-      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?))
-            settled (or (superseded cleanup recorded) recorded)]
-        (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
+        fresh (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
+    (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now fresh))]
+      (let [entry (:ledger/after changed)
+            verified? (verified-cleanup? entry lease)
+            cleanup (if verified? (:entry/cleanup entry) fresh)]
+        (anomaly/let-ok [_ (unowned cleanup changed lease now)]
+          (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup) cleanup)
+                recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
+                                                    (ended-model-calls c entry)))
+                settled (or (superseded cleanup recorded) recorded)
+                steps (cleanup-steps steps recorded entry)]
+            (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))))
 
 (defn ^{:stratum 2} cleaned-under!
   "Delete `environment` under a cleanup intent `requested` records on its
@@ -166,11 +193,19 @@
         now (support/now c)
         cleanup (intent (random-uuid) (:environment/uid environment) (:target/generation target) now)
         claim (controller/claim-for c now)
-        changed (controller/change-entry! c k (partial requested environment cleanup claim))]
-    (if (or (anomaly/anomaly? changed) (not (owns? cleanup changed)))
+        requested! (fn [entry]
+                     (let [retained (cond-> cleanup
+                                      (verified-cleanup? entry (:environment/lease environment))
+                                      (assoc :cleanup/applied? true :cleanup/verified? true))]
+                       (requested environment retained claim entry)))
+        changed (controller/change-entry! c k requested!)
+        retained (get-in changed [:ledger/after :entry/cleanup])]
+    (if (not= (:cleanup/attempt cleanup) (:cleanup/attempt retained))
       {:cleanup/receipt nil :cleanup/recorded changed}
-      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?))
+      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid retained) retained)
+            recorded (controller/change-entry! c k (partial outcome-recorded retained applied? verified?
+                                                (ended-model-calls c (:ledger/after changed))))
+            steps (cleanup-steps steps recorded (:ledger/after changed))
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]
         {:cleanup/receipt cleaned :cleanup/recorded recorded}))))
