@@ -88,16 +88,19 @@
    cause in its chain is an interruption, or THROWN is an anomaly made
    from one. The run was then cancelled, and N3 §3.21 says consumers that
    count failures must not count a cancellation. Otherwise a thrown
-   anomaly's type, subtype and category decide first, as they do for the
-   workflow runner's own failed event, then the exception's class and
-   message."
+   anomaly's type, subtype and category decide first, then the exception's
+   class and message, as they do for the workflow runner's own failed
+   event. The class is the one an anomaly made from an exception
+   preserved, not the wrapper `throw+` throws it in."
   [thrown throwable]
   (when-not (or (some #(or (instance? InterruptedException %)
                            (contains? interruption-class-names (.getName (class %))))
                       (take-while some? (iterate ex-cause throwable)))
                 (contains? interruption-class-names (get-in thrown [:anomaly/data :anomaly/ex-class])))
     (failure-classifier/classify
-     (cond-> {:exception/class (str (type throwable))
+     (cond-> {:exception/class (or (get-in thrown [:anomaly/data :anomaly/ex-class])
+                                   (:anomaly/ex-class thrown)
+                                   (str (type throwable)))
               :error/message (ex-message throwable)}
        (map? thrown) (merge (select-keys thrown [:anomaly/type :anomaly/subtype :anomaly/category]))
        (:anomaly/message thrown) (assoc :error/message (:anomaly/message thrown))))))

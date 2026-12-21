@@ -66,6 +66,12 @@
    classify it."
   "Run is already owned by pid 4242")
 
+(def ^{:stratum 0} ^:private backend-fault-message
+  "Message of the fixture fault anomaly made from a socket timeout. It
+   names no timeout pattern the classifier matches on, so only the class
+   the anomaly preserved can classify it."
+  "Backend call did not complete")
+
 (def ^{:stratum 0} ^:private lock-interrupted-message
   "Message of the fixture anomaly the run-owner lock throws when taking
    the lock is interrupted."
@@ -223,6 +229,15 @@
                           (anomaly/anomaly :conflict owner-busy-message {}))]
       (is (nil? more) "one terminal event")
       (is (= :failure.class/concurrency (:failure/class event))))))
+
+(deftest ^{:stratum 1} a-thrown-fault-is-classified-by-its-preserved-class-test
+  (testing "given a :fault anomaly made from a socket timeout → its failed event carries :failure.class/timeout"
+    (let [[event & more] (run-throwing-pipeline
+                          (anomaly/exception-anomaly
+                           :fault backend-fault-message {}
+                           (java.net.SocketTimeoutException. stalled-socket-message)))]
+      (is (nil? more) "one terminal event")
+      (is (= :failure.class/timeout (:failure/class event))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

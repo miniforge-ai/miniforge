@@ -46,11 +46,17 @@ metrics store.
     `:unavailable` anomaly the run-owner lock throws when taking the lock
     is interrupted, which keeps the interruption's class name under
     `[:anomaly/data :anomaly/ex-class]`. Otherwise a thrown anomaly's type, subtype and
-    category decide first, as they do for the runner's own failed event,
-    then the exception's class and message. A run-owner lock conflict is
-    thrown with `throw+` outside the runner's boundary; its `:conflict`
+    category decide first, then the exception's class and message, as
+    they do for the runner's own failed event. A run-owner lock conflict
+    is thrown with `throw+` outside the runner's boundary; its `:conflict`
     type classifies it as `:failure.class/concurrency`, which the
-    Throwable wrapper's class and message alone would not.
+    Throwable wrapper's class and message alone would not. The class is
+    the one an anomaly made from an exception preserved, under
+    `[:anomaly/data :anomaly/ex-class]` or `:anomaly/ex-class`, when there
+    is one, as the runner's own event reads it. The wrapper `throw+` puts
+    an anomaly in is `clojure.lang.ExceptionInfo`, which classifies
+    nothing, so a `:fault` anomaly made from a socket timeout would
+    otherwise lose its `:failure.class/timeout`.
   - The cancellation path in `finally` passes nil. That path still
     publishes `:workflow/failed` rather than `:workflow/cancelled`, as
     before; this change does not touch which event it publishes.
@@ -68,7 +74,10 @@ metrics store.
   key, as does one that throws the lock's anomaly for an
   `InterruptedException` or a `ClosedByInterruptException`; one that throws a `:conflict` anomaly with `throw+`
   publishes one
-  with `:failure.class/concurrency`; a sandbox setup failure's failed
+  with `:failure.class/concurrency`; one that throws a `:fault` anomaly
+  made from a `SocketTimeoutException`, with a message no timeout pattern
+  matches, publishes one with `:failure.class/timeout` (without the
+  preserved class it is `:failure.class/unknown`); a sandbox setup failure's failed
   event carries the class `workflow/failure-class` gives its result.
 - `cancelled-result-test`: `publish-failure-event!` with a nil class
   publishes a failed event with no `:failure/class` key.
