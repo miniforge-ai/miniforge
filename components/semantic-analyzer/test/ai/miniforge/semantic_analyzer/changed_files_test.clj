@@ -146,8 +146,10 @@
         clean   (answer "[]")
         a-bad   (answer "[{:rule-id :std/a :line 1 :message \"a bad\"}]")
         any-bad (answer "[{:line 1 :message \"some rule broken\"}]")
+        ;; A deadline far past any call here, for rounds not about the deadline.
+        no-deadline-ms 60000
         judge   (fn [verdicts answer & {:keys [content rules deadline-ms]
-                                        :or   {content "(def a 1)" rules [rule-a] deadline-ms 60000}}]
+                                        :or   {content "(def a 1)" rules [rule-a] deadline-ms no-deadline-ms}}]
                   (let [result (sut/analyze-rules-on-files
                                 :mock (constantly answer) rules [{:path "src/a.clj" :content content}]
                                 {:verdicts verdicts :deadline-ms deadline-ms})]
@@ -184,6 +186,7 @@
           files    [{:path "src/a.clj" :content "(def a 1)"}]
           release  (promise)
           answered (promise)
+          written  (promise)
           late     (fn [_client _request]
                      ;; An HTTP call need not stop when interrupted: wait out
                      ;; every interrupt, then answer.
@@ -193,14 +196,20 @@
                          (recur)))
                      (deliver answered true)
                      {:success true :content "[]"})
-          verdicts (atom {})
+          verdicts (doto (atom {}) (add-watch ::written (fn [_ _ _ kept] (deliver written kept))))
+          ;; Long enough for the call to start on a loaded machine before
+          ;; the deadline cancels it.
+          start-margin-ms 500
+          ;; Far longer than a released call takes to answer.
+          answer-wait-ms 5000
+          ;; A call that kept its own answer writes just after answering.
+          late-write-wait-ms 500
           cut-off  (sut/analyze-rules-on-files :mock late [rule] files
-                                               {:verdicts verdicts :deadline-ms 50})]
+                                               {:verdicts verdicts :deadline-ms start-margin-ms})]
       (deliver release true)
-      (is (true? (deref answered 2000 false)) "the call did answer, late")
-      ;; Time for a late answer to be written, had the call kept its own.
-      (Thread/sleep 100)
+      (is (true? (deref answered answer-wait-ms false)) "the call did answer, late")
       (is (= :deadline-exceeded (:status cut-off)))
+      (is (= ::none (deref written late-write-wait-ms ::none)))
       (is (= {} @verdicts))
       (is (= 1 (:calls (sut/analyze-rules-on-files :mock (constantly {:success true :content "[]"})
                                                    [rule] files {:verdicts verdicts})))))))

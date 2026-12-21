@@ -78,7 +78,7 @@
                         (map (fn [rule]
                                [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
                         rules)]
-      (swap! verdicts #(merge answers %)))))
+      (swap! verdicts (partial merge-with (fn [kept _later] kept)) answers))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
