@@ -36,6 +36,7 @@
    [ai.miniforge.knowledge.store :as store]
    [ai.miniforge.knowledge.learning :as learning]
    [ai.miniforge.knowledge.loader :as loader]
+   [ai.miniforge.knowledge.loader.rules :as rules]
    [ai.miniforge.knowledge.messages :as messages]
    [ai.miniforge.knowledge.policy-lookup :as policy-lookup]
    [ai.miniforge.knowledge.trust]
@@ -536,7 +537,7 @@
 
    Example:
      (load-rules-from-directory store \".cursor/rules\")"
-  loader/load-rules-from-directory)
+  rules/load-rules-from-directory)
 
 (def ^{:stratum 0} load-project-docs
   "Load project instruction files (AGENTS.md, CLAUDE.md, .claude/CLAUDE.md,
