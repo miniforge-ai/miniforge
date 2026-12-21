@@ -25,10 +25,11 @@
 
 (defn ^{:stratum 0} at-once
   "Call each of `fs`, functions of no arguments, on a thread of its own,
-   all let go at once. Their results in order. One that has not returned
-   within `timeout-ms` of the start is interrupted and gives nil. One that
-   throws makes this throw, wrapped in an `ExecutionException`, once the
-   callers before it have answered. For a check that races callers."
+   all let go at once when every thread has started. Their results in
+   order. One that has not returned within `timeout-ms` of being let go is
+   interrupted and gives nil. One that throws makes this throw, wrapped in
+   an `ExecutionException`, once the callers before it have answered. For
+   a check that races callers."
   [fs timeout-ms]
   (core/at-once fs timeout-ms))
 
