@@ -39,6 +39,7 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.workflow.interface :as workflow]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
@@ -48,6 +49,10 @@
 (def ^{:stratum 0} ^:private sandbox-error-message
   "Message carried by the fixture sandbox failure."
   "container runtime unreachable")
+
+(def ^{:stratum 0} ^:private stalled-socket-message
+  "Message of the exception the fixture pipeline throws."
+  "Socket stalled")
 
 (defn- ^{:stratum 0} run-sandbox-failure
   "Drive `execute-with-events` down the sandbox-failure branch against a
@@ -67,6 +72,22 @@
                                  :workflow-id (random-uuid)
                                  :opts opts})))]
       {:result @result :events @captured :out out})))
+
+(defn- ^{:stratum 0} run-throwing-pipeline
+  "Drive `execute-with-events` with a pipeline that throws THROWABLE,
+   against a real event stream. Returns the events it published."
+  [throwable]
+  (let [stream (es/create-event-stream {:sinks []})
+        captured (atom [])]
+    (es/subscribe! stream :execution-test (fn [event] (swap! captured conj event)))
+    (try+
+      (sut/execute-with-events {:run-pipeline (fn [& _] (throw throwable))
+                                :context {}
+                                :event-stream stream
+                                :workflow-id (random-uuid)
+                                :opts {:quiet true}})
+      (catch Object _ nil))
+    @captured))
 
 (defn- ^{:stratum 0} ledger-with [& token-counts]
   (let [ledger (llm/create-usage-ledger)]
@@ -95,7 +116,7 @@
                                                           (swap! closed conj store)
                                                           nil)
                                  #'lifecycle/publish-completion-event (fn [_stream _id _result] nil)
-                                 #'lifecycle/publish-failure-event! (fn [_stream _id _type _msg] nil)
+                                 #'lifecycle/publish-failure-event! (fn [_stream _id _type _msg _class] nil)
                                  #'display/print-result (fn [_result _opts] nil)}
                   (fn []
                     (try+
@@ -152,6 +173,14 @@
       (is (some? thrown))
       (is (= [::sentinel-store] closed)))))
 
+(deftest ^{:stratum 1} a-pipeline-throw-publishes-a-classified-failure-test
+  (testing "the :interrupted failure event carries the thrown exception's failure class"
+    (let [[event & more] (run-throwing-pipeline
+                          (java.net.SocketTimeoutException. stalled-socket-message))]
+      (is (nil? more) "one terminal event")
+      (is (= :workflow/failed (:event/type event)))
+      (is (= :failure.class/timeout (:failure/class event))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} sandbox-failure-result-uses-canonical-execution-keys
@@ -195,6 +224,13 @@
       (is (= sandbox-error-message (:workflow/failure-reason (first failed)))
           "the sandbox message reaches the event, not
            'Workflow ended with status: unknown'"))))
+
+(deftest ^{:stratum 2} sandbox-failure-event-carries-the-runner-failure-class
+  (testing "the failed event's class is the one the workflow runner gives the same result"
+    (let [{:keys [result events]} (run-sandbox-failure (sandbox-error-context) {:quiet true})
+          failure-class (:failure/class (first events))]
+      (is (some? failure-class))
+      (is (= (workflow/failure-class result) failure-class)))))
 
 (deftest ^{:stratum 2} sandbox-failure-prints-the-error-in-the-pretty-summary
   (testing "the pretty summary lists the sandbox error"

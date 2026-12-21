@@ -33,6 +33,7 @@
    [ai.miniforge.workflow.interface.runtime :as runtime]
    [ai.miniforge.workflow.interface.supervision :as supervision]
    [ai.miniforge.workflow.run-owner-lock :as run-owner-lock]
+   [ai.miniforge.workflow.runner-failure-event :as failure-event]
    [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
    [ai.miniforge.workflow.visualize :as visualize]))
 
@@ -270,6 +271,12 @@
    :workflow/cancelled event reports it: {:cancel/requested-by
    :cancel/source :cancel/reason? :action/id?}."
   pipeline/cancellation)
+
+(def ^{:stratum 0} failure-class
+  "The canonical failure class (N1 §5.3.3) of a failed run result: the
+   `:failure/class` the workflow runner's own :workflow/failed event gives
+   it. Args: [result]."
+  failure-event/failure-class)
 
 (def ^{:stratum 0} validate-pipeline
   "Validate a workflow's pipeline (phase + execution-machine checks). Args:

@@ -27,6 +27,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
+   [ai.miniforge.failure-classifier.interface :as failure-classifier]
    [ai.miniforge.llm.interface :as llm]
    [slingshot.slingshot :refer [try+ throw+]]))
 
@@ -97,13 +98,16 @@
         (let [e (:throwable &throw-context)]
           (when-not @completed?
             (lifecycle/publish-failure-event! event-stream workflow-id :interrupted
-                                              (messages/t :workflow-runner/stopped {:error (ex-message e)}))
+                                              (messages/t :workflow-runner/stopped {:error (ex-message e)})
+                                              (failure-classifier/classify-exception e))
             (reset! completed? true))
           (throw+)))
       (finally
         (when-not @completed?
+          ;; No failure class: N3 §3.21 says consumers that count failures
+          ;; must not count a cancellation.
           (lifecycle/publish-failure-event! event-stream workflow-id :cancelled
-                                            (messages/t :workflow-runner/cancelled)))
+                                            (messages/t :workflow-runner/cancelled) nil))
         ;; Every exit path — completion, sandbox-setup failure, throw —
         ;; must release the transit store the caller opened before
         ;; sandbox setup; per-branch closes leaked it on the failure paths.
