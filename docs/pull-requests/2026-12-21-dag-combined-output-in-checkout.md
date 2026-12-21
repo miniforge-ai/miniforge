@@ -34,7 +34,8 @@ A `:simple` DAG run could report success while its final verify ran the test
 suite on the checkout it started from. The tasks' own verify phases each
 checked one task's branch, so nothing checked the tasks' work together.
 
-The old path meant to cover this, `execution-dag-sync`, never ran.
+The old path meant to cover this, `execution-dag-sync`, never ran, and a
+separate change has removed it.
 `dag-task-execution` put each sub-workflow's worktree path on its result, but
 `workflow-result->dag-result` keeps only the task's id, description, status,
 artifacts, metrics, pull request and branch, so `dag-finalize` never saw any
@@ -83,9 +84,6 @@ task commits its work.
   `:execution/completed-with-warnings?`. That entry cannot become a later
   phase's failure: each phase selects its failure from the errors recorded
   after it started.
-- Removed: `execution-dag-sync`, its message keys, its tests in
-  `runner-extended-test`, and the `:worktree-path` / `:worktree-paths` carry
-  in `dag-task-execution` and `dag-finalize`.
 - `dag-merge-git/gitlink-mode`: the mode git records for a submodule's
   revision.
 - New message keys: `:dag/combined-no-base`, `:dag/combined-does-not-apply`,
