@@ -1,0 +1,64 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+;;
+;; Test only. The 32 key bytes are 0x00 through 0x1f in ascending order.
+;; The six input digests hash the UTF-8 names definition, spec, contract,
+;; intent, constraints and policy, without quotes or trailing newlines.
+;; The EDN #inst here reads as java.util.Date (canonical #date).
+{:identity
+ {:identity/type :workflow-run
+  :identity/version 1
+  :identity/issuer "test-controller"
+  :identity/key-id "test-only"
+  :identity/issued-at "2026-12-12T00:00:00Z"
+  :identity/encoding :miniforge/canonical-v1
+  :identity/algorithm :hmac-sha256
+  :identity/claims
+  {:workflow/id #uuid "10000000-0000-4000-8000-000000000001"
+   :workflow/definition-id :test/build
+   :workflow/definition-version "1.0.0"
+   :workflow/definition-digest "4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6"
+   :workflow/spec-digest "d4f02eaafd1a9e9de7d10972ca8e47fa7a985825c3c9c1e249c72683cb3e4f19"
+   :workflow/contract-digest "cc8321d6375c494d043fdd0260f21bc0ec51dacc9f6abb7f909cdcd3041b78bf"
+   :workflow/intent-digest "282bcbc3f0a34a8a4ac6f00c276fcf66cf3757a3332e83d92208e5079af46922"
+   :tenant/id #uuid "20000000-0000-4000-8000-000000000002"
+   :principal/id #uuid "30000000-0000-4000-8000-000000000003"
+   :authority/root-id "test-root"
+   :execution/mode :governed
+   :execution/isolation :capsule
+   :execution/allowed-runtime-classes #{:k8s :docker}
+   :execution/constraints-digest "e225063b944e4b1d9f7de7e824d9a757bb24aafb2b76187af8cebd0ca2e94929"
+   :policy/revision "test-α"
+   :policy/digest "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812"}
+  :identity/digest "db232b4b59649a7a7b22c3c8d8ebe23d64ee88b3ed58b69f669a5223f2e7d42f"
+  :identity/signature "f6c8d79c5c556e51cb737609a85cfe66ec69f405cec0894ff004fd6c2d5b9b36"}
+ :event
+ {:record/binding
+  {:binding/type :workflow-record
+   :binding/record-kind :workflow/resumed
+   :binding/record-id "40000000-0000-4000-8000-000000000004"
+   :binding/key-id "test-only"
+   :workflow/attempt-id #uuid "50000000-0000-4000-8000-000000000005"
+   :binding/version 1
+   :workflow/id #uuid "10000000-0000-4000-8000-000000000001"
+   :binding/signature "8b975667e7b93eedca6f2e9e809ba10996bf7789ac25311a04dfa0ff323099b7"
+   :workflow/identity-digest "db232b4b59649a7a7b22c3c8d8ebe23d64ee88b3ed58b69f669a5223f2e7d42f"
+   :binding/issuer "test-controller"
+   :binding/encoding :miniforge/canonical-v1
+   :authority/fence-generation 2
+   :binding/content-digest "b4049aedabeed504f8c64158d2f5c7547d913c89f57ea786ff351faaab491ec2"
+   :binding/algorithm :hmac-sha256}
+  :from-state :running
+  :event/version "1.0.0"
+  :workflow/attempt-id #uuid "50000000-0000-4000-8000-000000000005"
+  :event/timestamp #inst "2026-12-12T00:00:01Z"
+  :skipping [:plan]
+  :event/sequence-number 17
+  :workflow/id #uuid "10000000-0000-4000-8000-000000000001"
+  :event/type :workflow/resumed
+  :workflow/identity-digest "db232b4b59649a7a7b22c3c8d8ebe23d64ee88b3ed58b69f669a5223f2e7d42f"
+  :event/id #uuid "40000000-0000-4000-8000-000000000004"
+  :from-phase :implement
+  :message "Workflow resumed at implement"
+  :authority/fence-generation 2}}

@@ -10,7 +10,8 @@
 # created, read, waited on and exec'd into, a readiness check's own pod is
 # deleted once it ends, a cancel deletes every check pod, and the readiness
 # judge lists
-# the namespace's workloads, Services, endpoints, Jobs and events, only
+# the namespace's workloads, Services, endpoints, Jobs and events. NetworkPolicy
+# create and list use the same namespace binding. These rights are granted only
 # through a second ClusterRole, which the provider binds to its own account
 # in each namespace it creates, before it makes a pod there, so its token
 # cannot read pod specs (and the environment values in them) anywhere else.
@@ -185,15 +186,16 @@ spec:
         (has(namespaceObject.metadata.labels) &&
          'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
-         'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
+         ((request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-worker') ||
+         ('miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
          (request.operation == 'DELETE' ?
           request.name == 'room-key-' + dyn(namespaceObject.metadata)['uid'] :
           (has(object.metadata.labels) && 'miniforge.ai/room-uid' in object.metadata.labels &&
            object.metadata.labels['miniforge.ai/room-uid'] == dyn(namespaceObject.metadata)['uid'] &&
            (object.metadata.name == 'miniforge-room' ||
-            (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api')))))
-      message: "the provider may bootstrap and revoke only its keyed room"
+            (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api')))))))
+      message: "the provider may bootstrap only worker egress or its keyed room and revoke only the room key"
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
         (has(object.metadata.labels) &&
@@ -216,6 +218,16 @@ spec:
          'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
       message: "the provider may create pods and exec only in namespaces labelled as its own"
+    # A name reused between verification and create must not receive the pod.
+    - expression: >-
+        request.resource.resource != 'pods' || request.operation != 'CREATE' ||
+        !has(object.metadata.annotations) || !('miniforge.ai/placement-id' in object.metadata.annotations) ||
+        (object.metadata.annotations['miniforge.ai/placement-id'] == namespaceObject.metadata.annotations['miniforge.ai/placement-id'] &&
+         object.metadata.name == 'workload-' + dyn(namespaceObject.metadata)['uid'] &&
+         object.metadata.labels['miniforge.ai/lease-generation'] == namespaceObject.metadata.labels['miniforge.ai/lease-generation'] &&
+         object.metadata.labels['miniforge.ai/isolation'] == 'dedicated-kernel' &&
+         namespaceObject.metadata.labels['miniforge.ai/isolation'] == 'dedicated-kernel')
+      message: "the worker pod must belong to this dedicated placement"
     # A namespace made before this policy can carry the ownership label alone.
     - expression: >-
         request.resource.resource != 'pods' || request.operation != 'CREATE' ||
@@ -234,6 +246,74 @@ metadata:
   name: miniforge-agent-environment-provider
 spec:
   policyName: miniforge-agent-environment-provider
+  validationActions: ["Deny"]
+---
+# The provider's namespace binding grants create and list only. The
+# installer also pins the allowable CIDR, protocol and port combinations.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-worker-egress
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["networkpolicies"]
+  matchConditions:
+    - name: worker
+      expression: >-
+        object.metadata.name == 'miniforge-worker' ||
+        (has(namespaceObject.metadata.annotations) && 'miniforge.ai/placement-id' in namespaceObject.metadata.annotations)
+  validations:
+    - expression: >-
+        request.operation == 'CREATE' &&
+        request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider' &&
+        object.metadata.name == 'miniforge-worker' &&
+        !('miniforge.ai/namespace-key' in namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels['miniforge.ai/isolation'] == 'dedicated-kernel' &&
+        object.metadata.annotations['miniforge.ai/placement-id'] == namespaceObject.metadata.annotations['miniforge.ai/placement-id'] &&
+        object.metadata.labels['miniforge.ai/lease-generation'] == namespaceObject.metadata.labels['miniforge.ai/lease-generation'] &&
+        size(object.metadata.ownerReferences) == 1 &&
+        object.metadata.ownerReferences[0].kind == 'Namespace' &&
+        object.metadata.ownerReferences[0].name == request.namespace &&
+        object.metadata.ownerReferences[0].uid == dyn(namespaceObject.metadata)['uid']
+      message: "the provider may create worker policy only for its dedicated placement"
+    - expression: >-
+        object.spec.policyTypes == ['Egress'] &&
+        !has(object.spec.podSelector.matchLabels) && !has(object.spec.podSelector.matchExpressions) &&
+        has(object.spec.egress) && size(object.spec.egress) > 0 &&
+        object.spec.egress.all(r,
+          has(r.to) && size(r.to) == 1 && has(r.to[0].ipBlock) &&
+          has(r.ports) && size(r.ports) == 1 && !has(r.ports[0].endPort) &&
+          type(r.ports[0].port) == int &&
+          (r.to[0].ipBlock.cidr + '|' + r.ports[0].protocol + '|' + string(r.ports[0].port))
+          in params.data['worker.egress'].split('\n'))
+      message: "worker egress must use only installed destinations and ports"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-worker-egress
+spec:
+  policyName: miniforge-agent-environment-worker-egress
+  paramRef:
+    name: miniforge-agent-environment-provider-placement
+    namespace: miniforge-agent-environment
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: miniforge-agent-environment
   validationActions: ["Deny"]
 ---
 # Pod Security can exempt a RuntimeClass, a user or a namespace, and the
@@ -385,7 +465,7 @@ spec:
           (variables.keyed && v.name == 'room-key' && has(v.projected) &&
            size(v.projected.sources) == 3 &&
            has(v.projected.sources[0].serviceAccountToken) &&
-           v.projected.sources[0].serviceAccountToken.expirationSeconds <= 3600 &&
+           v.projected.sources[0].serviceAccountToken.expirationSeconds == 600 &&
            !has(v.projected.sources[0].serviceAccountToken.audience) &&
            v.projected.sources[0].serviceAccountToken.path == 'token' &&
            has(v.projected.sources[1].configMap) &&
@@ -402,6 +482,16 @@ spec:
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
       message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"
+    # A keyed workload must have a bounded runtime. The provider sets the
+    # deadline to the seconds left in the lease; this policy cannot know the
+    # lease, so it checks only that a deadline is set and within the longest
+    # lease the parameter names. A missing or malformed entry refuses.
+    - expression: >-
+        !variables.keyed ||
+        (has(object.spec.activeDeadlineSeconds) && has(params.data) &&
+         'room.max-lease-seconds' in params.data &&
+         object.spec.activeDeadlineSeconds <= int(params.data['room.max-lease-seconds']))
+      message: "the provider may create a keyed workload only with a deadline within the longest lease its parameter names"
     - expression: >-
         has(object.spec.securityContext) &&
         has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
@@ -428,10 +518,14 @@ spec:
     # A pod runs on through its grace period once its namespace's deletion
     # begins: before Kubernetes 1.33, or with OrderedNamespaceDeletion off,
     # past the namespace's NetworkPolicies, and from 1.33 holding the deletion
-    # open. The provider sets none, so its pods take the default, 30.
+    # open. The provider's ordinary pods take the default, 30.
     - expression: >-
         !has(object.spec.terminationGracePeriodSeconds) || object.spec.terminationGracePeriodSeconds <= 30
       message: "the provider may create only pods that take at most 30 seconds to stop"
+    # An ignored SIGTERM must not add a 30-second grace to a keyed pod's deadline.
+    - expression: >-
+        !variables.keyed || (has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds == 0)
+      message: "the provider may create only keyed workloads that request zero termination grace"
     - expression: >-
         !has(object.spec.initContainers) &&
         object.spec.containers.all(c,
@@ -645,7 +739,7 @@ rules:
     verbs: ["create"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    verbs: ["create"]
+    verbs: ["create", "list"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["get", "delete"]

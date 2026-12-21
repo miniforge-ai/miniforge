@@ -80,7 +80,7 @@
     (is (= "OpenCode" (get-in impl/backends [:opencode :provider])))
     (is (false? (get-in impl/backends [:opencode :streaming?])))
     (is (not (contains? (get impl/backends :opencode) :api-key-env)))
-    (is (= :argv (get-in impl/backends [:opencode :prompt-via])))))
+    (is (= :stdin (get-in impl/backends [:opencode :prompt-via])))))
 
 (deftest ^{:stratum 0} with-client-config-test
   (testing "an isolated client isolates every request"
@@ -363,14 +363,16 @@
     (let [args ((private-fn 'opencode-args) {:prompt "explain"})]
       (is (= ["run" "--pure" "--agent"] (take 3 args)))
       (is (re-matches #"miniforge-[0-9a-f]{8}" (nth args 3)))
-      (is (= ["explain"] (drop 4 args))))))
+      (is (empty? (drop 4 args)))))
+  (testing "an explicit argument transport carries the positional prompt"
+    (is (= "explain" (last (cli-args/opencode-args {:prompt "explain" :prompt-via :argv}))))))
 
 (deftest ^{:stratum 1} opencode-args-model-and-files-test
   (testing "the model and attached files pass through; the request's own agent is not used"
     (let [args ((private-fn 'opencode-args)
                 (merge supervised {:prompt "fix it" :model "anthropic/claude-sonnet-4-5"
                                    :agent "build" :files ["README.md" "src/core.clj"]}))]
-      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj" "fix it"]
+      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj"]
              (drop 4 args)))
       (is (not (some #{"build"} args))))))
 

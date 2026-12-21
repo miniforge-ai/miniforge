@@ -5,6 +5,8 @@
  {:severity/error "Error:"
   :severity/warning "Warning:"
   :list/separator ", "
+  :storage-guard-check/wrong-architecture "Expected a native ARM64 runtime."
+  :storage-guard-check/failed "Native guard verification failed."
   :stratum/restage-failed "Failed to re-stage {file} after autofix:"
   :stratum/partially-staged-check-only "Skipping autofix for partially-staged file(s) — checking only:"
   :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"

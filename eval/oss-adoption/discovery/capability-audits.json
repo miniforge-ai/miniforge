@@ -1,0 +1,37 @@
+[
+  {
+    "card_key": "ce0c4626f333098592dad98b",
+    "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+    "source_commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+    "label": "uncertain",
+    "evidence": "agent-environment/admission.clj grant-refusal checks authorization. Provider-specific write confinement needs a separate execution test."
+  },
+  {
+    "card_key": "234c239ee17a9d2dbdf06b53",
+    "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+    "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+    "label": "gap",
+    "evidence": "repo-index/repo_map.clj generate sorts directories and walks groups within a budget. This path does not rank symbol references."
+  },
+  {
+    "card_key": "897825f791b8dfc8b71fdc6c",
+    "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+    "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+    "label": "gap",
+    "evidence": "gate/pre_verify_lint/execution.clj repair-pre-verify-lint returns errors unchanged, without surrounding source lines."
+  },
+  {
+    "card_key": "4b821144ed97de539b3e8f54",
+    "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+    "source_commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+    "label": "existing",
+    "evidence": "dag-primitives/kahn.clj topological-sort already detects cycles iteratively over dependency maps. Equivalence of callback APIs remains untested."
+  },
+  {
+    "card_key": "bac9fed77abff9e4ce4ef1bf",
+    "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+    "source_commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+    "label": "gap",
+    "evidence": "evaluation/golden_set.clj run-golden-set already reports per-entry results. Its mapv executes sequentially, leaving the parallelism gap."
+  }
+]
