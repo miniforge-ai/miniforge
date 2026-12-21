@@ -1,0 +1,80 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.registry-gateway.core
+  "The registry port (hosting-target contract, need 2) over a registry that
+   only this gateway can reach. The gateway issues the credentials and checks
+   each request itself, so a revoked one is refused from the next request."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.registry-admission.interface :as admission]
+   [ai.miniforge.registry-gateway.forward :as forward]
+   [ai.miniforge.registry-gateway.messages :as msg]
+   [ai.miniforge.registry-gateway.server :as server]
+   [ai.miniforge.registry-scope.interface.protocol :as protocol])
+  (:import
+   [java.io IOException InputStream]
+   [java.net.http HttpClient HttpRequest$BodyPublishers]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} unreachable [host]
+  (anomaly/anomaly :unavailable (msg/t :registry/unreachable) {:registry/host host}))
+
+(defn- ^{:stratum 0} version-request
+  "The request that asks the registry which API it speaks."
+  [registry]
+  (forward/request-to registry "GET" admission/version-path (HttpRequest$BodyPublishers/noBody) []))
+
+(defn- ^{:stratum 0} stop-all!
+  "Stop serving with `stop-server!`, then end `client`'s connections."
+  [stop-server! ^HttpClient client]
+  (stop-server!)
+  (.shutdownNow client))
+
+(defn ^{:stratum 0} stop!
+  "Stop serving, which ends every credential: they are held nowhere else."
+  [{:keys [serving? stop-server!]}]
+  (reset! serving? false)
+  (stop-server!)
+  nil)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} registry-ready?
+  "True when the registry answers the gateway as one that takes its requests."
+  [client registry]
+  (when-let [answer (forward/ask! client (version-request registry))]
+    (.close ^InputStream (.body answer))
+    (= 200 (.statusCode answer))))
+
+(defrecord ^{:stratum 1} Gateway [host clock issued serving? ready? stop-server!]
+  protocol/RegistryScope
+  (issue! [_ scope]
+    (if @serving?
+      (admission/issue! issued host scope (clock))
+      (unreachable host)))
+  (revoke! [_ credential-id]
+    (admission/revoke! issued credential-id)
+    {:revocation/status (if @serving? :applied :uncertain)})
+  (probe [_]
+    (if (and @serving? (ready?)) {:registry/host host} (unreachable host))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} start!
+  "Serve the registry that `options` names, and return the gateway, or an
+   anomaly when its address cannot be served. `clock` returns the time, an
+   Instant."
+  [{:gateway/keys [address port host] :or {address "127.0.0.1" port 0} :as options} clock]
+  (let [issued (atom {})
+        client (forward/client)
+        registry (select-keys options [:registry/url :registry/authorization])
+        context {:issued issued :clock clock :client client :registry registry}]
+    (try
+      (let [{:server/keys [port stop!]} (server/listen! address port context)
+            ready? (partial registry-ready? client registry)]
+        (->Gateway (or host (str address ":" port)) clock issued (atom true) ready? (partial stop-all! stop! client)))
+      (catch IOException _
+        (.shutdownNow ^HttpClient client)
+        (anomaly/anomaly :unavailable (msg/t :gateway/not-served) {:gateway/address address :gateway/port port})))))

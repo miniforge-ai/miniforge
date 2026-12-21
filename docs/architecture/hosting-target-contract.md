@@ -151,8 +151,10 @@ Where a run's built images are pushed and pulled.
       confirmed it, or `:uncertain` when it could not be confirmed. An
       uncertain revocation is retried and reported, never assumed.
    3. `probe`: the registry is reachable and issues scoped credentials.
-3. Local adapter, planned: a registry running in the local cluster, behind
-   a token service that miniforge runs.
+3. Local adapter: `registry-gateway`, an HTTP server that miniforge runs in
+   front of a registry only it can reach. It issues the credentials and
+   checks every request. A token service would not do: a registry takes its
+   tokens until they expire, so a revoked run could go on pushing.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
@@ -359,7 +361,7 @@ configuration outside the repository and use synthetic names in public evidence.
 2. `AuditSink`: protocol, fake, directory adapter with its ledger
    checkpoint, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
-4. `RegistryScope` local adapter: in-cluster registry and token service.
+4. `RegistryScope` local adapter: a gateway in front of a registry. Exists.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
    publication port over `artifact/publish!`, with its fixture.
 6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture.
