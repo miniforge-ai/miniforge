@@ -34,7 +34,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    5. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it.
 2. `refusal_target.clj`: a dry run of a patch, and of a delete of any object.
-3. `run-refusal-checks` takes `:other-principals`: a runner for each name.
+3. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
+   level it runs after #2991's checks, so its wrong answers come last.
 4. The contract's item 6 names commands and the account itself, and warns of
    Kubernetes' own `edit` role.
 
@@ -53,7 +54,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Testing Plan
 
-1. Eight unit tests run the check against scripted API servers. A principal that may do
+1. Nine unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
 2. On a kind cluster (Kubernetes 1.37):
    1. An account granted nothing passes.
@@ -64,11 +65,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 3. 35 deliberate changes to the code, one at a time, were each caught by the unit tests.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
+5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
+   have not been run since. The unit tests ran after: all 185 tests of the component
+   pass.
 
 ## Deployment Plan
 
-Merge after #2991. Nothing calls the checks yet outside the kind tests. No default
-project contains the component.
+This follows #2991, which has merged. Nothing calls the checks yet outside the kind
+tests. No default project contains the component.
 
 ## Related Issues/PRs
 
