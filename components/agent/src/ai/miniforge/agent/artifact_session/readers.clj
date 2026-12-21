@@ -20,6 +20,7 @@
    role artifacts, context misses and reads, and recorded peg answers, on
    the host and inside a capsule."
   (:require
+   [ai.miniforge.agent.artifact-session.link-target :as link-target]
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [babashka.fs :as fs]
@@ -108,10 +109,10 @@
   "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role,
    taken when a session starts for `restore-role-files!`; a role with no
    file is left out. A link at `.miniforge/` or the role file is recorded
-   as `{:link :target}`, its target unread. Attributes are read without
-   following links, and a missing path is no file. Anything else that is
-   not a readable file (a directory, a fifo, or a path that cannot be
-   read, as every role under a `.miniforge/` with no search permission)
+   with the file behind it (`link-target/record`). Attributes are read
+   without following links, and a missing path is no file. Anything else
+   that is not a readable file (a directory, a fifo, or a path that cannot
+   be read, as every role under a `.miniforge/` with no search permission)
    is recorded as `::unread`, a failed read logged
    (`:warn/role-file-unread`): the session still runs, and
    `restore-role-file!` leaves the path alone."
@@ -120,11 +121,11 @@
         (keep (fn [role]
                 (let [f (parsing/worktree-artifact-file workdir role)]
                   (if-let [link (when (fs/sym-link? (fs/parent f)) (fs/parent f))]
-                    [role {:link (str link) :target (str (fs/read-link link))}]
+                    [role (link-target/record workdir link f)]
                     (try+
                      (let [nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
                            ^BasicFileAttributes a (Files/readAttributes (fs/path f) BasicFileAttributes nofollow)]
-                       (cond (.isSymbolicLink a) [role {:link (str f) :target (str (fs/read-link f))}]
+                       (cond (.isSymbolicLink a) [role (link-target/record workdir f f)]
                              (.isRegularFile a) [role (fs/read-all-bytes f)]
                              :else [role ::unread]))
                      (catch NoSuchFileException _ nil)
@@ -494,21 +495,26 @@
   "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
    (`role-file-bytes`) has it (`restore-role-file!`), once the session's
    role files are read: in a repo that does not ignore `.miniforge/`, one
-   left behind is a change no fix commits. A link on a role file's path
-   (`linked-entry`) other than one `originals` recorded is left alone and
-   returned."
+   left behind is a change no fix commits. The file behind a recorded link
+   is put back the same way, as the session may have written through it. A
+   link on a file's path (`linked-entry`) other than one `originals`
+   recorded is left alone and returned."
   [workdir originals]
-  (into []
-        (comp (keep (fn [role]
-                      (let [f (parsing/worktree-artifact-file workdir role)
-                            original (get originals role)
-                            linked (linked-entry workdir f)]
-                        (if (and linked (not= (str linked) (:link original)))
-                          (str linked)
-                          (do (restore-role-file! f original)
-                              nil)))))
-              (distinct))
-        parsing/worktree-roles))
+  (let [restore! (fn [[root f original]]
+                   (let [linked (linked-entry root f)]
+                     (if (and linked (not= (str linked) (:link original)))
+                       (str linked)
+                       (do (restore-role-file! f original)
+                           nil))))]
+    (into []
+          (comp (mapcat (fn [role]
+                          (let [original (get originals role)
+                                {:keys [root file bytes]} (:behind original)]
+                            (cond-> [[workdir (parsing/worktree-artifact-file workdir role) original]]
+                              file (conj [root file bytes])))))
+                (keep restore!)
+                (distinct))
+          parsing/worktree-roles)))
 
 (defn ^{:stratum 2} role-reader-for-mode
   "Return a 1-arg fn from role keyword to parsed worktree artifact, picked

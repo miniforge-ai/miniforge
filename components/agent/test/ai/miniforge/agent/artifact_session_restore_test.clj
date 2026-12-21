@@ -132,7 +132,7 @@
                                                      " -c user.email=test@test -c user.name=test commit -qm base")
                                       :dir worktree))))
           (let [s (session/create-session! {:workdir worktree})]
-            (is (= {:link (str link) :target to} (:implement (:pre-session-role-bytes s))))
+            (is (= {:link (str link) :target to} (dissoc (:implement (:pre-session-role-bytes s)) :behind)))
             (fs/delete link)
             (case by
               :link (fs/create-sym-link link "../session.edn")
