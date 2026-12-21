@@ -93,4 +93,4 @@
   ;; a link after the session started (artifact_session.clj
   ;; cleanup-session!). {root} is the session's config root.
   :artifact-session/config-root-moved
-  "Session cleanup did not restore or delete the agent CLI config files under {root}: that directory was moved or replaced after the session started, so the cleanup could reach files outside it. Check .codex/config.toml, .cursor/mcp.json and .cursor/cli.json under {root} by hand."}}
+  "Session cleanup did not restore or delete the agent CLI config files and role files under {root}: that directory was moved or replaced after the session started, so the cleanup could reach files outside it. Check .codex/config.toml, .cursor/mcp.json, .cursor/cli.json and .miniforge/ under {root} by hand."}}

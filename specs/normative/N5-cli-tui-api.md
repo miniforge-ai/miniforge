@@ -6,8 +6,8 @@
 
 # N5 — Interface Standard: CLI/TUI/API
 
-**Version:** 0.5.2-draft
-**Date:** 2026-11-15
+**Version:** 0.6.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -127,7 +127,7 @@ Flags:
   --auto-approve      Auto-approve plan phase (skip human approval)
   --auto-merge        Auto-merge PR if all gates pass
   --dry-run           Show what would happen without executing
-  --resume WORKFLOW_ID Resume failed workflow from last phase
+  --resume WORKFLOW_ID Resume an interrupted non-terminal workflow
 
 Returns:
   Workflow ID (UUID)
@@ -168,8 +168,19 @@ Flags:
 
 - MUST validate spec file before execution
 - MUST emit `workflow/started` event
-- MUST return workflow ID immediately (non-blocking)
-- MUST support resuming failed workflows
+- MUST return workflow ID immediately (non-blocking) after durable identity admission
+- MUST support resuming interrupted non-terminal workflows; terminal retries use a new run
+
+Every CLI spelling (`mf resume`, `mf run --resume`, and supported workflow aliases), TUI, API and automated
+control adapter MUST enforce N1 §2.34 and N2-delta §4. `--execution-mode local|governed` is an optional assertion
+on resume, never a new mode selection. Refuse conflicting, repeated contradictory or invalid options before
+execution. `--force` cannot waive signed claims or current authority. Unsupported governed resume MUST fail closed.
+Refusals MUST be catalog-backed, report actionable reason codes, and return nonzero for CLI or the corresponding
+API failure; quiet mode MUST NOT suppress the reason. A historical run with no verified identity is read-only,
+not implicitly local. Status/evidence surfaces MUST distinguish admitted mode, actual runtime evidence and unverified
+history, without exposing signing credentials or restricted claims. Resume never emits success for a refused start.
+A supplied `--run-id`, correlation ID or intervention ID MUST NOT replace the signed subject or confer ownership.
+Automated launchers MUST correlate the receipt to the expected run and authorized attempt before reporting success.
 
 **Example:**
 
@@ -1822,11 +1833,11 @@ $ mf fleet list
 $ mf fleet watch
 [TUI shows real-time workflow progress]
 
-# Workflow fails, check why
+# Workflow interrupted, check why
 $ mf workflow status xyz789 --events
-[Shows event stream with failure details]
+[Shows event stream with interruption details]
 
-# Resume failed workflow
+# Resume only an interrupted, non-terminal workflow (terminal work requires fresh admission)
 $ mf workflow execute --resume xyz789
 ```
 
@@ -1975,6 +1986,9 @@ any requirement in §1–§13.
 ---
 
 **Version History:**
+
+- 0.6.0-draft (2026-12-12): Make workflow controls enforce signed identity; distinguish resume from terminal
+  recovery (§2.3.2).
 
 - 0.5.2-draft (2026-11-15): Reference N8's distinct full-stop command and
   checkpoint recovery into a fresh run, without reopening stopped authority.

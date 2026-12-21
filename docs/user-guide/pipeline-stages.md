@@ -8,9 +8,8 @@
 
 A Data Foundry pipeline is a list of stages. Each stage has a family
 (`:stage/family`), and each family requires something the stage must name.
-The runner checks every requirement before any connector opens, so a pipeline
-that names something missing is refused before it reads a source or writes a
-sink.
+The runner checks every requirement before any connector opens. A pipeline that
+names something missing is refused before it reads a source or writes a sink.
 
 ## Required processing by family
 
@@ -93,9 +92,13 @@ built-in rule types (`:required`, `:type-check`, `:range`, `:pattern`).
 A spawn fn adds child stages after preflight has run, so the executor checks
 them when they execute. A spawned non-connector child fails with
 `:error-kind :configuration` when it has no processing and no declaration, a
-pass-through conflict, an unregistered transform, an empty or malformed
-quality pack, or a rule with no check fn. As with any failed stage, the run
+pass-through conflict or an unregistered transform. So does one with an empty or
+malformed quality pack, or a rule with no check fn. As with any failed stage, the run
 halts and the stages still pending are skipped.
+
+A stage that depends on the spawning stage also waits for its children. Each
+stage run lists the stages it waited for, children included, under
+`:stage/dependencies`.
 
 ## Rules that fail to run
 

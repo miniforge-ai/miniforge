@@ -16,10 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.http-room
-  "API surface class 1 (test harness). The objects the HTTP check cluster
-   tests put in an environment's namespace as an administrator, as a
-   consuming application's stack would: servers on the provider's pinned
-   busybox image, Services in front of them, and a stand-in network policy."
+  "API surface class 1 (test harness). The objects the TCP and HTTP check
+   cluster tests put in an environment's namespace as an administrator, as
+   a consuming application's stack would: servers on the provider's pinned
+   busybox image, Services in front of them, and network policies to apply."
   (:require
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]))
 
@@ -28,7 +28,8 @@
 (def ^{:stratum 0} server-scripts
   "Servers busybox nc runs per connection: `hold` answers 200 and keeps the
    connection open; `lf` answers 200 with LF line ends; `slow` answers 200
-   after 3 s; `hang` accepts and never answers; `junk`, `frag` and `blank`
+   after 3 s; `hang` and `drop` accept and never answer, and `drop-policy`
+   makes the network drop every connection to `drop`; `junk`, `frag` and `blank`
    send a line that is not HTTP, a status line with no line end, or a bare
    CRLF, then keep the connection open; `cut` sends a status line with no
    line end and closes; `host` answers 204, with no reason phrase, only to
@@ -37,6 +38,7 @@
    "lf.sh" "printf 'HTTP/1.0 200 OK\\n\\n'; exec sleep 30"
    "slow.sh" "sleep 3; printf 'HTTP/1.1 200 OK\\r\\n\\r\\n'; exec sleep 30"
    "hang.sh" "exec sleep 30"
+   "drop.sh" "exec sleep 30"
    "junk.sh" "printf 'SSH-2.0-junk\\r\\n'; exec sleep 30"
    "frag.sh" "printf 'HTTP/1.1 200 OK'; exec sleep 30"
    "blank.sh" "printf '\\r\\n'; exec sleep 30"
@@ -47,7 +49,7 @@
 
 (def ^{:stratum 0} nc-servers
   "The names of the servers busybox nc runs."
-  ["hold" "lf" "slow" "hang" "junk" "frag" "blank" "cut" "host"])
+  ["hold" "lf" "slow" "hang" "drop" "junk" "frag" "blank" "cut" "host"])
 
 (def ^{:stratum 0} restricted
   "A container security context the namespace's restricted pod security admits."
@@ -77,6 +79,23 @@
             :ingress [{:from [{:podSelector {}}]}]
             :egress [{:to [{:podSelector {}}]}
                      dns]}}))
+
+(def ^{:stratum 0} drop-policy
+  "A network policy that admits no ingress to the `drop` server, so the network drops every connection to it."
+  {:apiVersion "networking.k8s.io/v1"
+   :kind "NetworkPolicy"
+   :metadata {:name "drop-ingress"}
+   :spec {:podSelector {:matchLabels {"app" "drop"}}
+          :policyTypes ["Ingress"]}})
+
+(defn ^{:stratum 0} tcp-check
+  "A TCP check of port 80 of the Service `service`."
+  [service]
+  {:check/name (keyword service)
+   :check/kind :check/tcp
+   :check/timeout-seconds 10
+   :check/service service
+   :check/port 80})
 
 (defn ^{:stratum 0} http-check
   "An HTTP check of `path` on port 80 of the Service `service`."

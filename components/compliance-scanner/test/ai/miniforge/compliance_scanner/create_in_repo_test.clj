@@ -68,6 +68,15 @@
               (is (= [:invalid-input doc :symlink] (refused-as (symlink/create-in-repo! repo doc "doc"))))
               (is (= before (fx/tree outside)) "nothing is written outside the repo"))))))))
 
+(deftest ^{:stratum 1} a-dangling-link-the-first-check-misses-is-refused-as-a-link-test
+  (with-redefs [symlink/create-refusal (constantly nil)]
+    (fx/with-fixture
+      (fn [{:keys [base repo]}]
+        (fx/link! repo "docs/pull-requests" (io/file base "gone"))
+        (let [before (fx/tree base)]
+          (is (= [:invalid-input doc :symlink] (refused-as (symlink/create-in-repo! repo doc "doc"))))
+          (is (= before (fx/tree base)) "nothing is made, where the link points or anywhere else"))))))
+
 (deftest ^{:stratum 1} a-path-that-leaves-the-repo-is-refused-test
   (fx/with-fixture
     (fn [{:keys [base repo outside]}]

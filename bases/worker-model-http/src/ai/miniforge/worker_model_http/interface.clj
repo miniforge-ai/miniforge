@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.worker-model-http.provider :as provider]
+   [ai.miniforge.worker-model-http.request :as request]
    [ai.miniforge.worker-model-http.response :as response]
    [ai.miniforge.worker-model-http.route :as route]
    [ai.miniforge.worker-model.interface :as model]
@@ -38,6 +39,10 @@
 (def ^{:stratum 0} ^:private provider-config "config/worker-model-http/provider.edn")
 
 (def ^{:stratum 0} ^:private TimeoutMs [:int {:min 1 :max Integer/MAX_VALUE}])
+
+(def ^{:stratum 0} normalize-request
+  "Canonical provider input the trusted host uses for the approval digest."
+  request/provider-input)
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -84,5 +89,10 @@
    (when (and (string? api-key) (re-matches #"[A-Za-z0-9_-]+" api-key)
               (m/validate ProviderSettings settings))
      (partial provider/generate! api-key settings))))
+
+(defn ^{:stratum 2} hosted-handler
+  "Serve a pinned model using the authenticated tenant's policy revision."
+  [{:keys [ports prepare!]} profile]
+  (handler ports prepare! profile))
 
 (comment ::sandbox-responses)

@@ -41,13 +41,13 @@
   [result]
   (::thrown (meta result)))
 
-(defn ^{:stratum 0} suppress!
+(defn- ^{:stratum 0} suppress!
   "Attach `failure` to `t` as suppressed, unless it is `t` itself, which
    `addSuppressed` refuses with an IllegalArgumentException."
   [^Throwable t failure]
   (when-not (identical? t failure) (.addSuppressed t failure)))
 
-(defn- ^{:stratum 0} withdrawn?
+(defn ^{:stratum 0} withdrawn?
   "True when the provider confirms it withdrew `entry`'s namespace key."
   [c entry]
   (let [withdraw (partial protocol/revoke-key! (support/provider c))

@@ -236,9 +236,18 @@
    - plan      - Plan map with :dag-tasks (from the plan phase)
    - repo-path - string path to the repo/worktree root
 
-   Returns map with :prs (vector of per-rule results), :violations-fixed, :files-changed."
+   Returns map with :prs (vector of per-rule results), :violations-fixed,
+   :files-changed and :files-refused, the anomaly of each file not fixed. It
+   ends with one that `return-failed?` knows when the repo was left on the
+   last rule's branch."
   [plan repo-path]
   (execute/execute! plan repo-path))
+
+(defn ^{:stratum 0} return-failed?
+  "True when `refusal`, one of an `execute!` result's `:files-refused`,
+   says the repo could not be switched back to where the run started."
+  [refusal]
+  (execute/return-failed? refusal))
 
 ;; PR-scoped review entry point (N13 §2.2)
 (def ^{:stratum 0} violation->comment

@@ -23,11 +23,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} decode [bytes]
-  (with-open [json-input (io/reader (InputStreamReader. (ByteArrayInputStream. bytes) (utf8-decoder)))
-              transit-input (ByteArrayInputStream. bytes)]
-    (when (= 1 (count (take 2 (json/parsed-seq json-input))))
-      (transit/read (transit/reader transit-input :json types/read-options)))))
+(defn ^{:stratum 1} decode
+  "The one value in `bytes`; nil when there is not one, or they are more
+   than `maximum-bytes`, whatever they were read from."
+  [bytes]
+  (when (<= (alength ^bytes bytes) maximum-bytes)
+    (with-open [json-input (io/reader (InputStreamReader. (ByteArrayInputStream. bytes) (utf8-decoder)))
+                transit-input (ByteArrayInputStream. bytes)]
+      (when (= 1 (count (take 2 (json/parsed-seq json-input))))
+        (transit/read (transit/reader transit-input :json types/read-options))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
