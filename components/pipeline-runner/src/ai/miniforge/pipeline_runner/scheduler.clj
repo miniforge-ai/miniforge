@@ -86,7 +86,8 @@
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
         inputs    (-> (collect-inputs stage-def stage-map stage-outputs stage-runs)
-                      (update :quality/rejections into (rejections-not-lifted context stage-def stage-outputs)))
+                      (update :quality/rejections into
+                              (rejections-not-lifted context stage-map stage-def stage-outputs)))
         result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 

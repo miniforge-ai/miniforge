@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.messages :as msg]
+   [ai.miniforge.pipeline-runner.publication :as publication]
    [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
    [ai.miniforge.pipeline-runner.record-outcomes :refer [outcomes?]]))
 
@@ -71,6 +72,16 @@
         error (assoc-in [:delivery/errors stage-name] error))
       outcome)))
 
+(defn- ^{:stratum 0} with-earlier-verdict
+  "`outcome` with the rejection in `earlier`, the same record's outcome
+   before, when this run gave the record no verdict, as when the stage that
+   judges it failed. A later run that does not read the record still holds
+   the rejection then."
+  [earlier outcome]
+  (if (and (= :unchecked (:record/verdict outcome)) (= :rejected (:record/verdict earlier)))
+    (merge outcome (select-keys earlier [:record/verdict :rule/ids :rule/stages]))
+    outcome))
+
 (defn ^{:stratum 0} problem
   "Why `pipeline` cannot go on from `earlier`, an earlier run, or nil."
   [{:pipeline/keys [id version record-id]}
@@ -93,15 +104,21 @@
   "The rejections, {:record/id id :rule/ids [...]}, that still hold when
    stage `stage-def` starts: those of the earlier run whose records no stage
    in `stage-outputs`, {stage-id records}, has produced in this one. For a
-   publish stage only. A record it was given then is not among them, as the
-   rule that rejected it is on another branch."
-  [{:pipeline/keys [record-id] :pipeline-run/keys [recovers]} {:stage/keys [name family]} stage-outputs]
+   publish stage only, and only those made by a stage it depends on in
+   `stage-map`, as with `publication/rejected-upstream`, or by stages that
+   this run does not have, as a spawned stage that was not spawned again.
+   A stage is known by its name here, since its id may differ from run to
+   run."
+  [{:pipeline/keys [record-id] :pipeline-run/keys [recovers]} stage-map {:stage/keys [id family]} stage-outputs]
   (when (and recovers (= :publish family))
-    (let [read-now (into #{} (mapcat (partial record-ids record-id)) (vals stage-outputs))]
+    (let [read-now (into #{} (mapcat (partial record-ids record-id)) (vals stage-outputs))
+          before   (into #{} (map (comp :stage/name stage-map)) (publication/upstream stage-map id))
+          known    (into #{} (map :stage/name) (vals stage-map))
+          holds?   #(or (some before %) (not-any? known %))]
       (into []
             (comp (filter (comp #{:rejected} :record/verdict))
                   (remove (comp read-now :record/id))
-                  (remove (comp #(contains? % name) :record/deliveries))
+                  (filter (comp holds? :rule/stages))
                   (map #(select-keys % [:record/id :rule/ids])))
             (:pipeline-run/record-outcomes recovers)))))
 
@@ -144,9 +161,10 @@
 
 (defn ^{:stratum 2} outcomes-after
   "The outcomes of a run that went on from one with the outcomes `earlier`:
-   this run's own, `outcomes`, each with the earlier deliveries that stand.
-   After them, the earlier outcome of each record that this run did not
-   read, so none goes missing. `stages` are all the run's stages,
+   this run's own, `outcomes`, each with the earlier deliveries that stand
+   and the earlier rejection that this run did not judge again. After them,
+   the earlier outcome of each record that this run did not read, so none
+   goes missing. `stages` are all the run's stages,
    `stage-runs` those that started, and `connectors` what they are bound
    to."
   [earlier connectors {:keys [stages stage-runs]} outcomes]
@@ -158,7 +176,7 @@
     (into (mapv (fn [{:record/keys [id] :as outcome}]
                   (let [was (get by-id id)]
                     (reduce (partial with-earlier-delivery was)
-                            outcome
+                            (with-earlier-verdict was outcome)
                             (keys (:record/deliveries was)))))
                 outcomes)
           (remove (comp read-now :record/id))

@@ -48,6 +48,16 @@
   (let [given (atom [])]
     [(:pipeline-run (result-after earlier declared stages records (sink given statuses))) @given]))
 
+(def ^{:stratum 0} ^:private fragile-pack
+  "Keeps out a record whose :ok? is false, and throws on one with :boom?, as
+   a validator does that gives no answer."
+  {:pack/id    :fragile-pack
+   :pack/rules [{:rule/id       :must-be-ok
+                 :rule/severity :error
+                 :rule/check-fn (fn [{:keys [ok? boom?]}]
+                                  (when boom? (throw (ex-info "no answer" {})))
+                                  {:valid? (not (false? ok?)) :message "not ok"})}]})
+
 (defrecord ^{:stratum 0} WholeSink [given]
   conn/Connector
   (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
@@ -106,6 +116,51 @@
                      (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])]
             earlier (run allow-partial stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {"a" :failed}))]
         (is (= [["a"]] (second (go-on earlier declared stages [{:id "a"}] {}))))))))
+
+(deftest ^{:stratum 1} test-a-rejection-outlives-a-check-that-fails
+  (testing "the record is read again but its check fails, then it is gone → its rejection holds, and nothing is sent"
+    (let [declared      {:pipeline/record-id :id}
+          stages        [(stage "Ingest" :ingest {} [])
+                         (stage "Check" :validate {:stage/quality-pack fragile-pack} ["Ingest"])
+                         (stage "Publish" :publish {} ["Check"])]
+          earlier       (run declared stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))
+          [again _]     (go-on earlier declared stages [{:id "a"} {:id "b" :boom? true}] {})
+          [third given] (go-on again declared stages [{:id "a"}] {})]
+      (is (= {"a" :failed "b" :failed} (column :record/processing again)))
+      (is (= [{"a" :unchecked "b" :rejected} {"a" nil "b" [:must-be-ok]}]
+             [(column :record/verdict again) (column :rule/ids again)]))
+      (is (= [:failed []] [(:pipeline-run/status third) given]))
+      (is (= {"a" :accepted "b" :rejected} (column :record/verdict third)))))
+  (testing "the stage that rejected the record is not in this run, as a spawned one may not be → its rejection holds"
+    (let [declared {:pipeline/record-id :id}
+          earlier  (run declared checked-stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))
+          gone     (update earlier :pipeline-run/record-outcomes
+                           (partial mapv #(cond-> % (:rule/stages %) (assoc :rule/stages ["Page 1"]))))]
+      (is (= [:failed []] (update (go-on gone declared checked-stages [{:id "a"}] {}) 0 :pipeline-run/status))))))
+
+(deftest ^{:stratum 1} test-a-rejection-holds-back-only-the-stages-after-its-rule
+  (testing "a rule on a branch of its own rejected a record that is gone → the other branch's publish stage retries"
+    (let [stages           [(stage "SourceA" :ingest {} [])
+                            (stage "PublishA" :publish {} ["SourceA"])
+                            (stage "SourceB" :ingest {} [])
+                            (stage "CheckB" :validate {:stage/quality-pack quality-pack} ["SourceB"])]
+          read-a           {"SourceA" [{:id "a1"} {:id "a2"}]}
+          earlier          (run allow-partial stages (assoc read-a "SourceB" [{:id "b1" :ok? false}])
+                                (sink (atom []) {"a1" :failed}))
+          [finished given] (go-on earlier {:pipeline/record-id :id} stages (assoc read-a "SourceB" []) {})]
+      (is (= [:completed [["a1"]]] [(:pipeline-run/status finished) given]))
+      (is (= :rejected (get (column :record/verdict finished) "b1"))))))
+
+(deftest ^{:stratum 1} test-a-record-no-stage-finished-holds-a-recovery-open
+  (testing "a transform failed on the record, which the source no longer returns → the recovery does not complete"
+    (let [stages  [(stage "Ingest" :ingest {} [])
+                   (stage "Shape" :transform {:stage/transform {:transform/type :fragile}} ["Ingest"])
+                   (stage "Publish" :publish {} ["Shape"])]
+          earlier (run allow-partial stages [{:id "a"} {:id "b" :boom? true}] (sink (atom []) {}))]
+      (doseq [[declared status] [[{:pipeline/record-id :id} :failed] [allow-partial :partial]]]
+        (let [[finished given] (go-on earlier declared stages [{:id "a"}] {})]
+          (is (= [status [["a"]]] [(:pipeline-run/status finished) given]))
+          (is (= {"a" :processed "b" :failed} (column :record/processing finished))))))))
 
 (deftest ^{:stratum 1} test-a-complete-policy-completes-only-when-all-are-delivered
   (let [declared {:pipeline/record-id :id}
@@ -241,6 +296,8 @@
                                       ["an outcome that says nothing" (damaged (constantly [{}])) allow-partial]
                                       ["an outcome that is no map" (damaged (constantly ["a"])) allow-partial]
                                       ["two outcomes for a record" (damaged #(conj % (first %))) allow-partial]
+                                      ["a rejection that names no stage"
+                                       (damaged #(update % 1 dissoc :rule/stages)) allow-partial]
                                       ["a delivery state that does not exist"
                                        (damaged #(assoc-in % [0 :record/deliveries "Publish"] :sent)) allow-partial]]]
       (testing (str label " → refused before any stage, so no run")

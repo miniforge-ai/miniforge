@@ -34,9 +34,13 @@ send the other ninety a second time.
       The pipeline-output connector has it, because it writes a complete output whatever the mode.
    3. `outcomes-after` joins the outcomes of both runs. An earlier delivery stands wherever this run made none, and a
       record the source no longer returns keeps its earlier outcome, rejected ones included. A stage that writes its
-      whole target replaces its earlier deliveries only when it called its sink.
-   4. `rejections-not-lifted`: a record that a rule rejected then, and that this run has not read, is still rejected.
-      Under `:require-complete` nothing is published until the source returns it corrected.
+      whole target replaces its earlier deliveries only when it called its sink. A record read again keeps its
+      earlier rejection when this run gave it no verdict, as when its check failed.
+   4. `rejections-not-lifted`: a record that a rule rejected then, and that this run has not read, is still rejected
+      at the publish stages after that rule. Under `:require-complete` they publish nothing until the source returns
+      it corrected. A rejected outcome names the stages of its rules under `:rule/stages`, by name, as a stage's id
+      may change from run to run. A rejection by a stage that this run does not have, such as a spawned stage that
+      was not spawned again, holds back every publish stage.
    5. A rejected record keeps its outcome when an overwriting stage writes its target again without it.
    6. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a record
       id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state would send
@@ -47,7 +51,8 @@ send the other ninety a second time.
    only when every delivery of both runs succeeded.
 4. `run` puts the earlier run's id in the new run, under `:pipeline-run/recovers`. It fails a run whose outcomes show
    too few deliveries at some publish stage. That happens when a spawn function asked for the stage in the earlier run
-   only.
+   only. Under `:require-complete` it also fails a run that keeps a record no stage finished with, one the source no
+   longer returns. Under `:allow-partial` that record makes the run `:partial`.
 
 A run without an earlier one behaves as before.
 
@@ -64,8 +69,13 @@ A run without an earlier one behaves as before.
    8. A stage that overwrites, but fails before it calls its sink, leaves the earlier deliveries as they were.
    9. A recovery that reads only rejected records fails, unless the earlier run had published some.
    10. A publish stage that is not spawned again leaves its failed record open, so the run fails and names the stage.
+   11. A record read again whose check fails keeps its rejection, so a third run without it publishes nothing. A
+       rejection by a stage that the run does not have also holds.
+   12. A rejection on a branch of its own does not hold back the publish stage of another branch.
+   13. A record whose transform failed, and that the source no longer returns, keeps the recovery from completing.
 2. The pipeline-output connector's tests check that it says so.
-3. The runner's other tests pass unchanged, apart from the shared fixture.
+3. The runner's other tests pass unchanged, apart from the shared fixture and a rejected outcome that now names its
+   stage.
 
 ## Deployment Plan
 

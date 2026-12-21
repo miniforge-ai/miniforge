@@ -21,7 +21,8 @@
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.interface :as runner]
-   [ai.miniforge.pipeline-runner.record-fixtures :refer [allow-partial checked-stages run sink stage unreachable-sink]]
+   [ai.miniforge.pipeline-runner.record-fixtures
+    :refer [allow-partial checked-stages quality-pack run sink stage unreachable-sink]]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -38,6 +39,14 @@
   [statuses]
   (sink (atom []) statuses))
 
+(defn- ^{:stratum 0} cancelled-once-ingested
+  "The context of a run that is cancelled as soon as its Ingest stage has
+   completed: that stage's spawn fn, which spawns nothing, sets the flag."
+  []
+  (let [ingested (atom false)]
+    {:cancelled? #(deref ingested)
+     :spawn-fns  {:ingested (fn [_records _config] (reset! ingested true) [])}}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-stages-that-never-started-leave-records-pending
@@ -48,6 +57,24 @@
           outcomes (:pipeline-run/record-outcomes (run {:pipeline/record-id :id} stages [{:id "a"}] (sink-answering {"a" :failed})))]
       (is (= [:failed :not-attempted]
              (sort (vals (:record/deliveries (first outcomes)))))))))
+
+(deftest ^{:stratum 1} test-records-a-stage-never-took-up-are-pending
+  (let [pending {:record/processing :pending :record/verdict :unchecked :record/deliveries {}}]
+    (testing "the run is cancelled after its ingest stage → the records its check never took up are pending"
+      (let [stages   (assoc-in checked-stages [0 :stage/config :stage/spawn-fn] :ingested)
+            finished (run {:pipeline/record-id :id} stages [{:id "a"} {:id "b"}] (sink-answering {})
+                          (cancelled-once-ingested))]
+        (is (= :cancelled (:pipeline-run/status finished)))
+        (is (= [(assoc pending :record/id "a") (assoc pending :record/id "b")]
+               (:pipeline-run/record-outcomes finished)))))
+    (testing "another ingest stage fails before the check that would take a record starts → the record is pending"
+      (let [stages   [(stage "Ingest" :ingest {} [])
+                      (stage "More" :ingest {} ["Ingest"])
+                      (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest" "More"])]
+            finished (run {:pipeline/record-id :id} stages {"Ingest" [{:id "a"}] "More" [{:other "no id"}]}
+                          (sink-answering {}))]
+        (is (= :failed (:pipeline-run/status finished)))
+        (is (= [(assoc pending :record/id "a")] (:pipeline-run/record-outcomes finished)))))))
 
 (deftest ^{:stratum 1} test-a-spawned-publish-stage-has-its-own-name
   (let [spawning #(vector (stage "Ingest" :ingest {:stage/spawn-fn :one-publish :child/name %} [])
@@ -113,7 +140,7 @@
       (is (= [{:record/id "a" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :delivered}}
               {:record/id "b" :record/processing :processed :record/verdict :rejected
-               :rule/ids [:must-be-ok] :record/deliveries {}}
+               :rule/ids [:must-be-ok] :rule/stages ["Check"] :record/deliveries {}}
               {:record/id "c" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :failed}}
               {:record/id "d" :record/processing :processed :record/verdict :accepted
@@ -162,3 +189,6 @@
 (deftest ^{:stratum 1} test-a-pipeline-without-a-record-id-reports-no-outcomes
   (testing "no :pipeline/record-id → the run has no outcomes, since a position names no record beyond its stage"
     (is (not (contains? (run {} checked-stages [{:id "a"}] (sink-answering {})) :pipeline-run/record-outcomes)))))
+
+(comment
+  ((:cancelled? (cancelled-once-ingested))))
