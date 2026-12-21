@@ -75,6 +75,7 @@ write was applied. Both need a name for it that does not depend on the process t
    taken. Other keys and other directories are free.
 2. The key is free again after the delivery has ended or has thrown.
 3. There is no turn where the lock file cannot be made.
+4. What the delivery returns comes back unchanged, also a `:conflict` of its own.
 
 I also ran two processes against one key. The second one was refused, also after a second delivery in the first process.
 Without the note of the keys that this process has, it got in.
