@@ -26,6 +26,7 @@ on the actual environment, even after a retry or reconnect.
 - Refuse incomplete replay pages and define the evidence format and verification rules.
 - Assign audit retention to every resource observation and require failure on lost recording.
 - Keep preauthorized standalone withdrawal effective during recording outages without authorizing deletion.
+- Specify initial mutation bodies and the next position to request after a replay snapshot.
 
 ## Testing Plan
 

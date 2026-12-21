@@ -49,6 +49,49 @@ references an operation, never provides an authorization decision. Disconnect do
 grant. Reattach after reauthentication and a new scoped read check. Avoid duplicate work across transport
 changes.
 
+### V1 mutation requests
+
+Send exactly one `Idempotency-Key` header (case-sensitive value of 1–128 ASCII letters, digits, underscores
+or hyphens) and a UTF-8 `application/json` object. Reject duplicate keys, nulls, unknown fields and
+incorrect types. Use the reference, UUID and integer formats in the N3 Sandbox registry. Require
+`version` (literal `"1.0"`) and `arguments` (closed object) on every request. The route selects the action.
+Resolve the target from the project or plan in the arguments, or the environment in the path.
+Never accept caller, tenant authority or grants from this body.
+
+For environment verbs (the actions route only) also require `expectedRevision` (integer) and,
+exactly for fenced actions, `leaseId` (reference) and `leaseGeneration` (positive integer).
+Match these to the protected lease and authenticated session.
+Cleanup uses independent server-side authority even after the workload lease expires.
+The following entries specify all argument fields for the initial profile. Every listed argument is required.
+
+| POST route or environment verb | Fenced | Arguments |
+|---|---|---|
+| `/plans` | No | `project` (reference), `definition` (registered N16 ID string without leading colon), `definitionVersion` (nonblank string) |
+| `/environments` | No | `planRef` (reference), `planDigest` (64 lowercase SHA-256 hex digits) |
+| `reset` | Yes | `confirm` (literal `true`), restore the pinned baseline |
+| `clone` | Yes | `destinationProject` (reference), clone the pinned baseline from the route's source |
+| `exec` | Yes | `argv` (nonempty array of strings, nonblank program, no NULs), scoped to the workspace |
+| `write-file` | Yes | `path` (nonblank workspace-relative string), `content` (standard padded Base64 string) |
+| `preview` | Yes | `lifetimeSeconds` (positive integer bounded by lease and policy), for the endpoint in the plan |
+| `revoke-preview` | No | `previewId` (reference to an issued preview for this environment) |
+| `cancel` | No | `operationId` (UUID of an operation on this environment) |
+| `destroy` | No | `confirm` (literal `true`) |
+
+For example, creating from a plan sends the following body with a fresh key.
+
+```json
+{"version":"1.0","arguments":{"planRef":"sample","planDigest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+```
+
+Advertise supported verbs and enforce request size limits before dispatch. Confine file operations to the
+active workspace, including when a link or path changes concurrently. Never interpolate arguments into a host
+shell. Scope withdrawal and cancellation to their original targets. A release request cannot select a new
+lease by replay. A matching retry recovers the original operation subject to read access, even if the
+lease or revision has advanced. It cannot repeat an effect.
+Reject an unsupported version or verb before effects. Use 400 for malformed requests. Matching intent compares
+typed fields including the original revision and fence, independent of JSON object order. Confirmation never
+substitutes for authorization. Test equal intent across clients and conflicting retries on changed inputs.
+
 ### Operation replay
 
 Negotiate the [N3 Sandbox stream version](N3-delta-sandbox.md) for snapshots and replay.
@@ -65,9 +108,15 @@ Return a bounded ordered `events` array of N3 Sandbox envelopes and a `nextCurso
 position. Empty pages keep the input watermark (zero for the initial request).
 Bind cursors to tenant, resource, caller and authorization scope.
 Reauthorize every read, including snapshot recovery. Reject invalid or mismatched cursors without disclosing
-another stream. For an authorized cursor or starting position outside retention, return 410 with
-`operationUrl` and `oldestAvailable` (the earliest retained position, or the next position if none remain).
-Fetch a new snapshot and resume with its cursor. An observed gap also requires resynchronization.
+another stream. For an authorized cursor with watermark C (zero if omitted), compare the next requested
+position C + 1 with `oldestAvailable`, the earliest retained position or the high watermark plus one if none
+remain. The high watermark survives expiry. Reject a cursor ahead of it. Return 410 with `operationUrl` and
+`oldestAvailable` only if C + 1 is strictly less than `oldestAvailable`. Fetch a new snapshot and resume
+with its cursor. An observed gap also requires resynchronization.
+
+For example, after positions one through five have fully expired, a snapshot at five resumes at six.
+With no new observations return 200 and an empty page. A cursor at four needs recovery. Test both boundaries
+and a concurrent append after the snapshot. Never require the event at C itself to remain available.
 
 The environment activity route is a separate authorized projection. It MUST NOT substitute for operation
 replay. Test a pre-allocation failure, lost response, expired cursor and revocation during replay.
