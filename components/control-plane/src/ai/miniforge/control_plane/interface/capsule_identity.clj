@@ -28,4 +28,11 @@
    the Job has no other Pods or that containment is complete."
   exit/observe)
 
+(def ^{:stratum 0} observe-job-exit
+  "Trusted host only: independently retain all Pod UIDs in :retained-pod-uids.
+   Read :job-before, one fresh unfiltered namespace :pod-list (first and
+   only page), then :job. Supply the current cluster and namespace as for
+   observe-pod-exit. Reports observed exits, not containment or authority."
+  exit/observe-job)
+
 (comment ::a-job-name-is-not-a-capsule-identity)

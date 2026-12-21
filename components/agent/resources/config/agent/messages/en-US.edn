@@ -84,6 +84,8 @@
   "Cursor was not run: it would start in {cwd}, but the session installed the role's permission allowlist in {root}, and Cursor reads its allowlist only where it starts. Run this role with another backend."
   :artifact-session/cursor-allowlist-no-workdir
   "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
+  :artifact-session/cursor-allowlist-git-dirs
+  "Cursor was not run: git could not say where the git metadata of {root} is, so the role's permission allowlist at {path} could not deny writes to it, and Cursor runs with --force. Run this role in a git worktree, or with another backend."
   :artifact-session/cursor-allowlist-missing
   "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
   :artifact-session/cursor-allowlist-capsule-unenforced
