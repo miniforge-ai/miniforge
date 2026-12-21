@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack-scope-test
   "The policy gate blocks on judge findings inside what a change edits, as
-   [:governance :policy-judge :finding-scope] sets it: the lines it wrote,
+   [:governance :policy-judge :policy-judge/finding-scope] sets it: the lines it wrote,
    or the top-level forms it edits. It records findings elsewhere in the
    file, and findings the judge graded :minor, as warnings."
   (:require
@@ -28,8 +28,7 @@
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]
-   [slingshot.slingshot :refer [try+]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -102,7 +101,7 @@
   "The verify policy gate on CONTENT as the change to `path` in REPO
    ([dir base-sha] from `base-worktree`, deleted afterwards), with the
    judge reporting at LINES and rule evidence published to STREAM, if any.
-   The governance setting [:policy-judge :finding-scope] is FINDING-SCOPE,
+   The governance setting [:policy-judge :policy-judge/finding-scope] is FINDING-SCOPE,
    :edited-forms unless given, whatever the host's config says."
   [[dir sha] {:keys [content worktree? stream finding-scope]
               :or {worktree? true finding-scope :edited-forms}} & lines]
@@ -118,7 +117,7 @@
         (with-redefs [config/load-governance-config
                       (fn [config-key & opts]
                         (if (= :policy-judge config-key)
-                          {:finding-scope finding-scope}
+                          {:policy-judge/finding-scope finding-scope}
                           (apply load-governance config-key opts)))]
           (sut/check-policy-verify artifact ctx)))
       (finally (fs/delete-tree dir)))))
@@ -189,10 +188,11 @@
     (is (not (:passed? (check (base-worktree nil) {:content base-content :finding-scope :edited-lines} 9))))))
 
 (deftest ^{:stratum 2} an-unknown-finding-scope-fails-the-gate-test
-  (let [refused (try+ (check (base-worktree base-content) {:content edit-a :finding-scope :edited-line} 4)
-                      (catch [:anomaly/category :anomalies/incorrect] anomaly anomaly))]
-    (is (= :edited-line (:policy-judge/finding-scope refused)))
-    (is (str/includes? (:anomaly/message refused) ":edited-line"))))
+  (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :edited-line} 9)]
+    (is (not (:passed? result)) "even a finding outside the edit blocks: nothing is scoped")
+    (is (= [:policy-pack/finding-scope-invalid] (map :code (:errors result))))
+    (is (= :edited-line (-> result :errors first :data :policy-judge/finding-scope)))
+    (is (str/includes? (-> result :errors first :message) ":edited-line"))))
 
 (deftest ^{:stratum 2} finding-on-an-added-line-between-forms-blocks-test
   (let [content (str/replace base-content "\n\n(defn b" "\n;; added\n\n(defn b")]

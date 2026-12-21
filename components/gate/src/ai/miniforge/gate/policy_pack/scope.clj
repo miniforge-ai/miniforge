@@ -19,10 +19,8 @@
   "Scopes LLM-judge findings to the change: a finding on a line the change
    edits keeps its rule's enforcement; one elsewhere in a touched file
    predates the change and becomes a non-blocking warning. How far the
-   change reaches is the governance setting [:policy-judge :finding-scope]:
-   :edited-lines, the default, is the lines the change wrote and any form
-   it only deleted lines from (`written-lines/written-lines`); :edited-forms
-   is every top-level form the change edits (`edited-forms/edited-lines`).
+   change reaches is the finding scope its caller passes, the entry
+   `finding-scope/configured` picks from the governance setting.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
@@ -32,15 +30,10 @@
    base resolves, git fails, or the content or its base cannot be read."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.config.interface :as config]
-   [ai.miniforge.gate.edited-forms :as edited-forms]
    [ai.miniforge.gate.git-change :as git-change]
-   [ai.miniforge.gate.messages :as msg]
    [ai.miniforge.gate.policy-pack.artifact :as artifact]
    [ai.miniforge.gate.policy-pack.demotion :as demotion]
    [ai.miniforge.gate.policy-pack.placement :as placement]
-   [ai.miniforge.gate.written-lines :as written-lines]
-   [ai.miniforge.response.interface :as response]
    [babashka.fs :as fs]
    [clojure.string :as str]))
 
@@ -50,13 +43,6 @@
   "Name prefix of the temp directory holding the base and changed versions
    the gate diffs, so one left behind is recognisable as its own."
   "mf-policy-pack-")
-
-(def ^{:stratum 0} ^:private finding-scopes
-  "Each value [:policy-judge :finding-scope] may take: the lines of a
-   changed file it counts as edited, and the message a finding outside them
-   is demoted with."
-  {:edited-lines {:edited-fn written-lines/written-lines :message :policy-pack/outside-written-lines}
-   :edited-forms {:edited-fn edited-forms/edited-lines :message :policy-pack/outside-change}})
 
 (defn- ^{:stratum 0} judge-entry?
   "True for a violation entry from the LLM judge, whose per-site findings
@@ -85,7 +71,7 @@
 
 (defn- ^{:stratum 0} file-scope
   "{:edited lines :line-count n :line-texts texts} for changed FILE ({:path
-   :content}): the lines the change edits by EDITED-FN (see `finding-scopes`),
+   :content}): the lines the change edits by EDITED-FN (see `finding-scope/configured`),
    diffed against BASE under DIR as NAME, how many lines the file has,
    trailing blank lines included, and the text of each line. Nil when the
    edits cannot be placed."
@@ -103,18 +89,6 @@
                           (if (or (= "" content) (str/ends-with? content "\n")) 0 1))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} finding-scope
-  "The `finding-scopes` entry GOVERNANCE, the :policy-judge governance
-   config, names under :finding-scope. Throws an :anomalies/incorrect
-   anomaly naming the value when it names none, so a mistyped setting fails
-   the gate instead of scoping findings some other way."
-  [governance]
-  (let [value (:finding-scope governance)]
-    (or (get finding-scopes value)
-        (response/throw-anomaly! :anomalies/incorrect
-                                 (msg/t :policy-pack/unknown-finding-scope {:value (pr-str value)})
-                                 {:policy-judge/finding-scope value}))))
 
 (defn- ^{:stratum 1} change-scope
   "{path file-scope} (see `file-scope`) for each of ARTIFACT's changed
@@ -149,12 +123,12 @@
 
 (defn ^{:stratum 2} scope-violations
   "VIOLATIONS, compiled-rule entries for ARTIFACT, with each judge finding
-   outside the change's edited lines moved to a non-blocking :warn entry.
-   Reads the finding scope setting and diffs the change only when the judge
-   found something; throws when the setting names no scope (`finding-scope`)."
-  [artifact ctx violations]
+   outside the lines EDITED-FN counts as edited moved to a non-blocking
+   :warn entry with MESSAGE, both from the finding scope
+   `finding-scope/configured` returns. Diffs the change only when the judge
+   found something."
+  [artifact ctx {:keys [edited-fn message]} violations]
   (if (some judge-entry? violations)
-    (let [{:keys [edited-fn message]} (finding-scope (config/load-governance-config :policy-judge))
-          scope (change-scope artifact ctx edited-fn)]
+    (let [scope (change-scope artifact ctx edited-fn)]
       (vec (mapcat #(if (judge-entry? %) (scope-entry scope message %) [%]) violations)))
     violations))

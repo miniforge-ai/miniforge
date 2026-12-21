@@ -2,7 +2,7 @@
 ;; finding blocks. A finding elsewhere in a changed file predates the change
 ;; and is recorded as a warning (gate.policy-pack.scope).
 ;;
-;; :finding-scope
+;; :policy-judge/finding-scope
 ;;   :edited-lines  blocks on a line the change wrote, and anywhere in a form
 ;;                  the change edited without writing a line in it, such as
 ;;                  one it only deleted lines from
@@ -11,5 +11,5 @@
 ;;                  (gate.edited-forms)
 ;;
 ;; Override in ~/.miniforge/config.edn:
-;;   {:governance {:policy-judge {:finding-scope :edited-forms}}}
-{:finding-scope :edited-lines}
+;;   {:governance {:policy-judge {:policy-judge/finding-scope :edited-forms}}}
+{:policy-judge/finding-scope :edited-lines}

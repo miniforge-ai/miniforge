@@ -90,10 +90,12 @@
       (is (= :medium (get-in cfg [:tier-2 :constraints :max-risk-level]))))))
 
 (deftest ^{:stratum 0} load-governance-config-policy-judge-test
-  (testing "the shipped policy judge scope is the lines a change wrote"
+  (testing "the shipped policy judge scope is the lines a change wrote, whatever the host's config says"
     (is (= :edited-lines
-           (:finding-scope (edn/read-string (slurp (io/resource "config/governance/policy-judge.edn"))))))
-    (is (= :edited-lines (:finding-scope (gov/load-governance-config :policy-judge {:profile :default}))))))
+           (:policy-judge/finding-scope (edn/read-string (slurp (io/resource "config/governance/policy-judge.edn"))))))
+    (with-redefs [gov/load-user-overrides (constantly nil)]
+      (is (= :edited-lines
+             (:policy-judge/finding-scope (gov/load-governance-config :policy-judge {:profile :default})))))))
 
 (deftest ^{:stratum 0} load-governance-config-knowledge-safety-test
   (testing "loads knowledge-safety config with compiled injection patterns"
