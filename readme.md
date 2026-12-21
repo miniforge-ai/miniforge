@@ -263,11 +263,11 @@ Miniforge is open source and in active development, and it runs on its own
 repository. These are the
 [merged pull requests its runs opened here](https://github.com/miniforge-ai/miniforge/pulls?q=is%3Apr+is%3Amerged+head%3Amf%2F).
 
-Each push to `main` that passes CI is published as a
+When CI passes on the newest commit on `main`, that commit is published as a
 [release](https://github.com/miniforge-ai/miniforge/releases), with builds for
-macOS on Apple silicon, Linux and Windows. An install from a release updates
-with `mf update`. The quickstart builds from source instead, and
-`bb install:local` updates that build.
+macOS on Apple silicon, Linux and Windows. An open `release-blocker` issue holds
+releases. An install from a release updates with `mf update`. The quickstart
+builds from source instead, and `bb install:local` updates that build.
 
 See [SPEC_INDEX.md](specs/SPEC_INDEX.md) for normative specification status
 and [ROADMAP.md](ROADMAP.md) for delivery priorities.
