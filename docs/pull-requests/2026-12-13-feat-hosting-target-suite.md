@@ -37,6 +37,9 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
 3. `resources/qualification/hosting-targets/local.edn`: the local target.
 4. `hosting-target-contract.md`: how the command, a target file and an owner's adapters
    work.
+5. The `qualification` project gets an `:integration` alias and a `project-test-roots`
+   entry, so `bb test:integration` runs its tests. The CI step's comment now points at
+   `project-test-roots` instead of repeating the list.
 
 ### Decisions
 
@@ -53,13 +56,18 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
 
 ## Testing Plan
 
-1. `hosting-target`: 7 tests. They cover the local target, an owner's adapters, a target
-   that lets a key be exported, an adapter that does not open, and target files that
-   cannot be used. A canary secret appears in no report.
-2. `bb-qualify`: a gate that takes an argument, with the right number, too few and too
+1. `hosting-target`: 6 tests. They cover an owner's adapters, a target that lets a key be
+   exported, and adapters that throw or fail an assertion when opened. They also cover
+   target files that cannot be used. A canary secret appears in no report.
+2. The `qualification` project: the local target's run. It syncs real key files to disk,
+   which takes over 100 ms, so it is a project test, not a component test (rule 310). A
+   `development/test` test pins that `bb test:integration` finds it.
+3. `bb-qualify`: a gate that takes an argument, with the right number, too few and too
    many.
-3. 30 mutations of the changed lines, all caught.
-4. By hand: the command on the local target reports 3 of 14 criteria passed, 11 unrun,
+4. 28 mutations of the suite's source; 27 caught. The survivor changes the command that
+   `qualify!`'s one-argument form records. Only `-main` uses that form, and no test runs
+   it to a report.
+5. By hand: the command on the local target reports 3 of 14 criteria passed, 11 unrun,
    verdict incomplete, and exits 1.
 
 ## Deployment Plan

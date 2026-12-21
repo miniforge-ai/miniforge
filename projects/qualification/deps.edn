@@ -16,4 +16,8 @@
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/qualification {:local/root "../../components/qualification"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
-        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}}}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}}
+
+ ;; `bb test:integration` runs the tests under test. They share the
+ ;; hosting-target component's test helpers.
+ :aliases {:integration {:extra-paths ["test" "../../components/hosting-target/test"]}}}
