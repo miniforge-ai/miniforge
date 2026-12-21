@@ -34,9 +34,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-turn
-  "`(f)`, as the only delivery of `key` with records in `directory`. Returns a
-   `:conflict` anomaly at once when another one is under way, or another one
-   when the lock cannot be had."
+  "`(f)`, as the only delivery of `key` with records in `directory`. Returns
+   what `f` returns, a `:conflict` anomaly at once when another delivery is
+   under way, or another anomaly when the lock cannot be had."
   [directory key f]
   (let [path       (str (io/file (.getCanonicalFile (io/file directory)) (str key)))
         [before _] (swap-vals! taken conj path)
@@ -44,8 +44,12 @@
     (if (contains? before path)
       (busy)
       (try
-        (let [answer (fx/with-record-lock directory key f)]
-          (if (= :conflict (:anomaly/type answer)) (busy) answer))
+        ;; `f` may return a :conflict of its own, so its answer comes back in a map.
+        (let [ran (fx/with-record-lock directory key (fn [] {::answer (f)}))]
+          (cond
+            (contains? ran ::answer)          (::answer ran)
+            (= :conflict (:anomaly/type ran)) (busy)
+            :else                             ran))
         (finally
           (swap! taken disj path))))))
 

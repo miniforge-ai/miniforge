@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.publish-effect.turn-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory]]
    [ai.miniforge.publish-effect.turn :as turn]
@@ -30,6 +31,12 @@
 
 (defn- ^{:stratum 0} had-it [directory key]
   (turn/with-turn directory key (constantly :had-it)))
+
+(deftest ^{:stratum 0} test-a-turn-returns-the-conflict-it-was-for
+  (let [own (anomaly/sub-anomaly :conflict :anomalies.effect-transaction/id-conflict
+                                 "EffectTransaction identity is already durable and cannot be replaced"
+                                 {:effect/id (random-uuid)})]
+    (is (= own (turn/with-turn (new-directory) (random-uuid) (constantly own))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
