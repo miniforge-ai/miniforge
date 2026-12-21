@@ -6,8 +6,8 @@
 
 # N3 — Event Stream & Observability Contract
 
-**Version:** 0.14.0-draft
-**Date:** 2026-11-15
+**Version:** 0.15.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -141,6 +141,34 @@ In particular:
 - A family MUST NOT introduce a bare `:timestamp` key; `:event/timestamp` is the
   only event timestamp. Domain timestamps MUST be namespaced
   (e.g. `:pr/merged-at`).
+
+#### 2.1.2 Attested workflow event binding
+
+For an admitted attested run, every event representing its work or authority MUST carry
+`:workflow/identity-digest` (SHA-256) and `:record/binding` (N1 §2.34). Attempt-owned events additionally carry
+`:workflow/attempt-id` (UUID) and `:authority/fence-generation` (positive integer). Run-scoped control events
+without attempt ownership omit both. These are envelope extensions, not new scope keys or event-type payloads.
+Start and resume events MUST identify the admitted attempt. The trusted publisher MUST derive the fields
+from verified ownership. The binding record kind
+is the event type; its record ID is the canonical event UUID string. Hash the final event after sequence
+allocation and redaction, omitting `:record/binding`; include all scope, correlation and attempt fields.
+Verification MUST use the exact typed event before projection. Preserve absent keys separately from explicit
+nil in signed bytes despite their display equivalence under §2.1.1. Preserve timestamp types across wire
+formats or retain the typed original. Publication MUST verify the binding before acknowledging the event.
+Reject a mismatch. Never restamp an untrusted event as evidence of an authorized attempt.
+Start and resume admission receipts MUST be durable before executing workload transitions. See N2 and §9 for failure disposition.
+
+Existing unbound events remain readable under §7.3, but MUST NOT serve as attested execution evidence or
+resume authorization. Pre-admission refusals MAY lack a verified binding; they MUST NOT be interpreted as
+admitted run lifecycle events. No prior event is rewritten or re-signed to synthesize missing history.
+A consumer unable to verify a binding MAY display it as unverified, but MUST NOT advance an authoritative
+security or recovery projection from it. Redacted views retain a reference to the original authenticated event;
+a changed view MUST NOT be presented as the original signed bytes. Enforce §8; do not emit raw keys or claims
+containing restricted data. The producer and protected reader MUST retain the original verifiable binding.
+
+The [v1 test vector](../examples/workflow-run-identity-v1.edn) pairs a governed N1 identity with the
+`workflow/resumed` receipt for its second attempt. Implementations MUST reproduce both digests and tags
+with the indicated test key. The test issuer and key MUST NOT be trusted in production.
 
 ### 2.2 Ordering Guarantees
 
@@ -2445,6 +2473,10 @@ approval recorded in the specification index is this amendment's decision source
  :message "Workflow resumed at {from-phase}; skipped: {skipping}"}
 ```
 
+For a non-phase state with no phase, `:from-phase` MUST be the reserved keyword `:workflow/no-phase`.
+It MUST NOT be used as an executable phase. Writers using this keyword MUST emit payload version `1.1.0`.
+Readers MUST retain support for the original `1.0.0` phase-bearing form.
+
 A resumed workflow continues the sequence of its original run: sequence numbers
 MUST NOT reset, and `:workflow/started` MUST NOT be re-emitted. Replay
 determinism (§2.2) is evaluated over the concatenated pre- and post-resume
@@ -2465,7 +2497,7 @@ checkpoint was written.
 ```
 
 This event is advisory on its own. Whether a mismatch aborts the resume is
-governed by N2-delta §9; N3 only fixes the wire shape.
+governed by N2-delta §4. Section 9 of that delta specifies emission.
 
 ---
 
@@ -3416,8 +3448,12 @@ withdrawn, not deleted.
 | N3.EF.4 | MUST NOT | Consume a sequence number for a failed emission (§9.3). |
 | N3.EF.5 | MUST NOT | Let listener backpressure drop an event from storage or fail the triggering operation (§9.4). |
 | N3.EF.6 | MUST | Restrict audit-outage execution to authorized full-stop containment, retaining failure and audit obligations (§9.1.1). |
+| N3.EF.7 | MUST | Verify attested workflow event bindings and durably admit start/resume before execution (§2.1.2). |
 
 ### 10.5 Test Obligations
+
+Tests MUST cover signed event readback, wrong run/attempt/generation, modified payload and redacted-view substitution,
+missing/unsupported binding and legacy replay. Failed start/resume admission MUST dispatch no workload.
 
 A conformance suite MUST cover, at minimum:
 
@@ -3702,6 +3738,9 @@ N3 amendment per §6.1, not silent acceptance.
 ---
 
 **Version History:**
+
+- 0.15.0-draft (2026-12-12): Add attested run/attempt binding to the event envelope (§2.1.2).
+  Reserve `:workflow/no-phase` in `workflow/resumed` payload 1.1.0 (§3.21). Scopes remain unchanged.
 
 - 0.14.0-draft (2026-11-15): Operator approved containment-only audit-outage handling (§9.1.1), without weakening
   authorization, failure reporting, or restart prerequisites.

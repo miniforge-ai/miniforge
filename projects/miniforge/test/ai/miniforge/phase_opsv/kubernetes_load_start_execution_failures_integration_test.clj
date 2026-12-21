@@ -28,7 +28,7 @@
     (is (empty? (fixtures/dispositions fixture)))))
 
 (defn- ^{:stratum 0} cancelled [fixture]
-  (swap! (:host/context fixture) assoc :execution/status :cancelled)
+  ((:host/update-context! fixture) assoc :execution/status :cancelled)
   fixture)
 
 (defn- ^{:stratum 0} check-registration [transform fixture]

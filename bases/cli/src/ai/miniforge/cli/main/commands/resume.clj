@@ -250,17 +250,30 @@
         (flush))
       (display/print-error (messages/t :resume/failed {:error message})))))
 
+(defn- ^{:stratum 0} recorded-resume-mode!
+  "Require a local checkpoint before pinning or rewinding. The earlier
+   host check rejects governed requests, so any explicit mode left here
+   requests local execution. A flag cannot establish the original mode."
+  [recorded opts]
+  (case (get-in recorded [:machine-snapshot :execution/mode])
+    :local :local
+    :governed
+    (if (:execution-mode opts)
+      (response/throw-anomaly! :anomalies/conflict
+                               (messages/t :resume/mode-conflict)
+                               {:execution-mode :local :recorded-mode :governed})
+      (response/throw-anomaly! :anomalies/unsupported
+                               (messages/t :workflow-runner/governed-resume-unsupported)
+                               {:execution-mode :governed}))
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :resume/mode-unknown)
+                             {:resume/reason :unknown-execution-mode})))
+
 (defn- ^{:stratum 0} check-spec-drift!
-  "Check the spec file run `workflow-id` started from against the hash its
-   checkpoint manifest recorded, reading the manifest on its own so an
-   unrestorable snapshot does not skip the check. A changed or missing
-   spec refuses the resume; with --force it goes ahead after a warning.
-   When no hash can be checked (no readable manifest, or none recorded
-   for a run started from a spec or one whose snapshot was not restored),
-   a warning says so: an unknown hash is
-   not a pass, but refusing would block every run checkpointed before
-   hashes were recorded. Returns the recorded spec fields to carry into
-   the resumed run's checkpoints, or nil."
+  "Read the manifest independently of the snapshot. A changed or missing
+   spec refuses the resume unless --force requests a warning. Warn when a
+   spec hash cannot be checked. Return the recorded spec fields for the
+   resumed run's checkpoints, or nil."
   [workflow-id recorded force?]
   (let [manifest (workflow/read-checkpoint-manifest (str workflow-id))
         readable (when (and (map? manifest) (not (anomaly/anomaly? manifest))) manifest)
@@ -270,10 +283,7 @@
                   :path (:workflow/spec-path drift)
                   :expected (:spec/expected-hash drift)
                   :actual (or (:spec/actual-hash drift) (messages/t :resume/spec-unreadable))})
-        ;; Without a restored snapshot nothing shows the run was not
-        ;; started from a spec, so a missing hash is reported then too.
-        spec-run? (or (nil? (:machine-snapshot recorded))
-                      (some? (get-in recorded [:machine-snapshot :execution/input :spec/path])))]
+        spec-run? (some? (get-in recorded [:machine-snapshot :execution/input :spec/path]))]
     (cond
       (and drift force?)
       (display/print-info (messages/t :resume/spec-changed-forced params))
@@ -477,6 +487,7 @@
         _ (doseq [failure (:checkpoint-read-failures recorded)]
             (display/print-info (messages/t :resume/checkpoint-unreadable
                                             {:error (:anomaly/message failure)})))
+        mode (recorded-resume-mode! recorded opts)
         ;; `--pin`: the checkpoint GC keeps a pinned run, pinned under the
         ;; root its checkpoint lives in. Nothing to pin is reported, and the
         ;; resume goes on.
@@ -624,6 +635,7 @@
                                      ;; The run's input on a rewind; a restored snapshot carries its own.
                                      (get reconstructed :input {})
                                      {:llm-backend llm-client
+                                      :execution-mode mode
                                       :acting (:acting reconstructed)
                                       ;; From the run as recorded: a rewind drops the snapshot.
                                       :repo-path (run-repository recorded recorded-spec)

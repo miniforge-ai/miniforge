@@ -22,6 +22,7 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.stored-bytes :as stored-bytes]
    [ai.miniforge.effect-transaction.wire-text :as wire-text]
+   [ai.miniforge.file-durability.interface :as durability]
    [clojure.java.io :as io])
   (:import
    [java.io File]
@@ -96,6 +97,17 @@
                           [StandardCopyOption/ATOMIC_MOVE
                            StandardCopyOption/REPLACE_EXISTING])))
 
+(defn- ^{:stratum 0} publish-record! [^File tmp ^File target stored bytes publish!]
+  (io/make-parents target)
+  (if (:effect/owner-store-id stored)
+    (do
+      (Files/createFile (.toPath tmp) (make-array java.nio.file.attribute.FileAttribute 0))
+      (anomaly/let-ok [_ (durability/publish-bytes! tmp bytes #(do (publish! tmp target) target))]
+        stored))
+    (do (io/copy bytes tmp)
+        (publish! tmp target)
+        stored)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-file
@@ -136,10 +148,7 @@
         (wire-text/bound-refusal record bound)
         (let [stored (wire-text/normalize-instants record)]
           (if-let [bs (stored-bytes/lossless stored)]
-            (do (io/make-parents target)
-                (io/copy bs tmp)
-                (publish! tmp target)
-                stored)
+            (publish-record! tmp target stored bs publish!)
             (unstorable record))))
       (catch FileAlreadyExistsException _
         (id-conflict record))

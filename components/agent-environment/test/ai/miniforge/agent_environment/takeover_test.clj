@@ -164,13 +164,44 @@
       (is (= 2 (get-in (faults/reacquire w (faults/restarted w faults/much-later) req) [:environment/lease :lease/generation])))
       (is (= 1 (count (fake/live-namespaces (:fake w))))))))
 
+(deftest ^{:stratum 1} test-a-late-create-receipt-survives-rival-adoption
+  (let [uid (str (random-uuid))
+        w (outage-world {:fake/workload-uid uid})
+        req (fx/request w (:a w))
+        rival (atom nil)
+        adopt! #(reset! rival (faults/reacquire w (faults/late-controller w) req))]
+    (swap! (:hooks w) assoc :provision! (faults/at-record w adopt!))
+    (let [owner (fx/acquire w (:a w) req)
+          duplicate (fx/acquire w (:a w) req)]
+      (is (some? (:environment/lease @rival)))
+      (is (not (contains? @rival :environment/workload-uid)))
+      (is (= (assoc @rival :environment/workload-uid uid) owner duplicate (:entry/environment (stored w req))))
+      (is (= 1 (:provision! @(:calls w))))
+      (is (= :state/provisioned (:entry/state (stored w req)))))))
+
+(deftest ^{:stratum 1} test-a-late-receipt-cannot-change-ownership-or-replace-a-receipt
+  (let [w (outage-world)
+        req (fx/request w (:a w))
+        env (fx/acquire w (:a w) req)
+        entry (stored w req)
+        enriched (assoc env :environment/workload-uid (str (random-uuid)))
+        retained (assoc entry :entry/environment enriched)]
+    (doseq [other [(update entry :entry/generation inc)
+                   (assoc entry :entry/state :state/released)
+                   (assoc-in entry [:entry/environment :environment/lease :lease/run-id] (random-uuid))
+                   retained]]
+      (is (= other (lease/retain-workload-uid other (assoc enriched :environment/workload-uid (str (random-uuid)))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-late-owner-gets-the-adopted-environments-refusal
-  (let [w (outage-world)
+  (let [uid (str (random-uuid))
+        w (outage-world {:fake/workload-uid uid})
         req (fx/request w (:a w))]
     (swap! (:hooks w) assoc :provision! (faults/at-record w #(rival-adopted! w req :state/cancelled)))
     (is (= :anomalies.agent-environment/environment-cancelled (reason (fx/acquire w (:a w) req))))
+    (is (= :state/cancelled (:entry/state (stored w req))))
+    (is (= uid (get-in (stored w req) [:entry/environment :environment/workload-uid])))
     (is (nil? (:deprovision! @(:calls w))))
     (is (= 1 (count (fake/live-namespaces (:fake w)))))))
 
