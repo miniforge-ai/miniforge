@@ -6,6 +6,11 @@
 
 # fix(execution-grant): preserve cancellation through the authority store
 
+Superseded on 2026-12-11. The two catch clauses this change added could not
+run, and its Motivation is wrong: the interrupt flag was never lost. They
+were removed again. See
+`2026-12-11-fix-execution-grant-drop-unreachable-interrupt-catch.md`.
+
 ## Overview
 
 The local authority store now lets an `InterruptedException` through. The
@@ -38,8 +43,8 @@ longer catches an `ex-info`.
 
 ## Testing Plan
 
-- `execution-grant` tests on the branch merged with main: 93 tests, 725
-  assertions, no failures.
+`execution-grant` tests on the branch merged with main: 93 tests, 725
+assertions, no failures.
 
 ## Deployment Plan
 
