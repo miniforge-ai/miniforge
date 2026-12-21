@@ -29,9 +29,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} forms-edited
-  "`edited-forms/edited-lines` as an :edited-fn. It ignores CUTS: a form
+  "`edited-forms/edited-lines` as an :edited-fn. It ignores HUNKS: a form
    the change cut lines from is edited, so it counts whole already."
-  [path content base added _cuts]
+  [path content base added _hunks]
   (edited-forms/edited-lines path content base added))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -39,7 +39,7 @@
 (def ^{:stratum 1} ^:private scopes
   "Each value the setting may take: the lines of a changed file it counts as
    edited, by an :edited-fn taking the path, content, base content, added
-   lines and cuts (see `git-change/cuts`), and the message a finding
+   lines and hunks (see `git-change/hunks`), and the message a finding
    outside them is demoted with. :edited-lines is the lines the change
    wrote and any form it cut lines from; :edited-forms is every top-level
    form the change edits."

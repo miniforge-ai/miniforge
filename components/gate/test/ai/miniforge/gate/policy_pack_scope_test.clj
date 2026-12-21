@@ -191,6 +191,18 @@
     (let [base (str/replace base-content "(defn b" "^:private\n(defn b")]
       (is (not (:passed? (check (base-worktree base) {:content (str/replace base-content "  2)" "  20)")
                                                       :finding-scope :edited-lines} 8))))))
+  (testing "given one hunk that rewrites a and removes b's metadata line, and b written in → a finding in b blocks"
+    (let [base "(ns demo.core)\n(def a 1)\n^:private\n(defn b\n  []\n  2)\n"]
+      (is (not (:passed? (check (base-worktree base) {:content "(ns demo.core)\n(def a 2)\n(defn b\n  []\n  3)\n"
+                                                      :finding-scope :edited-lines} 3))))))
+  (testing "given b's metadata line removed above a blank line, and b written in → a finding in b blocks"
+    (let [base "(ns demo.core)\n(def a 1)\n^:private\n\n(defn b\n  []\n  2)\n"]
+      (is (not (:passed? (check (base-worktree base) {:content "(ns demo.core)\n(def a 1)\n\n(defn b\n  []\n  3)\n"
+                                                      :finding-scope :edited-lines} 4))))))
+  (testing "given one hunk that removes a form and rewrites the next one's first line → a finding in its body warns"
+    (let [base "(ns demo.core)\n(def a 1)\n(def gone 0)\n(defn b\n  []\n  2)\n"]
+      (is (:passed? (check (base-worktree base) {:content "(ns demo.core)\n(def a 1)\n(defn bb\n  []\n  2)\n"
+                                                 :finding-scope :edited-lines} 5)))))
   (testing "given a new file → every line was written"
     (is (not (:passed? (check (base-worktree nil) {:content base-content :finding-scope :edited-lines} 9))))))
 

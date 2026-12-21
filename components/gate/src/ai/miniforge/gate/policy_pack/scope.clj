@@ -72,7 +72,7 @@
 (defn- ^{:stratum 0} file-scope
   "{:edited lines :line-count n :line-texts texts} for changed FILE ({:path
    :content}): the lines the change edits by EDITED-FN (see
-   `finding-scope/configured`) from the lines it adds and its cuts, diffed
+   `finding-scope/configured`) from the lines it adds and its hunks, diffed
    against BASE under DIR as NAME, how many lines the file has, trailing
    blank lines included, and the text of each line. Nil when the edits
    cannot be placed."
@@ -82,7 +82,7 @@
       (let [lines      (edited-fn path content
                                   (git-change/base-text ctx base path)
                                   (set (map first (git-change/added-lines diff)))
-                                  (git-change/cuts diff))
+                                  (git-change/hunks diff))
             line-texts (vec (str/split-lines content))]
         (when-not (anomaly/anomaly? lines)
           {:line-texts line-texts

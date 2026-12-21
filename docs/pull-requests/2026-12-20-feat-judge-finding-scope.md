@@ -33,9 +33,12 @@ Under `:edited-lines`, the round 2 finding would have been a warning.
    1. A form in which the change removed more lines than it wrote back counts whole, even when the change also
       wrote a line in it. Otherwise deleting a guard and writing one line elsewhere in its function would narrow
       a finding about the missing guard to that one line, where deleting the guard alone would not.
-   2. `git-change/cuts` reads those places from the hunk headers of the zero-context diff. A pure deletion counts
-      only when one form of the base held both its last line and the line after it. Removing a form's metadata
-      line then cuts that form, and removing a whole form cuts neither neighbour.
+   2. `git-change/hunks` reads the hunk headers of the zero-context diff. For each base form a hunk removed lines
+      from, `written-lines` finds the form it became: the one now holding most of its other lines, after
+      `git-change/new-line` moves them past the hunks above. That form is cut when one hunk removes more of the
+      base form's lines than it writes into it. Removing a form's metadata line, with or without a blank line
+      after it, cuts that form; removing a whole form cuts neither neighbour; and a hunk that also rewrites a
+      line of another form counts each form's lines apart.
 3. `gate`: `policy-pack.finding-scope` checks the setting against a Malli schema and picks the scope.
    1. `:edited-lines` scopes findings by `written-lines/written-lines`. A finding elsewhere is a warning that
       says "Outside the lines this change wrote".
@@ -58,12 +61,16 @@ block a change on code it did not write, and only the judge prompt would hold th
    from, both in one change, a form cut from and written in, a form removed from between two others, a line
    shared by a written form and an edited one (EDN and Clojure), EDN data, a file not read as forms and
    unreadable content, plus a form rewritten shorter and a form whose metadata line was removed.
-   `cuts-mark-where-a-diff-removes-more-than-it-writes-test` covers a pure deletion, a net deletion, an addition
-   and a one-for-one change.
+   It also covers one hunk that rewrites a form and removes the next form's metadata line, metadata above a
+   blank line, a form moved up by a form removed above it, and one hunk that removes a form and rewrites the
+   next one's first line. Each case uses the hunks real git prints for it. `hunks-read-each-hunk-header-test`
+   and `new-line-follows-the-hunks-above-a-line-test` cover reading the headers and moving a line.
 2. `with-edited-lines-a-finding-blocks-on-a-line-the-change-wrote-test` runs the gate against a git checkout: a
    finding on the written line blocks and one elsewhere in its form warns, a form only deleted from blocks
    anywhere in it, so does a form cut from and written in or stripped of its metadata line and written in, and
-   a new file blocks on every line.
+   a new file blocks on every line. A finding blocks in a form that lost its metadata line in a hunk that also
+   rewrote the form above, or above a blank line, when the change wrote in the form. Removing a form in the hunk
+   that rewrites the next form's first line leaves that form's body warning.
 3. `an-unknown-finding-scope-fails-the-gate-test` sets `:edited-line`: the gate fails with one
    `:policy-pack/finding-scope-invalid` error naming the value, even for a finding outside the edit.
 4. The existing scope tests run with `:edited-forms`, so they keep covering the old reading.
@@ -71,6 +78,7 @@ block a change on code it did not write, and only the judge prompt would hold th
    with the host's own overrides stubbed out. `config-set-stores-typed-values-test` checks that `mf config set`
    stores the setting as a keyword.
 6. Undoing each part on its own fails at least one test: the reading, the deletion-only forms, the cut forms
-   (ignoring cuts, dropping pure deletions or rewrites, skipping or loosening the base check, or misplacing a
-   cut's line or base lines), the refusal of an unknown value, the message, and the narrowing inside written
-   forms.
+   (ignoring cuts, keeping removed lines, not moving lines, moving them at the wrong hunk boundary, counting
+   written lines in the base form, or counting a removed line too many), the refusal of an unknown value, the
+   message, and the narrowing inside written forms. Removing the check that a base form lost any line changes
+   no result: it only skips forms that cannot be cut.
