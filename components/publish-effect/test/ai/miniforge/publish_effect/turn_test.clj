@@ -61,8 +61,22 @@
     (is (thrown? ArithmeticException (turn/with-turn directory key #(/ 1 0))))
     (is (= :had-it (had-it directory key)))))
 
+(deftest ^{:stratum 1} test-a-refused-turn-opens-no-second-lock
+  (let [directory (new-directory)
+        key       (random-uuid)
+        opened    (atom 0)
+        lock!     fx/with-record-lock]
+    (with-redefs [fx/with-record-lock (fn [& args] (swap! opened inc) (apply lock! args))]
+      (is (= :conflict (:anomaly/type (turn/with-turn directory key #(had-it directory key))))))
+    (is (= 1 @opened) "closing a second lock file in this process would drop the first lock")))
+
 (deftest ^{:stratum 1} test-no-turn-without-a-lock
-  (is (= :fault (:anomaly/type (had-it (io/file "/dev/null/effects") (random-uuid))))))
+  (is (= :fault (:anomaly/type (had-it (io/file "/dev/null/effects") (random-uuid)))))
+  (testing "a directory whose path cannot be resolved"
+    (let [key     (random-uuid)
+          refused (had-it (io/file "effects\u0000here") key)]
+      (is (= :fault (:anomaly/type refused)))
+      (is (= key (get-in refused [:anomaly/data :operation/key]))))))
 
 (comment
   (had-it "/tmp/effects" (random-uuid)))
