@@ -8,9 +8,10 @@
 
 ## Overview
 
-This PR adds seven checks that every adapter of the `PublicationStorage`
-port must pass. The local directory passes the six that its test can run.
-API surface class 1: in-process protocols and EDN values.
+This PR adds the four checks that every adapter of the `PublicationStorage`
+port must pass and that need nothing from the adapter's owner. The
+in-memory fake passes them. API surface class 1: in-process protocols and
+EDN values.
 
 ## Motivation
 
@@ -35,66 +36,62 @@ Application: a test fixture in the `artifact` component.
       caller changes an array it stored or read.
    3. `:check/rewrite-refused`: storing the same record again, and then
       another one, is answered `:exists` and changes nothing.
-   4. `:check/one-creator-wins`: eight callers store under one id at once.
+   4. `:check/one-creator-wins`: eight callers store under one id at once,
+      half of them over a reopened storage when the target has `:reopen`.
       One is answered `:created`, and its record is the one stored. Callers
       that do not answer within a minute are stopped, and the check fails.
-   5. `:check/records-survive-a-restart`: a storage opened after the record
-      was stored has it, and so does one that had looked for it before.
-      Neither lets it be replaced.
-   6. `:check/cut-off-storage-is-an-anomaly`: a storage that cannot reach
-      its records never says that one is absent or that there are none.
-   7. `:check/write-refused-to-others`: another identity can neither replace
-      a record nor store one.
-2. `interface.cljc`: `run-publication-conformance` and
-   `publication-write-refused`.
-3. `conformance`: `at-once` calls functions together, one thread each, and
-   interrupts those that take too long. Any fixture that races callers can
-   use it.
-4. The hosting-target contract describes the fixture.
+2. `interface.cljc`: `run-publication-conformance`.
+3. `conformance`: `at-once`, as on branch `feat/conformance-at-once`, which
+   merges first. This diff then loses those lines.
 
 ### Decisions
 
-1. The last three checks need a hook from the adapter's owner: how to reopen
-   the storage, cut it off, and write as another identity. A check without
-   its hook is unrun, never passed.
-2. The in-memory fake has nothing to reopen or cut off, so on its own it
-   leaves those three unrun and qualifies no target.
-3. A cut-off storage may answer with any anomaly. The port does not say
-   which.
+1. **The race reads nothing back unless every caller answered.** A caller
+   still storing may hold a lock or a connection that a read would wait
+   for. The check then fails without reading.
+2. **Each step of a check is its own `let` binding.** The order of the
+   calls is then the order of the bindings, not the order of a map's keys.
+3. **The checks that need the owner's hooks come in the next PR.** Those
+   are reopening, cutting off, and writing as another identity. That PR
+   also runs the fixture over the local directory and updates the contract.
+   With them here, this PR was over the size budget.
 4. The checks do not cover a stored record whose id cannot be named. Only an
    adapter's own tests can make one.
 
 ## Testing Plan
 
-1. The directory adapter passes six checks over a real directory. The seventh
-   needs a second identity, which the test does not have, so it is unrun.
-   That test forces a 16 MiB record to disk, so it is an integration test, in
-   `projects/miniforge`.
-2. 38 broken storages each fail the checks that cover their fault, and no
-   others. `publication_conformance_test.clj` lists them.
-3. No result quotes a record.
-4. `at-once` is tested with callers that each wait for the others, and with
-   one that never returns.
-5. 50 deliberate changes to the fixture, one at a time, were each caught by a
-   test. One other was not: without the latch that lets the callers go
-   together, the race only becomes less likely.
+1. In `publication_conformance_test.clj`:
+   1. The in-memory fake passes every check.
+   2. No result quotes a record.
+   3. Racing callers that never answer, and keep what a read waits for,
+      fail the race check within its deadline. The other checks still run.
+   4. 24 broken storages each fail the checks that cover their fault, and
+      no others.
+2. Removing the guard before the race's read-back fails test 1.3: the
+   check waits on the lock.
+3. An earlier version of this branch had seven checks. Then, 50 deliberate
+   changes to the fixture were each caught by a test. The checks were
+   rewritten since, and only the change in item 2 was run on this version.
 
 ## Deployment Plan
 
-Merge to main. Nothing calls the fixture outside tests.
+Merge after `feat/conformance-at-once`. Nothing calls the fixture outside
+tests.
 
 ## Related Issues/PRs
 
 1. #2734: the issue this is part of. #2748: the contract.
 2. #2952: the shared runner. #3027: the port.
+3. Branch `feat/conformance-at-once`: `at-once`, in a PR of its own.
 
 ## Follow-ups
 
-A fixture for the mutable `ArtifactStore`, once its promises are written
-down.
+1. The three checks that need hooks, the local directory's run of the
+   fixture, and the contract's description of it.
+2. A fixture for the mutable `ArtifactStore`, once its promises are written
+   down.
 
 ## Checklist
 
 - [x] Added or updated tests.
-- [x] Updated the contract.
 - [x] No default behavior changes.

@@ -6,7 +6,6 @@
    can, and each broken storage fails the checks that cover its fault, and
    no others."
   (:require [ai.miniforge.artifact.interface :as sut]
-            [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-conformance.trial :as trial]
             [ai.miniforge.artifact.publication-targets :as tg :refer [answering checks copied copying create-in down outcomes over over-map replace-in target]]
@@ -43,13 +42,7 @@
    the id. The checks race on one thread for each caller, and use one
    thread for all else."
   [lost]
-  (let [owners (atom {})]
-    (fn [records id record]
-      (let [me (Thread/currentThread)
-            owner (get (swap! owners #(merge {id me} %)) id)]
-        (if (= me owner)
-          (create-in records id record)
-          (lost records id record))))))
+  (partial tg/first-thread-wins lost (atom {})))
 
 (defn- ^{:stratum 0} answers
   "A `create` that stores and then gives `(says answer)`."
@@ -61,12 +54,7 @@
    asked for it."
   []
   (let [{:keys [storage] :as t} (target {})
-        open #(let [found (atom #{})]
-                (answering storage {:read (fn [s id]
-                                            (let [read (storage/read-record s id)]
-                                              (if (or (not (bytes? read)) (@found id))
-                                                read
-                                                (do (swap! found conj id) nil))))}))]
+        open #(answering storage {:read (partial tg/read-second-time (atom #{}))})]
     (assoc t :storage (open) :reopen open)))
 
 (defn- ^{:stratum 0} opening
@@ -83,6 +71,18 @@
   (let [own (atom #{})]
     (fn [records id record]
       (if (contains? (first (swap-vals! own conj id)) id) :exists (replace-in records id record)))))
+
+(defn- ^{:stratum 0} listing-what-it-was-asked
+  "A target that lists each id it was asked to read, stored or not."
+  []
+  (let [asked (atom [])]
+    (target {:read (partial tg/read-noting asked) :ids (partial tg/ids-and-asked asked)})))
+
+(defn- ^{:stratum 0} reopening-what-is-cut-off
+  "A target whose storage is never cut off, though the one it reopens is."
+  []
+  (let [{:keys [storage] :as t} (target {})]
+    (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -111,26 +111,16 @@
    ["keeps the array it is given" #(map-target create-in copied) #{:check/records-read-back}]
    ["hands out the array it keeps" #(map-target (copying create-in) identity) #{:check/records-read-back}]
    ["says a refused record was created"
-    #(target {:create (fn [s id record] (storage/create-record! s id record) :created)})
+    #(target {:create tg/always-created})
     #{:check/rewrite-refused :check/one-creator-wins}]
    ["replaces a record and says it did not"
-    #(map-target (copying (fn [records id record]
-                            (let [answer (create-in records id record)]
-                              (replace-in records id record)
-                              answer)))
-                 copied)
+    #(map-target (copying tg/replace-quietly) copied)
     #{:check/rewrite-refused :check/one-creator-wins}]
    ["says a different record was created"
-    #(map-target (copying (fn [records id record]
-                            (let [answer (create-in records id record)]
-                              (if (= (vec record) (vec (get @records id))) answer :created))))
-                 copied)
+    #(map-target (copying (partial tg/claims-created false?)) copied)
     #{:check/rewrite-refused :check/one-creator-wins}]
    ["says the same record was created again"
-    #(map-target (copying (fn [records id record]
-                            (let [answer (create-in records id record)]
-                              (if (= (vec record) (vec (get @records id))) :created answer))))
-                 copied)
+    #(map-target (copying (partial tg/claims-created true?)) copied)
     #{:check/rewrite-refused}]
    ["says a new record was there already"
     #(map-target (copying (answers (constantly :exists))) copied)
@@ -147,32 +137,20 @@
    ["forgets at a restart"
     #(assoc (target {}) :reopen sut/memory-publication-storage)
     #{:check/one-creator-wins}]
-   ["cannot hold the largest record"
-    #(target {:create (fn [s id record]
-                        (if (< 256 (count record)) down (storage/create-record! s id record)))})
-    #{:check/records-read-back}]
-   ["stores text"
-    #(target {:create (fn [s id record]
-                        (storage/create-record! s id (.getBytes (String. ^bytes record "UTF-8") "UTF-8")))})
-    (disj checks :check/unstored-record-absent)]
-   ["reads what it cannot find as empty"
-    #(target {:read (fn [s id] (or (storage/read-record s id) (byte-array 0)))})
-    #{:check/unstored-record-absent}]
+   ["cannot hold the largest record" #(target {:create tg/small-only}) #{:check/records-read-back}]
+   ["stores text" #(target {:create tg/store-as-text}) (disj checks :check/unstored-record-absent)]
+   ["reads what it cannot find as empty" #(target {:read tg/read-or-empty}) #{:check/unstored-record-absent}]
    ["lists an id it was asked about"
-    #(let [asked (atom [])]
-       (target {:read (fn [s id] (swap! asked conj id) (storage/read-record s id))
-                :ids (fn [s] (let [ids (storage/record-ids s)]
-                             (cond-> ids (vector? ids) (into (distinct @asked)))))}))
+    listing-what-it-was-asked
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
    ["lists nothing"
     #(target {:ids (constantly [])})
     #{:check/records-read-back :check/rewrite-refused}]
    ["lists its ids as a set"
-    #(target {:ids (fn [s] (let [ids (storage/record-ids s)] (cond-> ids (vector? ids) set)))})
+    #(target {:ids tg/ids-as-set})
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
    ["is never cut off, though one opened since is"
-    #(let [{:keys [storage] :as t} (target {})]
-       (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage)))
+    reopening-what-is-cut-off
     #{:check/one-creator-wins}]
    ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
    ["throws" #(throw (ex-info "down" {})) checks]])
