@@ -68,7 +68,11 @@ task commits its work.
     come from `git diff --raw --no-renames`, so a rename lists both paths. A
     change to a submodule's revision, which `git apply` leaves out of an
     uncommitted change, gives an `:unsupported` anomaly before anything is
-    applied.
+    applied. Both diffs pass `config-proof-diff-args`: `--no-textconv`, so a
+    configured text conversion cannot put display text in the patch in place
+    of the committed bytes, and `--ignore-submodules=none`, so
+    `diff.ignoreSubmodules` or `submodule.<name>.ignore` cannot hide a
+    submodule change from that check.
   - `with-combined-output` and `land-combined!`, the two entry points below.
 - `dag-loop/execute-dag-loop`: a finished DAG's result carries
   `:combined-output` when its context sets `:dag/combine-output?`. Only the
@@ -130,7 +134,9 @@ task commits its work.
   - a file one leaf changes and another deletes, a conflict with no
     markers, gives the merge's anomaly and no commit
   - combined changes that move a submodule's revision leave the checkout as
-    it was
+    it was, with `diff.ignoreSubmodules=all` set in the repo
+  - with a textconv driver configured for the changed files, a changed file
+    and an added file land with their committed bytes
   - a leaf that ran without a worktree is left out of the merge; with no leaf
     branched there is nothing to land
   - `apply-dag-success` lands the output before the next phase; a landing that
@@ -141,7 +147,9 @@ task commits its work.
 - The workflow component's full test suite passes.
 - Mutation checks: merging with a no-op editor instead of the zero budget
   fails the changed-and-deleted test; dropping the budget also fails the
-  conflict test; dropping the submodule check fails the submodule test.
+  conflict test; dropping the submodule check fails the submodule test;
+  dropping `--ignore-submodules=none` fails the submodule test; dropping
+  `--no-textconv` fails the textconv test.
 
 ## Deployment plan
 

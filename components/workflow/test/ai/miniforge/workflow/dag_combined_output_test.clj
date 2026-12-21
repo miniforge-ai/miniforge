@@ -41,6 +41,11 @@
    :b {:task/id :b :task/deps #{:a}}
    :c {:task/id :c}})
 
+(def ^{:stratum 0} upcasing-textconv
+  "A text conversion that upper-cases what it reads. A patch made through it
+   carries different bytes from the commits, so landing must not use it."
+  "tr a-z A-Z <")
+
 (def ^{:stratum 0} workflow
   {:workflow/id       :test
    :workflow/version  "1.0.0"
@@ -193,7 +198,8 @@
       (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output))))))
 
 (deftest ^{:stratum 2} a-submodule-revision-change-leaves-the-checkout-as-it-was-test
-  (testing "combined changes that move a submodule's revision do not land, so none of them do"
+  (testing "combined changes that move a submodule's revision do not land, so none of them do, even with config that hides submodule changes from diff"
+    (run-git! *repo* "config" "diff.ignoreSubmodules" "all")
     (run-git! *repo* "checkout" "-q" "-b" "task-c" "main")
     (commit-file! *repo* "src/c.txt" "c\n" "task-c writes src/c.txt")
     (run-git! *repo* "update-index" "--add" "--cacheinfo"
@@ -206,6 +212,17 @@
       (is (= :unsupported (:anomaly/type landed)))
       (is (= ["vendor/lib"] (get-in landed [:anomaly/data :combined/submodules])))
       (is (nil? (repo-file "src/c.txt"))))))
+
+(deftest ^{:stratum 2} a-configured-text-conversion-does-not-change-what-lands-test
+  (testing "with a textconv driver on the changed files, the checkout gets the committed bytes"
+    (commit-file! *repo* ".gitattributes" "*.txt diff=upper\n" "attributes")
+    (run-git! *repo* "config" "diff.upper.textconv" upcasing-textconv)
+    (task-branch! "task-c" "main" {"old.txt" "old\nmore\n" "src/new.txt" "new\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          landed (combined/land! *repo* output)]
+      (is (= ["old.txt" "src/new.txt"] (:combined/files landed)))
+      (is (= "old\nmore\n" (repo-file "old.txt")) "a changed file")
+      (is (= "new\n" (repo-file "src/new.txt")) "an added file"))))
 
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"

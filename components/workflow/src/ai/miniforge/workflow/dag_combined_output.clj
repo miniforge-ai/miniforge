@@ -73,6 +73,15 @@
                   {:path path :modes (hash-set before after)})))
         (str/split-lines (str out))))
 
+(def ^{:stratum 0} config-proof-diff-args
+  "Arguments every `land!` diff passes, so that repository or user config
+   cannot change what it reports. `--no-textconv` keeps a configured text
+   conversion out of the patch, which must carry the committed bytes;
+   `--ignore-submodules=none` keeps `diff.ignoreSubmodules` and
+   `submodule.<name>.ignore` from hiding a submodule's revision change
+   from `submodule-change`."
+  ["--no-textconv" "--ignore-submodules=none"])
+
 (defn ^{:stratum 0} submodule-change
   "The anomaly for ENTRIES, `raw-entries`, that change a submodule's
    revision, or nil. An uncommitted change cannot carry a revision, so
@@ -131,11 +140,13 @@
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
       (let [from    (str/trim (:out base))
-            raw     (merge-git/run-git worktree "diff" "--raw" "--no-renames" from sha)
+            raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
+                           (conj config-proof-diff-args from sha))
             entries (raw-entries (:out raw))
             blocked (submodule-change entries)
-            patch   (merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
-                                       "--src-prefix=a/" "--dst-prefix=b/" from sha :out-enc :bytes)]
+            patch   (apply merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
+                           "--src-prefix=a/" "--dst-prefix=b/"
+                           (conj config-proof-diff-args from sha :out-enc :bytes))]
         (cond
           (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
           (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
