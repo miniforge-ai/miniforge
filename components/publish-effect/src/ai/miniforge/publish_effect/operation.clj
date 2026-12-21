@@ -57,22 +57,24 @@
    :publish/target-revision target-revision
    :publish/payload-hash    payload-hash})
 
-(defn- ^{:stratum 0} unordered-key?
-  "Whether some map in `payload` has a key that is or holds a map or a set.
-   content-hash leaves map keys as they are, and such a key prints its
-   entries in the order they were added, so two equal values can print two
-   texts."
+(defn- ^{:stratum 0} ambiguous-key?
+  "Whether some map in `payload` has a key that is or holds a collection
+   other than a vector. content-hash leaves map keys as they are, and such a
+   key prints as it was built: a map or a set in the order of its entries,
+   a list as `(1)` where an equal vector prints `[1]`. Two equal values could
+   then print two texts."
   [payload]
-  (let [unordered? (fn [k] (some #(or (map? %) (set? %)) (tree-seq coll? seq k)))]
-    (boolean (some #(some unordered? (keys %)) (filter map? (tree-seq coll? seq payload))))))
+  (let [ambiguous? (fn [k] (some #(and (coll? %) (not (vector? %))) (tree-seq coll? seq k)))]
+    (boolean (some #(some ambiguous? (keys %)) (filter map? (tree-seq coll? seq payload))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} payload-hash
   "The SHA-256 of `payload`, or an anomaly when it holds a value that EDN
-   cannot, or a map key that holds a map or a set. Such a value prints as
-   another text in each process, or as the text of another value. Plain
-   try: this component has no slingshot dependency (rule 211)."
+   cannot, or a map key that holds a collection other than a vector. Such
+   a value prints as another text in each process, or as the text of
+   another value. Plain try: this component has no slingshot dependency
+   (rule 211)."
   [target payload]
   (let [unhashable (fn [error]
                      (anomaly/anomaly :invalid-input
@@ -80,8 +82,8 @@
                                       {:operation/target target}))]
     (try
       (cond
-        (unordered-key? payload)
-        (unhashable (msg/t :operation/payload-key-unordered))
+        (ambiguous-key? payload)
+        (unhashable (msg/t :operation/payload-key-ambiguous))
 
         (text/reads-back? payload (content-hash/canonical-edn payload))
         (content-hash/content-hash payload)
