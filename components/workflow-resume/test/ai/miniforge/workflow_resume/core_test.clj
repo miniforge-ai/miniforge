@@ -554,6 +554,7 @@
         (testing "malformed-shape events dropped; :event-count reflects valid only"
           (let [ctx (core/reconstruct-context base-dir wf-id)]
             (is (= 1 (:event-count ctx)))
+            (is (true? (:resume/requires-controller? ctx)))
             (is (= [:plan] (:completed-phases ctx)))))))))
 
 (deftest ^{:stratum 1} reconstruct-context-rejects-malformed-only-events-test
@@ -568,8 +569,8 @@
         (testing "parseable events without a valid discriminator are not a resume source"
           (let [result (core/reconstruct-context base-dir wf-id)]
             (is (anomaly/anomaly? result))
-            (is (= :not-found (:anomaly/type result)))
-            (is (= 2 (get-in result [:anomaly/data :raw-event-count])))))))))
+            (is (= :unavailable (:anomaly/type result)))
+            (is (= wf-id (get-in result [:anomaly/data :workflow/run-id])))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
