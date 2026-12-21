@@ -81,43 +81,9 @@
                                                 0 (min 60 (count (str (:task/description task-def "task"))))))
      :workflow/pipeline sub-pipeline}))
 
-(defn ^{:stratum 0} task-sub-input
-  "Build input map for a DAG task's sub-workflow.
-
-   The task description becomes the spec description, and the task itself
-   is passed as the plan (single-task plan) so the implement phase can
-   pick it up directly. Includes task title and acceptance criteria for
-   use by the release phase (PR title/body).
-
-   The 2-arity form threads PR-provenance from the orchestrator context: a
-   sub-task's PR frontmatter shares the parent RUN's id and spec path (so all
-   PRs from one workflow map back to it), distinguished by :task/id."
-  ([task-def] (task-sub-input task-def nil))
-  ([task-def context]
-   (cond-> {:title (:task/description task-def "Implement task")
-            :description (:task/description task-def "Implement task")
-            :task/type (:task/type task-def :implement)
-            :task/acceptance-criteria (:task/acceptance-criteria task-def [])
-            :task/id (:task/id task-def)
-            ;; Provide the task as a single-task plan so the implement phase
-            ;; receives it without needing another plan phase
-            :plan/tasks [{:task/id (random-uuid)
-                          :task/description (:task/description task-def "Implement task")
-                          :task/type (:task/type task-def :implement)}]}
-     (:task/exclusive-files task-def)
-     (assoc :files-in-scope (:task/exclusive-files task-def))
-     (:task/component task-def)
-     (assoc :task/component (:task/component task-def))
-     ;; PR provenance: parent run id + source spec, shared across the DAG's
-     ;; PRs; :task/id (above) distinguishes them.
-     (get-in context [:execution/input :spec/path])
-     (assoc :spec/path (get-in context [:execution/input :spec/path]))
-     (get context :execution/id)
-     (assoc :workflow/parent-id (get context :execution/id))
-     ;; The parent's lineage, which outlives its attempt ids: the task's
-     ;; release branch and PR are keyed on it.
-     (get context :execution/origin-id)
-     (assoc :workflow/origin-id (get context :execution/origin-id)))))
+(defn- ^{:stratum 0} task-files-in-scope [task-def context]
+  (or (not-empty (:task/exclusive-files task-def))
+      (not-empty (get-in context [:execution/input :intent :scope]))))
 
 (defn- ^{:stratum 0} resolve-task-base-branch
   "Look up the branch a zero- or single-dep task-def's scratch worktree
@@ -149,6 +115,54 @@
   "HEAD")
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} task-sub-input
+  "Build input map for a DAG task's sub-workflow.
+
+   The task description becomes the spec description, and the task itself
+   is passed as the plan (single-task plan) so the implement phase can
+   pick it up directly. Includes task title and acceptance criteria for
+   use by the release phase (PR title/body).
+
+   The 2-arity form threads PR-provenance from the orchestrator context: a
+   sub-task's PR frontmatter shares the parent RUN's id and spec path (so all
+   PRs from one workflow map back to it), distinguished by :task/id.
+
+   `:files-in-scope` is the task's own files, or, for a task that lists
+   none, the parent spec's declared scope (`:intent :scope`). The review
+   phase judges a task against this scope and fails without one."
+  ([task-def] (task-sub-input task-def nil))
+  ([task-def context]
+   (cond-> {:title (:task/description task-def "Implement task")
+            :description (:task/description task-def "Implement task")
+            :task/type (:task/type task-def :implement)
+            :task/acceptance-criteria (:task/acceptance-criteria task-def [])
+            :task/id (:task/id task-def)
+            ;; Provide the task as a single-task plan so the implement phase
+            ;; receives it without needing another plan phase
+            :plan/tasks [{:task/id (random-uuid)
+                          :task/description (:task/description task-def "Implement task")
+                          :task/type (:task/type task-def :implement)}]}
+     (task-files-in-scope task-def context)
+     (assoc :files-in-scope (task-files-in-scope task-def context))
+     (:task/component task-def)
+     (assoc :task/component (:task/component task-def))
+     ;; PR provenance: parent run id + source spec, shared across the DAG's
+     ;; PRs; :task/id (above) distinguishes them.
+     (get-in context [:execution/input :spec/path])
+     (assoc :spec/path (get-in context [:execution/input :spec/path]))
+     ;; The spec's test command and test deadline: each task's verify
+     ;; phase reads them from its own input.
+     :always
+     (merge (select-keys (:execution/input context)
+                         [:spec/test-command :test-command
+                          :spec/test-timeout-ms :test-timeout-ms]))
+     (get context :execution/id)
+     (assoc :workflow/parent-id (get context :execution/id))
+     ;; The parent's lineage, which outlives its attempt ids: the task's
+     ;; release branch and PR are keyed on it.
+     (get context :execution/origin-id)
+     (assoc :workflow/origin-id (get context :execution/origin-id)))))
 
 (defn- ^{:stratum 1} resolve-task-pr-base-branch
   "Branch a task's release PR should target (its base) — the dep's PUSHED

@@ -142,8 +142,11 @@
      {:mcp/server S :mcp/tool T} -> \"Mcp(S:T)\"
      :Write / :Edit / :MultiEdit -> \"Write(**)\"  (Cursor models all edits
                                                     as writes; no Edit primitive)
+     :Bash                       -> \"Shell(*)\"
+     :Read                       -> \"Read(**)\"
 
-   Returns nil for entries with no Cursor analog."
+   Returns nil for entries with no Cursor analog, such as :Grep, :Glob,
+   :LS, :WebSearch and :WebFetch."
   [tool]
   (cond
     (map? tool)
@@ -151,6 +154,9 @@
 
     (#{:Write :Edit :MultiEdit} tool)
     "Write(**)"
+
+    (= :Bash tool) "Shell(*)"
+    (= :Read tool) "Read(**)"
 
     :else nil))
 
@@ -432,8 +438,9 @@
   "Cursor `allow` rules for a session: the auto-approved `mcp-tools`, minus
    any native tool the role disallows, translated to Cursor rule strings.
 
-   Default-deny: Cursor sees only this allowlist, so shell, arbitrary file
-   reads, and other MCP servers are denied by omission — no wildcard needed.
+   Leaving a tool out of this list restricts nothing: under `--force`, which
+   `cli-args/cursor-args` passes, the Cursor CLI approves every tool call no
+   `deny` rule blocks. A role's restrictions are `cursor-permission-role-deny`.
 
    Cursor maps Write/Edit/MultiEdit onto one Write(**) rule, so disallowing
    ANY of them drops Write(**) entirely (a finer-grained Claude distinction
@@ -451,6 +458,28 @@
          (keep mcp-tool->cursor-permission)
          distinct
          vec)))
+
+(defn ^{:stratum 1} cursor-permission-role-deny
+  "Cursor `deny` rules for the native tools a role drops: each of
+   `disallowed-tools` through `mcp-tool->cursor-permission`, the mapping
+   `cursor-permission-allow` uses. A dropped tool with no Cursor rule form
+   adds no rule.
+
+   `Read(**)` is denied only to a role that `Write(**)` is denied to.
+   Cursor's edit tool can fail on a read denial (its `EditResult` has a
+   `read_permission_denied` case), so the deny would likely stop a writing
+   role's edits. And a role that can write a file can already read it: a
+   delete sends the file's content to Cursor's server, and Cursor's grep
+   returns its lines."
+  [disallowed-tools]
+  (let [deny (->> disallowed-tools
+                  (map (comp keyword name))
+                  (keep mcp-tool->cursor-permission)
+                  distinct
+                  vec)]
+    (if (some #{"Write(**)"} deny)
+      deny
+      (filterv #(not= "Read(**)" %) deny))))
 
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
@@ -511,35 +540,39 @@
     (str config-file)))
 
 (defn ^{:stratum 2} write-cursor-permissions!
-  "Write .cursor/cli.json with a default-deny permission allowlist.
+  "Write .cursor/cli.json with the role's permission rules.
 
    `allowed-tools` is the agent-agnostic auto-approve set (`mcp-tools`);
-   `disallowed-tools` subtracts native tools the role must not call.
+   `disallowed-tools` names native tools the role must not call.
 
-   Authoritative over the rules miniforge manages: any prior managed entry
-   is stripped before the role-scoped set is re-added, so rewriting with a
-   narrower `disallowed-tools` correctly shrinks the allowlist. The session
-   keeps the exact pre-session bytes in memory (`:mcp-config-restore`) and
-   cleanup puts them back (`cleanup-cursor-permissions!`), so user/project
-   rules survive byte-for-byte even when they overlap a managed rule.
-   Returns the path to the config file."
+   Cursor runs with `--force`, which approves every tool call no `deny`
+   rule blocks, so a role's restrictions are deny rules: one for each
+   tool it drops (`cursor-permission-role-deny`), next to the project's
+   deny rules and the managed ones. A rewrite keeps the denies already in
+   the file, so within a session they only grow. The allow list is the
+   role's set only; the project's allows are not carried in.
+
+   The file holds `permissions` and nothing else: the Cursor CLI accepts
+   no other key from a project file and exits when it finds one, so
+   another project key would stop the session, and a key a later CLI
+   accepts cannot widen it. The session keeps the exact pre-session bytes
+   in memory (`:mcp-config-restore`) and cleanup puts them back
+   (`cleanup-cursor-permissions!`), so the project's file comes back
+   byte-for-byte. Returns the path to the config file."
   [config-root allowed-tools disallowed-tools]
   (let [root          (or config-root (System/getProperty "user.dir"))
         dir           (io/file root ".cursor")
         config-file   (io/file dir "cli.json")
         allow         (cursor-permission-allow allowed-tools disallowed-tools)
-        managed-allow (set (keep mcp-tool->cursor-permission allowed-tools))
+        role-deny     (cursor-permission-role-deny disallowed-tools)
         managed-deny  (set cursor-permission-deny)
         existing      (when (.exists config-file)
                         (try (json/parse-string (slurp config-file))
                              (catch Exception _ {})))
-        user-allow    (remove managed-allow (get-in existing ["permissions" "allow"] []))
         user-deny     (remove managed-deny (get-in existing ["permissions" "deny"] []))
-        config        (-> (or existing {})
-                          (assoc-in ["permissions" "allow"]
-                                    (vec (distinct (concat user-allow allow))))
-                          (assoc-in ["permissions" "deny"]
-                                    (vec (distinct (concat user-deny cursor-permission-deny)))))]
+        config        {"permissions" {"allow" allow
+                                      "deny" (vec (distinct (concat user-deny role-deny
+                                                                    cursor-permission-deny)))}}]
     (.mkdirs dir)
     (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))

@@ -30,6 +30,7 @@
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/webhook-intake {:local/root "../../components/webhook-intake"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/algorithms {:local/root "../../components/algorithms"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/clock {:local/root "../../components/clock"}
@@ -100,6 +101,7 @@
         ai.miniforge/pr-sync {:local/root "../../components/pr-sync"}
         ;; Web dashboard and control plane
         ai.miniforge/web-dashboard {:local/root "../../components/web-dashboard"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/control-plane {:local/root "../../components/control-plane"}
         ai.miniforge/control-plane-adapter {:local/root "../../components/control-plane-adapter"}
         ;; LSP-to-MCP bridge (separate entry point for Claude Code integration)
@@ -155,6 +157,8 @@
   ;; Not under :test: Polylith runs :test paths as project tests, so
   ;; `poly test :all` would run them a second time inside `bb test:all`.
   :integration {:extra-paths ["test" "integration"
+                              "../../components/control-plane/test"
+                              "../../components/execution-grant/test"
                               "../../components/file-durability/test"
                               "../../components/dag-executor/test"
                               "../../components/gate/test"

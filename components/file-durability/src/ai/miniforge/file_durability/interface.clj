@@ -16,12 +16,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} RecordOperationBudget
-  "Closed byte, operation-time, and cleanup-time bounds for operate-record!."
+  "Closed byte, optional startup, operation and cleanup bounds for operate-record!."
   record-call/Budget)
 
 (defn ^{:stratum 0} operate-record!
   "Perform one fixed opaque record operation through a live qualified root.
-   Supply explicit byte, operation-time and cleanup-time bounds. Returns a closed
+   Supply explicit byte, operation-time and cleanup-time bounds. Optional
+   :record/startup-timeout-ms separately bounds launch through verified readiness;
+   otherwise startup consumes the operation budget. Returns a closed
    record reply (including busy/refused), or an anomaly. Protocol failure or timeout
    never proves that no write happened; do not blindly retry uncertain effects.
    The host owns the root lifetime and must not release it during an operation."
@@ -29,6 +31,21 @@
   (if (m/validate record-call/Arguments [root request budget])
     (core/operate-record! root request budget)
     (boundary/invalid-input :record-operation)))
+
+(def ^{:stratum 0} LaunchStopFlag
+  "One host-owned boolean ref per run. Once stopped, never reset it for a new attempt."
+  record-call/LaunchStopFlag)
+
+(defn ^{:stratum 0} with-current-record!
+  "Queue a guarded read with the host's shared per-run stop ref. The trusted
+   prepare! checks current authority and returns a zero-argument synchronous
+   handoff or an anomaly. Never wait for a provider response in this turn.
+   Call outside transactions and agent actions. Keep the root live until cleanup;
+   an uncertain result does not establish non-submission."
+  [root id budget stopped? prepare!]
+  (if (m/validate record-call/GuardArguments [root id budget stopped? prepare!])
+    (core/with-current-record! root id budget stopped? prepare!)
+    (boundary/invalid-input :guard-record)))
 
 (defn ^{:stratum 0} prepare-protected-directory!
   "Return a resolved Path or anomaly. New POSIX directories are 0700; refuse

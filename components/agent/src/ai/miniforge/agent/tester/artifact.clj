@@ -19,6 +19,7 @@
   "The tester's output: the test artifact schema, its validation and
    enrichment, and summaries of it."
   (:require
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
    [malli.core :as m]))
@@ -71,16 +72,13 @@
 
 (defn ^{:stratum 0} test-artifact-metrics
   "Build the success metrics payload for a test artifact from the
-   `normalized` LLM result. A call that reported no usage marks `:tokens`
-   a lower bound."
-  [tests {:keys [tokens cost-usd usage-unavailable?]}]
-  (cond-> {:test-files (count (:test/files tests))
-           :test-type (:test/type tests)
-           :assertions (:test/assertions-count tests)
-           :cases (:test/cases-count tests)
-           :tokens tokens
-           :cost-usd cost-usd}
-    usage-unavailable? (assoc :usage-unavailable? true)))
+   `normalized` LLM result."
+  [tests normalized]
+  (usage/with-spend {:test-files (count (:test/files tests))
+                     :test-type (:test/type tests)
+                     :assertions (:test/assertions-count tests)
+                     :cases (:test/cases-count tests)}
+                    (usage/total [normalized])))
 
 (defn ^{:stratum 0} test-summary
   [artifact]

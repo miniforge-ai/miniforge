@@ -123,7 +123,7 @@
 (defn ^{:stratum 1} dashboard-view
   "Main dashboard view with high information density."
   [layout state]
-  (layout (msg/t :layout/nav-dashboard)
+  (layout :dashboard (msg/t :layout/nav-dashboard)
    [:div.dashboard-grid
     ;; Stats section
     [:section#stats-section.section

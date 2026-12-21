@@ -39,6 +39,10 @@
       (is (str/includes? rendered "4"))
       (is (str/includes? rendered "29"))))
 
+  (testing "given a value holding another placeholder → the value stays as written"
+    (is (= "{words} hits in 29 words, weight 8"
+           (sut/t :report/tally-many (array-map :hits "{words}" :words 29 :weighted 8)))))
+
   ;; A report that loses a line is better than a report that throws, and the
   ;; qualified key says which string is missing. The bare name would not:
   ;; the catalog reuses names across sections, so `heading` alone does not

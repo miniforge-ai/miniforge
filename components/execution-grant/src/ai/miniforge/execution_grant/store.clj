@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-codec :as codec]
             [ai.miniforge.execution-grant.store-io :as storage]
+            [ai.miniforge.execution-grant.store-lock :as lock]
             [ai.miniforge.execution-grant.store-schema :as store-schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,6 +36,11 @@
                        {:grant/id id :record/kind :revocation}))
     :else (merge grant-record marker)))
 
+(defn ^{:stratum 0} with-admission! [dir ids admit!]
+  ((reduce (fn [next! id] (partial lock/call! dir id true false (fn [_] (next!))))
+           admit!
+           (reverse (sort-by str (distinct ids))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} persist-revocation!
@@ -54,12 +60,16 @@
 
 (defn ^{:stratum 2} revoke!
   [dir id reason now]
-  (let [grant-record (current dir id)]
-    (cond
-      (anomaly/anomaly? grant-record) grant-record
-      (nil? grant-record) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})
-      (:grant/revoked-at grant-record) (storage/confirm! dir grant-record :revocation)
-      :else (persist-revocation! dir grant-record reason now))))
+  (anomaly/let-ok [existing (current dir id)]
+    (if existing
+      (lock/call! dir id true :verify-publication
+        (fn [_]
+          (anomaly/let-ok [latest (current dir id)]
+            (cond
+              (nil? latest) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})
+              (:grant/revoked-at latest) (storage/confirm! dir latest :revocation)
+              :else (persist-revocation! dir latest reason now)))))
+      (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id}))))
 
 (comment
   (current nil (random-uuid)))

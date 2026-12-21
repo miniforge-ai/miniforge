@@ -29,6 +29,7 @@
   {:unauthorized #{:anomalies.agent-environment/forged-tenant :anomalies.agent-environment/forged-principal
                    :anomalies.agent-environment/foreign-principal
                    :anomalies.agent-environment/grant-absent :anomalies.agent-environment/grant-inactive
+                   :anomalies.agent-environment/grant-not-revoked
                    :anomalies.agent-environment/grant-scope-mismatch :anomalies.agent-environment/grant-exceeded
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
                    :anomalies.agent-environment/grant-denied :anomalies.agent-environment/namespace-key-ungranted}
@@ -45,15 +46,25 @@
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
-   :unavailable #{:anomalies.agent-environment/key-revocation-uncertain
+   :unavailable #{:anomalies.agent-environment/environment-not-ready
+                 :anomalies.agent-environment/model-store-unverified
+                 :anomalies.agent-environment/key-revocation-uncertain
                  :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
-                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted
+                 :anomalies.agent-environment/revocation-publisher-unavailable
+                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/observe-overloaded
+                 :anomalies.agent-environment/check-interrupted
                  :anomalies.agent-environment/provider-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types
   "Anomaly types a provider result is receipted as refused, not failed."
   #{:conflict :unauthorized})
+
+(defn ^{:stratum 0} as-refusal
+  "`anomaly`, marked as the controller's own refusal of a call already
+   running, so its receipt says refused whatever its type."
+  [anomaly]
+  (vary-meta anomaly assoc ::refusal true))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -62,7 +73,7 @@
 
 (defn ^{:stratum 1} result-outcome
   [result]
-  (if (refusal-types (:anomaly/type result)) :outcome/refused :outcome/failed))
+  (if (or (::refusal (meta result)) (refusal-types (:anomaly/type result))) :outcome/refused :outcome/failed))
 
 ;------------------------------------------------------------------------------ Layer 2
 

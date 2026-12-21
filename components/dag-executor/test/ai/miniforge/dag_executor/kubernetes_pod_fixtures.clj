@@ -11,6 +11,11 @@
 
 (def ^{:stratum 0} pod-name "mock-capsule-pod")
 
+(defn ^{:stratum 0} token-volume []
+  {"name" "injected"
+   "projected" {"sources" [{"configMap" {"name" "public"}}
+                            {"serviceAccountToken" {"path" "token"}}]}})
+
 (defn- ^{:stratum 0} controller [{:keys [job-name job-uid]}]
   {"apiVersion" "batch/v1"
    "kind" "Job"
@@ -58,6 +63,7 @@
                  "uid" "observed-pod-uid"
                  "resourceVersion" "observed-pod-version"
                  "ownerReferences" [owner]}
+     "spec" {"automountServiceAccountToken" false}
      "status" {"phase" "Running"}}))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -15,6 +15,7 @@
   :kubernetes/invalid-setting "Invalid Kubernetes executor setting: {key}."
   :kubernetes/job-creation-unconfirmed "Kubernetes did not confirm creation of the exact Job. Reconcile its identity before retrying."
   :kubernetes/pod-owner-unconfirmed "Kubernetes did not confirm that the observed Pod belongs to the created Job. Reconcile its identity before retrying."
+  :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
 
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"
@@ -31,6 +32,10 @@
   :oci/image-env-unreadable  "Cannot read the ENV of image {image}, so an untrusted capsule cannot clear the secrets it sets"
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"
+
+  ;; exec-argv
+  :executor/exec-argv-env  "exec-argv takes no per-call environment entries ({names}): set them when the environment is acquired"
+  :executor/exec-argv-host "A worktree environment runs on this host, so it has no exec argv to give: run the command with execute!"
 
   ;; Kubernetes observations
   :kubernetes/pod-not-found "No pod found for job"
