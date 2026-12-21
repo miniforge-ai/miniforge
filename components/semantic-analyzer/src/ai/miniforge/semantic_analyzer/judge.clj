@@ -69,16 +69,20 @@
   "Keep `violations`, an accepted answer about `rules` on this path and
    content, in the `verdicts` atom: each rule's violations, none for a rule
    the file passed. A judge failure is no verdict, so an answer holding one
-   keeps nothing. A verdict already kept stays: the first answer stands. Does
-   nothing when `verdicts` is nil."
+   keeps nothing. A verdict already kept stays: the first answer stands.
+   Returns the violations the atom now holds for `rules`, so a caller whose
+   answer came second reports the one kept; `violations` when nothing was
+   kept, or when `verdicts` is nil."
   [verdicts rules file-path file-content violations]
-  (when (and verdicts (not-any? :semantic/judge-failure violations))
+  (if (and verdicts (not-any? :semantic/judge-failure violations))
     (let [by-rule (parsing/index-by-rule {} violations)
           answers (into {}
                         (map (fn [rule]
                                [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
-                        rules)]
-      (swap! verdicts (partial merge-with (fn [kept _later] kept)) answers))))
+                        rules)
+          held    (swap! verdicts (partial merge-with (fn [kept _later] kept)) answers)]
+      (into [] (mapcat #(get held [% file-path file-content])) rules))
+    violations))
 
 ;------------------------------------------------------------------------------ Layer 1
 

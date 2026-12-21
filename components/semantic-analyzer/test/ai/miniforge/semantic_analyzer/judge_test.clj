@@ -72,10 +72,16 @@
     (testing "given a second answer about the same file → the first stands"
       (is (= {rule-t found rule-b []} (kept-in found [])))
       (is (= {rule-t [] rule-b []} (kept-in [] found))))
-    (testing "given an answer holding a judge failure → nothing is kept"
-      (is (= {} (kept-in [{:rule/id :std/test :semantic/judge-failure :call-failed}]))))
-    (testing "given nowhere to keep verdicts → nothing happens"
-      (is (nil? (sut/keep-verdicts! nil [rule-t] "f.clj" "code" found))))))
+    (testing "given a second answer about the same file → it returns the first answer's violations"
+      (let [verdicts (atom {})]
+        (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" found)
+        (is (= found (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" [])))))
+    (testing "given an answer holding a judge failure → nothing is kept, and it returns that answer"
+      (let [failed [{:rule/id :std/test :semantic/judge-failure :call-failed}]]
+        (is (= {} (kept-in failed)))
+        (is (= failed (sut/keep-verdicts! (atom {}) [rule-t] "f.clj" "code" failed)))))
+    (testing "given nowhere to keep verdicts → it returns the answer"
+      (is (= found (sut/keep-verdicts! nil [rule-t] "f.clj" "code" found))))))
 
 (deftest ^{:stratum 1} analyze-file-unparseable-answer-fails-closed-test
   (testing "an answer that does not parse is a judge failure on the file, not

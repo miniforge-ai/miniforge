@@ -113,7 +113,8 @@
    call asks about the file's other rules. With none left there is no call,
    and `:calls` counts only the calls made. An answer is kept only once this
    loop has it: a call cancelled at the deadline keeps nothing, even if it
-   answers later.
+   answers later. A call answering after another call sharing the atom kept
+   a verdict on the same file and rule reports the kept verdict.
 
    Every rule's globs must compile: an exclusion that does not compile
    excludes nothing. The gate's judge, the production caller, holds only
@@ -153,10 +154,11 @@
                         (parsing/index-by-rule
                          by-rule (deadline-violations unjudged path deadline-ms))
                         analyzed (inc calls) true)
-                 ;; judged — one call made; keep and fold its violations (possibly none)
-                 (do (judge/keep-verdicts! verdicts unjudged path content judged)
-                     (recur (next fs) (parsing/index-by-rule by-rule judged)
-                            (inc analyzed) (inc calls) false))))))
+                 ;; judged — one call made; keep it and fold what is kept (possibly none)
+                 (recur (next fs)
+                        (parsing/index-by-rule
+                         by-rule (judge/keep-verdicts! verdicts unjudged path content judged))
+                        (inc analyzed) (inc calls) false)))))
          {:by-rule        by-rule
           :files-analyzed analyzed
           :calls          calls

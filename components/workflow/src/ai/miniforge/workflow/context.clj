@@ -125,7 +125,9 @@
                                  gates read and add to it, so a file
                                  unchanged since an earlier round or phase
                                  keeps its verdict. Never persisted: a
-                                 resumed run starts with none.
+                                 resumed run starts with none. Not in the
+                                 run's result (`runner-outcome/extract-output`
+                                 drops it).
 
    ### Supervision Support
    :execution/supervision-runtime — Runtime for workflow health supervision

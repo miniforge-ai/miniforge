@@ -542,6 +542,8 @@
       (is (= :completed (:execution/status result)))
       (is (some? (:execution/output result))
           ":execution/output should be present after run-pipeline")
+      (is (not (contains? result :execution/judge-verdicts))
+          "the judge's verdict cache, holding whole file revisions, stays inside the run")
       (let [output (:execution/output result)]
         (is (= :completed (:status output)))
         (is (vector? (:artifacts output)))

@@ -176,7 +176,15 @@
       (is (= [0 0 {:std/b [:deadline-exceeded]}]
              (judge (after clean) a-bad :rules [rule-a rule-b] :deadline-ms 0))))
     (testing "given no atom to keep verdicts in → every judgement is a call"
-      (is (= [1 1 {:std/a ["a bad"]}] (judge nil a-bad))))))
+      (is (= [1 1 {:std/a ["a bad"]}] (judge nil a-bad))))
+    (testing "given another call that keeps a verdict while this one waits on its judge → the kept verdict"
+      (let [verdicts (atom {})
+            racing   (fn [_client _request]
+                       (judge verdicts a-bad)
+                       clean)
+            result   (sut/analyze-rules-on-files :mock racing [rule-a] [{:path "src/a.clj" :content "(def a 1)"}]
+                                                 {:verdicts verdicts :deadline-ms no-deadline-ms})]
+        (is (= {:std/a ["a bad"]} (update-vals (:by-rule result) (partial mapv :rationale))))))))
 
 (deftest ^{:stratum 0} a-call-cut-off-at-the-deadline-keeps-no-verdict-test
   (testing "given a judge call that ignores its cancellation and answers after the deadline →

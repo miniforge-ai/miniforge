@@ -38,12 +38,16 @@ The review phase has the same problem: `:policy-review` judges the files
       an answer only once it has accepted it, so a call cut off at the deadline
       keeps nothing, even if it answers later.
    3. Editing a file, or a rule, makes it a new question.
-   4. A kept verdict is never replaced: the first answer stands.
+   4. A kept verdict is never replaced: the first answer stands. A call that
+      answers after another call kept a verdict on the same file and rule
+      reports the kept one, so a result matches what the run keeps.
 2. `gate`: the judge the policy gates build gets the run's
    `:execution/judge-verdicts`.
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
    It is not in checkpoints, so a resumed run judges its files anew, and can
-   still get another answer.
+   still get another answer. It is not in the run's result either:
+   `extract-output` drops it, since it holds every file revision the gates
+   judged, and `--output edn` prints the result.
 
 What blocks does not change: the rules, the grades and the limit to edited forms
 are as they were.
@@ -55,17 +59,20 @@ file again and may report something it missed before.
 
 1. `analyze-rules-on-files-keeps-its-verdicts-test` covers a kept pass, a kept
    finding, an edited file, a rule not asked about before, a finding tagged with
-   no rule, a judge that failed, and a passed deadline.
+   no rule, a judge that failed, a passed deadline, and a call that answers
+   after another call kept a verdict.
 2. `a-call-cut-off-at-the-deadline-keeps-no-verdict-test` has a judge call
    ignore its cancellation and answer after the deadline: nothing is kept, and
    the next round asks again.
 3. `keep-verdicts-keeps-the-first-answer-test` checks that a second answer
-   about the same file does not replace the first.
+   about the same file does not replace the first, and gets the first back.
 4. `unchanged-file-keeps-its-verdict-test` runs the gates with a judge that
    finds something from its second call on: a second verify round still passes,
    and review blocks only on the rule verify does not have.
 5. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
    start with their own empty store and that a checkpoint does not hold it.
+   `run-pipeline-returns-execution-output-test` checks that the result does not
+   hold it either.
 6. Undoing each change on its own fails at least one of these tests.
 7. With the shipped standards pack and a stub judge, verify asks about 8 rules,
    a second verify round asks about none, and review asks about 1.
