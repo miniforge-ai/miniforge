@@ -48,11 +48,9 @@
 (deftest ^{:stratum 0} test-only-the-original-signed-pod-may-report-container-exits
   (let [{:keys [host receipt live]} (fixture/scenario :k8s)
         signed (capsule/issue host receipt live)
-        exit {"name" "task" "state" {"terminated" {"exitCode" 137 "containerID" "containerd://task"}}}
         ended (-> live
                   (assoc-in [:pod "metadata" "resourceVersion"] "29")
-                  (assoc-in [:pod "spec"] {"restartPolicy" "Never" "containers" [{"name" "task"}]})
-                  (assoc-in [:pod "status"] {"phase" "Failed" "containerStatuses" [exit]}))
+                  (update :pod fixture/exited-pod "containerd://task"))
         unknown {:termination/status :unconfirmed}]
     (is (= (assoc (select-keys signed [:capsule/id :capsule/generation :job-uid :pod-uid])
                   :termination/status :containers-exited :pod/resource-version "29")
