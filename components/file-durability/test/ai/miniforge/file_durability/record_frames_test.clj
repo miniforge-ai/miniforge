@@ -16,6 +16,8 @@
   (is (m/validate spec/Budget fixture/budget))
   (doseq [invalid [nil {} (dissoc fixture/budget :record/exit-timeout-ms)
                    (assoc fixture/budget :record/timeout-ms 0)
+                   (assoc fixture/budget :record/startup-timeout-ms 0)
+                   (assoc fixture/budget :record/startup-timeout-ms (inc Integer/MAX_VALUE))
                    (assoc fixture/budget :record/limit-bytes 0)
                    (assoc fixture/budget :extra/setting true)]]
     (is (not (m/validate spec/Budget invalid)))))

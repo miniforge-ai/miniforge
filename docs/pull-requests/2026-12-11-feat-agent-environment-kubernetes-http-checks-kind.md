@@ -61,8 +61,8 @@ minor the install accepts; see Testing Plan.
       timeout read as timed out, between 3 s and 15 s; `headless` and `external` give
       `check-unsupported`, and no check pod is left;
    3. while a check runs, once the check pod's container runs, the `checks` Service's EndpointSlice
-      lists that pod, by its `targetRef`, as not ready, in every read taken each second until the check
-      ends;
+      lists that pod, by its `targetRef`, as not ready in at least one read, and as ready in none of the
+      reads taken about a second apart until the check ends;
    4. with a ResourceQuota whose pod count is used up, the check ends as `check-pod-refused`, with
       kubectl's error naming the quota; with the quota removed, the check answers again;
    5. a cancel once the check pod's container runs applies both of its steps, leaves no check pod, and

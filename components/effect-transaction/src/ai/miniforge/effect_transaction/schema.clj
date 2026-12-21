@@ -72,6 +72,8 @@
    [:effect/id :uuid]
    [:effect/class (into [:enum] grant/effect-classes)]
    [:effect/grant-id [:maybe :uuid]]
+   [:effect/owner-store-id {:optional true} :uuid]
+   [:effect/dispatch-backend {:optional true} grant/ModelDispatchBackend]
    [:effect/envelope-id {:optional true} [:maybe :uuid]]
    [:effect/envelope {:optional true} [:map-of :keyword any?]]
    [:effect/signature {:optional true} [:re #"\A[0-9a-f]{64}\z"]]

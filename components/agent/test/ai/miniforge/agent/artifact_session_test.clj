@@ -165,6 +165,14 @@
       (spit (io/file wt ".miniforge" "plan.edn") plan-edn-str))
     (.getPath wt)))
 
+(defn- ^{:stratum 0} writing-plan
+  "A with-session body that writes `plan-edn-str` to .miniforge/plan.edn
+   in the session's worktree, as an agent does, and returns `result`."
+  [plan-edn-str result]
+  (fn [session]
+    (spit (io/file (:workdir session) ".miniforge" "plan.edn") plan-edn-str)
+    result))
+
 (deftest ^{:stratum 0} read-worktree-artifact-nil-args-test
   (testing "returns nil for nil workdir or nil role (no throw)"
     (is (nil? (session/read-worktree-artifact nil :plan)))
@@ -699,10 +707,7 @@
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx
-            (fn [_session]
-              (spit (io/file wt ".miniforge" "plan.edn") "{{{invalid edn not parseable")
-              :bad-edn)))
+          (session/with-session ctx (writing-plan "{{{invalid edn not parseable" :bad-edn)))
         (let [stderr (str err)]
           (is (str/includes? stderr "failed to parse worktree artifact")
               "parse WARN must still fire to alert on the malformed file")
@@ -920,10 +925,7 @@
           err    (java.io.StringWriter.)
           ctx    {:execution/worktree-path wt}
           result (binding [*err* err]
-                   (session/with-session ctx (fn [_session]
-                                              (spit (io/file wt ".miniforge" "plan.edn")
-                                                    (pr-str (plan-artifact)))
-                                              :worktree-only)))]
+                   (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))]
       (try
         (is (= :worktree-only (:llm-result result)))
         (is (map? (get (:worktree-artifacts result) :plan))
@@ -970,10 +972,7 @@
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (fn [_session]
-                                      (spit (io/file wt ".miniforge" "plan.edn")
-                                            (pr-str (plan-artifact)))
-                                      :worktree-only)))
+          (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))
         (let [stderr (str err)]
           (is (str/includes? stderr "MCP artifact not submitted")
               "INFO must note that MCP was skipped and worktree-promotion succeeded")

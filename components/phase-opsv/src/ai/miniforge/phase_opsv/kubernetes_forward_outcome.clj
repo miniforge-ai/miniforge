@@ -11,7 +11,11 @@
 (defn ^{:stratum 0} unconfirmed [result]
   (if (anomaly/anomaly? result)
     result
-    (anomaly/anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed) {:effect/transaction result})))
+    (let [message (case (:effect/state result)
+                    :failed :experiment/native-start-failed
+                    :unknown-outcome :experiment/native-start-uncertain
+                    :experiment/native-start-unconfirmed)]
+      (anomaly/anomaly :unavailable (msg/ts message) {:effect/transaction result}))))
 
 (defn ^{:stratum 0} failure [result audited]
   (cond

@@ -189,12 +189,16 @@
                   (compute-verdict {:phase-failed?       (= :failed phase-status)
                                     :on-fail-configured? (some? on-fail)
                                     :zero-files?         zero-files?}))
+        termination (phase-terminal/derive-termination-reason result nil)
         updated-ctx (cond-> ctx
                       true
                       (-> (assoc-in [:phase :ended-at] end-time)
                           (assoc-in [:phase :duration-ms] duration-ms)
                           (assoc-in [:phase :status] phase-status)
-                          (assoc-in [:phase :metrics] metrics))
+                          (assoc-in [:phase :metrics] metrics)
+                          ;; The runner's :workflow/phase-completed reads the
+                          ;; termination reason from the phase map.
+                          (update :phase merge termination))
                       verdict
                       (-> (assoc-in [:phase :verdict] verdict)
                           (assoc-in [:phase :result :output :phase/verdict] verdict)))
@@ -213,11 +217,11 @@
             (-> (update-in [:phase :iterations] (fnil inc 1))
                 (assoc-in [:phase :last-error]
                           (get-in result [:error :message] (messages/t :release/phase-failed)))))
-      (phase/emit-phase-completed! :release
+      (phase/emit-phase-milestone! :release
         (merge {:outcome     (phase/outcome result (= :completed phase-status))
                 :duration-ms duration-ms
                 :tokens      (:tokens metrics 0)}
-               (phase-terminal/derive-termination-reason result nil))))))
+               termination)))))
 
 (defn ^{:stratum 1} error-release
   "Handle release phase errors.
@@ -275,8 +279,8 @@
 
         logger (or (get-in ctx [:execution/logger])
                    (log/create-logger {:min-level :debug :output :human}))
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :release)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :release)
         ;; Skip probe: scan only when an empty worktree means "nothing to release".
         probe (when (contains? #{:already-implemented :already-satisfied nil} impl-status)
                 (release-state/skip-probe ctx))]

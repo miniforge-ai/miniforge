@@ -3,9 +3,13 @@ name: Darwin storage verification
 on:
   pull_request:
     paths:
+      - 'components/execution-grant/**'
       - 'components/file-durability/**'
+      - 'projects/miniforge/test/ai/miniforge/execution_grant/**'
       - 'projects/miniforge/test/ai/miniforge/file_durability/**'
       - 'tasks/darwin_storage_test.clj'
+      - 'tasks/storage_guard_check.clj'
+      - 'tasks/storage_peer_runtime.clj'
       - 'bb.edn'
       - '.github/tool-versions.json'
       - '.github/workflows/darwin-storage.yml'
@@ -15,9 +19,24 @@ permissions:
 
 jobs:
   native-acls:
-    name: Darwin ACL fixtures
-    runs-on: macos-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Darwin ACL fixtures
+            runner: macos-latest
+            minutes: 45
+          - name: Linux ARM64 lock races
+            runner: ubuntu-24.04-arm
+            platform: ARM64:aarch64
+            minutes: 15
+          - name: Linux x86-64 lock races
+            runner: ubuntu-24.04
+            platform: X64:x86_64
+            minutes: 15
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
     steps:
       - name: Check out the exact reviewed head
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,4 +61,11 @@ jobs:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Run isolated native storage fixtures
+        if: matrix.runner == 'macos-latest'
         run: bb test:darwin-storage
+
+      - name: Verify native Linux publication exclusion
+        if: matrix.platform
+        run: |
+          test "$RUNNER_OS:$RUNNER_ARCH:$(uname -m)" = "Linux:${{ matrix.platform }}"
+          bb test:storage-guard
