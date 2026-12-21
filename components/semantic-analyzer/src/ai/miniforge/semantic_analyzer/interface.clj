@@ -53,7 +53,8 @@
    violations (`:semantic/judge-failure`), never an empty result.
    :verdicts, an atom holding {} at first, keeps the judge's answers between
    calls: a rule judged before on the same path and content keeps its answer,
-   and only the other rules are asked about. Failures are not kept.
+   and only the other rules are asked about. Failures are not kept, nor is
+   an answer that comes after the deadline cut its call off.
    Returns {:by-rule {rule-id [violation...]} :files-analyzed int :calls int
    :duration-ms int :status :completed|:deadline-exceeded}."
   changed-files/analyze-rules-on-files)

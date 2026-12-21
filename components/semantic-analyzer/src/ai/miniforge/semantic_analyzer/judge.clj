@@ -12,10 +12,11 @@
    A call that fails, or an answer that does not parse, is a judge failure:
    one violation per rule asked about, never an empty result.
 
-   A batched call can keep its verdicts in an atom, {[rule path content]
-   violations}, for `kept-verdicts` to read later. A judge asked the same
-   question twice can answer differently, and an unchanged file must not pass
-   one round of a gate and fail the next.
+   The caller of a batched call keeps the answers it accepts in an atom,
+   {[rule path content] violations}, with `keep-verdicts!`, and reads them
+   with `kept-verdicts`. A judge asked the same question twice can answer
+   differently, and an unchanged file must not pass one round of a gate and
+   fail the next.
 
    Layer 0: one judge call and its outcome; the verdicts kept for a file
    Layer 1: the single-rule and batched judge calls (over Layer 0)
@@ -64,6 +65,21 @@
                     [rule violations])))
           rules)))
 
+(defn ^{:stratum 0} keep-verdicts!
+  "Keep `violations`, an accepted answer about `rules` on this path and
+   content, in the `verdicts` atom: each rule's violations, none for a rule
+   the file passed. A judge failure is no verdict, so an answer holding one
+   keeps nothing. A verdict already kept stays: the first answer stands. Does
+   nothing when `verdicts` is nil."
+  [verdicts rules file-path file-content violations]
+  (when (and verdicts (not-any? :semantic/judge-failure violations))
+    (let [by-rule (parsing/index-by-rule {} violations)
+          answers (into {}
+                        (map (fn [rule]
+                               [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
+                        rules)]
+      (swap! verdicts #(merge answers %)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} analyze-file
@@ -84,28 +100,20 @@
    until fixed, even if over-attributed. (With a single-rule batch this is just
    that rule.) Over-attribution is the safe direction for an acting gate;
    dropping would be a silent enforcement hole. A judge failure likewise
-   blocks every rule in the batch. Each rule's verdict is kept in the
-   `verdicts` atom, when there is one; a failure is no verdict, so it is not."
-  [llm-client complete-fn verdicts rules file-path file-content]
+   blocks every rule in the batch."
+  [llm-client complete-fn rules file-path file-content]
   (let [by-id (into {} (map (juxt :rule/id identity)) rules)
         {:keys [raws failure detail]}
         (judge-call llm-client complete-fn
                     (prompts/build-batched-prompt rules file-path file-content))]
     (if failure
       (mapv #(parsing/judge-failure-violation % file-path failure detail) rules)
-      (let [violations (vec (mapcat
-                             (fn [v]
-                               (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
-                                 [(parsing/raw->violation rule file-path v)]
-                                 (mapv #(parsing/raw->violation % file-path v) rules)))
-                             raws))
-            by-rule    (parsing/index-by-rule {} violations)]
-        (when verdicts
-          (swap! verdicts into
-                 (map (fn [rule]
-                        [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
-                 rules))
-        violations))))
+      (vec (mapcat
+            (fn [v]
+              (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
+                [(parsing/raw->violation rule file-path v)]
+                (mapv #(parsing/raw->violation % file-path v) rules)))
+            raws)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

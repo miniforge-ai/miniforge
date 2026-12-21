@@ -34,8 +34,11 @@ The review phase has the same problem: `:policy-review` judges the files
       reported as before. With no other rule left for the file there is no LLM
       call.
    2. A failed call, an answer that cannot be read and a passed deadline are not
-      verdicts. They are not kept, so the next round asks again.
+      verdicts. They are not kept, so the next round asks again. The loop keeps
+      an answer only once it has accepted it, so a call cut off at the deadline
+      keeps nothing, even if it answers later.
    3. Editing a file, or a rule, makes it a new question.
+   4. A kept verdict is never replaced: the first answer stands.
 2. `gate`: the judge the policy gates build gets the run's
    `:execution/judge-verdicts`.
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
@@ -48,16 +51,21 @@ are as they were.
 This does not settle a file that a retry does edit. The judge reads the whole
 file again and may report something it missed before.
 
-## Testing Plan Plan
+## Testing Plan
 
 1. `analyze-rules-on-files-keeps-its-verdicts-test` covers a kept pass, a kept
    finding, an edited file, a rule not asked about before, a finding tagged with
    no rule, a judge that failed, and a passed deadline.
-2. `unchanged-file-keeps-its-verdict-test` runs the gates with a judge that
+2. `a-call-cut-off-at-the-deadline-keeps-no-verdict-test` has a judge call
+   ignore its cancellation and answer after the deadline: nothing is kept, and
+   the next round asks again.
+3. `keep-verdicts-keeps-the-first-answer-test` checks that a second answer
+   about the same file does not replace the first.
+4. `unchanged-file-keeps-its-verdict-test` runs the gates with a judge that
    finds something from its second call on: a second verify round still passes,
    and review blocks only on the rule verify does not have.
-3. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
+5. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
    start with their own empty store and that a checkpoint does not hold it.
-4. Undoing each change on its own fails at least one of these tests.
-5. With the shipped standards pack and a stub judge, verify asks about 8 rules,
+6. Undoing each change on its own fails at least one of these tests.
+7. With the shipped standards pack and a stub judge, verify asks about 8 rules,
    a second verify round asks about none, and review asks about 1.

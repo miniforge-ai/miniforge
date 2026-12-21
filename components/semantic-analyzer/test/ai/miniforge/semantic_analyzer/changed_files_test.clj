@@ -175,3 +175,32 @@
              (judge (after clean) a-bad :rules [rule-a rule-b] :deadline-ms 0))))
     (testing "given no atom to keep verdicts in → every judgement is a call"
       (is (= [1 1 {:std/a ["a bad"]}] (judge nil a-bad))))))
+
+(deftest ^{:stratum 0} a-call-cut-off-at-the-deadline-keeps-no-verdict-test
+  (testing "given a judge call that ignores its cancellation and answers after the deadline →
+            the round fails on the deadline, nothing is kept, and the next round asks again"
+    (let [rule     {:rule/id :std/a :rule/title "A" :rule/category "001" :rule/severity :high
+                    :rule/knowledge-content "k" :rule/applies-to {:file-globs ["src/*.clj"]}}
+          files    [{:path "src/a.clj" :content "(def a 1)"}]
+          release  (promise)
+          answered (promise)
+          late     (fn [_client _request]
+                     ;; An HTTP call need not stop when interrupted: wait out
+                     ;; every interrupt, then answer.
+                     (loop []
+                       (when-not (try (deref release 20 nil)
+                                      (catch InterruptedException _ nil))
+                         (recur)))
+                     (deliver answered true)
+                     {:success true :content "[]"})
+          verdicts (atom {})
+          cut-off  (sut/analyze-rules-on-files :mock late [rule] files
+                                               {:verdicts verdicts :deadline-ms 50})]
+      (deliver release true)
+      (is (true? (deref answered 2000 false)) "the call did answer, late")
+      ;; Time for a late answer to be written, had the call kept its own.
+      (Thread/sleep 100)
+      (is (= :deadline-exceeded (:status cut-off)))
+      (is (= {} @verdicts))
+      (is (= 1 (:calls (sut/analyze-rules-on-files :mock (constantly {:success true :content "[]"})
+                                                   [rule] files {:verdicts verdicts})))))))
