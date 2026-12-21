@@ -21,6 +21,22 @@ releases were not consistently maintained in this file.
 
 ### Changed
 
+#### Durable run-fence upgrades
+
+This applies only to installations that publish durable run-fence records. Older writers do not verify the
+original lock binding. A rolling upgrade can let a stop or ownership change commit while
+a request is still starting.
+
+1. Disable guarded dispatch, drain in-flight launches and stop all writers. Inventory every controller,
+   recovery worker and maintenance process with write access, including scheduled and standby copies.
+2. Upgrade all writers together. Verify that each locks the whole file and checks the original binding
+   before resuming publication. If any writer is unknown or incompatible, keep publication offline.
+3. Preserve the original lock, its receipt and the authority history. Legacy records without a receipt
+   remain readable and support checksum-checked stops, but cannot register or launch until explicitly
+   migrated offline. The upgrade does not migrate them. Do not recreate a receipt from the current path.
+4. Before a downgrade, disable guarded dispatch, drain launches and stop all writers again. Never run
+   a legacy writer alongside guarded dispatch or roll back the stored authority history.
+
 <!-- markdownlint-disable MD013 -->
 ## [2026.04.26.1] — 2026-04-26
 

@@ -212,7 +212,7 @@
    configured `:command` (one can expand shell expressions and name its own
    agent), or resume a session with `:session`, `:continue?` or `:fork?` (a
    session's saved permission rules apply after the agent's)."
-  [{:keys [prompt model files format] :as request}]
+  [{:keys [prompt model files format prompt-via] :as request}]
   (when-let [refused (seq (filter #(get request %) [:attach :command :session :continue? :fork?]))]
     (response/throw-anomaly! :anomalies/incorrect
                              "An OpenCode call cannot attach, run a configured command, or resume a session"
@@ -221,7 +221,7 @@
     model       (into ["--model" model])
     (seq files) (into (mapcat (fn [file] ["--file" file]) files))
     format      (into ["--format" format])
-    true        (conj prompt)))
+    (= :argv prompt-via) (conj prompt)))
 
 (defn ^{:stratum 1} opencode-env
   "Environment entries for an OpenCode call: OPENCODE_PURE=1,

@@ -54,10 +54,12 @@
     (some? exit-code) (assoc :exit-code exit-code)))
 
 (defn- ^{:stratum 0} capture-request! [submitted timeout-ms budget & args]
-  (swap! submitted conj (get-in (fixtures/requested args) [:spec :activeDeadlineSeconds]))
+  (let [spec (:spec (fixtures/requested args))]
+    (swap! submitted conj (:activeDeadlineSeconds spec))
+    (is (= budget (:activeDeadlineSeconds spec)))
+    (is (false? (get-in spec [:template :spec :automountServiceAccountToken]))))
   (is (= "create" (second (second args))))
   (is (some #{(str "--request-timeout=" timeout-ms "ms")} (second args)))
-  (is (= budget (get-in (fixtures/requested args) [:spec :activeDeadlineSeconds])))
   (apply fixtures/response identity args))
 
 (defn- ^{:stratum 0} capture-budget! [submitted & args]
@@ -179,6 +181,9 @@
                    #(assoc-in % [:metadata :name] "another-job")
                    #(assoc-in % [:metadata :namespace] "another-namespace")
                    #(assoc-in % [:spec :activeDeadlineSeconds] (:default capsule-budgets))
+                   #(update-in % [:spec :template :spec] dissoc :automountServiceAccountToken)
+                   #(assoc-in % [:spec :template :spec :automountServiceAccountToken] true)
+                   #(update-in % [:spec :template :spec :volumes] conj (pods/token-volume))
                    #(assoc % :kind "Pod")]]
     (with-redefs [shell/sh reject-io! client/wait-for-pod-ready reject-io! kubernetes/delete-job reject-io!]
       (doseq [reply (concat (map (fn [altered] (partial fixtures/response altered)) mutations)
