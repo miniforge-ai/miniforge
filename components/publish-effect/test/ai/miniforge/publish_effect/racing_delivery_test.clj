@@ -51,9 +51,7 @@
      (before service :revision #(grant/revoke-stored! grants (:grant-id @issued) :revocation/operator now))]))
 
 (deftest ^{:stratum 1} test-a-first-attempt-asks-for-no-earlier-one
-  (is (= :refused (status (effects)
-                          (assoc (service (documents)) :revision (constantly "8") :find-operation unreachable)
-                          (write)))))
+  (is (= :applied (status (effects) (assoc (service (documents)) :find-operation unreachable) (write)))))
 
 (deftest ^{:stratum 1} test-an-interrupted-write-leaves-the-interrupt
   (let [ended (status (effects)

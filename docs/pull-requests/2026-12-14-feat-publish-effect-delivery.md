@@ -40,8 +40,9 @@ again may write twice, and not sending it may lose it.
 5. Just before the write goes out, `deliver!` checks three things: the target's revision, the grant, and that this
    process still owns the pipeline's attempt. The revision comes first because reading it may take long, and the grant
    may be revoked meanwhile. When a check fails, nothing is sent and the status is `:refused`.
-6. When a later attempt is refused, the service is asked by the key once more. An earlier attempt may have arrived
-   late, and may be what moved the target. The status is then `:applied`, or `:unknown` when the service does not say.
+6. When an attempt is refused, the service is asked by the key once more. An earlier attempt may have arrived late, or
+   lost its record, and may be what moved the target. The status is then `:applied`, or `:unknown` when the service
+   does not say.
 
 ## Design Notes
 
@@ -57,7 +58,15 @@ again may write twice, and not sending it may lose it.
    carries the revision that it expects.
 6. A write costs one grant, one lock file and three writes of its record.
 7. Records survive a killed process. The effect store does not flush them, so a power loss may lose one. The next
-   attempt then sends the write under the same key, and the service drops it if it has it already.
+   attempt then sends the write under the same key, and the service drops it if it has it already. When that write
+   moved the target, the next attempt is refused before it is sent, and asks the service by the key.
+8. The service's answer is kept only in an attempt that is still open: one whose write went out with no answer. When
+   the service confirms a write after its attempt was refused or its record was lost, no open attempt is left to
+   hold the answer, and a finished record cannot take a new one. The delivery returns `:applied`, but the next
+   delivery of the key asks the service again, and returns `:unknown` if the service cannot be reached. It never
+   sends the write again and never answers wrongly. Keeping the answer would need a record of an observation made
+   without a write. A new attempt cannot be that record: it would need a grant for a write that is never sent, and
+   would say that the write was under way.
 
 ## Testing Plan
 
@@ -69,6 +78,8 @@ again may write twice, and not sending it may lose it.
 4. Another payload under a used key is a conflict.
 5. Nothing is sent when a check fails, when a record is damaged, or when records cannot be kept.
 6. The answer to a write cannot be recorded: the attempt stays open, and the next one asks.
+7. The record of an applied write is lost: the revision check stops the next attempt, which then finds the write by its
+   key.
 
 `racing-delivery-test` covers what happens meanwhile:
 

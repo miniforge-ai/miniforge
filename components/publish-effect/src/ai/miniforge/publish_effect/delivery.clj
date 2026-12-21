@@ -18,7 +18,7 @@
 (ns ai.miniforge.publish-effect.delivery
   "One write to a service that knows a write by its key, made at most once.
    After a first attempt the service is asked what became of the key before
-   anything is sent, and again when a later attempt does not go through."
+   anything is sent, and again when any attempt does not go through."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.publish-effect.attempts :as attempts]
@@ -30,17 +30,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} deliver-again!
-  "Deliver `operation` after `latest`, its last attempt so far. An earlier
-   attempt may arrive as late as this one is under way, and may be why it was
-   stopped."
+  "Deliver `operation` after `latest`, its last attempt so far. Nothing is
+   sent when that was for another write, or when its record or the service
+   says what became of it."
   [effects service operation latest]
   (or (outcome/other-write operation latest)
       (outcome/known operation latest)
       (attempts/ask! effects service operation latest)
-      (let [{:operation/keys [status error] :as sent} (sending/send! effects service operation)]
-        (or (when (= :refused status)
-              (attempts/ask! effects service operation nil error))
-            sent))))
+      (sending/send! effects service operation)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

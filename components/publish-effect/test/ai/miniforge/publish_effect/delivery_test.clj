@@ -213,6 +213,14 @@
     (is (= :unknown (status known (service docs) (write))) "what it was to write cannot be read")
     (is (= [0 7] (requests docs)))))
 
+(deftest ^{:stratum 1} test-a-write-whose-record-was-lost
+  (let [docs (documents)]
+    (status (effects) (service docs) (write))
+    (testing "an empty store, after the write moved the target"
+      (is (= :applied (status (effects) (service docs) (write))))
+      (is (= :unknown (status (effects) (silent (service docs)) (write))) "nobody can say that it was refused")
+      (is (= [1 8] (requests docs))))))
+
 (deftest ^{:stratum 1} test-an-earlier-write-without-a-record-is-not-sent
   (let [docs (documents)]
     (is (= :unknown (status (effects) (service docs) (write payload {:key (random-uuid)}))))

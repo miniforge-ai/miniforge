@@ -82,12 +82,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} send!
-  "Make the next attempt at `operation`, and return the outcome."
+  "Make the next attempt at `operation`, and return the outcome. When it is
+   refused, the service is asked by the key. An earlier attempt may have
+   arrived late, or lost its record, and be what stopped this one."
   [effects service operation]
-  (let [attempt (propose! effects operation)]
-    (if (anomaly/anomaly? attempt)
-      (outcome/outcome operation :refused (:anomaly/message attempt))
-      (commit! effects service operation attempt))))
+  (let [attempt (propose! effects operation)
+        {:operation/keys [status error] :as sent}
+        (if (anomaly/anomaly? attempt)
+          (outcome/outcome operation :refused (:anomaly/message attempt))
+          (commit! effects service operation attempt))]
+    (or (when (= :refused status)
+          (attempts/ask! effects service operation nil error))
+        sent)))
 
 (comment
   (send! {} {} {:operation/key (random-uuid)}))
