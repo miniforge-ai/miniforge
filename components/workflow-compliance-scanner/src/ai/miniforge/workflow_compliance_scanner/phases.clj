@@ -81,6 +81,13 @@
    :gates []
    :budget {:tokens 5000 :iterations 1 :time-seconds 1800}})
 
+(defn- ^{:stratum 0} refused-result
+  "The phase result that fails with `refusal`, an anomaly."
+  [refusal]
+  {:status :error
+   :error  {:message (:anomaly/message refusal)
+            :data    (:anomaly/data refusal)}})
+
 (defn ^{:stratum 0} leave-compliance-scan
   "Post-processing for compliance scan phase.
 
@@ -176,12 +183,19 @@
 
 (defn ^{:stratum 0} leave-compliance-execute
   "Post-processing for compliance execute phase.
-   Records PR count and violations-fixed in metrics."
+
+   Records in metrics the PRs, the violations fixed, the files changed and
+   the files refused. A run that left the repo off where it started fails
+   the phase as `leave-compliance-plan` does: it is not counted as
+   completed. Other refusals leave the phase completed."
   [ctx]
   (let [start-time       (get-in ctx [:phase :started-at])
         end-time         (System/currentTimeMillis)
         duration-ms      (- end-time start-time)
-        output           (get-in ctx [:phase :result :output])
+        result           (get-in ctx [:phase :result])
+        output           (:output result)
+        failed?          (not (phase/result-succeeded? result))
+        files-refused    (count (get output :files-refused []))
         pr-count         (count (get output :prs []))
         violations-fixed (get output :violations-fixed 0)
         files-changed    (get output :files-changed 0)]
@@ -192,10 +206,11 @@
         (assoc-in [:phase :metrics] {:pr-count         pr-count
                                      :violations-fixed violations-fixed
                                      :files-changed    files-changed
+                                     :files-refused    files-refused
                                      :duration-ms      duration-ms})
-        (assoc-in [:execution/phase-results :compliance-execute :result]
-                  (get-in ctx [:phase :result]))
-        (phase-gate/count-completed :compliance-execute)
+        (assoc-in [:execution/phase-results :compliance-execute :result] result)
+        (cond-> failed?       (update :phase phase/fail-phase (:error result))
+                (not failed?) (phase-gate/count-completed :compliance-execute))
         (update-in [:execution/metrics :duration-ms] (fnil + 0) duration-ms))))
 
 (defn ^{:stratum 0} error-compliance-execute
@@ -262,9 +277,7 @@
         refused        (first (filter anomaly/anomaly? [spec-written report-written]))]
     (phase/enter-context ctx :compliance-plan nil [] default-plan-config start-time
                          (if refused
-                           {:status :error
-                            :error  {:message (:anomaly/message refused)
-                                     :data    (:anomaly/data refused)}}
+                           (refused-result refused)
                            {:status :success
                             :output {:plan       the-plan
                                      :task-count (count (:dag-tasks the-plan))}}))))
@@ -272,15 +285,21 @@
 ;; :compliance-execute interceptor
 (defn ^{:stratum 1} enter-compliance-execute
   "Execute compliance execute phase.
+
    Reads the plan from phase results, applies auto-fixable violations to files
-   in the worktree, commits per rule, and opens one GitHub PR per rule."
+   in the worktree, commits per rule, and opens one GitHub PR per rule. When
+   the repo could not be switched back to where it started, the result is an
+   error that says so, with the output kept; `leave-compliance-execute` fails
+   the phase."
   [ctx]
   (let [start-time (System/currentTimeMillis)
         repo-path  (resolve-repo-path ctx)
         plan       (get-in ctx [:execution/phase-results :compliance-plan :result :output :plan])
-        result     (compliance-scanner/execute! plan repo-path)]
+        output     (compliance-scanner/execute! plan repo-path)
+        stranded   (first (filter compliance-scanner/return-failed? (:files-refused output)))]
     (phase/enter-context ctx :compliance-execute nil [] default-execute-config start-time
-                                {:status :success :output result})))
+                         (assoc (if stranded (refused-result stranded) {:status :success})
+                                :output output))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

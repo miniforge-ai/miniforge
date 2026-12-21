@@ -94,6 +94,90 @@
       (is (zero? (.waitFor (.start (ProcessBuilder. ["mkfifo" (str file)])))))
       (is (false? (path/safe? file))))))
 
+(deftest ^{:stratum 1} model-ownership-recovery-requires-the-correct-store-and-existing-lock-test
+  (let [dir (tmp-dir)
+        store (binding [*print-length* 1 *print-level* 1]
+                (grant/open-admission-store! dir))
+        other (grant/open-admission-store! (tmp-dir))
+        mismatched (assoc other :store/id (:store/id store))
+        id (random-uuid)
+        done (constantly :owned)]
+    (is (= store (grant/open-admission-store! dir)))
+    (is (anomaly/anomaly? (grant/with-model-owner! store id false done)))
+    (is (= :owned (grant/with-model-owner! store id true done)))
+    (is (anomaly/anomaly? (grant/with-model-owner! mismatched id true done)))
+    (is (= :owned (grant/with-model-owner! store id false done)))))
+
+(deftest ^{:stratum 1} hosted-lock-ports-reject-non-uuid-identifiers-before-io
+  (let [dir (tmp-dir)
+        authority (grant/open-admission-store! dir)
+        files (io/file dir "grants")
+        before (set (.list files))]
+    (doseq [id [nil 1 "invalid"]]
+      (is (= :invalid-input (:anomaly/type (grant/with-model-owner! authority id true identity))))
+      (is (= :invalid-input (:anomaly/type (grant/with-model-admission! authority [id] identity)))))
+    (is (= before (set (.list files))))))
+
+(deftest ^{:stratum 1} model-ownership-requires-a-durable-lock-test
+  (let [store (grant/open-admission-store! (tmp-dir))
+        called? (atom false)]
+    (with-redefs [durability/sync-ancestry! sync-failure!]
+      (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true (fn [_] (reset! called? true))))))
+    (is (false? @called?))))
+
+(deftest ^{:stratum 1} copied-store-marker-does-not-prove-ownership-test
+  (let [store (grant/open-admission-store! (tmp-dir))
+        alias (assoc store :store/directory (tmp-dir))
+        marker (io/file (:store/directory store) "grants" ".admission-store.edn")
+        alias-marker (io/file (:store/directory alias) "grants" ".admission-store.edn")
+        id (random-uuid)]
+    (io/make-parents alias-marker)
+    (spit alias-marker (slurp marker))
+    (grant/with-model-owner! store id true
+      (fn [_]
+        (is (= :unavailable
+               (:anomaly/type (grant/with-model-owner! alias id true (constantly :owner)))))
+        (is (not (.exists (io/file (:store/directory alias) "grants" (str id ".admission.lock")))))))))
+
+(deftest ^{:stratum 1} replaced-spend-directory-cannot-use-the-original-ownership-lock-test
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        effects (io/file (grant/model-effect-directory store))
+        old (io/file dir "old-effects")
+        id (random-uuid)]
+    (is (= :owned (grant/with-model-owner! store id true (constantly :owned))))
+    (is (.renameTo effects old))
+    (is (= :unavailable (:anomaly/type (grant/open-admission-store! dir))))
+    (is (not (.exists effects)))
+    (is (.mkdir effects))
+    (is (= :unavailable
+           (:anomaly/type (grant/with-model-owner! store id false (constantly :owner)))))))
+
+(deftest ^{:stratum 1} first-model-lock-cannot-change-identity-while-being-confirmed
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        id (random-uuid)
+        file (io/file dir "grants" (str id ".admission.lock"))
+        sync! durability/sync-ancestry!]
+    (with-redefs [durability/sync-ancestry! (fn [directory]
+                                             (is (.renameTo file (io/file dir "original-lock")))
+                                             (spit file "")
+                                             (sync! directory))]
+      (is (anomaly/anomaly? (grant/with-model-owner! store id true
+                              (fn [_] (throw (ex-info "changed lock admitted dispatch" {})))))))))
+
+(deftest ^{:stratum 1} replaced-lock-file-is-not-proof-of-dispatch-cessation
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        id (random-uuid)
+        lock (io/file dir "grants" (str id ".admission.lock"))
+        original (grant/with-model-owner! store id true identity)]
+    (is (.renameTo lock (io/file dir "old-lock")))
+    (spit lock "")
+    (is (false? (grant/model-owner-current? store id original)))
+    (is (not (grant/with-model-owner! store id false
+               #(grant/model-recovery-allowed? store original % id))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fresh-directory-and-reload-test
@@ -280,11 +364,44 @@
       (is (= :fault (:anomaly/type (grant/revoke-stored! dir (:grant/id g) :revocation/operator now))))
       (is (empty? (seq (.listFiles (File. outside))))))))
 
+(deftest ^{:stratum 2} unreadable-hosted-marker-does-not-prevent-revoking-an-existing-grant
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        marker (io/file dir "grants" ".admission-store.edn")]
+    (is (= g (grant/register! dir g)))
+    (spit marker "{")
+    (is (anomaly/anomaly? (grant/open-admission-store! dir)))
+    (is (= g (grant/current dir id)))
+    (grant/with-admission! dir [id]
+      #(is (= :conflict (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now)))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))
+    (is (not (grant/authorized? (grant/authorize (grant/current dir id) usage now))))))
+
+(deftest ^{:stratum 2} revocation-refuses-to-acknowledge-a-lock-replaced-during-publication
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        lock (io/file dir "grants" (str id ".admission.lock"))
+        original (io/file dir "old-lock")
+        sync! durability/sync-ancestry!]
+    (is (= g (grant/register! dir g)))
+    (spit (io/file dir "grants" ".admission-store.edn") "{")
+    (with-redefs [durability/sync-ancestry!
+                  (fn [directory]
+                    (is (.renameTo lock original))
+                    (spit lock "")
+                    (sync! directory))]
+      (is (= :fault (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now)))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/superseded later))))
+    (is (= :revocation/operator (:grant/revocation-reason (grant/current dir id))))))
+
 (deftest ^{:stratum 2} failed-publication-sync-cannot-acknowledge-revocation-test
   (let [dir (tmp-dir)
         g (issued)
         id (:grant/id g)]
     (grant/register! dir g)
+    (is (uuid? (:store/id (grant/open-admission-store! dir))))
     (with-redefs [durability/sync-ancestry! sync-failure!
                   durability/confirm! sync-failure!]
       (is (= :fault (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now))))
@@ -339,6 +456,21 @@
         (is (some #{current} results))
         (is (= now (:grant/revoked-at current)))
         (is (every? #(or (= current %) (= :conflict (:anomaly/type %))) results))))))
+
+(deftest ^{:stratum 2} stored-revocation-cannot-overtake-a-locked-admission-test
+  (let [dir (tmp-dir)
+        g (issued)
+        other (issued)
+        id (:grant/id g)
+        other-id (:grant/id other)]
+    (is (= g (grant/register! dir g)))
+    (is (= other (grant/register! dir other)))
+    (grant/with-admission! dir [id]
+      (fn []
+        (is (= :conflict (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now))))
+        (is (= now (:grant/revoked-at (grant/revoke-stored! dir other-id :revocation/operator now))))))
+    (is (nil? (:grant/revoked-at (grant/current dir id))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.execution-grant.store-test))

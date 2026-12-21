@@ -3,21 +3,14 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.effect-transaction.provider-dispatch
   "One synchronous provider attempt; callback behavior cannot rewrite its report."
-  (:require [ai.miniforge.anomaly.interface :as anomaly]))
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.provider-dispatch-report :as report]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} diagnostics [unconfirmed invalid]
-  {:dispatch/unconfirmed-message unconfirmed
-   :dispatch/invalid-message invalid})
-
 (defn- ^{:stratum 0} fallback [state messages]
-  (if-some [result (:result @state)]
-    result
-    (let [outcome (if (:invoked? @state) :unknown-outcome :failed)
-          failure (:dispatch/unconfirmed-message messages)]
-      {:effect/outcome outcome
-       :effect/failure failure})))
+  (let [{:keys [invoked? result]} @state]
+    (if (some? result) result (report/unconfirmed messages invoked?))))
 
 (defn- ^{:stratum 0} claim [same-thread? state]
   (cond

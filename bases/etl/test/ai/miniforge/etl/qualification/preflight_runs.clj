@@ -24,6 +24,7 @@
    the config hash pins."
   (:require
    [ai.miniforge.connector.interface :as conn]
+   [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
    [ai.miniforge.etl.qualification.preflight-pipelines :as pipelines]
    [ai.miniforge.etl.runner :as runner]
@@ -31,9 +32,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
-   (java.io File)
-   (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.io File)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -98,30 +97,10 @@
       report (assoc :quality quality))))
 
 ;; Files
-(defn ^{:stratum 0} workspace-root
-  "The nearest directory at or above the current one holding
-   workspace.edn, or \".\" when none does."
-  []
-  (loop [dir (.getAbsoluteFile (io/file "."))]
-    (cond
-      (nil? dir)                              "."
-      (.exists (io/file dir "workspace.edn")) (.getPath dir)
-      :else                                   (recur (.getParentFile dir)))))
-
 (defn- ^{:stratum 0} write-edn! [dir file-name value]
   (let [f (io/file dir file-name)]
     (spit f (pr-str value))
     (.getPath f)))
-
-(defn ^{:stratum 0} with-temp-dir
-  "Call `f` with a fresh temp directory, deleted afterwards."
-  [f]
-  (let [dir (.toFile (Files/createTempDirectory "preflight-gate" (make-array FileAttribute 0)))]
-    (try
-      (f dir)
-      (finally
-        (doseq [f (reverse (file-seq dir))]
-          (io/delete-file f true))))))
 
 (defn ^{:stratum 0} read-docs
   "The user guide's text, or nil when the file is missing."
@@ -215,4 +194,4 @@
 
 (comment
   (run-in-runner (fx/by-id :unresolved-transform))
-  (with-temp-dir #(run-through-etl % (first fx/named-faults))))
+  (files/with-temp-dir #(run-through-etl % (first fx/named-faults))))

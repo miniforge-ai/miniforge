@@ -49,7 +49,11 @@
     [:workflow/checkpoint-write-failed CheckpointFailed]
     [:workflow/machine-snapshot-written SnapshotWritten]
     [:workflow/machine-snapshot-write-failed SnapshotFailed]
-    [:workflow/resumed [:and workflow/Identity Resumed]]
+    [:workflow/resumed
+     [:and workflow/ScopeIdentity Resumed
+      [:multi {:dispatch :event/version}
+       ["1.0.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]]]
+       ["1.1.0" [:map [:from-phase :keyword]]]]]]
     [:workflow/spec-hash-mismatch [:and workflow/Identity Drift]]])
 
 (comment ::workflow-recovery-contracts)

@@ -19,6 +19,7 @@
   "API surface class 1: internal EDN bounded effect authority, with current scope and liveness checks."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.admission-store :as admission-store]
    [ai.miniforge.execution-grant.attenuation :as attenuation]
    [ai.miniforge.execution-grant.breach :as breach]
    [ai.miniforge.execution-grant.boundary.issuance :as issuance-boundary]
@@ -30,13 +31,18 @@
    [ai.miniforge.execution-grant.issuance.policy :as issuance-policy]
    [ai.miniforge.execution-grant.lineage :as lineage]
    [ai.miniforge.execution-grant.messages :as msg]
+   [ai.miniforge.execution-grant.model-owner :as model-owner]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
+   [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
+   [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
    [ai.miniforge.execution-grant.revocation :as revocation]
    [ai.miniforge.execution-grant.run-authority :as run-authority]
+   [ai.miniforge.execution-grant.run-dispatch :as run-dispatch]
    [ai.miniforge.execution-grant.run-schema :as run-schema]
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.signature :as signature]
    [ai.miniforge.execution-grant.store :as store]
+   [ai.miniforge.execution-grant.store-path :as path]
    [ai.miniforge.execution-grant.store-schema :as store-schema]
    [malli.core :as m])
   (:import
@@ -68,12 +74,23 @@
   "Whether an effect class/proposal requires explicit experiment authority; classification only, not permission."
   opsv-schema/experiment-effect?)
 
+(def ^{:stratum 0} policy-apply-authority-required?
+  "Classify a permanent policy effect; neither the class nor the binding grants authority."
+  apply-reservation/required?)
+
+(def ^{:stratum 0} valid-policy-apply-proposal?
+  "Check exact N10 intent bindings before journal admission, not authority to apply."
+  apply-scope/valid-proposal?)
+
 (defn ^{:stratum 0} valid?
   "Validate a value against the closed grant schema."
   [grant]
   (m/validate schema/ExecutionGrant grant))
 
 (def ^{:stratum 0 :private true} invalid result/invalid)
+
+(defn- ^{:stratum 0} policy-apply-unavailable []
+  (anomaly/anomaly :unauthorized (msg/t :grant/policy-apply-reserved) {}))
 
 (defn- ^{:stratum 0} valid-input?
   "True when `value` satisfies its component-boundary schema."
@@ -113,6 +130,10 @@
 (def ^{:stratum 0} attenuation-violations
   "Every axis on which a child fails to attenuate its parent."
   attenuation/violations)
+
+(def ^{:stratum 0} check-signature
+  "Verify an issued grant, propagating key access anomalies."
+  signature/check-signature)
 
 (def ^{:stratum 0} signed?
   "True only when a grant carries this runtime's signature over its issued
@@ -171,37 +192,150 @@
    require their explicit profile; this does not authenticate staging or ownership."
   issuance-boundary/issue-for-effect)
 
+(def ^{:stratum 0} ModelAuthorityPin
+  "Independently retained identity and local lock domain of a hosted authority store."
+  admission-store/AuthorityPin)
+
+(def ^{:stratum 0} ModelDispatchBackend
+  "Physical store and lock domain recorded at hosted dispatch."
+  admission-store/DispatchBackend)
+
+(def ^{:stratum 0} model-owner-current?
+  "Verify that the acquired model lock and both storage directories still match."
+  model-owner/owner-current?)
+
+(def ^{:stratum 0} with-model-store!
+  "Run against the pinned grant directory and confirm the pin before returning."
+  model-owner/with-current!)
+
+(def ^{:stratum 0} with-model-grant-root!
+  "Keep provision-grant revocation available when model spend storage is down."
+  model-owner/with-grant-root!)
+
+(def ^{:stratum 0} open-admission-store!
+  "Open the configured grant root and confirm its shared durable identity."
+  admission-store/open!)
+
+(def ^{:stratum 0} model-control-directory
+  "Pinned directory shared by hosted credentials, launches and policy."
+  path/model-control-directory)
+
+(def ^{:stratum 0} with-model-controls!
+  "Check the pinned control directory and its generation around an operation."
+  model-owner/with-controls!)
+
+(def ^{:stratum 0} model-effect-directory
+  "Path for spend records beneath the shared authority and ownership locks."
+  path/model-effect-directory)
+
+(def ^{:stratum 0} with-model-admission!
+  "Hold the usual ordered grant admission locks and pass a check for their
+   physical identities through the hosted spend claim."
+  model-owner/with-admission!)
+
+(def ^{:stratum 0} with-model-owner!
+  "Hold the effect's ownership lock and pass its backend identity to run!.
+   Recovery passes false for create? so a missing lock cannot prove a drain."
+  model-owner/with-owner!)
+
+(def ^{:stratum 0} model-recovery-allowed?
+  "Verify the original lock domain or trusted evidence of owner cessation
+   while holding the existing ownership lock."
+  admission-store/recovery-allowed?)
+
+(defn ^{:stratum 0} with-admission!
+  "Run one short trusted admission under the same grant store lock as
+   revoke-stored!. Lock the supplied UUIDs in deterministic order, and
+   release them when the callback returns. Hosted dispatch also uses a
+   distinct effect UUID as its recovery lock, held through settlement."
+  [dir ids admit!]
+  (if (and (string? dir) (not-empty dir) (vector? ids) (seq ids) (every? uuid? ids) (fn? admit!))
+    (store/with-admission! dir ids admit!)
+    (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} register-run-authority!
-  "Reserve a fresh run identity, or confirm its existing active record.
+  "Reserve a fresh legacy run ID, or confirm its existing unbound active record.
    Missing state in a reserved directory and full stop cannot be re-registered.
-   POSIX protection is required. This is storage, not authorization or dispatch."
-  [dir id now]
-  (let [args [dir id now]]
+   Requires a live storage qualification handle. This is not dispatch authority."
+  [root id now]
+  (let [args [root id now]]
     (if (valid-input? run-schema/RegisterArguments args)
-      (run-authority/register! dir id now)
+      (run-authority/register! root id nil now)
       (invalid :run/invalid run-schema/RegisterArguments args))))
 
 (defn ^{:stratum 1} read-run-authority
-  "Return the current :active/:full-stop record, or an anomaly; never infer
+  "Return a legacy unbound :active/:full-stop record, or an anomaly; never infer
    permission from missing state. Consumers must check this again at dispatch."
-  [dir id]
-  (let [args [dir id]]
+  [root id]
+  (let [args [root id]]
     (if (valid-input? run-schema/LookupArguments args)
-      (run-authority/current dir id)
+      (run-authority/current root id nil)
       (invalid :run/invalid run-schema/LookupArguments args))))
 
 (defn ^{:stratum 1} full-stop-run-authority!
-  "Persist a dominant irreversible stop, including before late registration.
+  "Persist an irreversible stop for a legacy unbound run, including before late registration.
    Concurrent transitions return conflict; retry confirms the retained stop.
    The trusted host must first authorize and audit the intervention. This does
    not stop a runtime, recall requests, or itself fence existing dispatchers."
-  [dir request]
-  (let [args [dir request]]
+  [root request]
+  (let [args [root request]]
     (if (valid-input? run-schema/StopArguments args)
-      (run-authority/stop! dir request)
+      (run-authority/stop! root request)
       (invalid :run/invalid run-schema/StopArguments args))))
+
+(defn ^{:stratum 1} with-run-attempt!
+  "Class 1: verify the exact active owner under exclusion against transfer and
+   durable stop. Pass the host's shared stop ref, never a fresh flag per call.
+   The trusted prepare! must recheck grant, policy and revocation and return
+   a zero-argument synchronous handoff or an anomaly. The coordinator claims
+   before handoff. Observe completion outside this call and preserve evidence
+   even on cleanup failure. The owner map does not authenticate a caller."
+  [root owner stopped? prepare!]
+  (let [args [root owner stopped? prepare!]]
+    (if (valid-input? run-dispatch/Arguments args)
+      (run-dispatch/invoke! root owner stopped? prepare!)
+      (invalid :run/invalid run-dispatch/Arguments args))))
+
+(defn ^{:stratum 1} register-identified-run-authority!
+  "Reserve the UUID for the controller's already verified identity digest.
+   An existing legacy, mismatched or fully stopped record cannot be rebound."
+  [root id digest now]
+  (let [args [root id digest now]]
+    (if (valid-input? run-schema/BoundRegisterArguments args)
+      (run-authority/register! root id digest now)
+      (invalid :run/invalid run-schema/BoundRegisterArguments args))))
+
+(defn ^{:stratum 1} read-identified-run-authority
+  "Read the record bound to the exact verified identity, or refuse.
+   This storage observation is not permission to dispatch."
+  [root id digest]
+  (let [args [root id digest]]
+    (if (valid-input? run-schema/BoundLookupArguments args)
+      (run-authority/current root id digest)
+      (invalid :run/invalid run-schema/BoundLookupArguments args))))
+
+(defn ^{:stratum 1} advance-run-attempt!
+  "Persist a fresh attempt for an already verified, authorized controller.
+   Supply :authority/unowned for first ownership or the exact current
+   :authority/attempt for transfer. Returns the committed active record or
+   an anomaly. An uncertain write requires reconciliation, not blind retry.
+   This storage transition alone never authorizes dispatch."
+  [root id digest expected]
+  (let [args [root id digest expected]]
+    (if (valid-input? run-schema/TransferArguments args)
+      (run-authority/transfer! root id digest expected)
+      (invalid :run/invalid run-schema/TransferArguments args))))
+
+(defn ^{:stratum 1} full-stop-identified-run-authority!
+  "Durably fence the exact identity digest after controller authorization and audit.
+   No signature verification, dispatch serialization or containment occurs here."
+  [root request]
+  (let [args [root request]]
+    (if (valid-input? run-schema/BoundStopArguments args)
+      (run-authority/stop! root request)
+      (invalid :run/invalid run-schema/BoundStopArguments args))))
 
 (defn ^{:stratum 1} register!
   "API surface class 1: register a runtime-issued grant in trusted local storage.
@@ -262,9 +396,14 @@
   ([opts] (issue opts (Instant/now)))
   ([opts now]
    (let [arguments [opts now]]
-     (if (valid-input? schema/IssueArguments arguments)
-       (signature/sign (core/issue opts now))
-       (invalid :grant/input-invalid schema/IssueArguments arguments)))))
+     (cond
+       (not (valid-input? schema/IssueArguments arguments))
+       (invalid :grant/input-invalid schema/IssueArguments arguments)
+
+       (apply-reservation/required? (:effect-class opts) (:scope opts))
+       (policy-apply-unavailable)
+
+       :else (signature/sign (core/issue opts now))))))
 
 (defn ^{:stratum 1} delegate
   "Cut an attenuated child grant from a runtime-signed parent, or refuse
@@ -284,6 +423,10 @@
        (not (signature/signed? parent))
        (anomaly/anomaly :unauthorized (msg/t :grant/parent-unsigned)
                         {:grant/id (:grant/id parent)})
+
+       (or (apply-reservation/required? (:grant/effect-class parent) (:grant/scope parent))
+           (apply-reservation/required? (:grant/effect-class parent) (:scope opts)))
+       (policy-apply-unavailable)
 
        :else (let [child (core/delegate parent opts now)]
                (if (anomaly/anomaly? child) child (signature/sign child)))))))

@@ -24,6 +24,7 @@
    [malli.core :as m]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.review-convergence :as rconv]
+   [ai.miniforge.phase-software-factory.review-convergence-config :as rconv-config]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -31,7 +32,7 @@
 ;; Helpers and var-access
 (def ^{:stratum 0} ^:private schema
   "Direct var access to the private schema for white-box validation tests."
-  #'ai.miniforge.phase-software-factory.review-convergence/ReviewConvergenceConfigSchema)
+  #'ai.miniforge.phase-software-factory.review-convergence-config/ReviewConvergenceConfigSchema)
 
 ;; Named-constant tests
 (deftest ^{:stratum 0} test-default-warning-churn-policy-value
@@ -51,7 +52,7 @@
 
 (deftest ^{:stratum 0} test-validate-convergence-config-result-returns-anomaly
   (testing "invalid convergence config is returned as a canonical anomaly"
-    (let [result (rconv/validate-convergence-config-result
+    (let [result (rconv-config/validate-convergence-config-result
                   {:review/warning-churn-policy  :unknown-policy
                    :review/max-warning-only-cycles 0})]
       (is (anomaly/anomaly? result))
@@ -62,7 +63,7 @@
 
 (deftest ^{:stratum 0} test-validate-convergence-config-result-normalizes-defaults
   (testing "valid partial config returns the validated defaults merged in"
-    (let [result (rconv/validate-convergence-config-result
+    (let [result (rconv-config/validate-convergence-config-result
                   {:review/max-warning-only-cycles 4
                    :review/other-key :kept})]
       (is (= :accept-with-warnings
