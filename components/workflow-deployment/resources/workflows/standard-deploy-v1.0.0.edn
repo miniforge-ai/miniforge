@@ -15,17 +15,16 @@
  :workflow/pipeline
  [;; Infrastructure provisioning via Pulumi
   ;; Gates: policy-pack checks preview for destructive/unsafe operations
+  ;; No :on-fail: after a failed apply, a person decides whether to apply again.
   {:phase :provision
    :gates [:policy-pack :provision-validated]
-   :budget {:tokens 0 :iterations 3 :time-seconds 900}
-   :on-fail :provision}
+   :budget {:tokens 0 :iterations 3 :time-seconds 900}}
 
   ;; Application deployment via Kustomize
   ;; Gates: verify all pods are healthy after rollout
   {:phase :deploy
    :gates [:deploy-healthy]
-   :budget {:tokens 0 :iterations 3 :time-seconds 300}
-   :on-fail :deploy}
+   :budget {:tokens 0 :iterations 3 :time-seconds 300}}
 
   ;; Post-deploy validation
   ;; Gates: health endpoints respond, smoke tests pass

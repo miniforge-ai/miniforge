@@ -34,7 +34,7 @@
 
 (def ^{:stratum 0} binding-keys
   "The record fields the runtime signs when it proposes an effect."
-  [:effect/id :effect/class :effect/grant-id :effect/envelope-id
+  [:effect/id :effect/class :effect/grant-id :effect/owner-store-id :effect/envelope-id
    :effect/envelope :effect/proposal])
 
 (defn- ^{:stratum 0} normalize-at
@@ -81,52 +81,56 @@
    bounds (`wire-text/past-bound`) is refused first, as the store refuses
    it, so a deeper value cannot overflow the stack and an infinite one
    cannot hang while it is normalized or signed."
-  [t]
-  (let [key-bytes (signing/load-or-create-key!)
-        unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
-                                      {:effect/id (:effect/id t) :error %})]
-    ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
-    (try
-      (if-let [bound (wire-text/past-bound t)]
-        (wire-text/bound-refusal t bound)
-        (let [t (cond-> (wire-text/normalize-instants t)
-                  (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
-          (if (anomaly/anomaly? key-bytes)
-            t
-            (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys))))))
-      (catch Exception e
-        (unencodable (ex-message e))))))
+  ([t] (bind t false))
+  ([t require-signature?]
+   (let [key-bytes (signing/load-or-create-key!)
+         unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
+                                       {:effect/id (:effect/id t) :error %})]
+     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
+     (try
+       (if-let [bound (wire-text/past-bound t)]
+         (wire-text/bound-refusal t bound)
+         (let [t (cond-> (wire-text/normalize-instants t)
+                   (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
+           (if (anomaly/anomaly? key-bytes)
+             (if require-signature? key-bytes t)
+             (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys))))))
+       (catch Exception e
+         (unencodable (ex-message e)))))))
 
-(defn ^{:stratum 1} binding-signed?
-  "True only when `t` carries this runtime's signature over its binding."
-  [t]
-  (let [key-bytes (signing/load-or-create-key!)]
-    (and (not (anomaly/anomaly? key-bytes))
-         (signing/signed? key-bytes (select-keys t binding-keys) (:effect/signature t)))))
-
-(defn ^{:stratum 1} signed?
-  "True only when `envelope` carries this runtime's signature."
+(defn ^{:stratum 1} check-signature
+  "Verify the envelope, propagating runtime key outages."
   [envelope]
-  (let [key-bytes (signing/load-or-create-key!)]
+  (anomaly/let-ok [key-bytes (signing/load-or-create-key!)]
     (and (map? envelope)
-         (not (anomaly/anomaly? key-bytes))
          (signing/signed? key-bytes (normalize-at (dissoc envelope :envelope/signature))
                           (:envelope/signature envelope)))))
 
+(defn ^{:stratum 1} check-binding
+  "Verify the allowing envelope and its exact record binding, or return the
+   key access anomaly. Use one read so both signatures use the same key."
+  [t]
+  (anomaly/let-ok [key (signing/load-or-create-key!)]
+    (let [envelope (:effect/envelope t)]
+      (and (map? envelope)
+           (= (:envelope/id envelope) (:effect/envelope-id t))
+           (contains? allowing-decisions (:envelope/decision envelope))
+           (signing/signed? key (normalize-at (dissoc envelope :envelope/signature))
+                            (:envelope/signature envelope))
+           (signing/signed? key (select-keys t binding-keys) (:effect/signature t))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} signed?
+  "True only when the envelope carries the runtime signature."
+  [envelope]
+  (true? (check-signature envelope)))
+
 (defn ^{:stratum 2} refusal
-  "Nil when `t` carries a runtime-signed, allowing envelope with the id it
-   names and a runtime signature over its binding; otherwise an
-   `:envelope-unsigned` denial."
+  "Nil when the runtime-signed envelope and binding verify, else a denial."
   [t]
-  (let [envelope (:effect/envelope t)]
-    (when-not (and (map? envelope)
-                   (= (:envelope/id envelope) (:effect/envelope-id t))
-                   (contains? allowing-decisions (:envelope/decision envelope))
-                   (signed? envelope)
-                   (binding-signed? t))
-      {:grant/outcome :envelope-unsigned :effect/id (:effect/id t)})))
+  (when-not (true? (check-binding t))
+    {:grant/outcome :envelope-unsigned :effect/id (:effect/id t)}))
 
 (comment
   (refusal {}))

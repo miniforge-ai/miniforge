@@ -16,10 +16,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute-response [operation fixture pending on-read!]
-  (let [calls (atom [])]
+(defn ^{:stratum 1} with-response [operation fixture pending on-read! run!]
+  (let [calls (atom [])
+        invoke! (partial operation (:host/runtime fixture) (:request fixture))]
     (with-redefs [http/start! (partial respond! fixture calls pending on-read!) http/response-fields identity]
-      [(operation (:host/runtime fixture) (:request fixture)) @calls])))
+      [(run! invoke!) @calls])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute-response [operation fixture pending on-read!]
+  (with-response operation fixture pending on-read! (fn [invoke!] (invoke!))))
 
 (comment
   (fn? execute-response))

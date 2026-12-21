@@ -25,13 +25,14 @@
 
    This subsumes N10 §6's `:capability/*` model — same object, Ariadne
    vocabulary. N10's spec text is rewritten as a profile of this
-   interface in adoption step 4; it is not a second mechanism.")
+   interface in adoption step 4; it is not a second mechanism."
+  (:require [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Vocabulary
 (def ^{:stratum 0} effect-classes
-  "The closed set of irreversible effects a grant may authorize. Closed
+  "The closed vocabulary of irreversible effects, including reserved classes. Closed
    on purpose: an effect nobody enumerated is an effect nobody bounded,
    so a new effect class is a deliberate contract change, not a runtime
    surprise."
@@ -42,6 +43,7 @@
    :effect/pr-create
    :effect/comment
    :effect/load-test
+   apply-reservation/effect-class
    :effect/provision
    :effect/publish])
 

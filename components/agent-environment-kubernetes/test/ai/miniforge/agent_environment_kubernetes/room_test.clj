@@ -22,15 +22,22 @@
    [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} api [{:ip "192.0.2.1" :port 6443}])
-(def ^{:stratum 0} offered (assoc (fx/settings) :kubernetes/room-api api))
-(def ^{:stratum 0} keyed (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true))
 
-(defn- ^{:stratum 0} attempt [settings request refuse]
+(def ^{:stratum 0} keyed
+  (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true
+         :environment/expires-at (.plusSeconds (Instant/now) 3600)))
+
+(defn- ^{:stratum 0} attempt
+  "The objects a provision sends and its last step; with `clock`, the
+   provider reads the time from it."
+  [settings request refuse & [clock]]
   (let [objects (atom [])
         answers [[["config"] (fx/result 0 fx/server)] [["get" "namespace"] (fx/namespace-read fx/uid)]]
         run (fx/provider-runner (atom []) answers)
@@ -39,13 +46,17 @@
                    (let [seen (swap! objects conj (json/parse-string input true))]
                      (if (= refuse (count seen)) fx/unsent (fx/created fx/uid)))
                    (run opts args input)))
-        provider (kube/create-provider settings runner)
+        provider (cond-> (kube/create-provider settings runner) clock (assoc :clock clock))
         result (protocol/provision! provider (fx/target-with nil) request)]
     {:objects @objects :last-step (peek (:provision/steps result))}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-the-operator-must-offer-a-safe-room
+(def ^{:stratum 1} offered (assoc (fx/settings) :kubernetes/room-api api))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-operator-must-offer-a-safe-room
   (testing "given a CIDR, malformed IP or invalid port → refuse the settings"
     (doseq [entry [{:ip "0.0.0.0/0" :port 443} {:ip "256.0.0.1" :port 443}
                    {:ip "192.0.2.1" :port 0} {:ip "192.0.2.1" :port 65536}]]
@@ -57,7 +68,7 @@
       (is (empty? (:objects (attempt settings keyed nil))))))
   (is (empty? (:objects (attempt offered (assoc fx/request :environment/namespace-key? true) nil)))))
 
-(deftest ^{:stratum 1} test-the-operator-controls-counts-and-container-defaults
+(deftest ^{:stratum 2} test-the-operator-controls-counts-and-container-defaults
   (testing "given missing, non-positive or oversized defaults → invalid keyed settings"
     (doseq [settings [(dissoc offered :kubernetes/room-limits)
                       (assoc-in offered [:kubernetes/room-limits :room/counts :pods] 0)
@@ -74,14 +85,18 @@
       (doseq [object (subvec objects 2 8)]
         (is (= fx/uid (get-in object [:metadata :labels :miniforge.ai/room-uid])))))))
 
-(deftest ^{:stratum 1} test-the-workload-follows-the-room-controls
+(deftest ^{:stratum 2} test-the-workload-follows-the-room-controls
   (testing "given an ordinary request → neither label nor key nor projected volume"
     (let [objects (:objects (attempt offered (assoc keyed :environment/namespace-key? false) nil))]
       (is (= ["Namespace" "RoleBinding" "Pod"] (mapv :kind objects)))
       (is (nil? (get-in (first objects) [:metadata :labels (keyword room/label)])))
-      (is (not-any? :projected (get-in (peek objects) [:spec :volumes])))))
+      (is (not-any? :projected (get-in (peek objects) [:spec :volumes])))
+      (is (not (contains? (:spec (peek objects)) :activeDeadlineSeconds)))
+      (is (not (contains? (:spec (peek objects)) :terminationGracePeriodSeconds)))))
   (testing "given a keyed request → quota and network precede binding and projection"
-    (let [objects (:objects (attempt offered keyed nil))
+    (let [before (room/deadline-seconds keyed (Instant/now))
+          objects (:objects (attempt offered keyed nil))
+          after (room/deadline-seconds keyed (Instant/now))
           pod (peek objects)
           spec (:spec pod)
           config (json/parse-string (get-in pod [:metadata :annotations (keyword room/config-annotation)]) true)]
@@ -101,12 +116,47 @@
       (is (= [{:from [{:podSelector {}}]}] (get-in objects [3 :spec :ingress])))
       (is (= {(keyword room/label) "true"} (get-in objects [4 :spec :podSelector :matchLabels])))
       (is (false? (:automountServiceAccountToken spec)))
-      (is (= 3600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))))
+      (is (= 0 (:terminationGracePeriodSeconds spec)))
+      (is (= 600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))
+      (is (<= after (:activeDeadlineSeconds spec) before) "the seconds left in the lease when the pod was made")))
   (testing "given any failed setup step → no workload or later creation"
     (doseq [n (range 2 9)]
       (let [{:keys [objects last-step]} (attempt offered keyed n)]
         (is (= n (count objects)))
         (is (not= :outcome/applied (:step/outcome last-step)))))))
+
+(deftest ^{:stratum 2} test-a-key-lasts-no-longer-than-the-rooms-longest-lease
+  (let [now (Instant/now)
+        lasting #(assoc keyed :environment/expires-at (.plusSeconds now %))
+        longest (get-in offered [:kubernetes/room-limits :room/max-lease-seconds])]
+    (testing "given a lease of exactly the longest → offered"
+      (is (false? (room/unavailable? offered (lasting longest) now))))
+    (testing "given a longer lease → refused at the probe and at provision, before any object"
+      (is (true? (room/unavailable? offered (lasting (inc longest)) now)))
+      (is (true? (room/unavailable? offered (assoc keyed :environment/expires-at (.plusMillis now (+ 500 (* 1000 longest)))) now))
+          "half a second past the longest lease, which rounding down would hide")
+      (let [calls (atom [])]
+        (is (= [:anomalies.agent-environment/namespace-key-unavailable]
+               (protocol/probe (kube/create-provider offered (fx/provider-runner calls [])) (lasting (* 2 longest)))))
+        (is (every? #(= "config" (first (:args %))) @calls) "only the local kubeconfig read, no API call"))
+      (is (empty? (:objects (attempt offered (lasting (* 2 longest)) nil)))))
+    (testing "given no longest lease → invalid settings, and no key"
+      (let [unbounded (update offered :kubernetes/room-limits dissoc :room/max-lease-seconds)]
+        (is (some? (kube/settings-failure unbounded)))
+        (is (true? (room/unavailable? unbounded (lasting 60) now)))))))
+
+(deftest ^{:stratum 2} test-the-deadline-counts-from-after-the-room-is-set-up
+  (let [checked (Instant/now)
+        lease (assoc keyed :environment/expires-at (.plusSeconds checked 3600))
+        later (fn [seconds] (let [reads (atom 0)] #(if (= 1 (swap! reads inc)) checked (.plusSeconds checked seconds))))
+        sent #(:objects (attempt offered lease nil (later %)))]
+    (testing "given time passing between the lease check and the pod → the deadline is what is left after"
+      (is (= 3000 (get-in (peek (sent 600)) [:spec :activeDeadlineSeconds])))
+      (is (= 1 (get-in (peek (sent 3599)) [:spec :activeDeadlineSeconds]))))
+    (testing "given the lease ended by then → the workload step fails and no pod is sent"
+      (let [{:keys [objects last-step]} (attempt offered lease nil (later 3600))]
+        (is (not-any? #(= "Pod" (:kind %)) objects))
+        (is (= [:step/workload :outcome/failed] ((juxt :step/name :step/outcome) last-step)))))))
 
 (comment
   (attempt offered keyed nil)
