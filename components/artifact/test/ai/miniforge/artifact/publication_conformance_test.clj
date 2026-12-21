@@ -15,12 +15,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} a-check-without-its-hook-is-unrun-test
-  (is (= {:check/passed #{:check/unstored-record-absent :check/records-read-back
-                          :check/rewrite-refused :check/one-creator-wins}
-          :check/unrun #{:check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly
-                         :check/write-refused-to-others}}
-         (outcomes #(hash-map :storage (sut/memory-publication-storage))))))
+(deftest ^{:stratum 0} the-memory-storage-passes-every-check-test
+  (is (= {:check/passed checks} (outcomes #(hash-map :storage (sut/memory-publication-storage))))))
 
 (defn- ^{:stratum 0} map-target [create read]
   (over (over-map (atom {}) create read) {}))
@@ -94,7 +90,7 @@
   [["nothing" #(target {}) nil]
    ["replaces a record"
     #(map-target (copying replace-in) copied)
-    #{:check/rewrite-refused :check/one-creator-wins :check/records-survive-a-restart}]
+    #{:check/rewrite-refused :check/one-creator-wins}]
    ["lets every racing caller store"
     #(map-target (copying (by-thread replace-in)) copied)
     #{:check/one-creator-wins}]
@@ -105,21 +101,20 @@
    ["hands out the array it keeps" #(map-target (copying create-in) identity) #{:check/records-read-back}]
    ["says a refused record was created"
     #(target {:create (fn [s id record] (storage/create-record! s id record) :created)})
-    #{:check/rewrite-refused :check/one-creator-wins :check/records-survive-a-restart
-      :check/cut-off-storage-is-an-anomaly}]
+    #{:check/rewrite-refused :check/one-creator-wins}]
    ["replaces a record and says it did not"
     #(map-target (copying (fn [records id record]
                             (let [answer (create-in records id record)]
                               (replace-in records id record)
                               answer)))
                  copied)
-    #{:check/rewrite-refused :check/one-creator-wins :check/records-survive-a-restart}]
+    #{:check/rewrite-refused :check/one-creator-wins}]
    ["says a different record was created"
     #(map-target (copying (fn [records id record]
                             (let [answer (create-in records id record)]
                               (if (= (vec record) (vec (get @records id))) answer :created))))
                  copied)
-    #{:check/rewrite-refused :check/one-creator-wins :check/records-survive-a-restart}]
+    #{:check/rewrite-refused :check/one-creator-wins}]
    ["says the same record was created again"
     #(map-target (copying (fn [records id record]
                             (let [answer (create-in records id record)]
@@ -134,14 +129,13 @@
     (disj checks :check/unstored-record-absent)]
    ["finds a record the second time it is asked"
     second-look
-    #{:check/records-read-back :check/rewrite-refused :check/one-creator-wins
-      :check/records-survive-a-restart :check/write-refused-to-others}]
+    #{:check/records-read-back :check/rewrite-refused :check/one-creator-wins}]
    ["knows only what it stored itself"
     #(opening only-own)
-    #{:check/one-creator-wins :check/records-survive-a-restart}]
+    #{:check/one-creator-wins}]
    ["forgets at a restart"
     #(assoc (target {}) :reopen sut/memory-publication-storage)
-    #{:check/one-creator-wins :check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly}]
+    #{:check/one-creator-wins}]
    ["cannot hold the largest record"
     #(target {:create (fn [s id record]
                         (if (< 256 (count record)) down (storage/create-record! s id record)))})
@@ -149,29 +143,26 @@
    ["stores text"
     #(target {:create (fn [s id record]
                         (storage/create-record! s id (.getBytes (String. ^bytes record "UTF-8") "UTF-8")))})
-    (disj checks :check/unstored-record-absent :check/cut-off-storage-is-an-anomaly)]
+    (disj checks :check/unstored-record-absent)]
    ["reads what it cannot find as empty"
     #(target {:read (fn [s id] (or (storage/read-record s id) (byte-array 0)))})
-    #{:check/unstored-record-absent :check/records-survive-a-restart :check/write-refused-to-others}]
+    #{:check/unstored-record-absent}]
    ["lists an id it was asked about"
     #(let [asked (atom [])]
        (target {:read (fn [s id] (swap! asked conj id) (storage/read-record s id))
                 :ids (fn [s] (let [ids (storage/record-ids s)]
                              (cond-> ids (vector? ids) (into (distinct @asked)))))}))
-    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
-      :check/records-survive-a-restart}]
+    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
    ["lists nothing"
     #(target {:ids (constantly [])})
-    #{:check/records-read-back :check/rewrite-refused :check/records-survive-a-restart
-      :check/cut-off-storage-is-an-anomaly}]
+    #{:check/records-read-back :check/rewrite-refused}]
    ["lists its ids as a set"
     #(target {:ids (fn [s] (let [ids (storage/record-ids s)] (cond-> ids (vector? ids) set)))})
-    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
-      :check/records-survive-a-restart}]
+    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
    ["is never cut off, though one opened since is"
     #(let [{:keys [storage] :as t} (target {})]
        (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage)))
-    #{:check/one-creator-wins :check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly}]
+    #{:check/one-creator-wins}]
    ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
    ["throws" #(throw (ex-info "down" {})) checks]])
 

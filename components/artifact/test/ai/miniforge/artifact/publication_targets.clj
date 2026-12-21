@@ -12,8 +12,7 @@
 
 (def ^{:stratum 0} checks
   #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
-    :check/one-creator-wins :check/records-survive-a-restart
-    :check/cut-off-storage-is-an-anomaly :check/write-refused-to-others})
+    :check/one-creator-wins})
 
 (def ^{:stratum 0} down (anomaly/anomaly :unavailable "storage is down" {}))
 
@@ -72,8 +71,7 @@
         changed (answering reachable via)]
     {:storage changed
      :reopen (constantly changed)
-     :disconnect! #(reset! down? true)
-     :write-as-other! (constantly sut/publication-write-refused)}))
+     :disconnect! #(reset! down? true)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

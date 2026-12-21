@@ -14,10 +14,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} refused
-  "What `:write-as-other!` returns when the target refused the write."
-  :access/refused)
-
 (def ^{:stratum 0} creators
   "How many callers race to store a record under one id."
   8)
