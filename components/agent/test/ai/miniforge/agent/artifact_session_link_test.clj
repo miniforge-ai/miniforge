@@ -44,6 +44,7 @@
    [ai.miniforge.llm.interface :as llm]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -64,6 +65,15 @@
   "A new temp directory, as a string."
   [prefix]
   (str (fs/create-temp-dir {:prefix prefix})))
+
+(defn- ^{:stratum 0} repo-dir
+  "A new temp directory holding a git repository, as a string. Cursor's
+   check refuses a config root that git cannot place in a repository."
+  [prefix]
+  (let [dir (str (fs/create-temp-dir {:prefix prefix}))]
+    (assert (zero? (:exit (shell/sh "git" "init" "-q" dir :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))))
+            "git init failed")
+    dir))
 
 (defn- ^{:stratum 0} link!
   "Make `from` a symbolic link to `to`."
@@ -155,13 +165,13 @@
 
 (deftest ^{:stratum 1} session-keeps-cli-json-in-memory-test
   (testing "a session over an existing cli.json, with a role's rewrite: no copy in the worktree, and the bytes come back"
-    (let [wt (temp-dir "link-wt-")
+    (let [wt (repo-dir "link-wt-")
           cursor (str (fs/path wt ".cursor"))
           original "{\"permissions\": {\"allow\": [\"Shell(git)\"]}}\n"]
       (fs/create-dirs cursor)
       (spit (str (fs/path cursor "cli.json")) original)
       (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
-        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (some? (session/write-cursor-permissions-for-session! s [:Write])) "the role's rewrite is written")
         (is (= #{"cli.json" "mcp.json"} (set (.list (io/file cursor)))))
         (session/cleanup-session! s))
       (is (= original (slurp (str (fs/path cursor "cli.json")))))
@@ -217,7 +227,7 @@
       (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-without-its-allowlist-test
-  (let [wt (temp-dir "link-wt-")
+  (let [wt (repo-dir "link-wt-")
         perms (str (cli-config/cursor-permissions-file wt))
         out (str (fs/path (temp-dir "link-out-") "cli.json"))
         s (session/create-session! {:workdir wt})
@@ -252,7 +262,7 @@
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) {:workdir "/workspace"}))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
-  (let [wt (temp-dir "launch-wt-")
+  (let [wt (repo-dir "launch-wt-")
         other (temp-dir "launch-other-")
         via (str (fs/path (temp-dir "launch-via-") "wt"))
         s (session/create-session! {:workdir wt})
