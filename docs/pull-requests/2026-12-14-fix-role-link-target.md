@@ -52,7 +52,8 @@ Adapter, in the `agent` component.
    after it cleans up the config files, not before. A role link can lead to
    a config the session wrote, such as `.cursor/mcp.json`. Put back first,
    that config no longer held the session's bytes, and the Cursor cleanup
-   deleted a config that named no server.
+   deleted a config that named no server. The role files are put back in a
+   `finally`, so a config cleanup that throws still leaves them restored.
 
 ### Decisions
 
@@ -97,6 +98,10 @@ Adapter, in the `agent` component.
       `real/.miniforge` links to `generated`, not made yet, records the
       file behind the link from the workdir `repo`. The code before the
       fix throws a `NullPointerException`.
+6. `artifact_session_restore_test.clj`: the session swaps
+   `.codex/config.toml` for a directory and rewrites a role file. Cleanup
+   throws, and the role file has its old bytes. Without the `finally` it
+   keeps the session's.
 
 ## Deployment Plan
 

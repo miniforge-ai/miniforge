@@ -566,7 +566,8 @@
    left there (or deletes it if miniforge created it).
    Unless the config root moved (below), then puts an explicit worktree's
    `.miniforge/<role>.edn` files back as they were before the session
-   (`readers/restore-role-files!`), after `run-session` has read them.
+   (`readers/restore-role-files!`), after `run-session` has read them,
+   even when cleaning a config file throws.
    A role link that leads to a config file leaves that file as it was
    before the session too.
    A config file with a link on its path now (`linked-config?`) is left
@@ -588,19 +589,22 @@
         roles  (:pre-session-role-bytes session)
         moved? (and (or (seq files) roles) (config-root-moved? session))]
     ;; Clean up injected MCP entries from project-scoped config files
-    (doseq [path files
-            :when (not (or moved? (linked-config? (:config-root session) path)))]
-      (when-not (some->> (get (:mcp-config-restore session) path)
-                         (cli-config/restore-config! path))
-        (cond
-          (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
-          (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-          (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
-                                             path (get-in (:mcp-config-restore session) [path :original])))))
-    ;; After the configs: a role link may lead to one, which the config
-    ;; cleanup must see as the session left it.
-    (when-not moved?
-      (some->> roles (readers/restore-role-files! (:workdir session))))
+    (try+
+     (doseq [path files
+             :when (not (or moved? (linked-config? (:config-root session) path)))]
+       (when-not (some->> (get (:mcp-config-restore session) path)
+                          (cli-config/restore-config! path))
+         (cond
+           (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
+           (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
+           (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
+                                              path (get-in (:mcp-config-restore session) [path :original])))))
+     ;; After the configs: a role link may lead to one, which the config
+     ;; cleanup must see as the session left it. In `finally`, so a config
+     ;; the cleanup cannot read leaves no session role file behind.
+     (finally
+       (when-not moved?
+         (some->> roles (readers/restore-role-files! (:workdir session))))))
     ;; A moved root that is the session directory is no longer ours: a
     ;; link or an empty directory there is removed, any other is left.
     (try+

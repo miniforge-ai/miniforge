@@ -183,6 +183,21 @@
           (fs/set-posix-file-permissions dir "rwx------")
           (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} a-config-cleanup-that-throws-still-puts-role-files-back-test
+  (testing "the session swaps .codex/config.toml for a directory: cleanup throws, and the role file gets its bytes back"
+    (let [{:keys [base worktree]} (layout!)
+          f (fs/path worktree ".miniforge" "implement.edn")
+          config (fs/path worktree ".codex" "config.toml")]
+      (try
+        (spit (str (fs/create-dirs (fs/parent f)) "/implement.edn") "saved\n")
+        (let [s (session/write-mcp-config! (assoc (session/create-session! {:workdir worktree}) :role :implementer))]
+          (spit (str f) "session\n")
+          (fs/delete config)
+          (fs/create-dirs config)
+          (is (thrown? Exception (session/cleanup-session! s)))
+          (is (= "saved\n" (slurp (str f)))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} a-role-file-made-unreadable-is-still-put-back-test
   (doseq [before [nil "{:status :saved}\n"]]
     (testing (str "role file before: " (pr-str before) "; the session writes it, mode 000: cleanup puts it back")
