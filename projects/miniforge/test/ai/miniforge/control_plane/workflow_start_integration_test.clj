@@ -3,9 +3,12 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.workflow-start-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.control-plane.interface.workflow-start :as start]
             [ai.miniforge.event-journal-test-support :as support]
             [ai.miniforge.event-stream.interface.attested :as journal]
+            [ai.miniforge.event-stream.journal-record :as record]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
             [ai.miniforge.runtime-signing.interface :as signing]
             [clojure.test :refer [deftest is]]))
@@ -45,6 +48,27 @@
       (when (:journal reopened) (journal/close! reopened)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-receipt-budget! [{:keys [host actor request consumed copies recorded submitted]}]
+  ;; Scale the real encoder ceiling to a few bytes above the unbound artifact.
+  ;; Neither a signature nor an attempt may be requested to discover its final size.
+  (let [id (:workflow/id request)
+        payload (select-keys (:inputs (resolution request actor)) [:workflow/spec :workflow/intent])
+        draft (assoc payload :workflow/id id :event/type :workflow/started :event/id (random-uuid)
+                     :event/version "1.0.0" :scope/type :workflow :event/timestamp (java.util.Date.)
+                     :message "Workflow started")
+        value (record/wrap-event [:workflow id] draft)
+        encoded (artifact/encode-snapshot value)
+        room-for-draft (+ 128 (alength (.getBytes ^String encoded "UTF-8")))]
+    (with-redefs [codec/maximum-bytes room-for-draft]
+      (is (string? (artifact/encode-snapshot value)))
+      (is (false? (journal/portable-draft? (:controller host) draft)))
+      (is (anomaly/any-anomaly? ((start/launcher host) request actor))))
+    (is (empty? @(get-in host [:controller :store])))
+    (is (empty? @copies))
+    (is (nil? @consumed))
+    (is (nil? @recorded))
+    (is (empty? @submitted))))
 
 (defn- ^{:stratum 1} scenario [root directory]
   (let [id (random-uuid)
@@ -126,6 +150,7 @@
   (native/call-with-root
     (fn [root]
       (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
+      (support/with-directory (fn [dir] (check-receipt-budget! (scenario root dir))))
       (doseq [field [:workflow/spec :workflow/intent]
               fault [:sensitive :depth :artifact-depth]]
         (support/with-directory

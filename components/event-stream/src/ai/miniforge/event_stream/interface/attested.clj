@@ -10,7 +10,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} portable-draft?
-  "Check publication policy and journal artifact encoding before reservation.
+  "Check a controller and draft against policy, canonical encoding and the full
+   journal receipt size before reservation. No signature is requested.
    The final signed receipt still requires durable publication and verification."
   attested/portable-draft?)
 

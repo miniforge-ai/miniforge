@@ -36,16 +36,14 @@
                    (Arrays/equals ^bytes (key snapshots) ^bytes (signing/canonical-bytes value)))))
           [:workflow/spec :workflow/intent]))
 
-(defn- ^{:stratum 0} start-draft [id inputs clock]
+(defn- ^{:stratum 0} start-draft [controller id inputs clock]
   (let [payload (select-keys inputs [:workflow/spec :workflow/intent])
         event (assoc payload :event/id (random-uuid) :event/type :workflow/started
                      :event/version "1.0.0" :event/timestamp (Date/from (clock))
                      :workflow/id id :scope/type :workflow :message (messages/t :workflow-start/started))]
     ;; The publication identity includes both spec and intent. Neither may be silently redacted.
     (when (and (map? (:workflow/spec inputs)) (map? (:workflow/intent inputs))
-               (journal/portable-draft? event)
-               ;; The event adds one level beyond each individually encodable snapshot.
-               (bytes? (signing/canonical-bytes event)))
+               (journal/portable-draft? controller event))
       event)))
 
 (defn- ^{:stratum 0} publish! [{:keys [controller directory]} owner event]
@@ -100,7 +98,7 @@
             capture (fn [input principal]
                       (let [result (resolve-inputs input principal)
                             inputs (:inputs result)]
-                        (when-let [draft (start-draft (:workflow/id input) inputs (:clock host))]
+                        (when-let [draft (start-draft controller (:workflow/id input) inputs (:clock host))]
                           (vreset! payload draft)
                           result)))
             id (:workflow/id request)]
