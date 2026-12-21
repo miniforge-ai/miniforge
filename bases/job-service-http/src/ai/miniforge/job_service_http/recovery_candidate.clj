@@ -27,7 +27,7 @@
 
 (defn ^{:stratum 0} ready? [svc]
   (and (not (.isInterrupted (Thread/currentThread)))
-       (:readiness/write? (service/readiness svc))
+       (service/control-write-ready? svc)
        (not (.isInterrupted (Thread/currentThread)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -45,13 +45,15 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} reconcile-and-report! [svc {:keys [authorize! reconcile-control! report!]}
-                                          {:keys [scope run-id control-id] :as candidate}]
-  (let [answer (if control-id
-                 {:recovery/run-id run-id :recovery/control-id control-id
-                  :recovery/result (control-result! svc reconcile-control! candidate)}
-                 (service/recover-admitted-run! svc scope run-id authorize!))]
+                                          {:keys [scope run-id control-id running?] :as candidate}]
+  (let [answer (cond
+                 control-id {:recovery/run-id run-id :recovery/control-id control-id
+                             :recovery/result (control-result! svc reconcile-control! candidate)}
+                 running? (service/recover-running-run! svc scope run-id authorize!)
+                 :else (service/recover-admitted-run! svc scope run-id authorize!))]
     (diagnostics/report-result! report! answer)
-    (not= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))))
+    (or (not= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
+        (and (nil? control-id) (ready? svc) (not (:readiness/write? (service/readiness svc)))))))
 
 (comment
   (ready? {}))

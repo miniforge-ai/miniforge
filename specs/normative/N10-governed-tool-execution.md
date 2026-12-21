@@ -6,8 +6,8 @@
 
 # N10 — Governed Tool Execution
 
-**Version:** 0.6.0-draft
-**Date:** 2026-12-09
+**Version:** 0.7.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -59,6 +59,17 @@ rechecked at commit, and the runtime decision that allowed it:
 
 At commit, the durable proposed effect MUST satisfy the grant's recorded scope.
 A parallel caller-supplied scope MUST NOT override the durable proposal.
+
+The existing Ariadne contracts MUST bind attempt-owned workflow effects through authenticated issued and proposed fields.
+Those fields MUST carry the verified Workflow UUID, identity digest, attempt UUID and fence generation (N1 §2.34).
+A grant MUST scope
+its action, target and payload, and delegation MUST NOT weaken the identity's constraints. At commit and dispatch,
+verify these bindings, current authority, policy and fencing against the actual durable effect proposal. A valid
+signature copied from another run or older attempt MUST NOT authorize work. Missing or unenforced bindings MUST
+NOT execute governed effects, including resumed, retried and recovery effects. Any needed new-attempt grant is
+freshly issued; restore never revives one. Use the existing execution-grant/effect-transaction contracts, not a
+second capability broker. Run-owned containment under N8 §3.5 MUST bind the run and identity digest and
+require independent containment authority without reopening an attempt. It MUST NOT authorize workload effects.
 
 ### 1.2 What This Specification Defines
 
@@ -1018,6 +1029,9 @@ _Proposed N6 §3.1.1 artifact type. Not emittable until registered there._
 
 ## 13. Conformance Requirements
 
+Workflow-effect qualification MUST cover cross-run and cross-attempt grant/envelope substitution, stale generation,
+revoked authority, rollback to an older signed record and restart after full stop. Refusal MUST precede actuation.
+
 ### 13.1 Tool Registration
 
 | ID | Level | Requirement |
@@ -1259,6 +1273,9 @@ guarantees and are currently assertions.
 ---
 
 **Version History:**
+
+- 0.7.0-draft (2026-12-12): Bind signed decisions, grants and transactions to workflow identity and current
+  attempt (§1.1).
 
 - 0.6.0-draft (2026-12-09): Added the operator-approved permanent policy apply
   class, exact apply bindings, and independent rollback authorization.

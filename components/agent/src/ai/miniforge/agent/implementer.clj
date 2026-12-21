@@ -62,7 +62,10 @@
    submission-only retry that asks the implementer to write the files now, then
    re-normalize. Returns the recovered normalized map, or, when recovery
    produced no artifact either, a `::no-recovered-artifact?` sentinel with
-   the recovery turn's answers and spend.
+   the recovery turn's answers and spend. The context's session check runs
+   once after the recovery session; when it stops the turn, nothing is
+   collected or normalized, and a `::recovery-stopped?` sentinel carries
+   what it returned.
 
    When the recovery turn itself is cut by max_turns (`llm/max-turns-cut?`),
    returns a sentinel
@@ -93,14 +96,27 @@
                                       true          (assoc :disallowed-tools impl-session/implementer-disallowed-tools)
                                       working-dir   (assoc :workdir working-dir)
                                       retry-monitor (assoc :progress-monitor retry-monitor))))})
+        recovery-stop       (impl-collect/session-stop context)
         recovery-response   (:llm-result raw)
         recovery-answers    (:codex-answers raw)
         recovery-answer-log (:codex-answer-log raw)
+        recovery-spend      {:tokens (:tokens recovery-response)
+                             :usage-unavailable? (true? (:usage-unavailable? recovery-response))
+                             :cost-unavailable? (true? (:cost-unavailable? recovery-response))
+                             :cost-usd (:cost-usd recovery-response)}
         recovery-cut?       (llm/max-turns-cut? recovery-response)]
-    (if recovery-cut?
+    (cond
+      (some? recovery-stop)
+      {::recovery-stopped? true
+       ::recovery-session-check recovery-stop
+       ::recovery-codex-answers recovery-answers
+       ::recovery-codex-answer-log recovery-answer-log
+       :recovery-normalized recovery-spend}
+
+      recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
-                              (:pre-session-snapshot raw)
+                              (:pre-session-snapshot raw) recovery-stop
                               (llm/success? recovery-response))
             partial-files    (mapv :path (:code/files partial-artifact))]
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
@@ -127,6 +143,8 @@
                                :usage-unavailable? (true? (:usage-unavailable? recovery-response))
                                :cost-unavailable? (true? (:cost-unavailable? recovery-response))
                                :cost-usd    (:cost-usd recovery-response)}})
+
+      :else
       (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
         ;; A refused recovery session stays a refusal: the caller builds the
         ;; turn's error from it, so the refusal's type reaches the curator.
@@ -145,12 +163,7 @@
           {::no-recovered-artifact? true
            ::recovery-codex-answers recovery-answers
            ::recovery-codex-answer-log recovery-answer-log
-           :recovery-normalized {:tokens (:tokens recovery-response)
-                                 :usage-unavailable?
-                                 (true? (:usage-unavailable? recovery-response))
-                                 :cost-unavailable?
-                                 (true? (:cost-unavailable? recovery-response))
-                                 :cost-usd (:cost-usd recovery-response)}})))))
+           :recovery-normalized recovery-spend})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -166,8 +179,9 @@
           #(impl-session/invoke-implementer-session % llm-client user-prompt effective-system-prompt
                                        config context on-chunk existing-files working-dir))
         response llm-result
-        ;; Checked before any git command reads what the session wrote;
-        ;; a stopped turn collects nothing and runs no recovery session.
+        ;; Checked once, before any git command reads what the session
+        ;; wrote; a stopped turn collects nothing and runs no recovery
+        ;; session. Any non-nil result, `false` included, stops it.
         stopped (impl-collect/session-stop context)
         ;; The LLM client cut the run at its `:max-total-ms` ceiling. The
         ;; files on disk are whatever the agent had written when the clock
@@ -192,6 +206,7 @@
                                                                session-mode
                                                                working-dir
                                                                pre-session-snapshot
+                                                               stopped
                                                                (llm/success? response)))
         normalized (result-boundary/normalize-llm-result
                     {:role :implement
@@ -270,7 +285,7 @@
           ;; No recovery turn after a ceiling or max-turns cut: the turn was
           ;; still working, not narrating; the phase-level retry resumes the
           ;; session instead.
-          recovered (when (and (not stopped)
+          recovered (when (and (nil? stopped)
                                (not cut-by-ceiling?)
                                (not cut-by-max-turns?)
                                (submission-recovery/submission-retry?
@@ -295,16 +310,22 @@
                           {::recovery-threw (:throwable &throw-context)
                            :recovery-normalized {:usage-unavailable? true}})))
           ;; recover-implementer-submission returns a sentinel map when the
-          ;; recovery turn itself hits the max-turns budget, and an
-          ;; answers-only sentinel when it produced no promotable artifact
-          ;; but did record peg answers (SPEC $7.7.2 -- observations
-          ;; survive artifact failure).
+          ;; recovery turn itself hits the max-turns budget or the session
+          ;; check stops it, and an answers-only sentinel when it produced
+          ;; no promotable artifact but did record peg answers (SPEC $7.7.2
+          ;; -- observations survive artifact failure).
           recovery-codex-answers (::recovery-codex-answers recovered)
           recovery-answer-log (::recovery-codex-answer-log recovered)
           recovery-cut-by-max-turns? (::recovery-cut-by-max-turns? recovered)
           recovery-threw (::recovery-threw recovered)
+          recovery-stopped? (::recovery-stopped? recovered)
+          ;; The session check's result that stopped the turn, after the
+          ;; primary session or after the recovery session.
+          stopped? (or (some? stopped) recovery-stopped?)
+          session-check (if (some? stopped) stopped (::recovery-session-check recovered))
           ;; A sentinel stands for the recovery turn; the primary stays final.
           sentinel? (or recovery-cut-by-max-turns?
+                        recovery-stopped?
                         (::no-recovered-artifact? recovered)
                         (some? recovery-threw))
           final     (if sentinel? normalized (or recovered normalized))
@@ -312,9 +333,10 @@
           recovery-turn (if sentinel? (:recovery-normalized recovered) recovered)
           turns (keep identity [normalized recovery-turn])
           ;; The turn the result below is NOT built from: the recovery
-          ;; turn when it produced no artifact or threw, else the primary.
+          ;; turn when it produced no artifact, threw or was stopped, else
+          ;; the primary.
           other-turn (cond
-                       (or (::no-recovered-artifact? recovered) recovery-threw) recovery-turn
+                       (or (::no-recovered-artifact? recovered) recovery-threw recovery-stopped?) recovery-turn
                        recovered normalized)
           ;; Container-promotion precedence: if the agent wrote files into
           ;; the worktree (file-artifact via collect-written-files) or
@@ -324,9 +346,18 @@
           ;; successful stream of edits; the old path discarded a real
           ;; artifact because the LLM response was classified as failure.
           result    (cond
-                      stopped
-                      (result-boundary/error-response final (messages/t :error/session-stopped)
-                                                      {:data {:session-check stopped}})
+                      ;; `:implementer/stopped-by` keeps the phase's curator
+                      ;; from reading or promoting what the session left.
+                      ;; The stop is the headline, as for a max-turns cut: a
+                      ;; failed call's own message stays out of it, and so
+                      ;; does its timeout, which the phase would retry as a
+                      ;; backend timeout past a denying gate. The rest of its
+                      ;; llm-error stays in :data.
+                      stopped?
+                      (result-boundary/error-response (update final :llm-error dissoc :message :timeout)
+                                                      (messages/t :error/session-stopped)
+                                                      {:data {:session-check session-check
+                                                              :implementer/stopped-by :session-check}})
 
                       recovery-threw
                       ;; The error the agent boundary built from the throw

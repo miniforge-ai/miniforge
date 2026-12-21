@@ -16,10 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.artifact.interface
-  "Public API for the artifact component."
+  "Public API for the artifact component (API surface class 1)."
   (:require
    #?@(:bb []
        :default [[ai.miniforge.artifact.datalevin-store :as datalevin-store]])
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.artifact.candidate :as candidate]
    [ai.miniforge.artifact.core :as core]
    [ai.miniforge.artifact.content-json :as content-json]
    [ai.miniforge.artifact.publication :as publication]
@@ -34,6 +36,7 @@
    [ai.miniforge.artifact.snapshot :as snapshot]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
+   [malli.core :as m]
    [ai.miniforge.artifact.interface.protocols.artifact-store :as p]
    [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
    [ai.miniforge.artifact.protocols.records.transit-store :as transit-store]))
@@ -252,3 +255,37 @@
                 (or (and task-id (= task-id (:task-id origin)))
                     (and agent-id (= agent-id (:agent-id origin))))))
             all-artifacts)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} publish-candidate!
+  "Retain an unaccepted payload through immutable publication storage.
+   The trusted host supplies context: artifact ID, tenant/run scope, retention
+   deadline and the complete vector of released input digests and label sets.
+   Labels (opaque keywords, as in hosted context approvals) are unioned. Even
+   public inputs need an explicit label. Payload content cannot set authority.
+   Use a host-exclusive target; this is candidate persistence, not acceptance."
+  [target context payload]
+  (if (m/validate candidate/Context context)
+    (anomaly/let-ok [record (candidate/retained-record context payload)]
+      (publish! target record))
+    (publication-boundary/failure :invalid-input :candidate/invalid nil)))
+
+(defn ^{:stratum 2} inspect-candidate
+  "Read an unaccepted candidate for internal validation. The trusted host
+   supplies current authorized artifact ID, tenant/run scope, allowed labels
+   and clock instant on each call. Missing, expired, out-of-scope, unlabeled
+   or disallowed candidates are refused. Never use this internal inspection
+   as authority to export or deliver a candidate."
+  [target access]
+  (if (m/validate candidate/Access access)
+    (anomaly/let-ok [artifact (read-published target (:artifact/id access))]
+      (let [record (:artifact/content artifact)]
+        (cond
+          (not (and (= :manifest (:artifact/type artifact))
+                    (= candidate/candidate-version (:artifact/version artifact))
+                    (m/validate candidate/Record record)
+                    (candidate/permitted? record access))) (candidate/denied (:artifact/id access))
+          (candidate/intact? record) artifact
+          :else (publication-boundary/failure :fault :publication/read-failed (:artifact/id access)))))
+    (candidate/denied nil)))

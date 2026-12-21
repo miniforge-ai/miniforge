@@ -14,6 +14,7 @@
                        "components/buzzword-bingo/resources"
                        "components/content-hash/src"
                        "components/runtime-signing/src"
+                       "components/workflow-identity/src"
                        "components/runtime-signing/resources"
                        "components/file-durability/src"
                        "components/file-durability/resources"
@@ -82,6 +83,8 @@
                        "components/job-contract/resources"
                        "components/job-run/src"
                        "components/job-run/resources"
+                       "components/job-runner-environment/src"
+                       "components/job-runner-environment/resources"
                        "components/job-runner/src"
                        "components/job-runner/resources"
                        "components/job-store/src"
@@ -311,6 +314,7 @@
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
                       ai.miniforge/content-hash {:local/root "components/content-hash"}
                       ai.miniforge/runtime-signing {:local/root "components/runtime-signing"}
+                      ai.miniforge/workflow-identity {:local/root "components/workflow-identity"}
                       ai.miniforge/file-durability {:local/root "components/file-durability"}
                       ai.miniforge/redaction {:local/root "components/redaction"}
                       ai.miniforge/resource-cleanup {:local/root "components/resource-cleanup"}
@@ -456,6 +460,7 @@
                        "components/buzzword-bingo/test"
                        "components/content-hash/test"
                        "components/runtime-signing/test"
+                       "components/workflow-identity/test"
                        "components/redaction/test"
                        "components/opsv/test"
                        "components/opsv-actuation/test"
@@ -564,6 +569,7 @@
                        "bases/worker-model-http/test"
                        "components/job-contract/test"
                        "components/job-run/test"
+                       "components/job-runner-environment/test"
                        "components/job-runner/test"
                        "components/job-store/test"
                        "components/job-service/test"
@@ -756,6 +762,7 @@
                               "components/content-hash/test"
                               "components/conformance/src"
                               "components/runtime-signing/src"
+                              "components/workflow-identity/src"
                               "components/runtime-signing/resources"
                               "components/opsv/src"
                               "components/opsv/test"
