@@ -40,7 +40,7 @@
         planned (assoc (context/create-context workflow {:task "Test"} {})
                        :execution/attempt-phase :plan)]
     (dag/apply-dag-success planned
-                           {:artifacts [] :worktree-paths []
+                           {:artifacts []
                             :metrics {:tokens 7 :cost-usd 0.0 :duration-ms 3}}
                            nil
                            context/transition-to-completed

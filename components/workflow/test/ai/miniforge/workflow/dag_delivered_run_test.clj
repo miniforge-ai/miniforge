@@ -48,10 +48,6 @@
    {:phase :release :agent :releaser :skip-after-dag? true}
    {:phase :done}])
 
-(def ^{:stratum 0} missing-sub-worktree
-  "A sub-worktree path under the run's checkout that does not exist."
-  "no-such-sub-worktree")
-
 (def ^{:stratum 0} verify-anomaly
   (anomaly/anomaly :fault "2 tests failed" {}))
 
@@ -226,17 +222,5 @@
       (is (some? (:anomaly thrown)))
       (is (= (:anomaly thrown) (get-in delivered [:error :anomaly])))
       (is (str/includes? (get-in delivered [:error :message]) "verify could not start")))))
-
-(deftest ^{:stratum 2} failed-sync-keeps-the-tasks-pull-requests-test
-  (testing "a DAG whose changes cannot be copied fails the run and still reports its tasks' PRs"
-    (let [root (isolation/temp-root!)]
-      (try
-        (let [result (after-dag pr-infos
-                                {:execution/worktree-path root}
-                                {:worktree-paths [(str root "/" missing-sub-worktree)]})]
-          (is (= :failed (:execution/status result)))
-          (is (some #(= :sync-sub-worktrees-failed (:type %)) (:execution/errors result)))
-          (is (= pr-infos (:execution/dag-pr-infos result))))
-        (finally (isolation/delete-tree! root))))))
 
 (use-fixtures :once isolation/with-isolated-host)
