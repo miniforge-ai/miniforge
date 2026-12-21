@@ -2,21 +2,15 @@
 (ns ai.miniforge.agent.meta.sli-feed-test
   "Unit tests for the pure event→SLI-feed-entry reducer.
 
-   Layer 0: Test helpers
-   Layer 1: phase-step; tests that call only helpers or sli-feed directly
-   Layer 2: Tests that call phase-step"
+   Layer 0: test helpers and phase-step; tests that call only sli-feed and
+            the shared fixtures
+   Layer 1: tests that call the helpers or phase-step"
   (:require
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.agent.meta.sli-feed :as sli-feed]))
+   [ai.miniforge.agent.meta.sli-feed :as sli-feed]
+   [ai.miniforge.agent.meta.sli-fixtures :as fx]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} workflow-event
-  "An event of event-type for workflow-id; extra overrides any field."
-  [event-type workflow-id & {:as extra}]
-  (merge {:event/type event-type :event/timestamp (java.util.Date.)
-          :workflow/id workflow-id}
-         extra))
 
 (defn- ^{:stratum 0} gate-event
   "A gate evaluation of gate-id for workflow-id; extra overrides any field."
@@ -35,30 +29,44 @@
   [entries]
   (set (map :entry-type entries)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} phase-step
+(defn- ^{:stratum 0} phase-step
   "The state after a :workflow/phase-started event for workflow-id and phase."
   [state workflow-id phase]
   (first (sli-feed/process-event
           state
-          (workflow-event :workflow/phase-started workflow-id :workflow/phase phase))))
+          (fx/workflow-event :workflow/phase-started workflow-id :workflow/phase phase))))
 
-(deftest ^{:stratum 1} sli-1-completed-test
+(deftest ^{:stratum 0} sli-1-completed-test
   (testing ":workflow/completed gives one :workflow-metrics entry and leaves the state unchanged"
     (let [ts (java.util.Date.)
           [state entries] (sli-feed/process-event
                            (sli-feed/initial-state)
-                           (workflow-event :workflow/completed "wf-1" :event/timestamp ts))]
+                           (fx/workflow-event :workflow/completed "wf-1" :event/timestamp ts))]
       (is (= [{:entry-type :workflow-metrics
                :entry {:status :completed :timestamp ts}}]
              entries))
       (is (= (sli-feed/initial-state) state)))))
 
+(deftest ^{:stratum 0} events-without-entries-test
+  (testing "a cancellation is not counted (N3 §3.21)"
+    (is (nil? (second (sli-feed/process-event (sli-feed/initial-state)
+                                              (fx/workflow-event :workflow/cancelled "wf-1"))))))
+  (testing "a phase start gives no entry"
+    (is (nil? (second (sli-feed/process-event
+                       (sli-feed/initial-state)
+                       (fx/workflow-event :workflow/phase-started "wf-1"
+                                          :workflow/phase :verify))))))
+  (testing "an unknown event gives no entry and leaves the state unchanged"
+    (let [state (sli-feed/initial-state)]
+      (is (= [state nil]
+             (sli-feed/process-event state (fx/workflow-event :some/unknown "wf-1")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
 (deftest ^{:stratum 1} sli-1-failed-without-class-test
   (testing ":workflow/failed without :failure/class gives only a :workflow-metrics entry"
     (let [[_ entries] (sli-feed/process-event (sli-feed/initial-state)
-                                              (workflow-event :workflow/failed "wf-1"))]
+                                              (fx/workflow-event :workflow/failed "wf-1"))]
       (is (= #{:workflow-metrics} (entry-types entries)))
       (is (= :failed (:status (entry-of-type :workflow-metrics entries)))))))
 
@@ -67,26 +75,13 @@
     (let [ts (java.util.Date.)
           [_ entries] (sli-feed/process-event
                        (sli-feed/initial-state)
-                       (workflow-event :workflow/failed "wf-1"
-                                       :failure/class :failure.class/timeout
-                                       :event/timestamp ts))]
+                       (fx/workflow-event :workflow/failed "wf-1"
+                                                   :failure/class :failure.class/timeout
+                                                   :event/timestamp ts))]
       (is (= #{:workflow-metrics :failure-events} (entry-types entries)))
       (is (= :failed (:status (entry-of-type :workflow-metrics entries))))
       (is (= {:failure/class :failure.class/timeout :timestamp ts}
              (entry-of-type :failure-events entries))))))
-
-(deftest ^{:stratum 1} events-without-entries-test
-  (testing "a cancellation is not counted (N3 §3.21)"
-    (is (nil? (second (sli-feed/process-event (sli-feed/initial-state)
-                                              (workflow-event :workflow/cancelled "wf-1"))))))
-  (testing "a phase start gives no entry"
-    (is (nil? (second (sli-feed/process-event
-                       (sli-feed/initial-state)
-                       (workflow-event :workflow/phase-started "wf-1" :workflow/phase :verify))))))
-  (testing "an unknown event gives no entry and leaves the state unchanged"
-    (let [state (sli-feed/initial-state)]
-      (is (= [state nil]
-             (sli-feed/process-event state (workflow-event :some/unknown "wf-1")))))))
 
 (deftest ^{:stratum 1} sli-4-gate-without-prior-phase-test
   (testing "a gate event before any phase start is counted once"
@@ -105,9 +100,7 @@
       (is (some? (entry-of-type :gate-metrics e-impl)))
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} sli-4-first-attempt-test
+(deftest ^{:stratum 1} sli-4-first-attempt-test
   (testing "the first evaluation of a gate in a phase gives a :gate-metrics entry"
     (let [ts    (java.util.Date.)
           state (phase-step (sli-feed/initial-state) "wf-1" :implement)
@@ -123,7 +116,7 @@
       (is (false? (:passed? (entry-of-type :gate-metrics failed))))
       (is (nil? retry)))))
 
-(deftest ^{:stratum 2} sli-4-same-gate-different-phases-test
+(deftest ^{:stratum 1} sli-4-same-gate-different-phases-test
   (testing "the same gate in :implement and :verify gives one entry each"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-1" :implement)
           [s2 e-impl]  (sli-feed/process-event s1 (gate-event :gate/passed "wf-1" :lint))
@@ -132,7 +125,7 @@
       (is (some? (entry-of-type :gate-metrics e-impl)))
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
-(deftest ^{:stratum 2} sli-4-event-phase-over-tracked-test
+(deftest ^{:stratum 1} sli-4-event-phase-over-tracked-test
   (testing "an event's own phase wins over the tracked phase it differs from"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-1" :implement)
           [s2 tracked] (sli-feed/process-event s1 (gate-event :gate/passed "wf-1" :lint))
@@ -141,7 +134,7 @@
       (is (some? (entry-of-type :gate-metrics tracked)))
       (is (some? (entry-of-type :gate-metrics explicit))))))
 
-(deftest ^{:stratum 2} sli-4-different-workflow-ids-test
+(deftest ^{:stratum 1} sli-4-different-workflow-ids-test
   (testing "each workflow id keeps its own phase and its own first evaluations"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-A" :verify)
           [s2 a-first] (sli-feed/process-event s1 (gate-event :gate/passed "wf-A" :lint))
