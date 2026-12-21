@@ -27,7 +27,7 @@
 {:workflow/id :simple
  :workflow/version "2.0.0"
  :workflow/name "Simple Workflow"
- :workflow/description "Minimal plan -> implement -> verify -> done workflow using interceptors."
+ :workflow/description "Minimal plan -> implement -> verify -> review -> done workflow using interceptors."
 
  ;; Pipeline: vector of phase configurations
  ;; Each phase resolves behavior from the phase registry
@@ -43,6 +43,9 @@
   ;; lint, tests-pass and policy-verify gates. A failure returns to
   ;; implement with the failures in its prompt.
   {:phase :verify
+   :on-fail :implement}
+  ;; Requested changes go back to implement with the review in its prompt.
+  {:phase :review
    :on-fail :implement}
   {:phase :done}]      ; Terminal phase
 
