@@ -41,10 +41,11 @@ the pull request that added it, and lists the work in progress.
 ## Known Limits
 
 1. By default an agent runs as your user, on your machine, with your files,
-   network and credentials. Its file tools are held to the task's worktree, but
-   a shell command can reach outside it. When Git cannot create the worktree,
-   the run stops. After an unexpected error it logs a warning and works in your
-   own checkout instead.
+   network and credentials. In Claude Code and OpenCode its file tools are held
+   to the task's worktree, but a shell command can reach outside it. Cursor's
+   file tools are not held there, and Codex's sandbox holds only its writes
+   there. When Git cannot create the worktree, the run stops. After an
+   unexpected error it logs a warning and works in your own checkout instead.
 2. `--execution-mode governed` cannot complete a run with an agent CLI yet.
    Miniforge refuses to start the CLI outside the container
    ([#2847](https://github.com/miniforge-ai/miniforge/pull/2847)), and cannot
@@ -98,8 +99,11 @@ Clojure code only. The lint check runs the linters you declare in
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
 5. An agent that goes silent, or runs past its role's time limit, is stopped.
-   Timeouts and provider errors get a limited number of retries before the run
-   fails.
+   Timeouts and other provider errors get a limited number of retries before
+   the run fails.
+6. A rate limit ends the run at once. In a plan with several tasks, the task
+   waits and runs again or moves to another allowed backend, or the run pauses
+   with a checkpoint to resume later.
 
 ### After the Pull Request Opens
 

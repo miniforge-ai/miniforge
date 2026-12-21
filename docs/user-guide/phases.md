@@ -140,9 +140,12 @@ What happens next depends on the failure:
    errors. In Canonical SDLC, implement, verify and review all return to
    implement.
 3. A failed check in a phase without `:on-fail` ends the run as failed.
-4. Timeouts, rate limits and other provider errors get a limited number of
-   retries. Then the run fails. It follows `:on-fail` here only when that phase
-   cannot lead back to the failed one.
+4. Timeouts and other provider errors get a limited number of retries. Then
+   the run fails. It follows `:on-fail` here only when that phase cannot lead
+   back to the failed one.
+5. A rate limit ends the run at once. In a plan with several tasks, a
+   rate-limited task waits up to 30 minutes and runs again, moves to another
+   allowed backend, or pauses the run with a checkpoint to resume later.
 
 Two limits cover every phase, including phases you add yourself:
 
