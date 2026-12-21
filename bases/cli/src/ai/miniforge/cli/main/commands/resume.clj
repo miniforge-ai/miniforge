@@ -255,6 +255,10 @@
    host check rejects governed requests, so any explicit mode left here
    requests local execution. A flag cannot establish the original mode."
   [recorded opts]
+  (when (:resume/requires-controller? recorded)
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :resume/attested-history)
+                             {:resume/reason :attested-history}))
   (case (get-in recorded [:machine-snapshot :execution/mode])
     :local :local
     :governed
@@ -275,7 +279,9 @@
    spec hash cannot be checked. Return the recorded spec fields for the
    resumed run's checkpoints, or nil."
   [workflow-id recorded force?]
-  (let [manifest (workflow/read-checkpoint-manifest (str workflow-id))
+  (let [manifest (if-let [root (:resume/checkpoint-root recorded)]
+                   (workflow/read-checkpoint-manifest (str workflow-id) {:checkpoint/root root})
+                   (workflow/read-checkpoint-manifest (str workflow-id)))
         readable (when (and (map? manifest) (not (anomaly/anomaly? manifest))) manifest)
         drift (some-> readable workflow/spec-drift)
         params (when drift
@@ -358,16 +364,10 @@
 
 (defn- ^{:stratum 1} refuse-live-run!
   "Throw when run `workflow-id` is still running (its runner holds the
-   owner lock under its checkpoint root) or when the root or lock cannot be
-   looked up; with `force?`, an unknown root is checked at the default root."
-  [workflow-id force?]
+   owner lock under its checkpoint root) or when the root or lock cannot be looked up."
+  [workflow-id]
   (let [run-id (str workflow-id)
-        found  (workflow/run-checkpoint-root run-id events-dir)
-        root   (if (and force? (anomaly/anomaly? found))
-                 (do (display/print-info (messages/t :resume/root-unknown-forced
-                                                     {:run-id run-id :error (:anomaly/message found)}))
-                     nil)
-                 found)
+        root   (workflow/run-checkpoint-root run-id events-dir)
         _      (resume-anomaly/throw-resume-anomaly! root)
         owner  (workflow/run-owner run-id root)]
     (resume-anomaly/throw-resume-anomaly! owner)
@@ -478,7 +478,7 @@
         _ (when-not quiet
             (display/print-info (messages/t :resume/resuming
                                             {:workflow-id workflow-id})))
-        _ (refuse-live-run! workflow-id (:force opts))
+        _ (refuse-live-run! workflow-id)
         recorded (wr/reconstruct-context events-dir (str workflow-id))
         _ (resume-anomaly/throw-resume-anomaly! recorded)
         _ (resume-anomaly/throw-resume-anomaly! (unowned-resume-anomaly recorded))
@@ -492,7 +492,8 @@
         ;; root its checkpoint lives in. Nothing to pin is reported, and the
         ;; resume goes on.
         _ (when (:pin opts)
-            (let [root (workflow/run-checkpoint-root (str workflow-id) events-dir)
+            (let [root (or (:resume/checkpoint-root recorded)
+                           (workflow/run-checkpoint-root (str workflow-id) events-dir))
                   ;; A root that cannot be looked up is a failed pin.
                   pinned (cond
                            (anomaly/anomaly? root) root

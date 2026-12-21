@@ -144,7 +144,7 @@
   (let [dir (io/file events-dir "live" (str workflow-id))]
     (.mkdirs dir)
     (doseq [[i event] (map-indexed vector events)]
-      (spit (io/file dir (format "%03d-event.json" i))
+      (spit (io/file dir (format "20261219T000000%03dZ-event.json" i))
             (es/serialize-event event)
             :encoding "UTF-8"))
     workflow-id))
@@ -442,6 +442,45 @@
                     stream (approved :retry (str (random-uuid))))]
         (is (= :failed (:intervention/state result)))
         (is (= :no-resume-launcher (failure-code result)))))))
+
+(deftest ^{:stratum 2} marked-manifest-prevents-event-only-retry
+  (let [events-dir (temp-events-dir)
+        workflow-id (random-uuid)
+        captured (atom nil)]
+    (stage-two-phase-run! events-dir workflow-id)
+    (with-resume-launcher
+      (assoc (recording-launcher captured (random-uuid)) :events-dir events-dir)
+      (fn []
+        (doseq [snapshot [nil (anomaly/anomaly :fault "Unreadable snapshot" {})]
+                manifest [{:record/binding {}} (anomaly/anomaly :unsupported "Newer format" {})]
+                verb [:retry :retry-from-phase]]
+          (with-redefs [checkpoints/load-checkpoint-data (constantly snapshot)
+                        checkpoints/read-checkpoint-manifest (constantly manifest)]
+            (let [intervention (assoc (approved verb (str workflow-id)) :intervention/details {"phase" "plan"})
+                  result (application/apply-intervention! (memory-stream) intervention)]
+              (is (= :failed (:intervention/state result)))
+              (is (= :attested-history (failure-code result)))
+              (is (nil? @captured)))))))))
+
+(deftest ^{:stratum 2} retry-must-check-the-recorded-root-and-original-snapshot
+  (let [events-dir (temp-events-dir)
+        workflow-id (random-uuid)
+        captured (atom nil)
+        root "/recorded/checkpoints"
+        unknown (anomaly/anomaly :unavailable "Unknown root" {})
+        newer (anomaly/anomaly :unsupported "Unsupported snapshot" {})]
+    (stage-two-phase-run! events-dir workflow-id)
+    (with-resume-launcher
+      (assoc (recording-launcher captured (random-uuid)) :events-dir events-dir)
+      (fn []
+        (doseq [[location loaded manifest] [[root nil {:record/binding {}}] [root newer {}] [unknown nil nil]]]
+          (with-redefs [checkpoints/run-checkpoint-root (constantly location)
+                        checkpoints/load-checkpoint-data (fn [_ & [opts]] (when (= root (:checkpoint/root opts)) loaded))
+                        checkpoints/read-checkpoint-manifest (fn [_ & [opts]]
+                                                               (when (= root (:checkpoint/root opts)) manifest))]
+            (let [result (application/apply-intervention! (memory-stream) (approved :retry (str workflow-id)))]
+              (is (= :attested-history (failure-code result)))
+              (is (nil? @captured)))))))))
 
 (deftest ^{:stratum 2} retry-from-phase-rewinds-and-verifies-by-readback
   (let [events-dir (temp-events-dir)

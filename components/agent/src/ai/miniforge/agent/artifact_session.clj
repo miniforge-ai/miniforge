@@ -348,7 +348,8 @@
    :missing            :artifact-session/cursor-allowlist-missing
    :linked             :artifact-session/cursor-allowlist-linked
    :no-workdir         :artifact-session/cursor-allowlist-no-workdir
-   :elsewhere          :artifact-session/cursor-allowlist-elsewhere})
+   :elsewhere          :artifact-session/cursor-allowlist-elsewhere
+   :git-dirs           :artifact-session/cursor-allowlist-git-dirs})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -510,19 +511,28 @@
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
-   `disallowed-tools` applied (e.g. a reviewer that must not Write).
+   `disallowed-tools` applied (e.g. a reviewer that must not Write), the
+   MCP denies of the session's `:role` (every MCP tool for a session with
+   no role) and the managed denies (`write-cursor-permissions!`).
 
    No-op for capsule sessions — Cursor configs are host-only — and for a
    session with no config root, which would otherwise write into the JVM's
-   working directory. Returns the path, or nil when skipped."
+   working directory. Also no-op when git cannot say where the config
+   root's git dir and common dir are (`cli-config/cursor-git-dir-deny`):
+   a file that denies only `.git` would leave them writable. The rules
+   are computed once and passed to the write, so the file holds the dirs
+   git named for this check. Returns the path, or nil when skipped."
   [session disallowed-tools]
   (when-not (or (:capsule? session)
                 (nil? (:config-root session))
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
-    (write-cursor-permissions! (:config-root session)
-                               (:mcp-allowed-tools session)
-                               disallowed-tools)))
+    (when-let [git-deny (cli-config/cursor-git-dir-deny (:config-root session))]
+      (write-cursor-permissions! (:config-root session)
+                                 (:role session)
+                                 (:mcp-allowed-tools session)
+                                 disallowed-tools
+                                 git-deny))))
 
 (defn ^{:stratum 1} write-mcp-config!
   "Write session config files for all supported CLI backends.
@@ -567,7 +577,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
@@ -721,7 +731,9 @@
    there: with no session or config root (a call outside an artifact
    session), when the file has a link on its path, when `opts` carry no
    `:workdir`, or when they start Cursor outside the session's config
-   root, as with a session that has no explicit worktree. With no
+   root, as with a session that has no explicit worktree, or when git
+   cannot say where the config root's git dir and common dir are, so the
+   file could not deny writes to them (`:git-dirs`). With no
    `:workdir` the CLI inherits the JVM's working directory, which the
    check cannot resolve by path: `user.dir` names where the JVM started,
    and that directory may have been moved and replaced since. In a capsule
@@ -735,9 +747,12 @@
                     (not= :cursor (llm/client-backend llm-client)) nil
                     (:capsule? session) :capsule-unenforced
                     (nil? root)      :missing
-                    (nil? installed) :linked
+                    (and (nil? installed)
+                         (linked-config? (:config-root session)
+                                         (cli-config/cursor-permissions-file (:config-root session)))) :linked
                     (nil? (:workdir opts)) :no-workdir
-                    (not= dir root)  :elsewhere)]
+                    (not= dir root)  :elsewhere
+                    (nil? installed) :git-dirs)]
     (when reason
       (let [path    (str (cli-config/cursor-permissions-file
                           (if (= :linked reason) (:config-root session) dir)))
