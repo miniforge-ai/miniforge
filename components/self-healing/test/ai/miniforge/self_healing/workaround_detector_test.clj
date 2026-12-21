@@ -80,6 +80,7 @@
                                 :auto-apply true}}
           result (detector/apply-workaround pattern)]
       ;; Env var workarounds can't actually set vars, so they return success=false with suggestion
+      (is (false? (:applied? result)))
       (is (false? (:success? result)))
       (is (string? (:message result)))
       (is (string? (:suggestion result))))))
@@ -110,6 +111,6 @@
                    :workaround {:type :unknown-type
                                 :auto-apply true}}
           result (detector/apply-workaround pattern)]
-      (is (true? (:applied? result)))
+      (is (false? (:applied? result)))
       (is (false? (:success? result)))
       (is (re-find #"Unknown workaround type" (:message result))))))
