@@ -14,8 +14,9 @@ run went on through its own review and release, and could redirect back to
 its own implement. This change makes the run treat the tasks' pull requests
 as what it delivered:
 
-- A pipeline entry marked `:skip-after-dag? true` is recorded as skipped after
-  a DAG. canonical-sdlc marks review and release.
+- A pipeline entry marked `:skip-after-dag? true` is recorded as skipped once
+  the DAG's tasks have opened pull requests. canonical-sdlc marks review and
+  release.
 - The run keeps the tasks' pull requests as `:execution/dag-pr-infos`.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect.
@@ -40,17 +41,22 @@ result display all read that key, so they saw no pull requests for a DAG run.
 ## Changes in detail
 
 - `execution-lifecycle/execute-phase-lifecycle`: when the interceptor's
-  pipeline entry has `:skip-after-dag? true` and the run executed a DAG
-  (`:execution/dag-result` is set), record `phase/skipped` with reason
-  `:dag-tasks-did-phase` instead of running enter, gates and leave.
+  pipeline entry has `:skip-after-dag? true` and the run's DAG tasks opened
+  pull requests (`:execution/dag-pr-infos` is set), record `phase/skipped`
+  with reason `:dag-tasks-did-phase` instead of running enter, gates and
+  leave.
 - `execution-dag/apply-dag-success`: keep the DAG result's `:pr-infos` as
-  `:execution/dag-pr-infos`.
+  `:execution/dag-pr-infos`, also when copying the tasks' changes fails the
+  run.
 - `execution-dag/redirected-after-delivery?` and `record-delivered-failure`,
   used by `execution-step/advance`: when a transition raised the redirect count
   in a run that holds task pull requests, fail the run instead. The failure
   adds an `:execution/errors` entry and a response-chain failure
   (`:anomalies.workflow/dag-delivered-phase-failed`), as other pipeline
-  failures do. Infra retries of the same phase and cancels do not raise the
+  failures do. The entry's message ends with the failed phase's reason, and
+  the entry carries the phase's cause, so the run's failure keeps the class it
+  would have had (`failure-source/select-failure` picks the newest error).
+  Infra retries of the same phase and cancels do not raise the
   redirect count and are unchanged.
 - `canonical-sdlc-v2.0.0.edn`: review and release carry `:skip-after-dag? true`.
 - `docs/user-guide/phases.md`: a section on plans split into tasks.
@@ -66,6 +72,8 @@ result display all read that key, so they saw no pull requests for a DAG run.
   requests.
 - `:simple` and quick-fix have no release, so their DAG tasks open no pull
   requests and their redirects are unchanged.
+- A canonical DAG run whose tasks opened no pull requests still runs its own
+  review and release.
 
 The phase registry's `PhaseConfig` schema is an open map, so the new key needs
 no schema change. It was left out of the schema because the registry
@@ -78,6 +86,11 @@ namespace already exceeds the stratum-lint layer limit on main.
   - the run keeps the tasks' pull requests, and leaves the key out when there
     are none
   - after a DAG, marked phases are skipped and recorded as skipped
+  - after a DAG whose tasks opened no pull requests, a verify failure
+    redirects to the run's implement, and review and release run
+  - the delivered failure keeps the phase's reason, cause and failure class
+  - a DAG whose changes cannot be copied fails the run and keeps the tasks'
+    pull requests
   - without a DAG, the same pipeline enters every phase
   - a verify failure after delivered pull requests fails the run with the new
     error and response-chain failure; without pull requests it redirects

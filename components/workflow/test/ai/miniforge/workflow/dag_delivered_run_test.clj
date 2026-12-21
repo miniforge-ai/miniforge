@@ -21,11 +21,14 @@
    already did, and ends on a failure instead of redirecting into work it
    could not ship."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution :as execution]
    [ai.miniforge.workflow.execution-dag :as dag]
    [ai.miniforge.workflow.isolation-test-support :as isolation]
+   [ai.miniforge.workflow.runner-failure-event :as failure-event]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,6 +43,13 @@
    {:phase :review :on-fail :implement :skip-after-dag? true}
    {:phase :release :skip-after-dag? true}
    {:phase :done}])
+
+(def ^{:stratum 0} missing-sub-worktree
+  "A sub-worktree path under the run's checkout that does not exist."
+  "no-such-sub-worktree")
+
+(def ^{:stratum 0} verify-anomaly
+  (anomaly/anomaly :fault "2 tests failed" {}))
 
 (defn ^{:stratum 0} interceptor
   "The interceptor for pipeline ENTRY. Its :enter records the phase in RAN
@@ -62,19 +72,23 @@
 
 (defn ^{:stratum 1} after-dag
   "A context for ENTRIES whose plan phase just ran a successful DAG with
-   DAG-PR-INFOS, at the phase after :implement."
-  [dag-pr-infos]
-  (let [workflow {:workflow/id :dag-delivered-run
-                  :workflow/version "1.0.0"
-                  :workflow/pipeline entries}
-        planned (assoc (context/create-context workflow {:task "Test"} {})
-                       :execution/attempt-phase :plan)]
-    (dag/apply-dag-success planned
-                           (cond-> {:artifacts [] :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}
-                             (seq dag-pr-infos) (assoc :pr-infos dag-pr-infos))
-                           nil
-                           context/transition-to-completed
-                           context/transition-to-failed)))
+   DAG-PR-INFOS, at the phase after :implement. CTX-EXTRA is merged into the
+   planned context and DAG-EXTRA into the DAG's result."
+  ([dag-pr-infos] (after-dag dag-pr-infos {} {}))
+  ([dag-pr-infos ctx-extra dag-extra]
+   (let [workflow {:workflow/id :dag-delivered-run
+                   :workflow/version "1.0.0"
+                   :workflow/pipeline entries}
+         planned (merge (assoc (context/create-context workflow {:task "Test"} {})
+                               :execution/attempt-phase :plan)
+                        ctx-extra)]
+     (dag/apply-dag-success planned
+                            (merge (cond-> {:artifacts [] :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}
+                                     (seq dag-pr-infos) (assoc :pr-infos dag-pr-infos))
+                                   dag-extra)
+                            nil
+                            context/transition-to-completed
+                            context/transition-to-failed))))
 
 (defn ^{:stratum 1} run-phases
   "Step CTX through ENTRIES' interceptors until it leaves :running or STEPS
@@ -133,5 +147,41 @@
       (is (= :running (:execution/status result)))
       (is (= :implement (:execution/current-phase result)))
       (is (= 1 (:execution/redirect-count result))))))
+
+(deftest ^{:stratum 2} marked-phases-run-after-a-dag-that-opened-no-prs-test
+  (testing "verify fails once, the run's own implement repairs it, then review and release run"
+    (let [[repairing _] (run-phases (after-dag nil) {:verify :failed} 1)
+          [result ran] (run-phases repairing {} 10)]
+      (is (= [:implement :verify :review :release :done] ran))
+      (is (= :completed (:execution/status result)))
+      (doseq [phase [:review :release]]
+        (is (not (get-in result [:execution/phase-results phase :result :output :skipped]))
+            (str phase " did its own work"))))))
+
+(deftest ^{:stratum 2} delivered-failure-keeps-the-phase-failure-test
+  (testing "the run's failure ends with the phase's reason and keeps its cause and class"
+    (let [failed-verify {:name :verify :status :failed
+                         :result {:status :error :error {:message "2 tests failed"}
+                                  :output verify-anomaly}}
+          ctx (assoc-in (after-dag pr-infos) [:execution/phase-results :verify] failed-verify)
+          plain (failure-event/data ctx)
+          delivered (failure-event/data (dag/record-delivered-failure ctx :verify))]
+      (is (str/includes? (get-in delivered [:error :message]) "2 tests failed"))
+      (is (str/includes? (get-in delivered [:error :message]) "opened their own pull requests"))
+      (is (= verify-anomaly (get-in delivered [:error :anomaly])))
+      (is (= (get-in plain [:options :failure/class])
+             (get-in delivered [:options :failure/class]))))))
+
+(deftest ^{:stratum 2} failed-sync-keeps-the-tasks-pull-requests-test
+  (testing "a DAG whose changes cannot be copied fails the run and still reports its tasks' PRs"
+    (let [root (isolation/temp-root!)]
+      (try
+        (let [result (after-dag pr-infos
+                                {:execution/worktree-path root}
+                                {:worktree-paths [(str root "/" missing-sub-worktree)]})]
+          (is (= :failed (:execution/status result)))
+          (is (some #(= :sync-sub-worktrees-failed (:type %)) (:execution/errors result)))
+          (is (= pr-infos (:execution/dag-pr-infos result))))
+        (finally (isolation/delete-tree! root))))))
 
 (use-fixtures :once isolation/with-isolated-host)

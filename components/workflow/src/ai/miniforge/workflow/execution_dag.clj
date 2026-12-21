@@ -37,7 +37,8 @@
             [ai.miniforge.workflow.execution-result-summary :as result-summary]
             [ai.miniforge.workflow.execution-transition :as transition]
             [ai.miniforge.workflow.fsm :as workflow-fsm]
-            [ai.miniforge.workflow.messages :as messages]))
+            [ai.miniforge.workflow.messages :as messages]
+            [ai.miniforge.workflow.runner-failure-source :as failure-source]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -116,12 +117,21 @@
   "CTX with why the run ends when PHASE fails after its DAG tasks opened
    their pull requests (see `redirected-after-delivery?`): an
    :execution/errors entry and the matching response-chain failure, as every
-   pipeline failure records."
+   pipeline failure records. The entry becomes the run's selected failure, so
+   it carries the phase's own failure: its reason ends the message and its
+   cause (a gate denial, say) stays the run's cause and failure class."
   [ctx phase]
-  (let [message (messages/t :dag/delivered-phase-failed {:phase (name phase)})]
+  (let [phase-map (get-in ctx [:execution/phase-results phase] (:phase ctx))
+        {:keys [error cause]} (failure-source/select-failure ctx phase nil phase-map)
+        reason  (or (when (string? error) error) (:message error) (:anomaly/message cause))
+        params  {:phase (name phase) :reason reason}
+        message (if reason
+                  (messages/t :dag/delivered-phase-failed params)
+                  (messages/t :dag/delivered-phase-ended params))]
     (-> ctx
         (update :execution/errors (fnil conj [])
-                {:type :dag-delivered-phase-failed :phase phase :message message})
+                (cond-> {:type :dag-delivered-phase-failed :phase phase :message message}
+                  cause (assoc :anomaly cause)))
         (update :execution/response-chain response/add-failure :pipeline
                 :anomalies.workflow/dag-delivered-phase-failed
                 {:error message :phase phase}))))
@@ -210,22 +220,27 @@
         sub-wt-paths (:worktree-paths dag-result)
         logger       (get ctx :execution/logger)
         sync-result  (when (and parent-wt (seq sub-wt-paths))
-                       (dag-sync/merge-sub-worktree-changes! parent-wt sub-wt-paths logger))]
+                       (dag-sync/merge-sub-worktree-changes! parent-wt sub-wt-paths logger))
+        ;; The DAG finished, so its artifacts, its spend and the pull
+        ;; requests its tasks opened are kept whether or not the sync below
+        ;; succeeds: that work happened and the run summary must show it.
+        ;; Observe monitors the tasks' pull requests and the run's
+        ;; completion reports them.
+        ctx-with-dag (cond-> (-> ctx
+                                 (update :execution/artifacts into artifacts)
+                                 (assoc :execution/dag-result dag-result)
+                                 (roll-dag-metrics-into-execution dag-result))
+                       (seq (:pr-infos dag-result))
+                       (assoc :execution/dag-pr-infos (:pr-infos dag-result)))]
     (if (anomaly/anomaly? sync-result)
       ;; Anomaly already logged inside merge-sub-worktree-changes!; transition
       ;; the workflow to :failed so the runner loop receives a valid context map
-      ;; and the failure is recorded in :execution/errors. The DAG finished
-      ;; before the sync failed, so its artifacts and spend are kept as on the
-      ;; success path: that work happened and the run summary must show it.
+      ;; and the failure is recorded in :execution/errors.
       (transition-to-failed-fn
-       (-> ctx
-           (update :execution/artifacts into artifacts)
-           (assoc :execution/dag-result dag-result)
-           (roll-dag-metrics-into-execution dag-result)
-           (update :execution/errors conj
-                   {:type    :sync-sub-worktrees-failed
-                    :message (:anomaly/message sync-result)
-                    :anomaly sync-result})))
+       (update ctx-with-dag :execution/errors conj
+               {:type    :sync-sub-worktrees-failed
+                :message (:anomaly/message sync-result)
+                :anomaly sync-result}))
       (let [implement-next? (= :implement (phase-after-active ctx))
             ;; Synthesize new-style implement phase result.
             synthesized-implement-result
@@ -237,19 +252,12 @@
                                                   {:task-count task-count})
                       :metrics        (merge {:task-count task-count}
                                              (:metrics dag-result))}}
-            ctx-with-dag (cond-> (-> ctx
-                                     (update :execution/artifacts into artifacts)
-                                     (assoc :execution/dag-result dag-result)
-                                     (roll-dag-metrics-into-execution dag-result))
-                           ;; The tasks' own pull requests: observe monitors
-                           ;; them and the run's completion reports them.
-                           (seq (:pr-infos dag-result))
-                           (assoc :execution/dag-pr-infos (:pr-infos dag-result))
-                           implement-next?
-                           (assoc-in [:execution/phase-results :implement]
-                                     synthesized-implement-result))
+            ctx-ready (cond-> ctx-with-dag
+                        implement-next?
+                        (assoc-in [:execution/phase-results :implement]
+                                  synthesized-implement-result))
             ctx-after-plan
-            (transition/apply-phase-transition ctx-with-dag
+            (transition/apply-phase-transition ctx-ready
                                                :phase/succeed
                                                pipeline
                                                transition-to-completed-fn

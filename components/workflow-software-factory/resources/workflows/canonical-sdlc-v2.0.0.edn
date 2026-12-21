@@ -45,8 +45,8 @@
    :budget {:tokens 50000}}
   {:phase :verify
    :on-fail :implement}
-  ;; After a DAG each task has reviewed and released its own work: the
-  ;; run verifies the tasks' combined output and skips these two.
+  ;; When the plan's tasks opened their own pull requests, each task has
+  ;; already reviewed and released its work: the run skips these two.
   {:phase :review
    :on-fail :implement
    :skip-after-dag? true}

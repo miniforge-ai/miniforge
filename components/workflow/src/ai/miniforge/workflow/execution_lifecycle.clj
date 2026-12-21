@@ -93,11 +93,13 @@
 
 (defn- ^{:stratum 0} skipped-after-dag?
   "True when INTERCEPTOR's pipeline entry says each DAG task already did its
-   phase's work (`:skip-after-dag? true`) and CTX's run executed a DAG: the
-   run does not do that work again for the tasks combined."
+   phase's work (`:skip-after-dag? true`) and CTX's run executed a DAG whose
+   tasks opened their own pull requests: the run does not do that work again
+   for the tasks combined. When the tasks opened none, the run does the work
+   itself, as it does for any change its own implement phase makes."
   [interceptor ctx]
   (and (true? (get-in interceptor [:config :skip-after-dag?]))
-       (some? (:execution/dag-result ctx))))
+       (boolean (seq (:execution/dag-pr-infos ctx)))))
 
 (defn- ^{:stratum 0} skip-after-dag
   "CTX holding PHASE-NAME's result as a skip: its enter, gates and leave do
@@ -232,7 +234,8 @@
 (defn ^{:stratum 2} execute-phase-lifecycle
   "Execute phase enter -> gates -> leave lifecycle, or record the phase as
    skipped when its pipeline entry marks work each DAG task already did and
-   the run executed a DAG (see `skipped-after-dag?`).
+   the run's DAG tasks opened their own pull requests (see
+   `skipped-after-dag?`).
 
    Returns [ctx phase-result]."
   [interceptor ctx]
