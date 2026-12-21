@@ -243,7 +243,7 @@
                         output (with-out-str
                                  (binding [*err* *out*]
                                    (with-redefs-fn {#'shared/exit! #(swap! exits conj %) #'pr/working-dir (constantly root)
-                                                    #'pr/gh-pr-base-ref (constantly nil) #'pr/checkout-pr! (constantly nil)}
+                                                    #'pr/gh-pr-base-ref (constantly nil) #'pr/gh-pr-head-sha (constantly nil)}
                                      #(pr/pr-review-cmd (assoc opts :pack (str root "/" (:pack rules)))))))]
                     (testing (str ", and the command's check before checkout reads nothing either " (keys opts))
                       (is (= [[] [1]] [@reads @exits]))
