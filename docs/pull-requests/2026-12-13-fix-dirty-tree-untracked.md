@@ -48,8 +48,7 @@ under the line budget.
 
 ## Layer
 
-Domain: the `compliance-scanner` component only. Stacked on #2943: the base branch is
-`fix/pr-doc-symlink-guard`, to be retargeted to `main` once #2943 merges.
+Domain: the `compliance-scanner` component only. It builds on #2943, merged to `main` as 58c5eb3b5.
 
 ## Changes in Detail
 
@@ -191,7 +190,7 @@ None.
 ## Related Issues/PRs
 
 1. #2963: the issue this fixes.
-2. #2943: the dirty-tree check and byte restore this extends.
+2. #2943 (merged): the dirty-tree check and byte restore this extends.
 
 ## Checklist
 
