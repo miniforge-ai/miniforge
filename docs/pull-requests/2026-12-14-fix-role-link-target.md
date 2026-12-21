@@ -40,12 +40,19 @@ Adapter, in the `agent` component.
    finds where a write to its end lands. A directory on the way that is a
    link counts as where it leads, made or not, up to 40 such links. It is
    apart from `link_target.clj` so that each file has at most three layers.
+   The walk starts from the path made absolute, without normalizing it, so
+   a relative workdir that is a link has a directory to read it from.
 3. `artifact_session/readers.clj`:
    1. `role-file-bytes` records links this way.
    2. `restore-role-files!` puts the file behind a link back as it does a
       role file. One that was absent is deleted. If the session has put a
       link on the way to the file, it is left alone and that link is
       returned.
+4. `artifact_session.clj`: `cleanup-session!` puts the role files back
+   after it cleans up the config files, not before. A role link can lead to
+   a config the session wrote, such as `.cursor/mcp.json`. Put back first,
+   that config no longer held the session's bytes, and the Cursor cleanup
+   deleted a config that named no server.
 
 ### Decisions
 
@@ -80,6 +87,16 @@ Adapter, in the `agent` component.
    read, which git cannot commit.
 4. After the second review, 7 changes to the fixed lines were each caught.
    Two of them never end, and the test's 2-second limit fails them.
+5. `projects/miniforge/test/.../role_link_session_integration_test.clj`
+   runs whole sessions. It is a project test because each takes longer
+   than a component test may (rule 310).
+   1. The implement role file links to the project's `.cursor/mcp.json`,
+      which holds `{}`. Whether or not the agent writes through the link,
+      the config is `{}` after cleanup. With the old order it is deleted.
+   2. A JVM started in a directory holding `repo -> real`, where
+      `real/.miniforge` links to `generated`, not made yet, records the
+      file behind the link from the workdir `repo`. The code before the
+      fix throws a `NullPointerException`.
 
 ## Deployment Plan
 

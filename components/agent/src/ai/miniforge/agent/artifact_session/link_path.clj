@@ -49,9 +49,11 @@
 (defn ^{:stratum 1} chain-end
   "The first entry on the way from `f` that is not a link. The way may
    hold up to `most-links` links; nil when it holds more. Throws an
-   IOException when a link cannot be read."
+   IOException when a link cannot be read. `f` is made absolute first,
+   without normalizing it, so each link on the way has a directory its
+   target is read from."
   ^Path [f]
-  (first (drop-while fs/sym-link? (take (inc most-links) (iterate next-path (fs/path f))))))
+  (first (drop-while fs/sym-link? (take (inc most-links) (iterate next-path (fs/absolutize f))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
