@@ -2,27 +2,25 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.runtime-signing.interface
-  "Runtime-held signing key and HMAC-SHA256 signatures over a lossless
-   canonical encoding.
+  "Signatures over the authority the runtime issues, made by a key custody
+   over a lossless canonical encoding.
 
    The runtime signs authority it issues (grants, the envelopes that allow
-   an effect) and verifies those signatures before an effect commits. The
-   key lives in an owner-only file under the miniforge home. A worker that
+   an effect) and verifies those signatures before an effect commits. It
+   signs through a key custody (`interface.protocol`, hosting-target
+   contract, need 4), so callers never hold the key. The local custody
+   keeps it in an owner-only file under the miniforge home. A worker that
    can write the grant or effect stores but cannot read that file cannot
    forge authority; a process running as the same user can, so local-mode
-   agents are not contained by this alone.
-
-   `file-custody` is the local adapter of the key custody port (hosting-
-   target contract, need 4), used through `interface.protocol`. It signs
-   with that same key."
+   agents are not contained by this alone."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.runtime-signing.conformance :as conformance]
    [ai.miniforge.runtime-signing.conformance.checks :as checks]
    [ai.miniforge.runtime-signing.custody :as custody]
-   [ai.miniforge.runtime-signing.hmac :as hmac]
    [ai.miniforge.runtime-signing.key-file :as key-file]
    [ai.miniforge.runtime-signing.key-material :as material]
+   [ai.miniforge.runtime-signing.value :as value]
    [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,7 +32,7 @@
 
 (def ^{:stratum 0} canonical-bytes
   "The strict UTF-8 payload that sign authenticates. Rejects lossy inputs."
-  hmac/canonical-bytes)
+  value/canonical-bytes)
 
 (def ^{:stratum 0} Signature
   "Malli schema of a stored signature: the map `sign` returns, or the 64
@@ -45,15 +43,26 @@
     [:signature/value [:string {:min 1}]]]
    [:re #"\A[0-9a-f]{64}\z"]])
 
-(def ^{:stratum 0} sign
-  "Hex HMAC-SHA256 of a value's canonical encoding: (sign key-bytes value).
-   Throws for a value that cannot be encoded losslessly."
-  hmac/sign)
+(defn ^{:stratum 0} sign
+  "`custody`'s signature over `value`'s canonical encoding. An
+   `:invalid-input` anomaly, its text under `:error`, when `value` cannot
+   be encoded losslessly; the custody's own anomaly when it cannot sign."
+  [custody value]
+  (value/sign custody value))
 
-(def ^{:stratum 0} signed?
-  "True only when a signature matches a value: (signed? key-bytes value sig).
-   Never throws."
-  hmac/signed?)
+(defn ^{:stratum 0} check
+  "Whether `signature` is `custody`'s over `value`: true or false, or the
+   custody's anomaly when it cannot tell, as when its key is out of reach.
+   False for a value that cannot be encoded. Never throws on untrusted
+   input."
+  [custody value signature]
+  (value/check custody value signature))
+
+(defn ^{:stratum 0} signed?
+  "True only when `signature` is `custody`'s over `value`. False when the
+   custody cannot tell. Never throws on untrusted input."
+  [custody value signature]
+  (true? (value/check custody value signature)))
 
 (defn ^{:stratum 0} memory-custody
   "A key custody over a new key held in memory, for tests and fake-backed
