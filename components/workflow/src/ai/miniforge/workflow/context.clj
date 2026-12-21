@@ -96,8 +96,6 @@
    ### Artifacts & Tracking
    :execution/artifacts        — Vector of lightweight provenance artifacts
                                  produced by phases (not serialized code)
-   :execution/files-written    — Set of file paths written (supervision
-                                 tracking; populated from environment)
    :execution/metrics          — Accumulated metrics:
                                  {:tokens N :cost-usd N :duration-ms N}
    :execution/started-at       — System time millis at workflow start
@@ -119,12 +117,6 @@
                                  never mint their own. Never persisted
                                  (checkpoint-store-records whitelists keys).
 
-   ### Supervision Support
-   :execution/supervision-runtime — Runtime for workflow health supervision
-   :execution/meta-coordinator    — DEPRECATED alias for
-                                    :execution/supervision-runtime
-   :execution/streaming-activity  — Transient streaming activity tracking
-
    ### Pass-Through from opts
    :llm-backend    — LLM backend configuration
    :artifact-store — Artifact persistence store
@@ -138,9 +130,7 @@
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
-            [ai.miniforge.workflow.fsm :as fsm]
-            [ai.miniforge.workflow.monitoring :as monitoring]
-            [ai.miniforge.agent.interface :as agent]))
+            [ai.miniforge.workflow.fsm :as fsm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -177,15 +167,6 @@
   ;; :debug fallback) — a quieter default here would silently drop
   ;; debug entries those paths used to emit.
   (log/create-logger {:min-level :debug :output :human}))
-
-(defn- ^{:stratum 0} monitoring-runtime-fields
-  [workflow]
-  (let [supervisors (monitoring/create-supervisors workflow)
-        supervision-runtime (agent/create-supervision-coordinator supervisors)]
-    {:execution/supervision-runtime supervision-runtime
-     :execution/meta-coordinator supervision-runtime
-     :execution/streaming-activity []
-     :execution/files-written #{}}))
 
 (defn- ^{:stratum 0} reset-terminal-snapshot-fields
   [machine-snapshot workflow]
@@ -458,7 +439,6 @@
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
       (passthrough-option-values opts)))))
 
@@ -501,7 +481,6 @@
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} transition-to-completed
