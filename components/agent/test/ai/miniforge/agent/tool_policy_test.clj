@@ -141,6 +141,27 @@
       (is (nil? (get (perm :implementer) "webfetch")))
       (is (= 2 (count (perm :unlisted)))))))
 
+(deftest ^{:stratum 0} codex-grants-follow-the-role-test
+  (let [shipped @sut/tool-policy
+        grants  (partial policy/codex-grants shipped)
+        reads   ["answer_peg" "consider_situation" "context_glob" "context_grep" "context_read"]]
+    (testing "only the roles with Bash get a shell, only the planner the web, and the reviewer nothing"
+      (is (= {:planner     #{:write :web}
+              :implementer #{:write :shell}
+              :tester      #{:write :shell}
+              :reviewer    #{}
+              :releaser    #{:write :image}}
+             (into {} (map (juxt identity (comp :abilities grants))) (keys (:roles shipped))))))
+    (testing "every role reads through the context server, and all but the reviewer write through it"
+      (doseq [role (keys (:roles shipped))]
+        (is (= (cond-> reads (not= :reviewer role) (conj "context_write")) (:context-tools (grants role))) (str role))))
+    (testing "a role the policy does not list gets nothing, the common tools included"
+      (is (= {:abilities #{} :context-tools []} (grants :unlisted) (grants nil))))
+    (testing "an ability the llm client does not know fails the policy's schema"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (policy/read-tool-policy (pr-str (assoc (edn/read-string (slurp (io/resource "config/agent/tool-policy.edn")))
+                                                           :codex/abilities {"Bash" :terminal}))))))))
+
 (deftest ^{:stratum 0} every-protected-path-is-a-managed-path-test
   (testing "each protected pattern matches a managed config path, so a link to it is followed"
     (let [policy @sut/tool-policy]

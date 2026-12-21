@@ -200,6 +200,17 @@
   "Bash" ["bash"] "WebFetch" ["webfetch"] "WebSearch" ["websearch"]
   "TodoWrite" ["todowrite"] "TaskCreate" ["todowrite"] "TaskUpdate" ["todowrite"]}
 
+ ;; What each tool lets a Codex session do. Codex takes no list of allowed
+ ;; tools, so the llm client (`cli-args/codex-args`) turns off every ability
+ ;; none of the role's tools gives. A patch is how Codex writes a file, and
+ ;; :image is its one native read tool. No role has "Agent".
+ :codex/abilities
+ {"Bash" :shell
+  "Write" :write "Edit" :write "MultiEdit" :write "NotebookEdit" :write
+  "Read" :image
+  "WebSearch" :web "WebFetch" :web
+  "Agent" :sub-agents}
+
  ;; OpenCode matches these against the worktree-relative path, case-
  ;; sensitively except on Windows, so on a case-insensitive macOS volume
  ;; another spelling of an agent config path gets through. Those entries are

@@ -27,6 +27,11 @@
 
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")
 
+(def ^{:stratum 0} abilities
+  "What the profile lets Codex do (`llm/codex-abilities`): no web search,
+   which the model provider would run, and no sub-agents."
+  #{:shell :write})
+
 (defn ^{:stratum 0} base-url? [url]
   (when (string? url)
     (try
@@ -43,11 +48,9 @@
 
 (defn ^{:stratum 1} args [url]
   (into ["--ignore-rules"
-         "--disable" "multi_agent" "--disable" "goals" "--disable" "apps"
-         "--disable" "plugins" "--disable" "view_image"]
+         "--disable" "goals" "--disable" "apps" "--disable" "plugins"]
         (mapcat (fn [[k v]] ["-c" (str k "=" (json/generate-string v))]))
         {"model_provider" "miniforge"
-         "web_search" "disabled"
          "analytics.enabled" false
          "shell_environment_policy.exclude" [credential-env]
          "model_providers.miniforge.name" "miniforge"

@@ -102,12 +102,28 @@ mf config set llm.model gpt-5.4        # every role uses "gpt-5.4"
 MINIFORGE_AGENT_THINKING_MODEL=gpt-5.4-pro mf run spec.edn  # planner only
 ```
 
+## What a Codex agent can do
+
+Each role gets the same tools under Codex as under the other backends. They
+come from `components/agent/resources/config/agent/tool-policy.edn`. Codex takes
+no list of allowed tools, so Miniforge turns off what the role lacks:
+
+1. The planner has no shell. It writes files and searches the web.
+2. The implementer and the tester have a shell and write files.
+3. The reviewer has no shell and cannot write.
+4. The releaser has no shell. It writes files.
+
+Every role reads files through Miniforge's context server. If that server cannot
+start, Codex ends the call with an error. A call outside a role's session, such as
+a judge's, can only answer.
+
 ## Codex network access
 
-Miniforge runs `codex exec` with `--sandbox=workspace-write`,
-`--ignore-user-config` and `approval_policy=never`. In that sandbox the
-commands the Codex agent runs (`git push`, `gh pr create`, package
-installs) have no network access. Codex loads a project's
+Miniforge runs `codex exec` with `--ignore-user-config` and
+`approval_policy=never`, and a role with a shell runs in the
+`workspace-write` sandbox. There the commands the Codex agent runs
+(`git push`, `gh pr create`, package installs) have no network access.
+Codex loads a project's
 `.codex/config.toml` but disables it unless the project is trusted, and
 `--ignore-user-config` skips `~/.codex/config.toml`, so neither file is a
 supported way to turn network access on for a Miniforge run.
@@ -120,8 +136,8 @@ mf config set llm.codex.network-access? true
 ```
 
 Each codex call then also gets
-`-c sandbox_workspace_write.network_access=true`. The sandbox stays
-`workspace-write` and approvals stay off. The setting is off by default.
+`-c sandbox_workspace_write.network_access=true`. The sandbox stays as it
+is and approvals stay off. The setting is off by default.
 
 1. It is a boolean. `mf config set` and `mf config validate` reject
    any other value, and a run with any other value in `config.edn`
@@ -135,8 +151,8 @@ Each codex call then also gets
 4. Miniforge's tool policy (the command deny list in
    `components/agent/resources/config/agent/tool-policy.edn`) reaches
    Claude Code through a PreToolUse hook and OpenCode through its
-   permissions. Miniforge applies nothing like it to Codex, so with this
-   setting on, any command the Codex agent runs can reach any host.
+   permissions. Codex gets no such list, so with this setting on, any
+   command a role with a shell runs can reach any host.
 
 A local run with the setting on prints
 `Codex network access: on` under the local-mode notice.

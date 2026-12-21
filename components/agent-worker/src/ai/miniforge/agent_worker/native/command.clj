@@ -34,7 +34,9 @@
   "The llm args request for one turn: prompt on stdin, streaming JSON, and
    the config's model and budget; a resumed turn names its native session.
    A harness with a settings file gets only its allowed built-in tools, since
-   its allow rules pre-approve them but do not exclude the others."
+   its allow rules pre-approve them but do not exclude the others. Codex,
+   which has none, gets every ability, as its environment confines it, or
+   only the governed profile's."
   [settings config dir native-id]
   (cond-> {:prompt-via :stdin :streaming? true}
     (:config/model config) (assoc :model (:config/model config))
@@ -42,6 +44,9 @@
     (:native/settings-file? settings) (assoc :supervision {:settings-path (shell/turn-file dir "settings.json")}
                                              :mcp-config (shell/turn-file dir "mcp.json")
                                              :tools (:native/allowed-tools settings))
+    (= :codex (:native/backend settings)) (assoc :supervision {:codex {:abilities (if (:native/governed-base-url settings)
+                                                                                       governed/abilities
+                                                                                       llm/codex-abilities)}})
     native-id (assoc :resume native-id)))
 
 (def ^{:stratum 0} no-mcp-servers

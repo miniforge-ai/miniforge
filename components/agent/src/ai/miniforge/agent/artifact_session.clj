@@ -466,6 +466,7 @@
            :supervision {:hook-eval-cmd hook-cmd
                          :settings-path (str session-dir "/claude-settings.json")
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                         :codex (cli-config/codex-supervision (:role session) srv-cmd)
                          :policy :workspace-write})))
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
@@ -539,6 +540,7 @@
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                         :codex (cli-config/codex-supervision (:role session) srv-cmd)
                          :policy :workspace-write
                          :task-context (:task-context session)
                          :phase (:phase session)})))
