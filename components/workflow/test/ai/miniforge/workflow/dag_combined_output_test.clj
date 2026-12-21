@@ -16,19 +16,40 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-combined-output-test
-  "Which tasks are a DAG's leaves, and what landing passes through when it
-   has nothing it can land."
+  "Which tasks are a DAG's leaves, how their branches merge, and how the
+   merge lands in the run's checkout. Each test runs real git in a temp
+   repo that is both the host repo and the run's checkout."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-combined-output :as combined]
-   [clojure.test :refer [deftest is testing]]))
+   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
+   [babashka.fs :as fs]
+   [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:dynamic *repo* nil)
 
 (def ^{:stratum 0} tasks
   "Three tasks: :b builds on :a, :c stands alone. :b and :c are the leaves."
   {:a {:task/id :a}
    :b {:task/id :b :task/deps #{:a}}
    :c {:task/id :c}})
+
+(defn ^{:stratum 0} repo-fixture
+  "Run F with *repo* bound to a fresh repo on main holding README.md and
+   old.txt."
+  [f]
+  (let [repo (str (fs/create-temp-dir {:prefix "dag-combined-"}))]
+    (try
+      (run-git! repo "init" "-q" "-b" "main")
+      (run-git! repo "config" "user.email" "test@miniforge.ai")
+      (run-git! repo "config" "user.name" "miniforge-test")
+      (run-git! repo "config" "commit.gpgsign" "false")
+      (commit-file! repo "README.md" "initial\n" "init")
+      (commit-file! repo "old.txt" "old\n" "old")
+      (binding [*repo* repo] (f))
+      (finally (fs/delete-tree repo)))))
 
 (deftest ^{:stratum 0} land-combined-passes-through-what-it-cannot-land-test
   (let [merge-failure {:anomaly/category :anomalies/dag-multi-parent-conflict
@@ -39,6 +60,35 @@
     (is (= unavailable (combined/land-combined! "/unused" unavailable)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} task-branch!
+  "Branch BRANCH off FROM in *repo*, commit EDITS (path → content, nil to
+   delete the path), and return to main."
+  [branch from edits]
+  (run-git! *repo* "checkout" "-q" "-b" branch from)
+  (doseq [[path content] edits]
+    (if content
+      (commit-file! *repo* path content (str branch " writes " path))
+      (do (run-git! *repo* "rm" "-q" path)
+          (run-git! *repo* "commit" "-q" "-m" (str branch " removes " path)))))
+  (run-git! *repo* "checkout" "-q" "main"))
+
+(defn ^{:stratum 1} run-context
+  "A DAG context over *repo* whose registry maps task ids to BRANCHES."
+  [branches]
+  {:execution/repo-path     *repo*
+   :execution/worktree-path *repo*
+   :workflow-id             (str (random-uuid))
+   :dag/branch-registry     (atom (reduce-kv (fn [registry id branch]
+                                               (dag/register-branch registry id {:branch branch}))
+                                             (dag/create-branch-registry)
+                                             branches))})
+
+(defn ^{:stratum 1} repo-file
+  "PATH's content in *repo*'s checkout, or nil when it does not exist."
+  [path]
+  (let [f (fs/file *repo* path)]
+    (when (fs/exists? f) (slurp f))))
 
 (deftest ^{:stratum 1} leaf-task-ids-test
   (testing "completed tasks no other task depends on, in a stable order"
@@ -51,3 +101,42 @@
     (is (= {:success? false} (combined/with-combined-output {:success? false} {} tasks #{:a :b :c}))))
   (testing "a DAG with no completed task gets none"
     (is (= {:success? true} (combined/with-combined-output {:success? true} {} tasks #{})))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} combined-output-lands-uncommitted-in-the-checkout-test
+  (testing "the leaves' branches merge and every kind of change lands in the run's checkout"
+    (task-branch! "task-a" "main" {"src/a.txt" "a\n"})
+    (task-branch! "task-b" "task-a" {"README.md" "b\n"})
+    (task-branch! "task-c" "main" {"old.txt" nil "src/c.txt" "c\n"})
+    (let [head     (:out (run-git! *repo* "rev-parse" "HEAD"))
+          output   (combined/combine! (run-context {:a "task-a" :b "task-b" :c "task-c"})
+                                      tasks #{:a :b :c})
+          landed   (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= [:b :c] (:combined/leaves output)))
+      (is (= ["README.md" "old.txt" "src/a.txt" "src/c.txt"] (:combined/files landed)))
+      (is (= "b\n" (repo-file "README.md")) "a leaf's own change")
+      (is (= "a\n" (repo-file "src/a.txt")) "a dependency's change, through the leaf built on it")
+      (is (= "c\n" (repo-file "src/c.txt")))
+      (is (nil? (repo-file "old.txt")) "a deletion")
+      (is (= head (:out (run-git! *repo* "rev-parse" "HEAD"))) "nothing is committed"))))
+
+(deftest ^{:stratum 2} changes-that-do-not-apply-leave-the-checkout-as-it-was-test
+  (testing "a checkout whose own edit clashes with the tasks' changes gets none of them"
+    (task-branch! "task-c" "main" {"README.md" "task\n" "src/c.txt" "c\n"})
+    (spit (fs/file *repo* "README.md") "local edit\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= :conflict (:anomaly/type landed)))
+      (is (= "local edit\n" (repo-file "README.md")))
+      (is (nil? (repo-file "src/c.txt"))))))
+
+(deftest ^{:stratum 2} unregistered-leaves-make-the-output-unavailable-test
+  (testing "a leaf this run has no branch for (it finished in an earlier attempt) is named"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (is (= {:combined/status :unavailable :combined/missing [:b]}
+           (combined/combine! (run-context {:c "task-c"}) tasks #{:a :b :c})))))
+
+(use-fixtures :each repo-fixture)
