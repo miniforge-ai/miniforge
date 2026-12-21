@@ -135,7 +135,9 @@
    Without a configured isolation level, every check is unrun.
    `:other-principals` maps a name to a runner that calls as a principal
    the target's owner does not trust. `:check/other-principals-refused`
-   asks as each of them, and is unrun without one.
+   asks as each of them, and is unrun without one. It also tries what each
+   one's grants name single objects for, and is unrun when those grants
+   cannot all be listed, unless an answer was already wrong.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`,
    `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`

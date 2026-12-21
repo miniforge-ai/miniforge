@@ -140,12 +140,12 @@
   [{:keys [run]} object]
   (answer (run (-> ["delete"] (into object) (into ["--dry-run=server" "--wait=false"])) nil)))
 
-(defn ^{:stratum 1} annotated
-  "The answer to adding an annotation to the object `manifest` names, in a
-   dry run. Applied on the server, as kubectl then reads nothing first."
+(defn ^{:stratum 1} applied
+  "The answer to applying `manifest` on the server, in a dry run. kubectl
+   then reads nothing first."
   [{:keys [run]} manifest]
   (answer (run ["apply" "--server-side" "--field-manager=miniforge-refusal-check" "--validate=false" "--dry-run=server" "-f" "-"]
-               (json/generate-string (assoc-in manifest [:metadata :annotations] {"miniforge.ai/refusal-check" ""})))))
+               (json/generate-string manifest))))
 
 (defn ^{:stratum 1} own-deleted
   "The answer to deleting the namespace made for the checks as the provider
@@ -190,3 +190,11 @@
                           (finally
                             (vreset! cleanup (release/delete-namespace! run namespace bound (:kubernetes/delete-timeout-seconds settings)))))]
             {:target/results results :target/cleanup @cleanup}))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} annotated
+  "The answer to adding an annotation to the object `manifest` names, in a
+   dry run."
+  [t manifest]
+  (applied t (assoc-in manifest [:metadata :annotations] {"miniforge.ai/refusal-check" ""})))

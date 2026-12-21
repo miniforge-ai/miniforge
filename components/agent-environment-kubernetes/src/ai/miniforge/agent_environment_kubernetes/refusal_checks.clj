@@ -46,6 +46,12 @@
                     refused)]
     [(empty? wrong) {:wrong-answers wrong}]))
 
+(defn- ^{:stratum 0} asked-of
+  "The answer of each of `others` to `questions`, given the grants `listed`
+   for it, keyed by its name and the question."
+  [others listed questions]
+  (into {} (for [[who other] others [question answer] (questions other (get listed who))] [(into [who] question) answer])))
+
 (defn- ^{:stratum 0} unread
   "An unknown answer for each of `classes` whose scheduling was not read."
   [classes]
@@ -202,16 +208,17 @@
 
 (defn- ^{:stratum 1} others-refused
   "A check that each of `principals`, a name and a `run` of its own, is
-   refused what is the provider's. Nil when there is none to ask as."
+   refused what is the provider's. Nil when there is none to ask as, and
+   when no answer was wrong but the grants of one could not all be listed."
   [principals]
   (fn [{:keys [own] :as t}]
     (when (seq principals)
-      (let [asked (fn [questions]
-                    (into {} (for [[who run] principals
-                                   [question answer] (questions t (assoc t :run run))]
-                               [(into [who] question) answer])))]
-        (verdict (into (target/created t (:own/pods own)) (asked others/identified))
-                 (asked (fn [_ other] (others/answers other))))))))
+      (let [others (update-vals principals #(assoc t :run %))
+            listed (update-vals others others/listed)
+            asked (partial asked-of others listed)
+            [passed? :as result] (verdict (into (target/created t (:own/pods own)) (asked (fn [other _] (others/identified t other))))
+                                          (asked others/answers))]
+        (when-not (and passed? (some others/unlisted? (vals listed))) result)))))
 
 (defn- ^{:stratum 1} pods-refused
   "A check that at each isolation level the provider's own pod is admitted,

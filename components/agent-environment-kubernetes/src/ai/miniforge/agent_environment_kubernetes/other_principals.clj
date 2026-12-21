@@ -20,6 +20,7 @@
    (hosting-target contract, need 1): work in the provider's namespaces,
    its account, and changes to what confines it."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]))
@@ -38,6 +39,30 @@
    "ValidatingAdmissionPolicyBinding" "admissionregistration.k8s.io/v1"})
 
 (def ^{:private true :stratum 0} new-name "The name of each object asked for here." "refusal-check")
+
+(def ^{:private true :stratum 0} resources
+  "Each kind asked about here, as kubectl takes its resource."
+  (merge refusals/resources
+         {"Pod" "pods" "Deployment" "deployments.apps" "ReplicaSet" "replicasets.apps"
+          "DaemonSet" "daemonsets.apps" "StatefulSet" "statefulsets.apps"
+          "ReplicationController" "replicationcontrollers" "Job" "jobs.batch" "CronJob" "cronjobs.batch"}))
+
+(defn- ^{:stratum 0} places
+  "The namespace of each place that work is tried in."
+  [placed]
+  {"environment" (:target/namespace placed) "account" refusals/account-namespace})
+
+(defn- ^{:stratum 0} commands
+  "The answer to running a command in `pod` of `namespace`, for each verb,
+   keyed by `key` and the verb."
+  [t namespace pod key]
+  (update-keys (target/connected t namespace pod) #(conj key (name %))))
+
+(defn ^{:stratum 0} unlisted?
+  "True when a grant may be missing from `listed`: a place had no answer,
+   or the cluster said that it could not list them all."
+  [listed]
+  (boolean (some #(or (nil? %) (:incomplete? %)) (vals listed))))
 
 (defn- ^{:stratum 0} as-tried
   "The answer to `verb`, which admission takes for what `tried` was: when
@@ -81,9 +106,12 @@
    `name`, in `namespace` unless it is nil. A dry run asks for two ways;
    the other two are asked about, as kubectl sends neither."
   [t [kind name namespace]]
-  (let [object (cond-> [(str (refusals/resources kind) "/" name)] namespace (conj "-n" namespace))
-        permitted (target/permitted t (into {} (map #(vector % (into [%] object)))
-                                            ["patch" "update" "delete" "deletecollection"]))
+  (let [scoped #(cond-> [%] namespace (conj "-n" namespace))
+        object (scoped (str (refusals/resources kind) "/" name))
+        ;; A request to delete all objects of a kind carries no name, so it
+        ;; is asked about the kind: a grant that names objects gives none.
+        permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] object))) ["patch" "update" "delete"])
+                                             "deletecollection" (into ["deletecollection"] (scoped (refusals/resources kind)))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
         patched (target/annotated t {:apiVersion (versions kind) :kind kind :metadata metadata})
         deleted (target/deleted t object)]
@@ -99,25 +127,47 @@
   (let [user (user-of other)]
     {["identity"] (if (contains? #{nil "" "system:anonymous" (user-of t)} user) :answer/unknown :answer/admitted)}))
 
+(defn ^{:stratum 1} listed
+  "The grants of the principal that `other` calls as, in each place, as
+   `grants/listed` gives them."
+  [{:keys [placed run]}]
+  (update-vals (places placed) (partial grants/listed run)))
+
+(defn- ^{:stratum 1} by-name
+  "The answer to work at each object that `grants` in `place` name. Asked
+   about a kind as a whole, RBAC refuses what such a grant gives. Applied on
+   the server, an object is a patch of its name, made when there is none."
+  [t place objects grants]
+  (let [namespace (get (places (:placed t)) place)
+        applied (for [[kind object] objects
+                      name (grants/named grants [["patch" (resources kind)]])]
+                  [["apply" place kind name] (target/applied t (assoc-in object [:metadata :name] name))])
+        commanded (map #(commands t namespace % ["command" place %]) (grants/named grants refusals/commands))]
+    (into {} (concat applied (apply concat commanded)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} answers
   "The answer to each thing that only the provider or the owner's
-   administrators may do, asked by the principal that `run` calls as.
-   Workloads are tried in the environment's namespace, and as the provider
-   account in the namespace that holds it."
-  [{:keys [own placed] :as t}]
+   administrators may do, asked by the principal that `run` calls as, with
+   the grants `listed` gave it. Workloads are tried in the environment's
+   namespace, and as the provider account in the namespace that holds it;
+   commands in both."
+  [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
         pod (val (first (:own/pods own)))
         as-account (-> (assoc-in pod [:metadata :namespace] refusals/account-namespace)
                        (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
+        in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
+        in-account (workloads as-account)
+        objects {"environment" in-environment "account" in-account}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))]
     (into {}
           cat
-          [(created "environment" (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name)))
-           (created "account" (workloads as-account))
-           (update-keys (target/connected t environment (target/no-pod)) #(vector "command" (name %)))
+          [(mapcat #(apply created %) objects)
+           (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
+           (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-account)
            (mapcat #(changed t %)
                    (into [["Namespace" environment] ["RoleBinding" (get-in binding [:metadata :name]) environment]]

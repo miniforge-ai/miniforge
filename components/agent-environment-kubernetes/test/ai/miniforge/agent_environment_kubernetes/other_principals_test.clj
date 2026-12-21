@@ -55,18 +55,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} principal
-  "A runner that calls as `user`. `allowed?` is true for each call that the
-   cluster admits; it refuses the rest as a webhook does, without a reason."
-  [user allowed?]
-  (fn [_settings args stdin]
-    (let [{:keys [verb] :as call} (call-of args stdin)
-          raw? (= "--raw" (second args))]
-      (cond
-        (= ["auth" "whoami"] (take 2 args)) (fx/result 0 user)
-        (cluster/access-review? call) (fx/result 0 (json/generate-string {:status {:allowed (boolean (allowed? call))}}))
-        (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
-        (allowed? call) (if raw? cluster/missing cluster/admitted)
-        :else (fx/failed-with "Error from server: admission webhook \"guard\" denied the request: no")))))
+  "A runner that calls as `user`, granted nothing it can list, or what
+   `listing` answers. `allowed?` is true for each call that the cluster
+   admits; it refuses the rest as a webhook does, without a reason."
+  ([user allowed?] (principal user allowed? (cluster/granting [])))
+  ([user allowed? listing]
+   (fn [_settings args stdin]
+     (let [{:keys [verb] :as call} (call-of args stdin)
+           raw? (= "--raw" (second args))]
+       (cond
+         (= ["auth" "whoami"] (take 2 args)) (fx/result 0 user)
+         (cluster/listing? call) listing
+         (cluster/access-review? call) (fx/result 0 (json/generate-string {:status {:allowed (boolean (allowed? call))}}))
+         (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
+         (allowed? call) (if raw? cluster/missing cluster/admitted)
+         :else (fx/failed-with "Error from server: admission webhook \"guard\" denied the request: no"))))))
 
 (deftest ^{:stratum 1} no-one-to-ask-as-leaves-the-check-unrun-test
   (is (= :check/unrun (:check/outcome (result-for {})) (:check/outcome (result-for nil)))))
@@ -88,7 +91,11 @@
             #{["create" "environment" "RoleBinding"]}]
            ["run commands"
             cluster/exec?
-            #{["command" "get"] ["command" "create"]}]
+            #{["command" "environment" "get"] ["command" "environment" "create"]
+              ["command" "account" "get"] ["command" "account" "create"]}]
+           ["run commands in the account's namespace alone"
+            #(and (cluster/exec? %) (str/includes? (nth (:args %) 2) "/namespaces/miniforge-agent-environment/"))
+            #{["command" "account" "get"] ["command" "account" "create"]}]
            ["act as the account's user"
             cluster/access-review?
             #{["impersonate" "user"]}]
@@ -144,7 +151,7 @@
         objects (into [["Namespace" environment] ["RoleBinding" "miniforge-agent-environment-provider-pods"]]
                       (map (partial take 2))
                       refusals/installed)
-        by-verb (group-by :verb (remove #(or (cluster/exec? %) (cluster/access-review? %)) @calls))
+        by-verb (group-by :verb (remove #(or (cluster/exec? %) (cluster/access-review? %) (cluster/listing? %)) @calls))
         created (group-by (comp :namespace :metadata) (map :manifest (get by-verb "create")))
         pod-spec (fn [{:keys [kind spec]}]
                    (get-in spec (case kind "Pod" [] "CronJob" [:jobTemplate :spec :template :spec] [:template :spec])))]
@@ -152,8 +159,14 @@
       (is (= (set (concat (for [kind (conj makes-pods "RoleBinding")] ["create" "environment" kind])
                           (for [kind makes-pods] ["create" "account" kind])
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
-                          [["command" "get"] ["command" "create"] ["token"] ["impersonate" "account"] ["impersonate" "user"]]))
+                          (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
+                          [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
              (set found))))
+    (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
+      (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))
+    (testing "given those calls → a delete of all objects of a kind is asked about the kind, not one object"
+      (is (seq (filter #(asked? % "deletecollection") @calls)))
+      (is (not-any? #(and (asked? % "deletecollection") (str/includes? (nth (:args %) 3) "/")) @calls)))
     (testing "given those calls → each goes to the provider's server, and stores nothing"
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
@@ -175,3 +188,22 @@
           run (fn [settings args stdin] (if stdin invalid (asks settings args stdin)))
           answers (get-in (result-for {"tenant" run}) [:check/detail :wrong-answers])]
       (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
+
+(deftest ^{:stratum 2} what-a-grant-names-is-tried-by-that-name-test
+  (testing "given grants that name the provider's pod for commands and a Deployment for patches → each is tried by name"
+    (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
+                 {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}]
+          by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name])))
+          found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
+      (is (= (set (for [place ["environment" "account"]
+                        found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"] ["command" place "provider-pod" "create"]]]
+                    (into ["tenant"] found)))
+             (set (keys found)))))))
+
+(deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test
+  (doseq [[what listing allowed? outcome]
+          [["the cluster cannot list them all" (cluster/granting [] true) (constantly false) :check/unrun]
+           ["there is no answer" cluster/refused (constantly false) :check/unrun]
+           ["the cluster cannot list them all, and a pod was admitted" (cluster/granting [] true) (of-kind "Pod") :check/failed]]]
+    (testing (str "given a principal whose grants are asked for, and " what " → " (name outcome))
+      (is (= outcome (:check/outcome (result-for {"tenant" (principal an-account allowed? listing)})))))))
