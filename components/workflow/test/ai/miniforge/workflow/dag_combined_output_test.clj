@@ -21,9 +21,14 @@
    repo that is both the host repo and the run's checkout."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.response.interface :as response]
+   [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
+   [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
+   [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [babashka.fs :as fs]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,6 +40,12 @@
   {:a {:task/id :a}
    :b {:task/id :b :task/deps #{:a}}
    :c {:task/id :c}})
+
+(def ^{:stratum 0} workflow
+  {:workflow/id       :test
+   :workflow/version  "1.0.0"
+   :workflow/pipeline [{:phase phase-test-support/runner-test-plan}
+                       {:phase phase-test-support/runner-test-done}]})
 
 (defn ^{:stratum 0} repo-fixture
   "Run F with *repo* bound to a fresh repo on main holding README.md and
@@ -90,6 +101,16 @@
   (let [f (fs/file *repo* path)]
     (when (fs/exists? f) (slurp f))))
 
+(defn ^{:stratum 1} succeed-dag
+  "apply-dag-success on a run whose checkout is *repo*."
+  [dag-result]
+  (execution-dag/apply-dag-success
+   (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/worktree-path *repo*)
+   (merge {:success? true :artifacts []} dag-result)
+   nil
+   ctx/transition-to-completed
+   ctx/transition-to-failed))
+
 (deftest ^{:stratum 1} leaf-task-ids-test
   (testing "completed tasks no other task depends on, in a stable order"
     (is (= [:b :c] (combined/leaf-task-ids tasks #{:c :a :b}))))
@@ -139,4 +160,39 @@
     (is (= {:combined/status :unavailable :combined/missing [:b]}
            (combined/combine! (run-context {:c "task-c"}) tasks #{:a :b :c})))))
 
-(use-fixtures :each repo-fixture)
+(deftest ^{:stratum 2} apply-dag-success-lands-the-combined-output-test
+  (testing "the phase after the DAG starts with the tasks' work in the run's checkout"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          result (succeed-dag {:combined-output output})]
+      (is (not= :failed (:execution/status result)))
+      (is (= "c\n" (repo-file "src/c.txt"))))))
+
+(deftest ^{:stratum 2} apply-dag-success-fails-when-the-output-does-not-land-test
+  (testing "the run fails and keeps the DAG's spend and artifacts"
+    (task-branch! "task-c" "main" {"README.md" "task\n"})
+    (spit (fs/file *repo* "README.md") "local edit\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          result (succeed-dag {:combined-output output
+                               :artifacts       [{:artifact/id :task-artifact}]
+                               :metrics         {:tokens 7}})
+          error  (first (filter #(= :dag-combined-output-failed (:type %))
+                                (:execution/errors result)))]
+      (is (= :failed (:execution/status result)))
+      (is (str/includes? (:message error) "do not apply"))
+      (is (= :anomalies.workflow/dag-combined-output-failed
+             (response/last-anomaly (:execution/response-chain result))))
+      (is (= 7 (get-in result [:execution/metrics :tokens])))
+      (is (some #{{:artifact/id :task-artifact}} (:execution/artifacts result))))))
+
+(deftest ^{:stratum 2} apply-dag-success-warns-when-the-output-is-unavailable-test
+  (testing "a run whose checkout lacks a resumed task's work cannot complete clean"
+    (let [result (succeed-dag {:combined-output {:combined/status  :unavailable
+                                                 :combined/missing [:b]}})]
+      (is (not= :failed (:execution/status result)))
+      (is (true? (:execution/completed-with-warnings? result)))
+      (is (some #(= :dag-combined-output-unavailable (:type %)) (:execution/errors result))))))
+
+(use-fixtures :each
+  phase-test-support/with-workflow-phase-test-support
+  repo-fixture)
