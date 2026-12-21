@@ -90,4 +90,16 @@
     (is (false? (runtime/confirm! (assoc host :observe! (constantly :k8s) :retain! (constantly nil))
                                 owner choice receipt)))))
 
+(deftest ^{:stratum 1} unavailable-executors-never-widen-the-signed-set
+  (doseq [available [#{:docker :worktree} #{:worktree} #{}]]
+    (let [{:keys [host owner calls]} (scenario :governed #{:k8s :docker})
+          target (assoc host :available? (fn [executor]
+                                           (swap! calls conj executor)
+                                           (contains? available executor)))
+          choice (runtime/select target owner :kubernetes)]
+      (is (= [:kubernetes :docker] @calls))
+      (if (contains? available :docker)
+        (is (= {:owner owner :executor-type :docker :evidence/runtime-class :docker} choice))
+        (is (nil? choice))))))
+
 (comment ::runtime-contract)
