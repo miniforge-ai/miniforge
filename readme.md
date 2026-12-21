@@ -26,8 +26,9 @@ request and merge it.
 2. **Under whose authority.** A merge or a deploy that Miniforge performs needs
    a signed grant for one target and one use. A merge grant lasts 15 minutes
    and a deploy grant 30. Only a repository owner, member or collaborator can
-   ask for a change in a pull request comment. Anyone else's comment never
-   reaches an agent.
+   ask for a change in a pull request comment. Code that starts the PR monitor
+   can also trust named logins; `mf pr monitor` names none. Anyone else's
+   comment never reaches an agent.
 3. **In what isolation.** Each task works in its own git worktree. Running the
    task in a container is called governed mode, and it is not finished.
 4. **With what evidence.** Each run writes its phases, gate results and
