@@ -30,10 +30,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} default-ports
-  "Port implied by a URL scheme when the URL names none."
-  {"http" 80
-   "https" 443})
+(def ^{:stratum 0} ^:private wire-charset
+  "Charset of the CONNECT request and of the proxy's answer: HTTP/1 header
+   lines are ASCII."
+  "US-ASCII")
 
 (def ^{:stratum 0} ^:private connect-request
   "The CONNECT request for a `host:port` target."
@@ -43,6 +43,15 @@
   "How much of what a proxy sends is read in search of its final status.
    More than real headers need, and little enough to hold in memory."
   16384)
+
+(defn ^{:stratum 0} port
+  "The port `uri` names, or the one the JDK gives its scheme: 80 for http,
+   443 for https. Throws for a scheme the JDK has no handler for."
+  [^URI uri]
+  (let [named (.getPort uri)]
+    (if (neg? named)
+      (.getDefaultPort (.toURL uri))
+      named)))
 
 (defn- ^{:stratum 0} complete-lines
   "The lines in the character codes `chars`, without their line ends, each
@@ -82,19 +91,20 @@
   (let [proxy (URI. proxy-url)
         scheme (str/lower-case (.getScheme proxy))
         host (.getHost proxy)
-        port (if (neg? (.getPort proxy)) (get default-ports scheme) (.getPort proxy))
+        proxy-port (port proxy)
         target (.getAuthority (URI. url))]
-    (.connect socket (InetSocketAddress. host (int port)) (int timeout))
-    (let [connection ^Socket (if (= "https" scheme) (over-tls socket host port) socket)
-          answer ^BufferedReader (io/reader (.getInputStream connection) :encoding "US-ASCII")]
+    (.connect socket (InetSocketAddress. host (int proxy-port)) (int timeout))
+    (let [connection ^Socket (if (= "https" scheme) (over-tls socket host proxy-port) socket)
+          answer ^BufferedReader (io/reader (.getInputStream connection) :encoding wire-charset)]
       (doto (.getOutputStream connection)
-        (.write (.getBytes ^String (format connect-request target) "US-ASCII"))
+        (.write (.getBytes ^String (format connect-request target) ^String wire-charset))
         (.flush))
-      {:status (->> (repeatedly #(.read answer))
-                    (take max-answer-chars)
-                    (take-while nat-int?)
-                    complete-lines
-                    final-status)})))
+      (->> (repeatedly #(.read answer))
+           (take max-answer-chars)
+           (take-while nat-int?)
+           complete-lines
+           final-status
+           (hash-map :status)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

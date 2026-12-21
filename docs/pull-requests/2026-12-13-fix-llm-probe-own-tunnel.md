@@ -48,6 +48,9 @@ Adapter, in the `llm` component.
    3. An `https://` proxy is asked over TLS. Its certificate must be trusted
       and name the proxy.
    4. As before, the proxy URL's credentials are not sent.
+   5. `port` gives the port a URL names, or the JDK's default for its
+      scheme. The probe uses it too. A proxy scheme the JDK has no handler
+      for, such as `socks5`, is an error as before.
 2. `network_health.clj`: an https probe that uses a proxy goes through it.
    Other probes still use http-kit.
 3. `:keepalive -1` is gone from the probe's options. It kept http-kit from
@@ -61,8 +64,8 @@ not HTTP has no status, which counts as unreachable, as before.
 ## Testing Plan
 
 1. `proxy_connect_test.clj`, over local sockets: the request a proxy is sent,
-   how its answer is read, one that never ends, the deadline, and a proxy that
-   cannot be reached.
+   how its answer is read, one that never ends, the deadline, a proxy that
+   cannot be reached, one with a `socks5` scheme, and the default ports.
 2. `network_probe_proxy_test.clj` passes on http-kit 2.8.0 and 2.9.0.
 3. 24 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not, as it only keeps reading from a proxy that has

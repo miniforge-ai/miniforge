@@ -59,6 +59,13 @@
 (defn- ^{:stratum 0} plain-url [port]
   (str "http://127.0.0.1:" port))
 
+(deftest ^{:stratum 0} a-url-without-a-port-takes-its-scheme-default-test
+  (doseq [[url port] {"https://api.anthropic.com/" 443
+                      "HTTP://proxy.internal" 80
+                      "http://proxy.internal:3128" 3128}]
+    (testing url
+      (is (= port (sut/port (java.net.URI. url)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} ask
@@ -104,7 +111,10 @@
 (deftest ^{:stratum 1} a-proxy-that-cannot-be-reached-is-an-error-test
   (let [port (with-open [server (loopback-server)] (.getLocalPort server))]
     (is (instance? java.net.ConnectException
-                   (:error @(sut/request {:url target-url :proxy-url (plain-url port) :timeout long-timeout-ms}))))))
+                   (:error @(sut/request {:url target-url :proxy-url (plain-url port) :timeout long-timeout-ms})))))
+  (testing "given a proxy scheme with no default port → an error, not a thrown exception"
+    (is (instance? java.io.IOException
+                   (:error @(sut/request {:url target-url :proxy-url "socks5://127.0.0.1" :timeout long-timeout-ms}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

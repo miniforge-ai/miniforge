@@ -171,7 +171,7 @@
   (let [uri (java.net.URI. probe-url)
         scheme (some-> (.getScheme uri) str/lower-case)
         host (some-> (.getHost uri) str/lower-case)
-        port (if (neg? (.getPort uri)) (get proxy-connect/default-ports scheme) (.getPort uri))
+        port (proxy-connect/port uri)
         proxy (env-value env (if (= "https" scheme)
                                https-proxy-env-vars
                                http-proxy-env-vars))
