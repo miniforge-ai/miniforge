@@ -23,8 +23,9 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Patching a rule's files; committing them and opening the PR;
-            the refusal when the run cannot return to where it started
+   Layer 0: Patching a rule's files; writing its PR doc; committing them
+            and opening the PR, or restoring the files; refusals, the one
+            when the run cannot return to where it started included
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.anomaly.interface                  :as anomaly]
@@ -32,6 +33,7 @@
             [ai.miniforge.compliance-scanner.execute-patch  :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.messages       :as msg]
+            [ai.miniforge.compliance-scanner.symlink        :as symlink]
             [clojure.java.shell                              :as shell]
             [clojure.string                                  :as str]))
 
@@ -39,37 +41,71 @@
 
 (defn- ^{:stratum 0} patch-tasks!
   "Patch each task's file with its auto-fixable violations. Returns
-   `{:patched [{:file f :violations [...]}] :refused [<anomaly> ...]}`; a
+   `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]}`; a
    refused file was not patched. :violations holds only the violations that
    changed the file, and a file none of them changed is left out, so a
-   skipped violation is not counted as fixed."
+   skipped violation is not counted as fixed. :original is the file's text
+   before the patch, for `restore-patched!`."
   [repo-path tasks]
   (reduce (fn [acc task]
             (let [file   (get task :task/file)
                   viols  (filterv :auto-fixable? (get task :task/violations))
-                  result (patch/patch-file! repo-path file viols)]
+                  before (symlink/read-in-repo repo-path file)
+                  result (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))]
               (cond
                 (anomaly/anomaly? result) (update acc :refused conj result)
-                (seq result)              (update acc :patched conj {:file file :violations result})
+                (seq result)              (update acc :patched conj
+                                                  {:file file :violations result :original before})
                 :else                     acc)))
           {:patched [] :refused []}
           tasks))
 
-(defn- ^{:stratum 0} commit-and-open-pr!
+(defn- ^{:stratum 0} write-rule-pr-doc!
   "Write the PR doc for `patched`, one `{:file f :violations [...]}` per
-   patched file, commit the files with it on `branch`, push the branch and
-   open a PR. Returns
-   `{:pr-url :pr-doc :violations-fixed :files-changed}`."
-  [repo-path branch category title patched]
+   patched file, at `pr-doc-path`. Returns the path, or the anomaly
+   `pr-doc/write-pr-doc!` returns when it wrote nothing, such as for a path
+   through a link."
+  [repo-path branch category title patched pr-doc-path]
+  (let [auto-violations (vec (mapcat :violations patched))
+        content         (pr-doc/build-pr-doc branch category title (mapv :file patched)
+                                             (count auto-violations) auto-violations)]
+    (pr-doc/write-pr-doc! repo-path pr-doc-path content)))
+
+(defn- ^{:stratum 0} restore-patched!
+  "Write each file in `patched` back to its :original text, through no
+   link, so the fixes of a rule that opens no PR are not carried onto the
+   next rule's branch, and uncommitted edits the file held before its patch
+   are kept. Returns the anomaly of each file not restored."
+  [repo-path patched]
+  (into [] (keep #(symlink/write-in-repo! repo-path (:file %) (:original %))) patched))
+
+(defn- ^{:stratum 0} rollback-refusal
+  "The `:fault` anomaly for rule `rule-id`, a fix of which was not undone:
+   `execute!` runs no later rule, which could commit that fix."
+  [rule-id]
+  (anomaly/anomaly :fault (msg/t :execute/rollback-failed {:rule rule-id})
+                   {:file "." :reason :rollback-failed :rule/id rule-id}))
+
+(defn- ^{:stratum 0} halts?
+  "True when rule outcome `outcome` holds a `rollback-refusal`."
+  [outcome]
+  (boolean (some #(= :rollback-failed (get-in % [:anomaly/data :reason])) (:files-refused outcome))))
+
+(defn- ^{:stratum 0} dirty-refusal
+  "The `:conflict` anomaly for a repo whose tracked files hold uncommitted
+   changes: a fix to such a file would commit them with it."
+  [repo-path]
+  (anomaly/anomaly :conflict (msg/t :execute/dirty-tree-refused {:repo repo-path})
+                   {:file "." :reason :dirty-tree}))
+
+(defn- ^{:stratum 0} commit-and-open-pr!
+  "Commit `patched`, one `{:file f :violations [...]}` per patched file,
+   with the PR doc at `pr-doc-path` on `branch`, push the branch and open a
+   PR. Returns `{:pr-url :pr-doc :violations-fixed :files-changed}`."
+  [repo-path branch category title patched pr-doc-path]
   (let [pr-title         (str "fix: [" category "] " title " compliance pass")
         patched-files    (mapv :file patched)
-        auto-violations  (vec (mapcat :violations patched))
-        violations-fixed (count auto-violations)
-        ;; Write PR doc
-        pr-doc-path      (pr-doc/pr-doc-filename category title)
-        pr-doc-content   (pr-doc/build-pr-doc branch category title patched-files
-                                              violations-fixed auto-violations)
-        _                (pr-doc/write-pr-doc! repo-path pr-doc-path pr-doc-content)
+        violations-fixed (count (mapcat :violations patched))
         all-files        (conj patched-files pr-doc-path)]
     ;; Stage changed files + PR doc
     (apply git/git! repo-path "add" all-files)
@@ -119,20 +155,36 @@
    and :files-refused, the anomaly of each file not patched because it is, or
    sits under, a symbolic link, or could not be read or written. A refused
    file, or one none of whose fixes applied, is not staged or counted, and
-   when no file is patched no commit, push or PR is made."
+   when no file is patched no commit, push or PR is made. The PR doc's path
+   is checked before any file is patched (`symlink/create-refusal`): when
+   it may not be written, its anomaly joins :files-refused and no file is
+   patched. When the write itself fails after patching, its anomaly joins
+   :files-refused and each patched file is restored (`restore-patched!`);
+   a file not restored is refused too, with a `rollback-refusal` on which
+   `execute!` stops. Either way no commit, push or PR is made, so nothing
+   is counted as fixed."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
     (git/create-rule-branch! repo-path branch)
-    (let [auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) tasks)
-          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)]
+    (let [pr-doc-path (pr-doc/pr-doc-filename category title)
+          unwritable  (symlink/create-refusal repo-path pr-doc-path)
+          auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
+          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
+          written     (when (seq patched)
+                        (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
+          doc-refused (or unwritable (when (anomaly/anomaly? written) written))
+          unrestored  (when (and doc-refused (seq patched)) (restore-patched! repo-path patched))
+          refusals    (cond-> (into refused unrestored)
+                        doc-refused      (conj doc-refused)
+                        (seq unrestored) (conj (rollback-refusal rule-id)))]
       (merge {:rule/id          rule-id
               :branch           branch
               :violations-fixed 0
               :files-changed    0
-              :files-refused    refused}
-             (when (seq patched)
-               (commit-and-open-pr! repo-path branch category title patched))))))
+              :files-refused    refusals}
+             (when (string? written)
+               (commit-and-open-pr! repo-path branch category title patched pr-doc-path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -150,10 +202,14 @@
 
    Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)
    and :files-refused, the anomaly of each file not patched because it is, or
-   sits under, a symbolic link, or could not be read or written. :prs holds
-   the result of each rule that opened
-   a PR; a rule with no file patched, because each was refused or none of its
-   fixes applied, opened none and is left out, though its refusals are counted.
+   sits under, a symbolic link, or could not be read or written, and of each
+   PR doc not written for the same reasons or because its path leaves the
+   repo. :prs holds the result of each rule that opened a PR; a rule with no
+   file patched, because each was refused or none of its fixes applied, or
+   whose PR doc was not written, opened none and is left out, though its
+   refusals are counted. When tracked files hold uncommitted changes
+   (`git/clean-tree?`), no rule is run and :files-refused holds only the
+   `dirty-refusal`. A rule whose fix was not undone ends the run (`halts?`).
 
    Each rule runs on its own branch from origin/main. When the rules are
    done, the repo is switched back to the branch or commit it started on
@@ -163,16 +219,23 @@
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
         by-rule    (group-by :task/rule-id auto-tasks)]
-    (if (empty? by-rule)
+    (cond
+      (empty? by-rule)
       {:prs [] :violations-fixed 0 :files-changed 0 :files-refused []}
+
+      (not (git/clean-tree? repo-path))
+      {:prs [] :violations-fixed 0 :files-changed 0 :files-refused [(dirty-refusal repo-path)]}
+
+      :else
       (let [start    (git/start-ref repo-path)
-            outcomes (mapv (fn [[rule-id tasks]]
-                             (let [first-v (first (get (first tasks) :task/violations []))]
-                               (fix-and-pr-for-rule! repo-path rule-id
-                                                     (get first-v :rule/category "0")
-                                                     (get first-v :rule/title (name rule-id))
-                                                     tasks)))
-                           by-rule)
+            outcomes (reduce (fn [acc [rule-id tasks]]
+                               (let [first-v (first (get (first tasks) :task/violations []))
+                                     outcome (fix-and-pr-for-rule! repo-path rule-id
+                                                                   (get first-v :rule/category "0")
+                                                                   (get first-v :rule/title (name rule-id))
+                                                                   tasks)]
+                                 (cond-> (conj acc outcome) (halts? outcome) reduced)))
+                             [] by-rule)
             returned (and start (git/return-to! repo-path start))]
         {:prs              (filterv :pr-url outcomes)
          :violations-fixed (transduce (map :violations-fixed) + 0 outcomes)
