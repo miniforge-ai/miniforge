@@ -91,7 +91,7 @@
   "The task capsule did not run the agent CLI: {reason}"
 
   :capsule/exec-result-malformed
-  "The task capsule's executor reported success with no exit code, so the call counts as failed: {result}"
+  "The task capsule's executor reported success with no integer exit code, so the call counts as failed: {result}"
 
   :capsule/exec-argv-failed
   "The task capsule's executor gave no exec command for the agent CLI: {reason}"
