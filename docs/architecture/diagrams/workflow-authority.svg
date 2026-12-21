@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#18364e">
+  <title id="title">Who can start the next action?</title>
+  <desc id="desc">A protected controller verifies fixed claims and current authority before dispatch. Workloads cannot access signing keys or change the controller’s records. The controller checks evidence of actual execution.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#34658b" d="M0 0 10 5 0 10Z"/></marker>
+    <style>
+      .label { font-size: 17px; font-weight: bold; letter-spacing: 1.6px }
+      .heading { font-size: 27px; font-weight: bold }
+      .flow { fill: none; stroke: #34658b; stroke-width: 3; marker-end: url(#arrow) }
+      .target { stroke-width: 2.5; stroke-dasharray: 2 7; stroke-linecap: round }
+      .note { font-size: 19px; fill: #415d72 }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="#fff"/>
+  <rect width="1440" height="110" fill="#1e5f96"/>
+  <text x="52" y="36" fill="#cceaff" class="label">MINIFORGE  /  ATTESTED WORKFLOW IDENTITY</text>
+  <text x="52" y="84" fill="white" font-size="40" font-weight="bold">Who can start the next action?</text>
+  <text x="1386" y="37" class="label" text-anchor="end" fill="white">PROPOSED  /  N1 §2.34</text>
+
+  <rect x="365" y="149" width="718" height="632" rx="20" fill="#f1f7fc" stroke="#1e5f96" class="target"/>
+  <g transform="translate(400 193)" fill="#1e5f96">
+    <path d="M4-10v-7a9 9 0 0 1 18 0v7" fill="none" stroke="#1e5f96" stroke-width="4"/>
+    <rect y="-11" width="26" height="20" rx="3"/>
+    <text x="40" y="6" class="label">PROTECTED CONTROLLER</text>
+  </g>
+  <text x="1048" y="199" text-anchor="end" class="note">Workloads have no write access.</text>
+
+  <g transform="translate(48 243)">
+    <text class="label" fill="#1e5f96">REQUESTS</text>
+    <text y="46" class="heading">Start a run</text>
+    <text y="83">CLI, API or hosted job</text>
+    <text y="115">submits work for an</text>
+    <text y="147">authenticated actor.</text>
+    <path class="flow" d="M246 93H347"/>
+    <text y="273" class="heading">Resume a run</text>
+    <text y="310">Load the signed run.</text>
+    <text y="342">Match the checkpoint</text>
+    <text y="374">to protected state.</text>
+    <path class="flow" d="M246 321H291V154H347"/>
+    <text y="436" class="note">A flag can assert the mode.</text>
+    <text y="465" class="note">It cannot change it.</text>
+  </g>
+
+  <rect x="400" y="230" width="648" height="201" rx="12" fill="#dcecff" stroke="#477fae" class="target"/>
+  <g transform="translate(426 268)">
+    <text class="heading">Signed once per run</text>
+    <text x="593" text-anchor="end" class="label" fill="#1e5f96">IDENTITY</text>
+    <text y="43">Workflow UUID, tenant, principal and authority root</text>
+    <text y="78">Digests of the definition, spec, contract and intent</text>
+    <text y="113">Mode, isolation, allowed runtimes and constraints</text>
+    <text y="148">Policy baseline and any recovery link</text>
+  </g>
+  <path class="flow" d="M724 432V481"/>
+  <text x="743" y="463" class="note">Verify the signature and claims.</text>
+  <rect x="400" y="487" width="648" height="167" rx="12" fill="#fff1c9" stroke="#a77b16" class="target"/>
+  <g transform="translate(426 526)">
+    <text class="heading">Checked at each dispatch</text>
+    <text x="593" text-anchor="end" class="label" fill="#78510d">AUTHORITY</text>
+    <text y="42">Current actor, policy, revocation and run status</text>
+    <text y="76">Active attempt UUID and increasing fence generation</text>
+    <text y="110">Grant for this exact action, target and payload</text>
+  </g>
+  <path class="flow" d="M724 655V695"/>
+  <rect x="400" y="701" width="648" height="58" rx="10" fill="#fbe3df"/>
+  <text x="724" y="738" text-anchor="middle" font-weight="bold" fill="#942b23">Any failed check blocks dispatch.</text>
+
+  <g transform="translate(1126 243)">
+    <text class="label" fill="#1e5f96">WORKLOAD</text>
+    <text y="46" class="heading">Allowed runtime</text>
+    <rect y="76" width="268" height="151" rx="12" fill="#d7efdf" stroke="#288460" class="target"/>
+    <g transform="translate(134 123)" text-anchor="middle" fill="#115c43">
+      <path d="M-26-13 0-26 26-13V14L0 27-26 14Z M-26-13 0 0 26-13 M0 0V27" fill="none" stroke="#11694c" stroke-width="3.5"/>
+      <text y="65" font-weight="bold">Governed</text>
+      <text y="92" font-size="20">One capsule per task</text>
+    </g>
+    <text x="134" y="269" class="note" text-anchor="middle">or, with a signed local claim</text>
+    <rect y="294" width="268" height="100" rx="12" fill="#f3f4f6" stroke="#667a8c" class="target"/>
+    <text x="134" y="335" text-anchor="middle" font-weight="bold">Local</text>
+    <text x="134" y="369" text-anchor="middle" font-size="20">Host execution</text>
+    <text y="449" class="note">Record which runtime</text>
+    <text y="478" class="note">actually did the work.</text>
+  </g>
+  <path d="M1049 567H1104" fill="none" stroke="#34658b" stroke-width="3"/>
+  <path class="flow" d="M1104 567V391H1121"/>
+  <path class="flow" d="M1104 567V588H1121"/>
+  <text x="50" y="828" font-weight="bold">The controller must protect its keys and prevent rollback, even by workloads running as the same user.</text>
+  <text x="50" y="865" class="note">If the deployment cannot provide that protection, refuse admission in either mode.  ·  N4 §5.6  /  N10 §1.1  /  N11 §7</text>
+</svg>

@@ -33,6 +33,7 @@
         ai.miniforge/opsv-provider-github {:local/root "../../components/opsv-provider-github"}
         ai.miniforge/logging {:local/root "../../components/logging"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/response {:local/root "../../components/response"}
         ai.miniforge/response-chain {:local/root "../../components/response-chain"}
         ai.miniforge/boundary {:local/root "../../components/boundary"}

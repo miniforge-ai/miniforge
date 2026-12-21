@@ -43,6 +43,7 @@
   (:require [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.gates :as gates]
             [ai.miniforge.agent.reviewer.issues :as issues]
+            [ai.miniforge.agent.usage :as usage]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.schema.interface :as schema]
             [malli.core :as m]))
@@ -145,18 +146,18 @@
     (assoc :review/out-of-scope-observations out-of-scope-observations)))
 
 (defn ^{:stratum 0} build-review-result
-  "Build the final result map with metrics."
-  [review counts duration tokens & {:keys [cost-usd]}]
+  "Build the final result map with metrics. `spent` may hold the cost and
+   the markers of a `usage/total`."
+  [review counts duration tokens & {:as spent}]
   {:status :success
    :output review
    :artifact review
-   :metrics (cond-> {:decision (:review/decision review)
-                     :gates-passed (:passed counts)
-                     :gates-failed (:failed counts)
-                     :gates-total (:total counts)
-                     :duration-ms duration
-                     :tokens tokens}
-              cost-usd (assoc :cost-usd cost-usd))})
+   :metrics (usage/with-spend {:decision (:review/decision review)
+                               :gates-passed (:passed counts)
+                               :gates-failed (:failed counts)
+                               :gates-total (:total counts)
+                               :duration-ms duration}
+                              (assoc spent :tokens tokens))})
 
 ;; Phase-lifecycle telemetry
 (defn ^{:stratum 0} enter-review
@@ -276,15 +277,14 @@
                   {:code code}
                   data)})
    :metrics
-   (cond-> {:decision (:decision gate-result)
-            :gates-passed (:passed counts)
-            :gates-failed (:failed counts)
-            :gates-total (:total counts)
-            :duration-ms duration
-            :tokens tokens}
-     cost-usd (assoc :cost-usd cost-usd)
-     (:usage-unavailable? normalized) (assoc :usage-unavailable? true)
-     (:cost-unavailable? normalized) (assoc :cost-unavailable? true))))
+   (usage/with-spend {:decision (:decision gate-result)
+                      :gates-passed (:passed counts)
+                      :gates-failed (:failed counts)
+                      :gates-total (:total counts)
+                      :duration-ms duration}
+                     (assoc (select-keys normalized [:usage-unavailable? :cost-unavailable?])
+                            :tokens tokens
+                            :cost-usd cost-usd))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

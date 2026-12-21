@@ -18,13 +18,16 @@
 (ns release
   "Release and stability tagging tasks.
 
-   Two distinct concerns:
+   Three tasks:
    - stable!  — Run full test suite, tag as stable if green. For poly change detection.
+   - tag-ci-commit! — Tag the commit main CI just passed as stable; ci.yml
+                runs it once every other job has passed (see ci-stable-tag).
    - cut!     — Tag a DateVer release + stable tag, push to trigger CI + Homebrew.
                 Runs no tests itself: it refuses unless HEAD's ci.yml push run
                 on main passed (see release-gate)."
   (:require
    [babashka.process :as p]
+   [ci-stable-tag]
    [clojure.string :as str]
    [release-gate]))
 
@@ -53,7 +56,20 @@
         n     (inc (reduce max 0 taken))]
     (format "%d.%02d.%02d.%d" (.getYear date) (.getMonthValue date) (.getDayOfMonth date) n)))
 
+(def ^{:stratum 0} stable-checks
+  "The bb tasks a commit must pass before anyone tags it stable by hand:
+   Polylith's tagging guide asks that `poly check` succeed, all code
+   compile and all tests pass. The tests load only the code they require,
+   so `compile` runs as well. Main CI runs the same checks as jobs."
+  ["poly:check" "compile" "test:all"])
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} failed-stable-check
+  "Run `stable-checks` in order, stopping at the first that fails: that
+   task's name, or nil when all pass."
+  []
+  (some #(when-not (zero? (:exit (p/sh {:inherit true} "bb" %))) %) stable-checks))
 
 (defn- ^{:stratum 1} datever []
   (let [now    (java.time.LocalDate/now)
@@ -66,26 +82,46 @@
 (defn- ^{:stratum 1} clean-working-tree? []
   (str/blank? (sh "git" "status" "--porcelain")))
 
+(defn ^{:stratum 1} tag-ci-commit!
+  "Tag `sha` stable after main CI's run `run-id` passed every job, unless
+   a stable tag already points at it. Runs no tests: ci.yml's stable-tag
+   job calls it only after all its other jobs passed. Gives the plan it
+   acted on; {:error msg} when origin's tags cannot be listed. A failed
+   `git tag` or push throws."
+  [sha run-id]
+  (let [listed (sh "git" "ls-remote" "--tags" "origin")
+        plan (if (nil? listed)
+               {:error "Could not list origin's tags; not tagging."}
+               (ci-stable-tag/plan (java.time.LocalDate/now java.time.ZoneOffset/UTC)
+                                   sha run-id listed))]
+    (when-let [tag (:tag plan)]
+      (p/shell "git" "-c" (str "user.name=" (:name ci-stable-tag/tagger))
+               "-c" (str "user.email=" (:email ci-stable-tag/tagger))
+               "tag" "-a" tag sha "-m" (:message plan))
+      (p/shell "git" "push" "origin" (str "refs/tags/" tag)))
+    (println (or (:error plan) (:skip plan) (str "Pushed " (:tag plan))))
+    plan))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Stable tag — run tests, tag if green
 (defn ^{:stratum 2} stable!
-  "Run the full test suite (brick + project + integration). If green,
-   push a stable-YYYYMMDD tag so poly only tests changed bricks."
+  "Run `stable-checks`: poly check, compile, then the full test suite (brick,
+   project integration and development). If all pass, push a
+   stable-YYYYMMDD tag so poly only tests changed bricks."
   []
   (when-not (on-main?)
     (println "Must be on main to tag stable.")
     (System/exit 1))
-  (println "Running full test suite...")
-  (let [{:keys [exit]} (p/sh {:inherit true} "bb" "test:all")]
-    (if-not (zero? exit)
-      (do (println "Tests failed — not tagging.")
-          (System/exit 1))
-      (let [tag (str "stable-" (today-str))]
-        (println (str "All tests green. Tagging " tag "..."))
-        (p/shell "git" "tag" "-a" tag "-m" (str "Stable: " tag " — full suite green"))
-        (p/shell "git" "push" "origin" tag)
-        (println (str "Pushed " tag))))))
+  (println "Running poly check, compile and the full test suite...")
+  (if-let [failed (failed-stable-check)]
+    (do (println (str "bb " failed " failed — not tagging."))
+        (System/exit 1))
+    (let [tag (str "stable-" (today-str))]
+      (println (str "All checks green. Tagging " tag "..."))
+      (p/shell "git" "tag" "-a" tag "-m" (str "Stable: " tag " — full suite green"))
+      (p/shell "git" "push" "origin" tag)
+      (println (str "Pushed " tag)))))
 
 ;; Release — version tag + stable tag, push to trigger CI
 (defn ^{:stratum 2} cut!

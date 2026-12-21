@@ -5,7 +5,6 @@
   (:require
    [ai.miniforge.audit-sink.conformance-targets :as targets]
    [ai.miniforge.audit-sink.interface :as sut]
-   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -69,10 +68,10 @@
            (outcomes (sut/run-conformance {:make-target #(dissoc (targets/memory-target) :rewrite! :delete!)}))))))
 
 (deftest ^{:stratum 2} a-sink-that-throws-fails-each-check-test
-  (testing "given a sink that throws → each check fails with what it threw, and every check still runs"
+  (testing "given a sink that throws → each check fails with the class it threw, and every check still runs"
     (let [results (sut/run-conformance {:make-target targets/throwing-target})]
       (is (= (every-check :check/failed) (outcomes results)))
-      (is (every? #(str/includes? (get-in % [:check/detail :thrown] "") targets/thrown-message) results)))))
+      (is (= [{:thrown "clojure.lang.ExceptionInfo"}] (distinct (map :check/detail results)))))))
 
 (deftest ^{:stratum 2} a-target-that-refuses-tampering-passes-detection-test
   (testing "given storage that refuses every rewrite and deletion → every check passes, each detection by its refusal"
@@ -127,10 +126,10 @@
            (outcomes (sut/run-conformance {:make-target targets/faultless-target}))))))
 
 (deftest ^{:stratum 2} a-target-that-cannot-be-made-fails-each-check-test
-  (testing "given a make-target that throws → each check fails with what it threw, and every check still runs"
+  (testing "given a make-target that throws → each check fails with the class it threw, and every check still runs"
     (let [results (sut/run-conformance {:make-target #(throw (ex-info targets/thrown-message {}))})]
       (is (= (every-check :check/failed) (outcomes results)))
-      (is (every? #(str/includes? (get-in % [:check/detail :thrown] "") targets/thrown-message) results)))))
+      (is (= [{:thrown "clojure.lang.ExceptionInfo"}] (distinct (map :check/detail results)))))))
 
 (deftest ^{:stratum 2} a-sink-that-caches-its-writes-passes-every-check-test
   (testing "given a sink that serves reads from its own writes until a restart → every check passes"

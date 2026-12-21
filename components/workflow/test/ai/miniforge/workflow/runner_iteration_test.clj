@@ -112,7 +112,9 @@
 
 (deftest ^{:stratum 1} rate-limited-detects-rate-limit-test
   (testing "detects 'rate limit' phrase"
-    (is (true? (rate-limited? "You've hit your rate limit")))))
+    (is (true? (rate-limited? "You've hit your rate limit"))))
+  (testing "detects the Claude CLI weekly limit"
+    (is (true? (rate-limited? "You've hit your weekly limit · resets Dec 13, 3pm (UTC)")))))
 
 (deftest ^{:stratum 1} rate-limited-detects-quota-exceeded-test
   (testing "detects quota exceeded"

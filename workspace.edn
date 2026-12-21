@@ -4,8 +4,10 @@
  :compact-views #{}
  :vcs {:name "git"
        :auto-add false}
- :tag-patterns {:stable "stable/*"
-                :release "v[0-9]*"}
+ ;; Polylith's documented defaults. Poly searches for each pattern inside
+ ;; every tag and branch name on a commit, so both need their `^`.
+ :tag-patterns {:stable "^stable-.*"
+                :release "^v[0-9].*"}
  ;; Polylith's built-in clojure.test runner aborts a project's entire brick
  ;; list as soon as one test namespace reports an error or failure. This
  ;; runner behaves identically but runs every namespace in the project to
@@ -25,14 +27,19 @@
                                 ;; llm's own tests require agent, a test-only dependency this
                                 ;; project does not contain; projects that do test llm.
                                 :test {:exclude ["llm"]}}
-            ;; Opt-in development-agent environments (#2439). No base yet, so
-            ;; every brick is listed; no default project may depend on them.
+            ;; Opt-in development-agent environments and model transport (#2439).
+            ;; No default project may depend on these bricks.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-environment-kubernetes"
+                                  :necessary ["effect-transaction" "worker-model" "worker-model-http"
+                                              "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "audit-sink" "content-hash"
+                                              "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "latency" "ledger-store" "messages" "subprocess" "tenancy"]}
+                                              "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
+                                              "redaction" "registry-scope" "response" "subprocess" "tenancy"]
+                                  ;; llm's own tests need the agent brick, which this project
+                                  ;; does not include; they run in the projects that include it.
+                                  :test {:exclude ["llm"]}}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"

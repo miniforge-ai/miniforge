@@ -41,6 +41,7 @@
     (result/ok {:available? false :reason (:message error) :error error}))
   (acquire-environment! [_this _task-id _config] (selection-failure error))
   (execute! [_this _environment-id _command _opts] (selection-failure error))
+  (exec-argv [_this _environment-id _command _opts] (selection-failure error))
   (copy-to! [_this _environment-id _local-path _remote-path] (selection-failure error))
   (copy-from! [_this _environment-id _remote-path _local-path] (selection-failure error))
   (release-environment! [_this _environment-id] (selection-failure error))

@@ -142,7 +142,10 @@
   (let [command (build-command "bb-uberjar" ":project" "miniforge-core")]
     (run-build-command! command "❌ Build failed with exit code:")))
 
-(defn ^{:stratum 2} compile-all []
-  (println "⚙️  Compiling all code for syntax check...")
-  (let [command (build-command "compile-all")]
-    (run-build-command! command "❌ Compilation failed with exit code:")))
+(defn ^{:stratum 2} compile-all
+  "Compile the Polylith test runner, then the workspace's source, exiting
+   non-zero at the first that fails."
+  []
+  (println "⚙️  Compiling all code...")
+  (doseq [task ["compile-all" "compile-bricks/compile-all"]]
+    (run-build-command! (build-command task) "❌ Compilation failed with exit code:")))

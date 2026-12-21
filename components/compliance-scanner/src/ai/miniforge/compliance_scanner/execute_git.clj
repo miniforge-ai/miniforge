@@ -22,7 +22,7 @@
 
    Layer 0: Git command runner + branch-slug helper
    Layer 1: Branch setup (reset to origin/main, create rule branch) and the
-            clean-tree check"
+            clean-tree check, and the return to where the run started"
   (:require [clojure.java.shell :as shell]
             [clojure.string     :as str]))
 
@@ -82,3 +82,24 @@
           [(git! repo-path "status" "--porcelain" "--untracked-files=no")
            (git! repo-path "status" "--porcelain" "--untracked-files=normal" "--"
                  ":(exclude).miniforge" ":(exclude)docs/compliance")]))
+
+(defn ^{:stratum 1} start-ref
+  "Where HEAD is in repo-path: `[:branch name]`, the local branch's own
+   name from `git symbolic-ref`, or `[:commit sha]` when HEAD is detached
+   (exit 1). Not `rev-parse --abbrev-ref`: when a tag shares the branch's
+   name it gives `heads/<name>`, which `git switch` refuses. Nil when git
+   cannot tell, as outside a repo."
+  [repo-path]
+  (let [{:keys [exit out]} (git! repo-path "symbolic-ref" "--quiet" "HEAD")]
+    (case exit
+      0 [:branch (str/replace-first (str/trim out) "refs/heads/" "")]
+      1 (let [{:keys [exit out]} (git! repo-path "rev-parse" "--verify" "--quiet" "HEAD")]
+          (when (zero? exit) [:commit (str/trim out)]))
+      nil)))
+
+(defn ^{:stratum 1} return-to!
+  "Switch repo-path back to `start`, a `start-ref`. True when git did."
+  [repo-path [kind ref]]
+  (zero? (:exit (if (= :branch kind)
+                  (git! repo-path "switch" ref)
+                  (git! repo-path "switch" "--detach" ref)))))

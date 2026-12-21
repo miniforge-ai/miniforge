@@ -20,11 +20,15 @@
    Verifies with-session dispatches correctly between host and capsule modes."
   (:require
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
-   [ai.miniforge.dag-executor.result :as result]))
+   [ai.miniforge.dag-executor.result :as result])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute PosixFilePermissions]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,21 +40,16 @@
     (.delete f)))
 
 (defn- ^{:stratum 0} local-cat-exec!
-  "Stub exec! that reads 'cat <path>' from the local filesystem.
-   Handles single-quoted paths produced by shell-quote (e.g. cat '/tmp/foo').
-   All other commands (mkdir, rm, git status, etc.) succeed with empty output.
-   Used for tests that need a real workdir on disk without a live executor."
+  "Stub exec! that runs file reads (`cat '<path>' ...`, with a path quoted
+   by shell-quote) in a local shell, so they read the local filesystem as
+   they would read the capsule's. All other commands (mkdir, rm, git
+   status, etc.) succeed with empty output. Used for tests that need a
+   real workdir on disk without a live executor."
   [_executor _env-id cmd _opts]
-  (if (str/starts-with? cmd "cat ")
-    (let [raw  (subs cmd 4)
-          path (if (and (str/starts-with? raw "'") (str/ends-with? raw "'"))
-                 (subs raw 1 (dec (count raw)))
-                 raw)
-          f    (io/file path)]
+  (if (str/starts-with? cmd "cat '")
+    (let [{:keys [exit out err]} (shell/sh "sh" "-c" cmd)]
       {:ok?  true
-       :data {:exit-code (if (.exists f) 0 1)
-              :stdout    (if (.exists f) (slurp f) "")
-              :stderr    ""}})
+       :data {:exit-code exit :stdout out :stderr err}})
     {:ok? true :data {:exit-code 0 :stdout "" :stderr ""}}))
 
 ;; run-session is private; accessed via ns-resolve for white-box testing.
@@ -74,6 +73,10 @@
    artifact-session's private var so the mock always frames stdout with
    the real boundary (white-box access, same pattern as run-session*)."
   @(ns-resolve 'ai.miniforge.agent.artifact-session 'capsule-output-boundary))
+
+(def ^{:stratum 0} ^:private capsule-cleanup-command
+  "The command that removes the session directory under `capsule-workdir`."
+  (str "rm -rf " (file-artifacts/shell-quote "/workspace/.miniforge-session")))
 
 (def ^{:stratum 0} ^:private artifact-edn-stdout
   "{:code/id \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\" :code/description \"test\"}")
@@ -211,8 +214,6 @@
     (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-warn-" (random-uuid))
           plan-file (io/file dir ".miniforge" "plan.edn")]
       (.mkdirs (.getParentFile plan-file))
-      ;; Write a minimal parseable plan artifact to the capsule workdir
-      (spit plan-file "{:plan/summary \"stub\" :plan/tasks []}")
       (try
         (let [session {:workdir           dir
                        :explicit-workdir? true
@@ -225,7 +226,11 @@
               err    (java.io.StringWriter.)
               result (binding [*err* err]
                        (run-session* session
-                                     (constantly :ok)
+                                     ;; The session writes a minimal parseable
+                                     ;; plan artifact to the capsule workdir
+                                     (fn [_session]
+                                       (spit plan-file "{:plan/summary \"stub\" :plan/tasks []}")
+                                       :ok)
                                      session/read-capsule-session-outputs
                                      (constantly nil)   ; cleanup noop
                                      :capsule))]
@@ -257,8 +262,82 @@
                           :capsule))
           ;; Both sources absent → WARN must have been written
           (is (str/includes? (str err) "WARN: no artifact found")
-              "WARN must fire when both MCP and worktree artifacts are absent"))
+              "WARN must fire when both MCP and worktree artifacts are absent")
+          (is (not (str/includes? (str err) "could not read role file"))
+              "a missing role file is absent, not a failed read"))
         (finally
+          (delete-dir! dir))))))
+
+(deftest ^{:stratum 1} capsule-role-file-with-unread-baseline-is-not-written-test
+  (testing "an unchanged role file whose pre-session read failed is not the session's"
+    ;; A failed read must not look like a missing file: the earlier
+    ;; session's implement.edn would then count as written by this one.
+    (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-unread-" (random-uuid))
+          implement (io/file dir ".miniforge" "implement.edn")
+          failed    (atom false)
+          exec!     (fn [executor env-id cmd opts]
+                      (if (and (str/includes? cmd "implement.edn") (compare-and-set! failed false true))
+                        (result/err :exec-failed "container not ready")
+                        (local-cat-exec! executor env-id cmd opts)))]
+      (.mkdirs (.getParentFile implement))
+      (spit implement "{:code/summary \"an earlier session's\" :code/files []}")
+      (try
+        (let [session {:workdir           dir
+                       :explicit-workdir? true
+                       :capsule?          true
+                       :artifact-path     (str dir "/.miniforge-session/artifact.edn")
+                       :exec!             exec!
+                       :executor          ::stub
+                       :environment-id    "env-3"}
+              err    (java.io.StringWriter.)
+              result (binding [*err* err]
+                       (run-session* session
+                                     (constantly :ok)
+                                     session/read-capsule-session-outputs
+                                     (constantly nil)
+                                     :capsule))]
+          (is (true? @failed) "the pre-session read of implement.edn failed")
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "without a baseline, the unchanged file is not the session's output")
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (delete-dir! dir))))))
+
+(deftest ^{:stratum 1} capsule-role-file-in-unsearchable-dir-is-not-written-test
+  (testing "a role file in a .miniforge/ that cannot be searched is not the session's"
+    ;; `test ! -e` also succeeds when it cannot search the directory. Read
+    ;; as missing, an earlier session's implement.edn would count as
+    ;; written once the session restored the permission.
+    (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-noexec-" (random-uuid))
+          roles     (io/file dir ".miniforge")
+          implement (io/file roles "implement.edn")
+          set-mode! #(Files/setPosixFilePermissions (.toPath roles) (PosixFilePermissions/fromString %))]
+      (.mkdirs roles)
+      (spit implement "{:code/summary \"an earlier session's\" :code/files []}")
+      (set-mode! "rw-------")
+      (try
+        (is (not (.exists implement)) "precondition: the test does not run as root")
+        (let [session {:workdir           dir
+                       :explicit-workdir? true
+                       :capsule?          true
+                       :artifact-path     (str dir "/.miniforge-session/artifact.edn")
+                       :exec!             local-cat-exec!
+                       :executor          ::stub
+                       :environment-id    "env-4"}
+              err    (java.io.StringWriter.)
+              result (binding [*err* err]
+                       (run-session* session
+                                     (fn [& _] (set-mode! "rwx------") :ok)
+                                     session/read-capsule-session-outputs
+                                     (constantly nil)
+                                     :capsule))]
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "without a baseline, the unchanged file is not the session's output")
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (set-mode! "rwx------")
           (delete-dir! dir))))))
 
 (deftest ^{:stratum 1} shell-commands-quote-paths-with-spaces-test
@@ -282,10 +361,22 @@
           (is (str/includes? cmd (str "'" workdir))
               (str "workdir not quoted in command: " cmd)))))))
 
-;------------------------------------------------------------------------------ Layer 2
+(deftest ^{:stratum 1} with-session-governed-cleanup-on-exception-test
+  (testing "capsule session cleans up even on exception"
+    (let [log (atom [])
+          exec! (mock-execute! log)
+          context {:execution/mode :governed
+                   :execution/executor :mock
+                   :execution/environment-id "env-789"
+                   :execution/worktree-path capsule-workdir
+                   :execution/execute-fn exec!}]
+      (is (thrown? Exception
+            (session/with-session context
+              (fn [_session]
+                (throw (ex-info "test error" {}))))))
+      (is (some #(= capsule-cleanup-command %) @log)))))
 
-(def ^{:stratum 2} ^:private capsule-cleanup-command
-  (str "rm -rf " (file-artifacts/shell-quote capsule-session-dir)))
+;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} with-session-governed-mode-test
   (testing "governed mode with executor uses capsule session"
@@ -365,23 +456,6 @@
           artifact (session/read-capsule-worktree-artifact s :implement)]
       (is (= :already-implemented (:status artifact)))
       (is (= "already there" (:summary artifact))))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(deftest ^{:stratum 3} with-session-governed-cleanup-on-exception-test
-  (testing "capsule session cleans up even on exception"
-    (let [log (atom [])
-          exec! (mock-execute! log)
-          context {:execution/mode :governed
-                   :execution/executor :mock
-                   :execution/environment-id "env-789"
-                   :execution/worktree-path capsule-workdir
-                   :execution/execute-fn exec!}]
-      (is (thrown? Exception
-            (session/with-session context
-              (fn [_session]
-                (throw (ex-info "test error" {}))))))
-      (is (some #(= capsule-cleanup-command %) @log)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

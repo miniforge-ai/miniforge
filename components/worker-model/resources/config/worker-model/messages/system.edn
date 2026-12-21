@@ -1,0 +1,4 @@
+{:worker-model/messages
+ {:anomalies.worker-model/invalid-request "Invalid native worker model request"
+  :anomalies.worker-model/model-refused "The native worker model request was refused"
+  :anomalies.worker-model/authority-unavailable "The native worker model authority is unavailable"}}

@@ -52,15 +52,14 @@
          (remove str/blank?)
          vec)))
 
-(deftest ^{:stratum 0} test-stable-tag-globs-covers-supported-history
-  (testing "stable tag globs cover both historical naming schemes"
-    (is (= ["stable-*" "stable/*"]
+(deftest ^{:stratum 0} test-stable-tag-globs-list-the-tags-poly-reads-as-stable
+  (testing "the stable tag glob covers the one prefix workspace.edn's pattern accepts"
+    (is (= ["stable-*"]
            (sut/stable-tag-globs)))))
 
 (deftest ^{:stratum 0} test-stable-tags-present-when-tag-seq-non-empty
   (testing "any stable tag list enables since-stable scope"
-    (is (true? (sut/stable-tags-present? ["stable-20260506"])))
-    (is (true? (sut/stable-tags-present? ["stable/main-2026-02-27"])))))
+    (is (true? (sut/stable-tags-present? ["stable-20260506"])))))
 
 (deftest ^{:stratum 0} test-stable-tags-absent-when-tag-seq-empty
   (testing "empty stable-tag list forces full-suite fallback"
@@ -68,7 +67,7 @@
 
 (deftest ^{:stratum 0} test-stable-tags-absent-when-input-has-no-recognized-stable-tags
   (testing "non-stable and blank tag entries do not enable since-stable scope"
-    (is (false? (sut/stable-tags-present? ["release-2026-05-10" "feature/foo"])))
+    (is (false? (sut/stable-tags-present? ["release-2026-05-10" "feature/foo" "stable/main-2026-02-27"])))
     (is (false? (sut/stable-tags-present? ["" "   " nil])))))
 
 (deftest ^{:stratum 0} test-parse-project-selector-supports-poly-and-env-shapes

@@ -51,7 +51,8 @@ Domain: `compliance-scanner` only. Base branch: `main`.
       patch (`restore-patched!`, through `symlink/write-in-repo!`). Git is not used, so no file name is
       read as a pathspec.
    3. A file not restored is refused, with a `:rollback-failed` anomaly, and `execute!` runs no later
-      rule, which could commit that fix.
+      rule, which could commit that fix. It still switches back to where the run started, as #2997 on
+      `main` added, and a failed switch adds its `:return-failed` anomaly after the rollback one.
    4. A refused doc means no add, commit, push or `gh pr create`. The rule counts no fix and is not
       listed in `:prs`.
 4. `execute.clj`, `execute!`: a repo whose tracked files hold uncommitted changes
@@ -88,18 +89,16 @@ Domain: `compliance-scanner` only. Base branch: `main`.
    followed. `read-in-repo` and `write-in-repo!` document the same limit.
 3. On a case-insensitive file system, a repo whose `docs/pull-requests` differs only in case (such as
    `Docs/`) has its PR doc refused, since the real path differs. Patched files are checked the same way.
-4. The workflow's `compliance-plan` phase ignores what the report writers return. PR #2956 fixes that
-   in `workflow-compliance-scanner`; it is split out to keep this PR under the line budget.
-5. The dirty-tree check skips untracked files, because the plan phase writes its report and work spec
+4. The dirty-tree check skips untracked files, because the plan phase writes its report and work spec
    into the repo before execute. An untracked file at a rule's PR doc path is overwritten and committed
    on the rule's branch, and the next checkout of `origin/main` deletes it from the tree. A plan made
    from another HEAD can name an untracked file, which meets the same end. The byte restore covers
-   neither. #2963 tracks the fix, left out to keep this PR under the line budget. A rerun on the same day, in a repo
-   that tracks that day's `docs/compliance/` work
-   spec, is refused as dirty once the plan phase rewrites it.
-6. A rule whose commit fails leaves its fix and PR doc in the tree, which the next rule's checkout
+   neither. #2963 tracks the fix, left out to keep this PR under the line budget. A rerun on the same
+   day, in a repo that tracks that day's `docs/compliance/` work spec, is refused as dirty once the
+   plan phase rewrites it.
+5. A rule whose commit fails leaves its fix and PR doc in the tree, which the next rule's checkout
    carries. That predates this PR; the dirty-tree check runs once, before the first rule.
-7. `git/branch-slug` still puts the raw category in the branch name. Git refuses a branch name with
+6. `git/branch-slug` still puts the raw category in the branch name. Git refuses a branch name with
    `..` or `:`, so this cannot write a file, but such a rule's git commands fail. Not changed here.
 
 ## Testing Plan
@@ -146,38 +145,36 @@ result, so it now expects each patched file's text from before its patch (`:orig
 
 ### Results
 
-All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`:
-195 tests, 838 assertions, 0 failures, 0 errors. `execute-repo-config-test` runs `execute!` against a
-real repo with a bare origin, so `clean-tree?` is checked there against real `git status` on a clean
-tree.
+All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
+and `scan-execute-test`: 199 tests, 872 assertions, 0 failures, 0 errors.
+`execute-repo-config-test` runs `execute!` against a real repo with a bare origin, so `clean-tree?` is
+checked there against real `git status` on a clean tree.
 
 ### Mutants
 
 Each mutant was applied in memory and `create-in-repo-test`, `pr-doc-refusal-test`,
-`report-write-test`, `symlink-test`, `execute-test`, `pr-review-test` and `execute-repo-config-test`
-were run (baseline: 43 tests, 184 assertions, all passing). G5a to G5c ran later against only
-`pr-doc-refusal-test` and `symlink-test`, the tests that cover the file name (baseline: 11 tests, 84
-assertions, all passing). Each was killed:
+`report-write-test`, `symlink-test`, `execute-test`, `pr-review-test` and
+`execute-repo-config-test` were run (baseline: 44 tests, 192 assertions, all passing). Each was killed:
 
-1. G1, the link check before any directory is made, removed: 5 failures.
-2. G2, the parent real-path recheck removed: 7 failures.
-3. G3, `NOFOLLOW_LINKS` dropped from the create open: 2 failures.
-4. G4, the check for a path that leaves the root removed: 2 failures, 1 error.
-5. G5a, the category not reduced to a segment: 5 failures.
-6. G5b, the title not reduced to a segment: 13 failures.
-7. G5c, the segment keeping `.` and `/`: 6 failures.
-8. G6, the PR opened although the doc was refused: 1 failure.
-9. G7, the doc refusal left out of `:files-refused`: 5 failures.
-10. E1, the doc path not checked before patching: 3 failures.
-11. E2, the patched files not restored after a late refusal: 4 failures.
-12. E3, a file not restored left out of `:files-refused`: 1 failure.
-13. H1, the run going on after a fix was not undone: 2 failures.
-14. H2, no `:rollback-failed` anomaly after a fix was not undone: 2 failures.
-15. D1, a dirty tree not refused: 3 failures.
-16. D2, `clean-tree?` ignoring a failed `git status`: 1 failure.
-17. D3, `clean-tree?` ignoring changed tracked files: 1 failure.
-18. R1, the report writers spitting through links again: 6 failures.
-19. R2, `compliance-run!` returning the plan after a refused write: 2 failures.
+1. G1, link check before the directories are made, removed: 5 failures.
+2. G2, parent real-path recheck removed: 7 failures.
+3. G3, NOFOLLOW_LINKS dropped from the create open: 2 failures.
+4. G4, path-leaves-root check removed: 2 failures, 1 error.
+5. R1, report writers spit through links again: 6 failures.
+6. R2, compliance-run! returns the plan after a refused write: 2 failures.
+7. G6, PR opened although the doc was refused: 1 failure.
+8. G7, doc refusal not reported in :files-refused: 5 failures.
+9. E1, doc path not checked before patching: 3 failures.
+10. E2, patched files not restored after a late doc refusal: 4 failures.
+11. E3, a file not restored is not reported: 1 failure.
+12. H1, the run goes on after a fix was not undone: 2 failures.
+13. H2, no rollback anomaly after a fix was not undone: 2 failures.
+14. D1, dirty tree not refused: 3 failures.
+15. D2, clean-tree? ignores a failed git status: 1 failure.
+16. D3, clean-tree? ignores changed tracked files: 1 failure.
+17. G5a, category not reduced to a segment: 5 failures.
+18. G5b, title not reduced to a segment: 13 failures.
+19. G5c, segment keeps dots and slashes: 6 failures.
 
 ## Deployment Plan
 

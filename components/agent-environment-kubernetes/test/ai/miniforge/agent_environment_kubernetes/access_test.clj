@@ -89,6 +89,11 @@
   (let [sent (keep #(when (some #{"--dry-run=server"} (:args %)) (json/parse-string (:stdin %) true)) calls)]
     (distinct (map #(get-in % [:spec :runtimeClassName]) (filter #(get-in % [:metadata :labels :miniforge.ai/readiness-check]) sent)))))
 
+(deftest ^{:stratum 0} test-a-namespace-list-with-no-json-is-never-an-empty-list
+  (testing "given the managed namespaces listed with no JSON → output-unparseable, never none"
+    (is (= :anomalies.agent-environment-kubernetes/output-unparseable
+           (anomaly/subtype (access/managed-namespaces (fx/scripted (atom []) [[["get" "namespaces"] (fx/result 0 "namespace/x")]])))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} installed

@@ -33,6 +33,7 @@
         ai.miniforge/artifact                  {:local/root "../../components/artifact"}
         ai.miniforge/coerce                    {:local/root "../../components/coerce"}
         ai.miniforge/config                    {:local/root "../../components/config"}
+        ai.miniforge/conformance               {:local/root "../../components/conformance"}
         ai.miniforge/content-hash              {:local/root "../../components/content-hash"}
         ai.miniforge/redaction                 {:local/root "../../components/redaction"}
         ai.miniforge/cursor-store              {:local/root "../../components/cursor-store"}

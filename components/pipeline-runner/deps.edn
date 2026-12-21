@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/connector     {:local/root "../connector"}
+ :deps {ai.miniforge/anomaly       {:local/root "../anomaly"}
+        ai.miniforge/connector     {:local/root "../connector"}
         ai.miniforge/data-quality  {:local/root "../data-quality"}
         ai.miniforge/dataset       {:local/root "../dataset"}
         ai.miniforge/pipeline      {:local/root "../pipeline"}

@@ -31,7 +31,11 @@
 
    The same repository pins that `execute!` refuses a tree holding an
    untracked file it would write, a file its plan names or one at the PR
-   doc path: the rule's commit would take that file over."
+   doc path: the rule's commit would take that file over.
+
+   It also pins where `execute!` leaves the repo: on the branch, or the
+   detached commit, it started on, so `scan --execute` can run the linter
+   fixes there after the policy fixes."
   (:require [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.interface :as scanner]
@@ -322,3 +326,29 @@
            (is (empty? (:prs result)))
            (is (= "kept" (slurp (File. repo doc))))
            (is (= original-content (slurp (File. repo target-file))))))))))
+
+(deftest ^{:stratum 2} test-execute-returns-to-where-it-started
+  (call-with-sandbox
+   (fn [{:keys [env repo]}]
+     (let [execute (fn [] (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                            (scanner/execute! (scanner/plan [(sample-violation)] repo) repo)))
+           head    (fn [& args] (str/trim (:out (apply git! env repo "rev-parse" args))))]
+       (testing "given a run started on a branch → the repo is back on it, the file unpatched"
+         (git! env repo "switch" "--quiet" "-c" "work")
+         (is (= [] (:files-refused (execute))))
+         (is (= "work" (head "--abbrev-ref" "HEAD")))
+         (is (= original-content (slurp (File. (str repo) target-file)))))
+       (testing "given a tag named like the start branch → the repo is back on the branch"
+         (git! env repo "tag" "work")
+         (is (= [] (:files-refused (execute))))
+         (is (= "refs/heads/work" (str/trim (:out (git! env repo "symbolic-ref" "HEAD")))))
+         (git! env repo "tag" "-d" "work"))
+       (testing "given a run started on a detached commit → HEAD is that commit, still detached"
+         (let [sha (head "HEAD")]
+           (git! env repo "switch" "--quiet" "--detach" sha)
+           (is (= [] (:files-refused (execute))))
+           (is (= ["HEAD" sha] [(head "--abbrev-ref" "HEAD") (head "HEAD")]))))
+       (testing "given a return that fails → the result ends with a :return-failed refusal"
+         (with-redefs [git/return-to! (fn [_ _] false)]
+           (is (= :return-failed
+                  (get-in (peek (:files-refused (execute))) [:anomaly/data :reason])))))))))

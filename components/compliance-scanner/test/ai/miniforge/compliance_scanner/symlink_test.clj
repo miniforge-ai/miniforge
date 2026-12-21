@@ -89,13 +89,14 @@
 
 (defn- ^{:stratum 1} execute-recording
   "Run `execute!` on a plan fixing `files`, with the tree clean and git and
-   gh recorded rather than run. Returns `{:result <execute! result> :calls
-   [[<arg> ...] ...]}`."
+   gh recorded rather than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
   [repo files]
   (let [calls (atom [])]
     (with-redefs [git/clean-tree?           (constantly true)
                   git/reset-to-origin-main! (fn [& _] nil)
                   git/create-rule-branch!   (fn [& _] nil)
+                  git/start-ref             (fn [_] [:branch "main"])
+                  git/return-to!            (fn [& _] true)
                   git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})
                   shell/sh                  (fn [& args] (swap! calls conj (vec args))
                                               {:exit 0 :out "https://example.invalid/pull/1\n"})]

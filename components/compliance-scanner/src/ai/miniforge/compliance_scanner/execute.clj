@@ -24,7 +24,8 @@
    a fifth real layer here is the signal to split it).
 
    Layer 0: Patching a rule's files; writing its PR doc; committing them,
-            pushing and opening the PR, or restoring the files; refusals
+            pushing and opening the PR, or restoring the files; refusals,
+            the one when the run cannot return to where it started included
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.anomaly.interface                  :as anomaly]
@@ -200,6 +201,14 @@
            :violations-fixed violations-fixed
            :files-changed    (count patched-files)})))))
 
+(defn- ^{:stratum 0} return-refusal
+  "The `:fault` anomaly when the run could not switch `repo-path` back to
+   `start`, the `git/start-ref` it began on: the repo is left on the last
+   rule's branch."
+  [repo-path start]
+  (anomaly/anomaly :fault (msg/t :execute/return-failed {:repo repo-path :ref (get start 1 "HEAD")})
+                   {:file "." :reason :return-failed :start start}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Per-rule fix, commit, and PR
@@ -283,7 +292,12 @@
    refusals are counted. When the tree holds uncommitted changes or
    untracked files (`git/clean-tree?`), no rule is run and :files-refused
    holds only the `dirty-refusal`. A rule whose fix was not undone ends
-   the run (`halts?`)."
+   the run (`halts?`).
+
+   Each rule runs on its own branch from origin/main. When the rules are
+   done, the repo is switched back to the branch or commit it started on
+   (`git/start-ref`). When that fails, :files-refused ends with a
+   `:return-failed` anomaly and the repo is left on the last rule's branch."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
@@ -296,18 +310,21 @@
       {:prs [] :violations-fixed 0 :files-changed 0 :files-refused [(dirty-refusal repo-path)]}
 
       :else
-      (let [outcomes (reduce (fn [acc [rule-id tasks]]
+      (let [start    (git/start-ref repo-path)
+            outcomes (reduce (fn [acc [rule-id tasks]]
                                (let [first-v (first (get (first tasks) :task/violations []))
                                      outcome (fix-and-pr-for-rule! repo-path rule-id
                                                                    (get first-v :rule/category "0")
                                                                    (get first-v :rule/title (name rule-id))
                                                                    tasks)]
                                  (cond-> (conj acc outcome) (halts? outcome) reduced)))
-                             [] by-rule)]
+                             [] by-rule)
+            returned (and start (git/return-to! repo-path start))]
         {:prs              (filterv :pr-url outcomes)
          :violations-fixed (transduce (map :violations-fixed) + 0 outcomes)
          :files-changed    (transduce (map :files-changed)    + 0 outcomes)
-         :files-refused    (into [] (mapcat :files-refused) outcomes)}))))
+         :files-refused    (cond-> (into [] (mapcat :files-refused) outcomes)
+                             (not returned) (conj (return-refusal repo-path start)))}))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -38,6 +38,7 @@
    [ai.miniforge.cli.workflow-selection-config :as selection-config]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
+   [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.fsm.interface :as fsm]
    [ai.miniforge.response.interface :as response]
@@ -430,7 +431,8 @@
    Reconstructs context via the workflow-resume component, trims the
    pipeline to remaining phases, and re-runs via workflow/interface."
   [workflow-id opts]
-  (let [quiet (:quiet opts false)
+  (let [_ (execution-mode/allowed-mode! opts :workflow-runner/governed-resume-unsupported)
+        quiet (:quiet opts false)
         _ (when-not quiet
             (display/print-info (messages/t :resume/resuming
                                             {:workflow-id workflow-id})))

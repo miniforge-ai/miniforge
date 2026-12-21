@@ -709,6 +709,18 @@ tbody td {
   border-color: var(--color-brand-secondary);
 }
 
+/* A control waiting on its request (JS-006). app.js disables it and shows
+   the catalog's working label until the request settles. */
+.btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Says why a train shows no Merge Next: no PR is ready. */
+.train-action-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 /* A link styled as a button (navigation) keeps the button's box. */
 a.btn {
   display: inline-block;

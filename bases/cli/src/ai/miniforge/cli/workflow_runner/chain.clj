@@ -31,6 +31,7 @@
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.cli.workflow-runner.dashboard :as dashboard]
    [ai.miniforge.cli.workflow-runner.display :as display]
+   [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
    [ai.miniforge.cli.workflow-runner.preflight :as preflight]
    [ai.miniforge.cli.workflow-runner.setup :as setup]
    [ai.miniforge.event-stream.interface :as es]
@@ -84,7 +85,8 @@
    - chain-id: Chain identifier keyword (e.g. :reporting-chain)
    - opts: {:version \"latest\" :spec \"spec.edn\" :input-json \"{...}\" :quiet false}"
   [chain-id opts]
-  (let [quiet (get opts :quiet false)
+  (let [_ (execution-mode/allowed-mode! {} :workflow-runner/governed-chain-unsupported)
+        quiet (get opts :quiet false)
         version (get opts :version "latest")]
     (try
       (let [chain-result (workflow/load-chain chain-id version)

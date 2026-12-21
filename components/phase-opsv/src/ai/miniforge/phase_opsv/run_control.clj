@@ -22,7 +22,8 @@
 
 (defn ^{:stratum 0} bound-to? [handle workflow-id directory fence]
   (let [run (state/record handle)]
-    (and (= workflow-id (:workflow-id run))
+    (and (state/registered? run)
+         (= workflow-id (:workflow-id run))
          (= directory (:authority-directory run))
          (identical? fence (:fence run)))))
 
@@ -35,6 +36,7 @@
         revocations (mapv #(cleanup/revoke! run % now) @(:grants run))]
     {:workflow/id (:workflow-id run)
      :mutation-status status
+     :recovery-in-flight @(:recoveries run)
      :abort-requested? (true? abort)
      :abort-failure (when (anomaly/any-anomaly? abort) abort)
      :grant-revocations revocations
@@ -49,6 +51,18 @@
     (if-let [handle (state/register! supervisor workflow-id directory request-abort!)]
       {:control handle :fence (:fence (state/record handle))}
       (boundary/failure :conflict :registration-refused))))
+
+(defn- ^{:stratum 0} locally-settled? [report]
+  (and (zero? (get-in report [:mutation-status :in-flight]))
+       (zero? (:recovery-in-flight report))))
+
+(defn ^{:stratum 0} track-recovery! [handle operation]
+  ;; Not permission: the caller must still verify independent exact recovery authority.
+  (if-not (fn? operation)
+    (boundary/failure :invalid-input :invalid-recovery-operation)
+    (if-let [counter (state/begin-recovery! handle)]
+      (try (operation) (finally (swap! counter dec)))
+      (boundary/failure :unavailable :inactive-recovery-run))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -77,16 +91,16 @@
           _ (doseq [run runs] (actuation/stop-mutations! (:fence run)))
           reports (mapv (partial stop-run! now) runs)]
       {:stopped? true :runs reports :cleanup-confirmed? (every? :cleanup-confirmed? reports)
-       :effects-settled? (every? #(zero? (get-in % [:mutation-status :in-flight])) reports)})
+       :effects-settled? (every? locally-settled? reports)})
     (boundary/failure :invalid-input :invalid-stop)))
 
 (defn ^{:stratum 1} retire! [handle now]
   (if-not (and (run? handle) (instance? Instant now))
     (boundary/failure :invalid-input :invalid-run)
     (let [report (stop-run! now (state/record handle))
-          settled? (and (:cleanup-confirmed? report) (zero? (get-in report [:mutation-status :in-flight])))]
-      (when settled? (state/forget! handle))
-      (assoc report :retired? settled?))))
+          retired? (and (:cleanup-confirmed? report) (locally-settled? report)
+                        (state/forget-idle! handle))]
+      (assoc report :retired? retired?))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
