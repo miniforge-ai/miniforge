@@ -22,12 +22,15 @@
       (when interrupted? (.interrupt (Thread/currentThread)))
       (recur true))))
 
-(defn- ^{:stratum 0} ms-until
-  "Milliseconds from now to `deadline`, a `System/nanoTime` reading, or 0
-   once it has passed. The monotonic clock keeps a change to the wall
-   clock from moving the deadline."
-  [deadline]
-  (max 0 (.toMillis TimeUnit/NANOSECONDS (- deadline (System/nanoTime)))))
+(defn ^{:stratum 0} ms-left
+  "Milliseconds from `now` to `deadline`, both `System/nanoTime` readings,
+   rounded up so a wait that long does not end before the deadline; 0 once
+   it has passed. The monotonic clock keeps a change to the wall clock from
+   moving the deadline."
+  [now deadline]
+  (let [nanos (max 0 (- deadline now))
+        ms (.toMillis TimeUnit/NANOSECONDS nanos)]
+    (if (< (.toNanos TimeUnit/MILLISECONDS ms) nanos) (inc ms) ms)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -38,9 +41,11 @@
         calls (mapv #(future (.countDown ready) (await-through-interrupts! go) (%)) fs)]
     (try
       (.await ready)
-      (.countDown go)
+      ;; The deadline is set before the gate opens, so no caller runs
+      ;; before its time has started.
       (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS timeout-ms))]
-        (mapv #(deref % (ms-until deadline) nil) calls))
+        (.countDown go)
+        (mapv #(deref % (ms-left (System/nanoTime) deadline) nil) calls))
       (finally
         (.countDown go)
         (run! future-cancel calls)))))
