@@ -26,6 +26,7 @@
    publishers in `execution-events`."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.response.interface :as response]
             [ai.miniforge.schema.interface :as schema]
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.dag-finalize :as dag-finalize]
@@ -100,6 +101,30 @@
   (assoc ctx
          :workflow-id (:execution/id ctx)
          :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})))
+
+(defn ^{:stratum 0} redirected-after-delivery?
+  "True when the transition from BEFORE to AFTER took a redirect (the
+   machine's redirect count rose) in a run whose DAG tasks opened their own
+   pull requests. Nothing later in the run changes what those tasks
+   delivered, so work a redirect would send the run back to never ships."
+  [before after]
+  (and (seq (:execution/dag-pr-infos before))
+       (> (get after :execution/redirect-count 0)
+          (get before :execution/redirect-count 0))))
+
+(defn ^{:stratum 0} record-delivered-failure
+  "CTX with why the run ends when PHASE fails after its DAG tasks opened
+   their pull requests (see `redirected-after-delivery?`): an
+   :execution/errors entry and the matching response-chain failure, as every
+   pipeline failure records."
+  [ctx phase]
+  (let [message (messages/t :dag/delivered-phase-failed {:phase (name phase)})]
+    (-> ctx
+        (update :execution/errors (fnil conj [])
+                {:type :dag-delivered-phase-failed :phase phase :message message})
+        (update :execution/response-chain response/add-failure :pipeline
+                :anomalies.workflow/dag-delivered-phase-failed
+                {:error message :phase phase}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -216,6 +241,10 @@
                                      (update :execution/artifacts into artifacts)
                                      (assoc :execution/dag-result dag-result)
                                      (roll-dag-metrics-into-execution dag-result))
+                           ;; The tasks' own pull requests: observe monitors
+                           ;; them and the run's completion reports them.
+                           (seq (:pr-infos dag-result))
+                           (assoc :execution/dag-pr-infos (:pr-infos dag-result))
                            implement-next?
                            (assoc-in [:execution/phase-results :implement]
                                      synthesized-implement-result))

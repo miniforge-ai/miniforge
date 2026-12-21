@@ -145,3 +145,17 @@ fails:
 
 The implement → verify → review loop can iterate multiple times until all
 gates pass or the budget is exhausted.
+
+## Plans Split into Tasks
+
+When the plan splits a spec into a DAG of tasks, each task runs the
+pipeline's implement through release phases on its own branch, and can open
+its own pull request. After the DAG, the run goes on from the phase after
+implement:
+
+- A pipeline entry with `:skip-after-dag? true` is skipped, because each task
+  already did that phase's work. canonical-sdlc marks review and release this
+  way.
+- Once the tasks have opened pull requests, a failed phase ends the run
+  instead of taking its `:on-fail` redirect. Nothing the run does later
+  changes what those pull requests hold.

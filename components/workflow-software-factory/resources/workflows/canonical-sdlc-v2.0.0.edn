@@ -45,9 +45,13 @@
    :budget {:tokens 50000}}
   {:phase :verify
    :on-fail :implement}
+  ;; After a DAG each task has reviewed and released its own work: the
+  ;; run verifies the tasks' combined output and skips these two.
   {:phase :review
-   :on-fail :implement}
-  {:phase :release}
+   :on-fail :implement
+   :skip-after-dag? true}
+  {:phase :release
+   :skip-after-dag? true}
   {:phase :observe}
   {:phase :done}]
 
