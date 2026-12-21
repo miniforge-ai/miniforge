@@ -496,9 +496,9 @@ jobs:
       # long gap they alone run past that. `release:notes-fit`
       # (tasks/release_notes.clj) decides whether they fit and writes the
       # Changes line. The tag is already pushed, so none of these three steps
-      # may stop the release: if one fails, the release goes out without the
-      # notes, linking the tag's commits. Exact toolchain versions live in
-      # .github/tool-versions.json.
+      # may stop the release: if one fails or times out, the release goes out
+      # without the notes, linking the tag's commits. Exact toolchain versions
+      # live in .github/tool-versions.json.
       - name: Read pinned tool versions
         id: tools
         continue-on-error: true
@@ -508,6 +508,7 @@ jobs:
         id: bb
         if: steps.tools.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 5
         uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
         with:
           bb: ${{ steps.tools.outputs.babashka }}
@@ -516,6 +517,7 @@ jobs:
         id: notes
         if: steps.bb.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.release_tag }}

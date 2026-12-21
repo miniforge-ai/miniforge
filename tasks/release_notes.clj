@@ -38,14 +38,17 @@
   "The release body's Changes line. When the notes fit, GitHub appends
    them below it; otherwise it links the comparison of `tag` with
    `previous`, the last published release, or `tag`'s commit list when
-   there is none."
+   there is none or it is `tag` itself (a rerun after `tag` was published,
+   whose comparison would be empty). It is release-page text, so it comes
+   from the user-locale catalog."
   [repo tag previous fits]
   (cond
-    fits                  (msg/t :release-notes/below)
-    (str/blank? previous) (msg/t :release-notes/too-many
-                                 {:url (str "https://github.com/" repo "/commits/" tag)})
-    :else                 (msg/t :release-notes/too-many
-                                 {:url (str "https://github.com/" repo "/compare/" previous "..." tag)})))
+    fits                  (msg/user-t :release-notes/below)
+    (or (str/blank? previous)
+        (= previous tag)) (msg/user-t :release-notes/too-many
+                                      {:url (str "https://github.com/" repo "/commits/" tag)})
+    :else                 (msg/user-t :release-notes/too-many
+                                      {:url (str "https://github.com/" repo "/compare/" previous "..." tag)})))
 
 (defn ^{:stratum 0} output-lines
   "The step's GITHUB_OUTPUT lines: `fits` and `changes`."

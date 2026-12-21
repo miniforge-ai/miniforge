@@ -48,8 +48,8 @@
   (testing "notes that do not fit: a link to the comparison with the last release"
     (is (str/includes? (sut/changes-line repo "v2" "v1" false)
                        "https://github.com/miniforge-ai/miniforge/compare/v1...v2")))
-  (testing "no earlier release: a link to the tag's commits"
-    (doseq [previous [nil ""]]
+  (testing "no earlier release, or the tag itself as the last one: a link to the tag's commits"
+    (doseq [previous [nil "" "v2"]]
       (is (str/includes? (sut/changes-line repo "v2" previous false)
                          "https://github.com/miniforge-ai/miniforge/commits/v2")))))
 

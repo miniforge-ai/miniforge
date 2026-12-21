@@ -30,14 +30,19 @@ printed line and the Changes line come from the bb task message catalog (rule 05
    latest published release's tag, and appends `fits` and `changes` (the release body's Changes line) to
    `GITHUB_OUTPUT`. The limit (120000 characters), the comparison link and the commit-list link are as in #3056.
 2. A failed measurement counts as "does not fit", and a failed lookup of the last release counts as none, as in #3056.
+   A last release that is the tag itself (a rerun after the tag was published) also counts as none, so the link is the
+   tag's commits and not an empty `tag...tag` comparison.
 3. The `release` job gains two steps, as the build jobs have: read `.github/tool-versions.json`, then install the pinned
    bb. `Check the generated notes fit` runs `bb release:notes-fit`. The tag is pushed before these steps, so none of the
-   three may stop the job: each has `continue-on-error`, the install runs only when the versions were read, and the
-   task only when bb installed. When any of them fails, the outputs are empty, the notes are left out, and the Changes
-   line links the tag's commits.
+   three may stop the job: each has `continue-on-error`, the install and the task have a 5-minute timeout, the install
+   runs only when the versions were read, and the task only when bb installed. When any of them fails or times out, the
+   outputs are empty, the notes are left out, and the Changes line links the tag's commits.
 4. Create Release's Changes line is now the task's `changes` output, with that commits link as the fallback.
-5. The messages are added to `tasks/config/bb-tasks/messages/system.edn`, and `release_notes.clj` joins the catalog
-   test's migrated tasks.
+5. Messages follow rule 050. The Changes line is release-page text, so its two messages go in a new user-locale
+   catalog, `tasks/config/bb-tasks/messages/en-US.edn`, read by a new `task-messages/user-t`. The printed measurement
+   line stays in `system.edn`. `task-messages-test` now checks both catalogs: every key a task calls with `msg/t` or
+   `msg/user-t` is in that translator's catalog, and every entry in each has a caller. `release_notes.clj` joins its
+   migrated tasks.
 
 ## Behavior Changes
 
@@ -54,17 +59,20 @@ printed line and the Changes line come from the bb task message catalog (rule 05
 
 ## Testing Plan
 
-1. `release-notes-test` and `task-messages-test` under babashka: 8 tests, 42 assertions, 0 failures. Mutants, each
+1. `release-notes-test` and `task-messages-test` under babashka: 8 tests, 45 assertions, 0 failures. Mutants, each
    failing them: the limit compared with `<`, an unmeasured length counted as fitting, the comparison link replaced by
-   the commit list, the count left unparsed.
+   the commit list, the count left unparsed, the release text read with `msg/t`, `user-t` reading the system catalog,
+   and a rerun's tag compared with itself.
 2. `bb release:notes-fit` against the real API, `GITHUB_OUTPUT` pointed at a temporary file:
    1. `TAG=v2026.12.20.1`: 4744 characters, `fits=true`, `changes=See the release notes below for details.`
-   2. `TAG=v2026.12.14.1`: 286619 characters, `fits=false`, a comparison link from v2026.04.26.1.
-   3. A repository that does not exist: both calls fail, the task exits 0 with `fits=false` and the commit-list link.
+   2. `TAG=v2026.12.14.1`, run on 2026-12-14, when v2026.04.26.1 was the last release: 286619 characters,
+      `fits=false`, a comparison link from v2026.04.26.1.
+   3. A repository that does not exist (2026-12-14): both calls fail, the task exits 0 with `fits=false` and the
+     commit-list link.
 3. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
 
-Not tested: the three steps' `continue-on-error` and `if` conditions, and the action's use of the outputs, which only a
-release run exercises. The workflow was parsed to check each step's `if` and `continue-on-error`.
+Not tested: the three steps' `continue-on-error`, `if` and `timeout-minutes`, and the action's use of the outputs,
+which only a release run exercises. The workflow was parsed to check each step's settings.
 Releases run on every green push to main (#3081), so the first one after this merges is that run.
 
 ## Deployment Plan
