@@ -184,6 +184,29 @@
       (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output)))
       (is (zero? @edits)))))
 
+(deftest ^{:stratum 2} a-file-changed-and-deleted-fails-without-a-commit-test
+  (testing "leaves that conflict without conflict markers give the merge's anomaly, not a commit"
+    (task-branch! "task-b" "main" {"old.txt" "b\n"})
+    (task-branch! "task-c" "main" {"old.txt" nil})
+    (let [output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})]
+      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output))))))
+
+(deftest ^{:stratum 2} a-submodule-revision-change-leaves-the-checkout-as-it-was-test
+  (testing "combined changes that move a submodule's revision do not land, so none of them do"
+    (run-git! *repo* "checkout" "-q" "-b" "task-c" "main")
+    (commit-file! *repo* "src/c.txt" "c\n" "task-c writes src/c.txt")
+    (run-git! *repo* "update-index" "--add" "--cacheinfo"
+              (str "160000," (str/trim (:out (run-git! *repo* "rev-parse" "HEAD"))) ",vendor/lib"))
+    (run-git! *repo* "commit" "-q" "-m" "task-c adds a submodule")
+    (run-git! *repo* "checkout" "-q" "main")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= :unsupported (:anomaly/type landed)))
+      (is (= ["vendor/lib"] (get-in landed [:anomaly/data :combined/submodules])))
+      (is (nil? (repo-file "src/c.txt"))))))
+
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})

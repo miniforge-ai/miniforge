@@ -50,8 +50,11 @@ task commits its work.
     `dag-merge/merge-parent-branches!` under a synthetic task id
     (`dag-combined-output`), so it gets the single-parent fast path, parent
     collapse a fan-in task gets. A conflict is not resolved: the merge runs
-    with the no-op resolution edit, because a resolution edit would be in the
-    combined commit and in no task's branch or pull request. Returns a
+    with a resolution budget of no iterations (`no-resolution-budget`), so
+    it ends before any edit or commit, with conflict markers or without (a
+    file one leaf changes and another deletes has none). A resolution would
+    be in the combined commit and in no task's branch or pull request.
+    Returns a
     `:ready` map with the merge's branch and commit, `:unavailable` with the
     tasks that finished in an earlier attempt (`:pre-completed-ids`), which
     have no branch in this run and whose dependents started without their
@@ -60,7 +63,11 @@ task commits its work.
   - `land!`: diffs the combined commit against its merge base with the
     checkout's HEAD, checks the patch with `git apply --check`, then applies
     it. Binary changes, new files and deletions are carried. When the check
-    fails, the checkout is left as it was.
+    fails, the checkout is left as it was. The changed paths and their modes
+    come from `git diff --raw --no-renames`, so a rename lists both paths. A
+    change to a submodule's revision, which `git apply` leaves out of an
+    uncommitted change, gives an `:unsupported` anomaly before anything is
+    applied.
   - `with-combined-output` and `land-combined!`, the two entry points below.
 - `dag-loop/execute-dag-loop`: a finished DAG's result carries
   `:combined-output` when its context sets `:dag/combine-output?`. Only the
@@ -79,8 +86,11 @@ task commits its work.
 - Removed: `execution-dag-sync`, its message keys, its tests in
   `runner-extended-test`, and the `:worktree-path` / `:worktree-paths` carry
   in `dag-task-execution` and `dag-finalize`.
+- `dag-merge-git/gitlink-mode`: the mode git records for a submodule's
+  revision.
 - New message keys: `:dag/combined-no-base`, `:dag/combined-does-not-apply`,
-  `:dag/combined-landing-failed`, `:dag/combined-unavailable`.
+  `:dag/combined-landing-failed`, `:dag/combined-submodule-change`,
+  `:dag/combined-unavailable`.
 - `docs/user-guide/phases.md`: the landing step and its two failure modes.
 
 ### Behavior changes to note
@@ -96,6 +106,7 @@ task commits its work.
   now fails the run instead of being checked without the tasks' work.
 - Leaves whose branches conflict fail the run; no resolution agent runs on
   the combined merge.
+- Combined changes that move a submodule's revision fail the run.
 - A governed run's verify and release read the capsule's own checkout, which
   a landing in the host worktree does not reach. That was so for the copy step
   this replaces too; the follow-up change makes such a run complete with a
@@ -118,6 +129,10 @@ task commits its work.
     are named, including one whose dependent ran in this attempt
   - leaves whose branches conflict give the merge's anomaly, and an
     `:agent-edit-fn` on the context is never called
+  - a file one leaf changes and another deletes, a conflict with no
+    markers, gives the merge's anomaly and no commit
+  - combined changes that move a submodule's revision leave the checkout as
+    it was
   - a leaf that ran without a worktree is left out of the merge; with no leaf
     branched there is nothing to land
   - `apply-dag-success` lands the output before the next phase; a landing that
@@ -126,6 +141,9 @@ task commits its work.
 - `dag-delivered-run-test`: a landing failure in a run whose tasks opened pull
   requests keeps those pull requests.
 - The workflow component's full test suite passes.
+- Mutation checks: merging with a no-op editor instead of the zero budget
+  fails the changed-and-deleted test; dropping the budget also fails the
+  conflict test; dropping the submodule check fails the submodule test.
 
 ## Deployment plan
 

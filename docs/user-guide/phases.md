@@ -156,8 +156,10 @@ implement:
 - First, the run merges the branches of the tasks no other task depends on
   and copies the combined changes, uncommitted, into its own checkout, so the
   phases after it check the plan's work as a whole. If those branches
-  conflict, or the changes do not apply to the checkout, the run fails. A
-  conflict is not resolved: the resolution would be in no task's pull request.
+  conflict, the changes do not apply to the checkout, or they move a
+  submodule's revision, which uncommitted changes cannot carry, the run
+  fails. A conflict is not resolved: the resolution would be in no task's
+  pull request.
   A task that finished in an earlier attempt of a resumed run has no branch in
   this one, and the tasks after it started without its work, so the checkout
   lacks it and a run that otherwise passes completes with warnings. A task

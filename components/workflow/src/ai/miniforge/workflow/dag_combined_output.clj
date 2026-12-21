@@ -29,7 +29,6 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [ai.miniforge.workflow.merge-resolution :as merge-resolution]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.string :as str]))
 
@@ -39,6 +38,12 @@
   "The task id the leaves' merge runs under. It names the merge's ref, so
    it is a plain string."
   "dag-combined-output")
+
+(def ^{:stratum 0} no-resolution-budget
+  "A conflict-resolution budget of no iterations: the loop ends before any
+   edit, so a conflict, with conflict markers or without (a file one leaf
+   changes and another deletes), is neither resolved nor committed."
+  {:max-iterations 0})
 
 (defn ^{:stratum 0} leaf-task-ids
   "TASKS-MAP's tasks in COMPLETED-IDS that no task in it depends on, in a
@@ -58,10 +63,26 @@
                    (messages/t message-key (assoc params :error (str/trim (str (:err result)))))
                    {:git/exit (:exit result) :git/stderr (:err result)}))
 
-(defn ^{:stratum 0} changed-paths
-  "The paths `git diff --name-only` printed in OUT."
+(defn ^{:stratum 0} raw-entries
+  "The entries `git diff --raw --no-renames` printed in OUT, each as
+   `{:path :modes}` with the entry's mode before and after."
   [out]
-  (vec (remove str/blank? (str/split-lines (str out)))))
+  (into []
+        (keep (fn [line]
+                (when-let [[_ before after path] (re-matches #":(\d{6}) (\d{6}) [^\t]*\t(.*)" line)]
+                  {:path path :modes (hash-set before after)})))
+        (str/split-lines (str out))))
+
+(defn ^{:stratum 0} submodule-change
+  "The anomaly for ENTRIES, `raw-entries`, that change a submodule's
+   revision, or nil. An uncommitted change cannot carry a revision, so
+   `git apply` would leave it out."
+  [entries]
+  (when-let [paths (seq (keep #(when (contains? (:modes %) merge-git/gitlink-mode) (:path %))
+                              entries))]
+    (anomaly/anomaly :unsupported
+                     (messages/t :dag/combined-submodule-change {:paths (str/join ", " paths)})
+                     {:combined/submodules (vec paths)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -75,8 +96,8 @@
      attempt has no branch of its work, and a task after it started without
      that work
    - the merge's anomaly when the branches do not merge. A conflict is not
-     resolved: a resolution edit would be in the combined commit and in no
-     task's branch or pull request
+     resolved (`no-resolution-budget`): a resolution would be in the
+     combined commit and in no task's branch or pull request
    - nil when no task completed, or no leaf has a branch in CONTEXT's
      registry: a leaf that ran in this attempt without one ran without a
      worktree, so there is no branch of it to merge"
@@ -90,8 +111,8 @@
       (empty? branched) nil
       :else
       (let [merged (dag-merge/merge-parent-branches!
-                    (assoc context :dag/resolution-overrides
-                           {:agent-edit-fn merge-resolution/no-op-agent-edit-fn})
+                    (update context :dag/resolution-overrides
+                            assoc :budget no-resolution-budget)
                     {:task/id combined-task-id :task/deps branched})]
         (if (dag/ok? merged)
           (assoc (select-keys (:data merged) [:branch :commit-sha])
@@ -102,28 +123,31 @@
 (defn ^{:stratum 1} land!
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
-   changes do not apply, the checkout is left as it was. Returns
-   `{:combined/files paths}` or an anomaly."
+   changes do not apply, or change a submodule's revision, the checkout is
+   left as it was. Returns `{:combined/files paths}` or an anomaly."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
-      (let [from  (str/trim (:out base))
-            paths (merge-git/run-git worktree "diff" "--name-only" from sha)
-            patch (merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
-                                     "--src-prefix=a/" "--dst-prefix=b/" from sha :out-enc :bytes)]
+      (let [from    (str/trim (:out base))
+            raw     (merge-git/run-git worktree "diff" "--raw" "--no-renames" from sha)
+            entries (raw-entries (:out raw))
+            blocked (submodule-change entries)
+            patch   (merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
+                                       "--src-prefix=a/" "--dst-prefix=b/" from sha :out-enc :bytes)]
         (cond
-          (not (zero? (:exit paths))) (git-failure :fault :dag/combined-landing-failed {} paths)
+          (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
           (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
-          (empty? (changed-paths (:out paths))) {:combined/files []}
+          (empty? entries)            {:combined/files []}
+          blocked                     blocked
           :else
           (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
             (if-not (zero? (:exit check))
               (git-failure :conflict :dag/combined-does-not-apply {} check)
               (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
                 (if (zero? (:exit applied))
-                  {:combined/files (changed-paths (:out paths))}
+                  {:combined/files (mapv :path entries)}
                   (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
