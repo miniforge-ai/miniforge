@@ -19,8 +19,10 @@ wiring last).
 
 ## Changes in detail
 
-`subscribe-to-run!` takes the event stream, the metrics-store atom and a
-subscriber id, and returns the id; `es/unsubscribe!` with that id stops it.
+`subscribe-to-run!` takes the event stream, the metrics-store atom, a
+subscriber id and the SLI windows the reliability engine computes (its
+config's `:windows`), and returns the id; `es/unsubscribe!` with that id
+stops it.
 
 - Each subscription keeps its own reducer state in a private atom holding
   `[state entries]`. One `swap!` steps that state with `process-event` and
@@ -35,9 +37,22 @@ subscriber id, and returns the id; `es/unsubscribe!` with that id stops it.
 - Every event goes to `process-event`; it already gives no entry for an
   event it does not translate, so the subscriber has no filter of its own
   that could drift from the reducer's event list.
-- The store is not pruned. The reliability engine filters by window
-  (`:1h`, `:7d`, `:30d`) when it computes the SLIs, and the store's other
-  writers do not prune it either.
+- The store keeps only entries inside the longest of those windows, as the
+  spec's constraint and last acceptance criterion require: the `swap!` that
+  appends an event's entries also drops, from each vector it appended to,
+  the entries whose `:timestamp` is not after now minus that window. This
+  is the test the engine's window filter applies, so no SLI reads an entry
+  dropped. Vectors the event did not append to are left as they are.
+- The window lengths are a `case` in the subscriber that repeats the ones
+  `components/reliability` measures with; that component keeps its own
+  private, and the spec does not allow changing it. A window the `case`
+  does not name fails at subscribe time, the way the engine's own `case`
+  fails for it. The windows are trusted here; the CLI wiring that reads
+  them from the engine's config is where they enter.
+- Diagnosis reads the store's `:failure-events` without a window. Once the
+  CLI wiring subscribes runs, it sees only the failure events inside the
+  longest SLI window, `:7d` by default, rather than every one since the
+  process started.
 - Tests: the event factory from `sli-feed-test` moves to a shared
   `sli-fixtures` test namespace, and both SLI tests use it, as
   `testing/standards` asks of a helper used by two test files in one
@@ -52,6 +67,11 @@ timestamp; the phase from `:workflow/phase-started` and a gate's first
 attempt carry across events in one subscription; entries append to the
 store's existing vectors and a cancellation leaves the store unchanged; the
 returned id is the one `es/unsubscribe!` takes, and nothing lands after it.
+Subscribed with `[:1h :7d]` to a store holding a `:workflow-metrics` entry
+eight days old and one a day old, the next workflow event leaves the day-old
+entry and the new one: the eight-day-old entry is gone, and the day-old
+entry shows that the longest window, not the first, sets how long entries
+are kept.
 
 The concurrent-delivery test publishes two copies of one gate's first
 evaluation from two threads, with `process-event` redefined so the first
@@ -62,7 +82,9 @@ Each of these changes fails a test: reading the state and writing it back
 in two steps (the concurrent-delivery test gets two entries); stepping every
 event from the initial state (the carried-phase test and the
 concurrent-delivery test); replacing the store's vector instead of
-appending to it (the workflow-outcome test).
+appending to it (the workflow-outcome test); leaving out the drop, or
+keeping entries for the shortest window instead of the longest (the
+expired-entries test).
 
 ## Deployment plan
 
