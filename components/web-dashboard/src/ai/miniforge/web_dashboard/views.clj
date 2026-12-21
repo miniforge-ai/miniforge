@@ -21,6 +21,7 @@
    [clojure.string :as str]
    [hiccup.page :as page]
    [hiccup.util :as hutil]
+   [hiccup2.core :as h2]
    [ai.miniforge.web-dashboard.messages :as messages]
    [ai.miniforge.web-dashboard.views.dashboard :as dashboard]
    [ai.miniforge.web-dashboard.views.fleet :as fleet]
@@ -263,9 +264,13 @@
    page belongs to: it marks the active nav item and sets the filter
    context. A detail page belongs to the pane of its list."
   [pane title & body]
-  (page/html5
-   (page-head title)
-   (page-body pane title body)))
+  ;; hiccup2's html escapes text; hiccup.page/html5 does not, so text from
+  ;; workflows, agents or PRs could carry markup into the page.
+  (str (h2/html {:mode :html}
+                (page/doctype :html5)
+                [:html {}
+                 (page-head title)
+                 (page-body pane title body)])))
 
 ;------------------------------------------------------------------------------ Layer 6
 

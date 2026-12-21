@@ -92,7 +92,11 @@
 
    A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
    `-c model_reasoning_effort=<level>`, which bounds how long the model
-   reasons before it answers."
+   reasons before it answers.
+
+   The system prompt goes in `developer_instructions`, which Codex sends
+   as a developer message after its own instructions. Codex exits at once
+   on a `-c` setting it does not know."
   [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin}}]
   (let [stdin? (= prompt-via :stdin)]
@@ -105,7 +109,7 @@
       (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
       model  (into ["-m" model])
       effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
-      system (into ["-c" (str "system_prompt=" (json/generate-string system))])
+      system (into ["-c" (str "developer_instructions=" (json/generate-string system))])
       stdin? (conj "-")
       (not stdin?) (conj prompt))))
 
@@ -208,7 +212,7 @@
    configured `:command` (one can expand shell expressions and name its own
    agent), or resume a session with `:session`, `:continue?` or `:fork?` (a
    session's saved permission rules apply after the agent's)."
-  [{:keys [prompt model files format] :as request}]
+  [{:keys [prompt model files format prompt-via] :as request}]
   (when-let [refused (seq (filter #(get request %) [:attach :command :session :continue? :fork?]))]
     (response/throw-anomaly! :anomalies/incorrect
                              "An OpenCode call cannot attach, run a configured command, or resume a session"
@@ -217,7 +221,7 @@
     model       (into ["--model" model])
     (seq files) (into (mapcat (fn [file] ["--file" file]) files))
     format      (into ["--format" format])
-    true        (conj prompt)))
+    (= :argv prompt-via) (conj prompt)))
 
 (defn ^{:stratum 1} opencode-env
   "Environment entries for an OpenCode call: OPENCODE_PURE=1,

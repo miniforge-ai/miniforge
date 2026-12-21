@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.plan :as plan]
+   [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [clojure.test :refer [deftest is testing]]))
@@ -43,7 +44,7 @@
                     kb-helpers/inject-with-manifest
                     (fn [_store _role _tags]
                       {:formatted nil :manifest nil})]
-        (let [{:keys [task]} (plan/build-planner-task
+        (let [{:keys [task]} (plan-agent/build-planner-task
                               {:description "Add feature"
                                :title "Feature"
                                :intent "testing"
@@ -59,7 +60,7 @@
                   kb-helpers/inject-with-manifest
                   (fn [_store _role _tags]
                     {:formatted nil :manifest nil})]
-      (let [{:keys [task]} (plan/build-planner-task
+      (let [{:keys [task]} (plan-agent/build-planner-task
                             {:description "Add feature"
                              :title "Feature"
                              :intent "testing"
@@ -74,7 +75,7 @@
 (deftest ^{:stratum 1} leave-plan-failure-merges-tokens-and-emits-failure-test
   (testing "a FAILED plan result still merges spent tokens into :execution/metrics
             (no more $0.0000 on failure) and marks the phase :failed, not a false :completed"
-    (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase _data] nil)]
+    (with-redefs [phase/emit-phase-milestone! (fn [_ctx _phase _data] nil)]
       (let [out (plan/leave-plan (leave-plan-ctx
                                   (response/failure "plan failed"
                                                     {:tokens 4242 :metrics {:tokens 4242}})))]
@@ -86,7 +87,7 @@
 
 (deftest ^{:stratum 1} leave-plan-failure-merges-top-level-tokens-test
   (testing "tokens are recovered from a top-level :tokens when :metrics is absent"
-    (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase _data] nil)]
+    (with-redefs [phase/emit-phase-milestone! (fn [_ctx _phase _data] nil)]
       (let [out (plan/leave-plan (leave-plan-ctx
                                   (response/failure "boom" {:tokens 99})))]
         (is (= 99 (get-in out [:execution/metrics :tokens])))))))
@@ -96,7 +97,7 @@
             acknowledge) leaves :failed although the planner succeeded: it is not
             counted as completed and its completion is not reported as success"
     (let [emitted (atom nil)]
-      (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase data] (reset! emitted data))]
+      (with-redefs [phase/emit-phase-milestone! (fn [_ctx _phase data] (reset! emitted data))]
         (let [planned (response/success {:plan/id (random-uuid) :plan/tasks [{:task/id (random-uuid)}]}
                                         {:tokens 100 :metrics {:tokens 100}})
               out (plan/leave-plan (assoc-in (leave-plan-ctx planned) [:phase :phase/status] :failed))]
@@ -105,11 +106,13 @@
           (is (not= :success (:outcome @emitted))))))))
 
 (deftest ^{:stratum 1} leave-plan-success-merges-tokens-test
-  (testing "a successful plan merges tokens, marks :completed, and counts as completed"
-    (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase _data] nil)]
+  (testing "a successful plan merges tokens, marks :completed, counts as completed,
+            and leaves its termination reason in the phase map for the runner"
+    (with-redefs [phase/emit-phase-milestone! (fn [_ctx _phase _data] nil)]
       (let [out (plan/leave-plan (leave-plan-ctx
                                   (response/success {:plan/id (random-uuid) :plan/tasks []}
                                                     {:tokens 100 :metrics {:tokens 100}})))]
         (is (= :completed (get-in out [:phase :status])))
         (is (= 100 (get-in out [:execution/metrics :tokens])))
-        (is (some #{:plan} (get-in out [:execution :phases-completed])))))))
+        (is (some #{:plan} (get-in out [:execution :phases-completed])))
+        (is (= :normal (get-in out [:phase :phase/termination-reason])))))))

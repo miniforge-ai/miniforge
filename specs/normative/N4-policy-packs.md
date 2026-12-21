@@ -6,8 +6,8 @@
 
 # N4 — Policy Packs & Gates Standard
 
-**Version:** 0.8.1-draft
-**Date:** 2026-11-15
+**Version:** 0.9.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -1492,6 +1492,18 @@ prevents reproducibility.
 
 ---
 
+### 5.6 Workflow identity and current authorization
+
+The admission authority MUST resolve and retain the effective policy baseline, revision and digest in the
+N1 §2.34 identity. Neither a claimed tenant/principal nor a valid signature on an identity authorizes a request.
+The authority MUST independently authorize each submit, resume, rewind, retry, control action, delegation and governed effect.
+It MUST check the authenticated actor and exact run, attempt and resource against current policy, revocation and fencing.
+The admitting principal remains unchanged on resume. The current actor, decision and evaluated policy revision
+MUST be recorded separately. Re-evaluation MAY impose stronger controls or deny continuation. It MUST NOT
+relax a signed claim, silently change execution mode, or treat retained past approval as current authority.
+If current policy cannot be reconciled with admitted constraints, refuse. A material claim change requires new
+admission, not a waiver of identity. Full-stop and independent recovery approval remain governed by N8 and N10.
+
 ## 6. Remediation UX Contract
 
 ### 6.1 Remediation Message Format
@@ -1864,6 +1876,9 @@ withdrawn, not deleted.
 
 ### 9.5 Test Obligations
 
+Identity-bound authorization tests MUST deny stale policy, wrong tenant/actor, substituted run/attempt and expired
+or revoked authority, including validly signed historical claims. Test tighter current policy and forbidden relaxation.
+
 A conformance suite MUST cover, at minimum:
 
 1. **Severity round-trip** — a rule's `:rule/severity` is the severity its
@@ -2210,6 +2225,9 @@ the meantime.
 ---
 
 **Version History:**
+
+- 0.9.0-draft (2026-12-12): Bind policy admission and current authorization to the attested workflow identity
+  (§5.6).
 
 - 0.8.1-draft (2026-11-15): Add an explicit run-scoped full-stop permission
   under N8 §3.5; cancellation or experiment authority does not imply it.

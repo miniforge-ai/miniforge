@@ -32,6 +32,7 @@
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]))
 
@@ -116,7 +117,12 @@
   (let [dir (io/file dir)
         seen (atom {})
         unsettled-keys (atom #{})]
-    (reify ledger/LedgerStore
+    (reify ledger/DurableLedger
+      (durable? [_] true)
+      ledger/PinnedStore
+      (store-identity! [_ create?] (identity/identity! dir :journal create?))
+      (probe-pinned! [_] (identity/probe! dir))
+      ledger/LedgerStore
       (read-entry [_ k]
         (or (disk/key-refusal k)
             (if (unwritten? seen dir k)

@@ -54,9 +54,11 @@
   (json/generate-string {:permissions {:allow (:native/allowed-tools settings)}}))
 
 (defn ^{:stratum 0} sh!
-  [handle timeout-ms script]
-  (env/exec! (:env/controller handle) (:env/acting handle) (:env/lease handle)
-             {:exec/argv ["sh" "-c" script] :exec/timeout-ms timeout-ms}))
+  ([handle timeout-ms script] (sh! handle timeout-ms script nil))
+  ([handle timeout-ms script stdin]
+   (env/exec! (:env/controller handle) (:env/acting handle) (:env/lease handle)
+              (cond-> {:exec/argv ["sh" "-c" script] :exec/timeout-ms timeout-ms}
+                stdin (assoc :exec/stdin stdin)))))
 
 (defn ^{:stratum 0} write!
   [handle path text]
@@ -87,5 +89,8 @@
   (let [{:keys [cmd args-fn]} (backend settings)
         args (args-fn (request-for settings config dir native-id))]
     (if-let [url (:native/governed-base-url settings)]
-      (into (into [cmd] (pop args)) (conj (governed/args url) (peek args)))
+      (into (into [cmd] (pop args))
+            (cond-> (governed/args url)
+              native-id (into ["resume" native-id])
+              true (conj (peek args))))
       (into [cmd] args))))

@@ -6,19 +6,29 @@ from __future__ import annotations
 
 import argparse
 import base64
-from email.utils import parsedate_to_datetime
 import fcntl
 import hashlib
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
+import tempfile
 import time
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 2_000_000
+TREE_BYTES = 8_000_000
+BATCH_BYTES = 32_000_000
+BATCH_REQUESTS = 100
+BUDGET_EXHAUSTED = "Source request or byte budget exhausted"
+SOURCE_DEFERRAL_SECONDS = 24 * 60 * 60
+CURL_RECEIVE_ERROR = 56
+CURL_FILESIZE_EXCEEDED = 63
+PINNED_TREE = re.compile(r"https://api\.github\.com/repos/[^/]+/[^/]+/git/trees/[0-9a-f]{40}\?recursive=1")
+PINNED_ARCHIVE = re.compile(r"https://codeload\.github\.com/[^/]+/[^/]+/tar\.gz/[0-9a-f]{40}")
 
 
 class SourceUnavailable(RuntimeError):
@@ -37,9 +47,26 @@ def write_json(path: Path, value: object) -> None:
     pending.replace(path)
 
 
-def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None) -> bytes:
+def _size_refusal(result: subprocess.CompletedProcess[str], received: int, limit: int) -> bool:
+    if result.returncode != CURL_RECEIVE_ERROR:
+        return result.returncode == CURL_FILESIZE_EXCEEDED
+    # curl 8.7.1 reports both header and mid-stream size refusals as receive errors.
+    return ((received == 0 and "Maximum file size exceeded" in result.stderr)
+            or (received == limit and "Exceeded the maximum allowed file size" in result.stderr))
+
+
+def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None, *,
+          retain: bool = True) -> bytes:
+    if retain:
+        return _fetch(url, cache, limit, max_age, cache)
+    # Keep partial archives out of the durable cache even when a download fails.
+    with tempfile.TemporaryDirectory() as scratch:
+        return _fetch(url, cache, limit, max_age, Path(scratch))
+
+
+def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Path) -> bytes:
     key = hashlib.sha256(url.encode()).hexdigest()
-    saved = cache / key
+    saved = payloads / key
     if saved.is_file() and max_age is None:
         return saved.read_bytes()
     log_path = cache / "requests.jsonl"
@@ -52,16 +79,26 @@ def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None)
     unavailable_path = cache / "unavailable.json"
     unavailable = json.loads(unavailable_path.read_text()) if unavailable_path.exists() else {}
     if time.time() < unavailable.get(key, {}).get("until", 0):
-        raise SourceUnavailable(f"Source is deferred after a not-found response: {url}")
+        raise SourceUnavailable(f"Source is temporarily deferred: {url}")
     pause = cache / "deferred-until.json"
     if pause.is_file() and time.time() < json.loads(pause.read_text())["until"]:
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
     run = os.environ.setdefault("OSS_DISCOVERY_RUN", os.urandom(8).hex())
     current = [row for row in requests if row.get("run") == run]
-    if len(current) >= 100 or sum(row["bytes"] for row in current) + limit > 32_000_000:
-        raise RuntimeError("Source request or byte budget exhausted")
+    remaining = BATCH_BYTES - sum(row["bytes"] for row in current)
+    if len(current) >= BATCH_REQUESTS or remaining <= 0 or limit <= 0:
+        raise RuntimeError(BUDGET_EXHAUSTED)
+    constrained = limit > remaining
+    if constrained:
+        # Only the disposable product archive may use a smaller transfer window.
+        if payloads == cache or not PINNED_ARCHIVE.fullmatch(url):
+            raise RuntimeError(BUDGET_EXHAUSTED)
+        limit = remaining
     pending = saved.with_suffix(".pending")
     headers = saved.with_suffix(".headers")
+    # A refusal based on Content-Length can leave an earlier partial file untouched.
+    pending.unlink(missing_ok=True)
+    headers.unlink(missing_ok=True)
     token = os.environ.get("GH_TOKEN") if url.startswith("https://api.github.com/") else None
     configuration = f'header = "Authorization: Bearer {token}"\n' if token else ""
     result = subprocess.run(
@@ -72,14 +109,26 @@ def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None)
         input=configuration, capture_output=True, text=True, check=False,
     )
     time.sleep(1)
-    if result.returncode:
+    received = pending.stat().st_size if pending.is_file() else 0
+    overrun = constrained and not result.returncode and received > limit
+    if result.returncode or overrun:
         statuses = [int(line.split()[1]) for line in headers.read_text().splitlines()
                     if line.startswith("HTTP/")] if headers.is_file() else []
-        if statuses and statuses[-1] in (404, 410):
-            unavailable[key] = {"url": url, "until": time.time() + 86400}
+        status = statuses[-1] if statuses else None
+        size_refused = status == 200 and _size_refusal(result, received, limit)
+        if overrun or (constrained and size_refused):
+            with log_path.open("a") as log:
+                log.write(json.dumps({"url": url, "bytes": received, "run": run, "at": time.time(),
+                                      "status": "budget"}) + "\n")
+            raise RuntimeError(BUDGET_EXHAUSTED)
+        oversized_tree = size_refused and PINNED_TREE.fullmatch(url) is not None
+        if status in (404, 410) or oversized_tree:
+            pending.unlink(missing_ok=True)
+            unavailable[key] = {"url": url, "until": time.time() + SOURCE_DEFERRAL_SECONDS}
             write_json(unavailable_path, unavailable)
             with log_path.open("a") as log:
-                log.write(json.dumps({"url": url, "bytes": 0, "run": run, "at": time.time(), "status": statuses[-1]}) + "\n")
+                log.write(json.dumps({"url": url, "bytes": received, "run": run, "at": time.time(),
+                                      "status": "oversized" if oversized_tree else status}) + "\n")
             raise SourceUnavailable(f"Source is unavailable: {url}")
         until = time.time() + 86400
         if headers.is_file():
@@ -107,10 +156,11 @@ def raw(repo: str, commit: str, path: str, cache: Path) -> str:
     return fetch(url, cache).decode("utf-8")
 
 
-def path_sample(paths: list[str]) -> list[str]:
-    eligible = [path for path in paths if path.endswith((".md", ".py", ".rs", ".clj", ".go", ".ts", ".tsx"))
+def path_sample(paths: list[str], *, suffixes: tuple[str, ...] | None = None) -> list[str]:
+    allowed = suffixes if suffixes is not None else (".md", ".py", ".rs", ".clj", ".go", ".ts", ".tsx")
+    eligible = [path for path in paths if path.endswith(allowed)
                 and not any(part in path.split("/") for part in ("vendor", "node_modules", "generated", ".git", "dist"))]
-    groups = {}
+    groups: dict[str, list[str]] = {}
     for path in eligible:
         group = "/".join(path.split("/")[:2])
         groups.setdefault(group, []).append(path)
@@ -163,7 +213,12 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
             if entry is not None and not entry.get("license_detection_url"):
                 entry = None
         if entry is None:
-            tree = json.loads(fetch(f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1", cache, 8_000_000))
+            tree_url = f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1"
+            try:
+                tree = json.loads(fetch(tree_url, cache, TREE_BYTES))
+            except SourceUnavailable:
+                print("deferred", repo, "pinned tree unavailable or oversized", flush=True)
+                continue
             paths = [node["path"] for node in tree["tree"] if node["type"] == "blob"]
             readme = next((p for p in paths if p.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
             license_path = next((p for p in paths if p.lower() in ("license", "license.md", "license.txt")), None)

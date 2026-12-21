@@ -65,11 +65,17 @@
             (str/split cookie-header #";"))))
 
 (defn- ^{:stratum 0} safe-return-to
+  "`value` when it is a path on this server, else \"/\". Browsers read a
+   backslash as a slash and drop tabs and newlines from a URL, so `/\\x`
+   or `/<tab>/x` would leave the site like `//x`: any backslash or
+   control character makes the path unsafe."
   [value]
   (let [path (or value "/")]
     (if (and (string? path)
              (str/starts-with? path "/")
-             (not (str/starts-with? path "//")))
+             (not (str/starts-with? path "//"))
+             (not (str/includes? path "\\"))
+             (not (re-find #"[\x00-\x1f\x7f]" path)))
       path
       "/")))
 

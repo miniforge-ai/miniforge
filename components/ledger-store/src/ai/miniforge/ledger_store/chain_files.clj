@@ -25,6 +25,7 @@
    [ai.miniforge.ledger-store.chain :as chain]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [clojure.java.io :as io])
   (:import
    [java.io File]))
@@ -125,12 +126,13 @@
 
 (defn ^{:stratum 2} chain-keys
   "The key of every chain under `dir`, or the refusal when `dir` cannot be
-   listed, holds anything but chain directories and lock files (a chain
+   listed, holds anything but chain directories, lock files and the bounded
+   probe sidecar (a chain
    that cannot be reached is never skipped), or a chain's first record
    cannot be read or is misplaced."
   [dir]
   (anomaly/let-ok [entries (disk/directory-entries (io/file dir))]
-    (if-let [other (first (remove (some-fn directory? lock-file?) entries))]
+    (if-let [other (first (remove (some-fn directory? lock-file? identity/sidecar?) entries))]
       (unreadable nil :history/stray-file other)
       (let [ks (mapv chain-key (filter directory? entries))]
         (or (first (filter anomaly/anomaly? ks)) (filterv some? ks))))))

@@ -18,13 +18,19 @@
 (ns ai.miniforge.effect-transaction.interface
   "API surface class 1: internal EDN durable effect transactions and commit-time authority."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.attempt :as attempt]
    [ai.miniforge.effect-transaction.boundary.provider-dispatch :as dispatch]
    [ai.miniforge.effect-transaction.boundary.current-commit :as current]
    [ai.miniforge.effect-transaction.core :as core]
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
+   [ai.miniforge.effect-transaction.guarded-commit :as guarded]
+   [ai.miniforge.effect-transaction.messages :as msg]
+   [ai.miniforge.effect-transaction.record :as record]
+   [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
-   [ai.miniforge.effect-transaction.store :as store]))
+   [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,7 +52,7 @@
 
 (def ^{:stratum 0} provider-dispatch-diagnostics
   "Construct closed provider diagnostics from localized unconfirmed and invalid-input messages,
-   or return an invalid-input anomaly. Providers need not duplicate the message-map shape."
+   optionally followed by a known-not-submitted message, or return an invalid-input anomaly."
   dispatch/diagnostics)
 
 (def ^{:stratum 0} call-with-provider-dispatch!
@@ -58,6 +64,17 @@
    Exceptions without confirmation yield failed-before-attempt or unknown-after-attempt data.
    Preserve interruption. This does not establish N4/N8 admission, grant validity or durability."
   dispatch/call)
+
+(def ^{:stratum 0} call-with-provider-handoff!
+  "Run a trusted synchronous admission callback around at most one start.
+   Start returns an owned transport handle, or nil only if nothing was sent.
+   Start owns cleanup until it returns the handle. The observer owns cleanup
+   thereafter and runs exactly once after admission returns or unwinds.
+   Admit and start are unary and zero-arg respectively; observe accepts the
+   handle. Optional diagnostics are the same as call-with-provider-dispatch!.
+   Before-start refusal and uncertainty after launch remain distinct.
+   This is not run ownership, admission authority, durability, or a stop fence."
+  dispatch/call-handoff)
 
 (def ^{:stratum 0} read-record
   "Read one persisted record by UUID, nil, or an input/storage anomaly."
@@ -81,6 +98,26 @@
   "True only when an envelope carries this runtime's signature."
   envelope-signature/signed?)
 
+(def ^{:stratum 0} check-envelope-signature
+  "Verify the runtime envelope, propagating key access anomalies."
+  envelope-signature/check-signature)
+
+(def ^{:stratum 0} save-signed-proposal!
+  "Publish or compare-and-set a still-proposed signed effect. The host owns
+   the stable invocation identity and verifies it before replacing authority."
+  record/save-signed-proposal!)
+
+(def ^{:stratum 0} commit-guarded!
+  "Claim the exact expected proposal in a trusted, synchronous admission.
+   Admission calls claim! with the locked current grant and a final
+   permit! check. permit! returns true or a live :admission/expires-at
+   deadline. Delivery requires the exact claim! result and a durable
+   claim. A refusal or unconfirmed publication settles the claim as
+   unsent if it is still owned. An unconfirmed settlement returns an
+   unknown outcome with the effect ID. The provider runs after the
+   host releases the grant locks."
+  guarded/commit!)
+
 (def ^{:stratum 0} attempt-id
   "The deterministic effect id of attempt n at an effect basis:
    (attempt-id basis n)."
@@ -100,8 +137,8 @@
   "Reload the durable proposal, authorize its scope and one-operation count,
    atomically mark :committing, run the effect, and record what it reported.
    Caller usage is ignored. An Exception is :unknown-outcome, never :failed;
-   a JVM Error propagates after the durable claim. Experiment effects require
-   commit-current!; legacy snapshots and unenforced markers are refused."
+   a JVM Error propagates after the durable claim. Governed OPSV effects
+   refuse legacy snapshots and unenforced markers."
   core/commit!)
 
 (def ^{:stratum 0} reconcile!
@@ -123,3 +160,27 @@
    reloaded transaction. The five-argument form retains its existing behavior.
    This recheck does not lock the grant store against subsequent revocation."
   current/commit!)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reconcile-owned!
+  "Reload and probe an owned effect only under its existing ownership lock.
+   A busy lock returns a conflict while the dispatcher is still active.
+   Retry confirmation for a saved terminal outcome without another probe."
+  [owner id probe! now]
+  (let [dir (grant/model-effect-directory owner)
+        owner-id (:store/id owner)
+        unavailable (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id})]
+    (grant/with-model-owner! owner id false
+      (fn [backend]
+        (let [current? (partial grant/model-owner-current? owner id backend)]
+          (anomaly/let-ok [current (store/read-record dir id)]
+            (if (and (= owner-id (:effect/owner-store-id current))
+                     (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) backend id)
+                     (current?))
+              (anomaly/let-ok [settled (if (terminal-states (:effect/state current))
+                                         current
+                                         (reconcile/reconcile! dir {:effect/id id} probe! now owner-id current?))
+                               _ (store/confirm-exact! dir settled)]
+                (if (current?) settled unavailable))
+              unavailable)))))))
