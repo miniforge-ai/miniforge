@@ -103,10 +103,12 @@
 
 (defn- ^{:stratum 0} skip-after-dag
   "CTX holding PHASE-NAME's result as a skip: its enter, gates and leave do
-   not run, and the phase succeeds."
+   not run, and the phase succeeds with zero duration and no artifacts."
   [phase-name ctx]
   (assoc ctx :phase {:name phase-name
                      :status :completed
+                     :duration-ms 0
+                     :artifacts []
                      :result (phase/skipped :dag-tasks-did-phase)}))
 
 (defn ^{:stratum 0} record-phase-metrics

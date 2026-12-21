@@ -22,11 +22,15 @@
    could not ship."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.event-stream.interface :as events]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution :as execution]
    [ai.miniforge.workflow.execution-dag :as dag]
    [ai.miniforge.workflow.isolation-test-support :as isolation]
+   [ai.miniforge.workflow.phase-event-test-support :as journal]
+   [ai.miniforge.workflow.runner-callbacks :as callbacks]
+   [ai.miniforge.workflow.runner-events :as publishers]
    [ai.miniforge.workflow.runner-failure-event :as failure-event]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
@@ -40,8 +44,8 @@
   [{:phase :plan}
    {:phase :implement}
    {:phase :verify :on-fail :implement}
-   {:phase :review :on-fail :implement :skip-after-dag? true}
-   {:phase :release :skip-after-dag? true}
+   {:phase :review :agent :reviewer :on-fail :implement :skip-after-dag? true}
+   {:phase :release :agent :releaser :skip-after-dag? true}
    {:phase :done}])
 
 (def ^{:stratum 0} missing-sub-worktree
@@ -102,17 +106,19 @@
 
 (defn ^{:stratum 1} run-phases
   "Step CTX through ENTRIES' interceptors until it leaves :running or STEPS
-   run out. Returns [ctx phases-entered]."
-  [ctx statuses steps]
-  (let [ran (atom [])
-        pipeline (mapv (partial interceptor ran statuses) entries)]
-    (loop [ctx ctx n steps]
-      (if (or (zero? n) (not= :running (:execution/status ctx)))
-        [ctx @ran]
-        (recur (execution/execute-phase-step pipeline ctx {} context/merge-metrics
-                                             context/transition-to-completed
-                                             context/transition-to-failed)
-               (dec n))))))
+   run out, with the runner's phase CALLBACKS (default none). Returns
+   [ctx phases-entered]."
+  ([ctx statuses steps] (run-phases ctx statuses steps {}))
+  ([ctx statuses steps callbacks]
+   (let [ran (atom [])
+         pipeline (mapv (partial interceptor ran statuses) entries)]
+     (loop [ctx ctx n steps]
+       (if (or (zero? n) (not= :running (:execution/status ctx)))
+         [ctx @ran]
+         (recur (execution/execute-phase-step pipeline ctx callbacks context/merge-metrics
+                                              context/transition-to-completed
+                                              context/transition-to-failed)
+                (dec n)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -132,6 +138,27 @@
       (doseq [phase [:review :release]]
         (is (true? (get-in result [:execution/phase-results phase :result :output :skipped]))
             (str phase " is recorded as skipped"))))))
+
+(deftest ^{:stratum 2} skipped-phases-publish-their-completion-test
+  (testing "a current event stream admits each skipped phase's completion"
+    (journal/with-stream
+      (fn [stream _options]
+        (with-redefs [publishers/start-phase-heartbeat! (constantly nil)]
+          (let [[at-review _] (run-phases (after-dag pr-infos) {} 1)
+                published (callbacks/wrap-phase-callbacks stream {})
+                [result ran] (run-phases at-review {} 2 published)
+                completed (filterv #(= :workflow/phase-completed (:event/type %))
+                                   (events/get-events stream))]
+            ((:stop-phase-heartbeats! published))
+            (is (= :review (:execution/current-phase at-review)))
+            (is (= [] ran))
+            (is (= :running (:execution/status result)) (pr-str (last (:execution/errors result))))
+            (is (= :done (:execution/current-phase result)))
+            (is (= [:review :release] (mapv :workflow/phase completed)))
+            (doseq [event completed]
+              (is (= :skipped (:phase/outcome event)))
+              (is (= 0 (:phase/duration-ms event)))
+              (is (= [] (:phase/artifacts event))))))))))
 
 (deftest ^{:stratum 2} marked-phases-run-without-a-dag-test
   (testing "the same pipeline enters review and release when no DAG ran"

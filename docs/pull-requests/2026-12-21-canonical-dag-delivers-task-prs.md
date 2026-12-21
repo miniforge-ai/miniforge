@@ -44,7 +44,9 @@ result display all read that key, so they saw no pull requests for a DAG run.
   pipeline entry has `:skip-after-dag? true` and the run's DAG tasks opened
   pull requests (`:execution/dag-pr-infos` is set), record `phase/skipped`
   with reason `:dag-tasks-did-phase` instead of running enter, gates and
-  leave.
+  leave. A phase's leave records its duration and artifacts, so the skip
+  records its own: 0 ms and none. A current event stream refuses a phase
+  completion without both, and that refusal fails the run.
 - `execution-dag/apply-dag-success`: keep the DAG result's `:pr-infos` as
   `:execution/dag-pr-infos`, also when copying the tasks' changes fails the
   run.
@@ -89,6 +91,9 @@ namespace already exceeds the stratum-lint layer limit on main.
   - the run keeps the tasks' pull requests, and leaves the key out when there
     are none
   - after a DAG, marked phases are skipped and recorded as skipped
+  - through the runner's phase callbacks on a current event stream, each
+    skipped phase's completion is published with outcome `:skipped`, 0 ms and
+    no artifacts, and the run reaches the next phase
   - after a DAG whose tasks opened no pull requests, a verify failure
     redirects to the run's implement, and review and release run
   - the delivered failure keeps the phase's reason, cause and failure class,
