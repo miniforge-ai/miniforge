@@ -31,8 +31,10 @@ printed line and the Changes line come from the bb task message catalog (rule 05
    `GITHUB_OUTPUT`. The limit (120000 characters), the comparison link and the commit-list link are as in #3056.
 2. A failed measurement counts as "does not fit", and a failed lookup of the last release counts as none, as in #3056.
 3. The `release` job gains two steps, as the build jobs have: read `.github/tool-versions.json`, then install the pinned
-   bb. `Check the generated notes fit` runs `bb release:notes-fit` and has `continue-on-error`: when the task fails, the
-   outputs are empty, the notes are left out, and the Changes line links the tag's commits.
+   bb. `Check the generated notes fit` runs `bb release:notes-fit`. The tag is pushed before these steps, so none of the
+   three may stop the job: each has `continue-on-error`, the install runs only when the versions were read, and the
+   task only when bb installed. When any of them fails, the outputs are empty, the notes are left out, and the Changes
+   line links the tag's commits.
 4. Create Release's Changes line is now the task's `changes` output, with that commits link as the fallback.
 5. The messages are added to `tasks/config/bb-tasks/messages/system.edn`, and `release_notes.clj` joins the catalog
    test's migrated tasks.
@@ -61,7 +63,8 @@ printed line and the Changes line come from the bb task message catalog (rule 05
    3. A repository that does not exist: both calls fail, the task exits 0 with `fits=false` and the commit-list link.
 3. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
 
-Not tested: the step's `continue-on-error` and the action's use of the outputs, which only a release run exercises.
+Not tested: the three steps' `continue-on-error` and `if` conditions, and the action's use of the outputs, which only a
+release run exercises. The workflow was parsed to check each step's `if` and `continue-on-error`.
 Releases run on every green push to main (#3081), so the first one after this merges is that run.
 
 ## Deployment Plan

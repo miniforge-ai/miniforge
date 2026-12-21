@@ -491,24 +491,30 @@ jobs:
           fi
           echo "Tag $TAG points at the gated commit $SHA."
 
-      # Exact toolchain versions live in .github/tool-versions.json.
-      - name: Read pinned tool versions
-        id: tools
-        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
-
-      - name: Install bb
-        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
-        with:
-          bb: ${{ steps.tools.outputs.babashka }}
-
       # GitHub refuses a release body over 125000 characters, and the notes
       # it generates list every PR since the last published release: after a
       # long gap they alone run past that. `release:notes-fit`
       # (tasks/release_notes.clj) decides whether they fit and writes the
-      # Changes line. A failure here does not stop the release: it goes out
-      # without the notes, linking the tag's commits.
+      # Changes line. The tag is already pushed, so none of these three steps
+      # may stop the release: if one fails, the release goes out without the
+      # notes, linking the tag's commits. Exact toolchain versions live in
+      # .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        continue-on-error: true
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
+      - name: Install bb
+        id: bb
+        if: steps.tools.outcome == 'success'
+        continue-on-error: true
+        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
+        with:
+          bb: ${{ steps.tools.outputs.babashka }}
+
       - name: Check the generated notes fit
         id: notes
+        if: steps.bb.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
