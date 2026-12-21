@@ -6,8 +6,9 @@
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-boundary :as boundary]
-            [ai.miniforge.artifact.publication :as publication]
+            [ai.miniforge.artifact.publication-read :as publication-read]
             [ai.miniforge.artifact.publication-files :as files]
+            [ai.miniforge.artifact.publication-fixtures :refer [with-directory]]
             [ai.miniforge.artifact.publication-record :as record-codec]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -18,12 +19,6 @@
            [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} with-directory [f]
-  (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "artifact-publication-"
-                                                                 (make-array FileAttribute 0))))]
-    (try (f (.getPath root))
-         (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
 
 (defn- ^{:stratum 0} record []
   (artifact/build-artifact {:id (random-uuid) :type :manifest :version "1.0.0"
@@ -43,7 +38,7 @@
     (doseq [value values] (is (= value (artifact/publish! directory value))))
     (spit (io/file directory ".artifact-incomplete.tmp") "unfinished")
     (is (= (set values) (set (artifact/list-published directory))))
-    (with-redefs [publication/read-record (constantly nil)]
+    (with-redefs [publication-read/read-record (constantly nil)]
       (is (anomaly/anomaly? (artifact/list-published directory))))
     (spit malformed "{}")
     (is (anomaly/anomaly? (artifact/list-published directory)))

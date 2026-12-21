@@ -54,8 +54,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} get-handle [handle] (get @handles handle))
-
 (defn- ^{:stratum 1} store-handle! [handle state] (swap! handles assoc handle state))
 
 (defn- ^{:stratum 1} remove-handle! [handle] (swap! handles dissoc handle))
@@ -74,15 +72,15 @@
         (fmt/write-manifest dir run-id manifest)
         (fmt/write-json-schema dir run-id (schema/manifest-json-schema))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} require-handle!
+(defn- ^{:stratum 1} require-handle!
   "Retrieve handle state or return an anomaly."
   [handle]
-  (or (get-handle handle)
+  (or (get @handles handle)
       (response/make-anomaly :anomalies/not-found
                              (msg/t :output/handle-not-found {:handle handle})
                              {:handle handle})))
+
+;------------------------------------------------------------------------------ Layer 2
 
 ;; Lifecycle
 (defn ^{:stratum 2} do-connect
@@ -106,42 +104,25 @@
   (connector/close-result))
 
 ;; Sink operations
-(defn- ^{:stratum 2} publish-combined!
-  "Write all records as a single file."
-  [handle-state records opts]
-  (let [{:output/keys [dir format run-id]} handle-state
-        records-file (fmt/write-records format dir run-id records)
-        manifest-result (write-and-validate-manifest! handle-state dir run-id
-                                                       (:publish/schema-name opts) records-file (count records) nil)]
-    (if (response/anomaly-map? manifest-result)
-      manifest-result
-      (connector/publish-result (count records) 0))))
-
-(defn- ^{:stratum 2} publish-per-dataset!
-  "Write separate record files per dataset, plus a combined file."
-  [handle-state records datasets opts]
-  (let [{:output/keys [dir format run-id]} handle-state
-        dataset-files (fmt/write-dataset-records format dir run-id datasets)
-        combined-file (fmt/write-records format dir run-id records)
-        manifest-result (write-and-validate-manifest! handle-state dir run-id
-                                                       (:publish/schema-name opts) combined-file (count records) dataset-files)]
-    (if (response/anomaly-map? manifest-result)
-      manifest-result
-      (connector/publish-result (count records) 0))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} do-publish
-  "Write records to the pipeline output store.
-   When :publish/datasets is present in opts with >1 dataset, writes
-   separate files per dataset alongside the combined records file."
+(defn ^{:stratum 2} do-publish
+  "Write records to the pipeline output store as one file. When
+   :publish/datasets in opts holds more than one dataset, write a file for
+   each beside it."
   [handle records opts]
-  (let [handle-state (require-handle! handle)
-        datasets     (:publish/datasets opts)]
-    (cond
-      (response/anomaly-map? handle-state) handle-state
-      (and datasets (> (count datasets) 1)) (publish-per-dataset! handle-state records datasets opts)
-      :else (publish-combined! handle-state records opts))))
+  (let [handle-state (require-handle! handle)]
+    (if (response/anomaly-map? handle-state)
+      handle-state
+      (let [{:output/keys [dir format run-id]} handle-state
+            datasets        (:publish/datasets opts)
+            dataset-files   (when (< 1 (count datasets))
+                              (fmt/write-dataset-records format dir run-id datasets))
+            records-file    (fmt/write-records format dir run-id records)
+            manifest-result (write-and-validate-manifest! handle-state dir run-id
+                                                           (:publish/schema-name opts) records-file
+                                                           (count records) dataset-files)]
+        (if (response/anomaly-map? manifest-result)
+          manifest-result
+          (connector/publish-result (count records) 0))))))
 
 (comment
   ;; (do-connect {:output/dir "output/test" :output/format :edn})

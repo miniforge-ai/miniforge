@@ -1,6 +1,9 @@
 (ns ai.miniforge.pipeline-runner.interface
-  (:require [ai.miniforge.pipeline-runner.core :as core]
+  (:require [ai.miniforge.pipeline-runner.backend :as execution]
+            [ai.miniforge.pipeline-runner.core :as core]
+            [ai.miniforge.pipeline-runner.interface.backend :as backend]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.recording :as recording]
             [ai.miniforge.pipeline-runner.run :as run]
             [ai.miniforge.pipeline-runner.stage-exec :as stage-exec]
             [ai.miniforge.pipeline-runner.transforms :as transforms]))
@@ -51,6 +54,71 @@
   [stage-def connectors context inputs]
   (stage-exec/execute-stage stage-def connectors context inputs))
 
+;; -- Execution Backends --
+;; A backend implements ai.miniforge.pipeline-runner.interface.backend/
+;; ExecutionBackend; callers use the operations below.
+(defn ^{:stratum 0} submit
+  "Start running admitted `plan` on `backend`. Returns {:execution/id <the
+   plan's :plan/run-id>}; a plan whose run id the backend already has starts
+   nothing. A value that is not an admitted plan, a plan altered after
+   admission included, is an :invalid-input anomaly, and nothing runs."
+  [backend plan]
+  (backend/submit backend plan))
+
+(defn ^{:stratum 0} execution-status
+  "{:execution/id id :execution/status s}, where s is :pending, :executing,
+   :completed, :failed or :cancelled; a :not-found anomaly for an id the
+   backend was not given."
+  [backend execution-id]
+  (backend/status backend execution-id))
+
+(defn ^{:stratum 0} await-result
+  "The run's result, as `execute-pipeline` returns it with :execution/id
+   set to the run's id, once the run ends; a :timeout anomaly when it has
+   not ended within `timeout-ms`, and the run goes on; an :unavailable
+   anomaly when the waiting thread is interrupted, with its interrupt flag
+   set again, and the run goes on; an :invalid-input
+   anomaly for a timeout that is not a whole number of milliseconds, 0 or
+   more, that fits a long; a :not-found anomaly for an unknown id."
+  [backend execution-id timeout-ms]
+  (backend/await-result backend execution-id timeout-ms))
+
+(defn ^{:stratum 0} cancel-execution
+  "Ask the run to stop: no stage starts after this, and a stage already
+   running finishes. The run ends :cancelled when a stage was left
+   unstarted; when the cancel came during its last stages it ends
+   :completed, as their effects did. Returns the status as
+   `execution-status` does, or a :not-found anomaly."
+  [backend execution-id]
+  (backend/cancel backend execution-id))
+
+(defn ^{:stratum 0} local-backend
+  "A backend that runs each submitted plan in this process, with
+   `execute-pipeline` on a thread of its own, and keeps each run in memory.
+   `worker` is {:bind (fn [plan]) :connectors {...} :context {...}}: the
+   backend binds the plan on its own side, as a worker in another process
+   would bind a plan it decoded. bind returns schema/success with
+   :pipeline, or a schema/failure that becomes the run's result."
+  [worker]
+  (execution/local-backend worker))
+
+(defn ^{:stratum 0} recording-backend
+  "A backend over `inner` that appends every operation, and what it
+   returned, to the vector in atom `log`, and sends each submitted plan
+   through its JSON wire form first: `inner` gets the plan as decoded from
+   JSON, and a plan that does not cross is refused before it reaches
+   `inner`."
+  [inner log]
+  (recording/recording-backend inner log))
+
+(defn ^{:stratum 0} select-backend
+  "The backend registered under `kind` in `backends`, a map of kind to
+   backend, or an `:unsupported` anomaly naming the kinds there are. There
+   is no default, and no fallback to the local backend; a nil kind is
+   refused even when `backends` has a nil key."
+  [backends kind]
+  (execution/select-backend backends kind))
+
 (defn ^{:stratum 0} validate-pipeline-run
   "Validate a PipelineRun record."
   [pipeline-run]
@@ -61,3 +129,6 @@
   "Map of built-in transform type keywords to transform functions.
    Register these in the pipeline execution context under :transforms."
   {:derived-ratio transforms/derived-ratio})
+
+(comment
+  (select-backend {} :local))

@@ -22,8 +22,8 @@
    the cluster and namespace UID the handle names, and the profile for exec,
    file and check calls; an unreadable namespace is an anomaly, never absent.
    For the readiness judge it reads the namespace's objects in one list and
-   runs HTTP checks in check pods, other checks in the workload container;
-   a cancel also deletes the check pods."
+   runs TCP and HTTP checks in check pods, command checks in the workload
+   container; a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
@@ -37,6 +37,7 @@
    [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.agent-environment-kubernetes.room :as room]
+   [ai.miniforge.agent-environment-kubernetes.room-setup :as room-setup]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -128,14 +129,6 @@
         after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
     (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
 
-(defn- ^{:stratum 0} bootstrap!
-  "Stop at the first failed or uncertain create, retaining each step for cleanup."
-  [settings run target]
-  (loop [[[tag manifest] & more] (room/resources settings target) steps []]
-    (let [result (cluster/create! run manifest)
-          attempted (conj steps (step/named tag (cluster/created-outcome result)))]
-      (if (and more (cluster/ok? result)) (recur more attempted) attempted))))
-
 (defn- ^{:stratum 0} pod-steps
   "Bind the provider's pod access in the namespace `placed` names, then,
    once bound, create the pod there. Once it is created, wait up to the
@@ -146,7 +139,7 @@
         namespace (:target/namespace placed)
         pod-name (manifests/pod-name (:target/uid placed))
         access (cluster/create! run (manifests/pod-access-manifest placed request))
-        setup (when (and (cluster/ok? access) (room/requested? request)) (bootstrap! settings run placed))
+        setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))
         complete? (or (nil? setup) (= :outcome/applied (:step/outcome (peek setup))))
         pod (when (and (cluster/ok? access) complete?)
               (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
@@ -190,12 +183,14 @@
   [settings target run placed]
   (let [namespace (:target/namespace placed)
         listed (run ["get" observation/listed-kinds "-n" namespace "-o" "json"] nil)
-        nodes (when (cluster/ok? listed) (run observation/node-query nil))]
+        nodes (when (cluster/ok? listed) (run observation/node-query nil))
+        objects (cluster/parsed listed)]
     (cond
       (not (cluster/ok? listed)) (cluster/unreadable listed)
+      (anomaly/anomaly? objects) objects
       (not (cluster/ok? nodes)) (cluster/unreadable nodes)
       :else (observation/observed-state (:target/uid target) namespace (:kubernetes/cluster-domain settings)
-                                        (observation/node-architectures (:kubectl/out nodes)) (cluster/parsed listed)))))
+                                        (observation/node-architectures (:kubectl/out nodes)) objects))))
 
 (defn- ^{:stratum 0} observe-answer
   "A namespace read's `state` as the port promises: `observe-interrupted`

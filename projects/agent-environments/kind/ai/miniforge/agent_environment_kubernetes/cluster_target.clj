@@ -23,6 +23,7 @@
    reach a cluster nobody named; every call then goes to the checked server."
   (:require
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [clojure.edn :as edn]
    [clojure.string :as str]))
 
@@ -78,6 +79,14 @@
 (defn- ^{:stratum 0} overlay [path] (if path (edn/read-string (slurp path)) {}))
 
 (defn- ^{:stratum 0} chosen [settings endpoint] (assoc endpoint :cluster/settings settings))
+
+(defn ^{:stratum 0} as-provider
+  "Run `args` through `run` for `settings` as the provider's service
+   account, by impersonation: a runner for `kubernetes/create-provider`."
+  [run settings args stdin]
+  (let [{account :name account-namespace :namespace} manifests/provider-account
+        as (str "--as=system:serviceaccount:" account-namespace ":" account)]
+    (run settings (into [as] args) stdin)))
 
 (defn ^{:stratum 0} pinned-run
   "Run against the server and TLS hostname checked when the cluster was

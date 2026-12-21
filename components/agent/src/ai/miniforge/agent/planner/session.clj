@@ -186,14 +186,15 @@
                    true (assoc :disallowed-tools planner-disallowed-tools
                                :progress-monitor (planner-prompt/create-planner-progress-monitor))
                    (:workdir session) (assoc :workdir (:workdir session)))]
-    ;; Carry the role disallow-list into the Cursor backend's permission
-    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation).
-    (artifact-session/write-cursor-permissions-for-session! session planner-disallowed-tools)
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk
-                       (merge {:system effective-system} mcp-opts))
-      (llm/chat llm-client user-prompt
-                (merge {:system effective-system} mcp-opts)))))
+    ;; Carry the role disallow-list into the Cursor backend's deny rules
+    ;; (Claude honors :disallowed-tools per invocation; Codex does not read
+    ;; it), or return the refusal when they cannot be installed.
+    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client user-prompt on-chunk
+                           (merge {:system effective-system} mcp-opts))
+          (llm/chat llm-client user-prompt
+                    (merge {:system effective-system} mcp-opts))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

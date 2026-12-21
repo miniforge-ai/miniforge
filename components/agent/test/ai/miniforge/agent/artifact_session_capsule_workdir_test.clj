@@ -28,7 +28,7 @@
   {:execution/mode :governed
    :execution/executor ::capsule
    :execution/environment-id "env-1"
-   :execution/execute-fn (fn [& _] {:data {:stdout "" :exit-code 0}})
+   :execution/execute-fn (fn [& _] {:ok? true :data {:stdout "" :exit-code 0}})
    :execution/worktree-path "/host/worktrees/task-1"
    :execution/capsule-workdir "/workspace"})
 

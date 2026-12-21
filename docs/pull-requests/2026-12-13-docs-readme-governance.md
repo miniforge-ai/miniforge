@@ -60,7 +60,10 @@ it pushes. This needs a code fix in its own pull request.
 
 1. `docs/user-guide/phases.md`: the Observe section, and how a run fails. A
    failed check follows `:on-fail` without using the phase's own retries
-   (`verify/leave-verify`, `state-transitions/guarded-failure`).
+   (`verify/leave-verify`, `state-transitions/failure-transition`). The redirect
+   limits are the ones miniforge-ai/miniforge#3055 set for every phase. A plan
+   that reports the spec already satisfied no longer skips to done
+   (miniforge-ai/miniforge#2826).
 2. `docs/demo.md`: one line about evidence bundles.
 3. `docs/quickstart.md`: governed mode cannot complete a run yet.
 
@@ -70,8 +73,9 @@ from the container prerequisite and the wording of the `mf doctor` sentence.
 ## Testing Plan
 
 1. Each claim in the new text was traced to source on `ccf7eb81c`, and the
-   governed mode claims on `39f2b0012`. That is a reading of the code; no
-   workflow was run.
+   governed mode claims on `39f2b0012`. After merging `main` at `722c1b8dc`, the
+   claims its changes touch were traced again. That is a reading of the code;
+   no workflow was run.
 2. `markdownlint` passes on every changed file.
 3. Every relative link resolves, and every external link returns 200. The one
    exception is claude.ai, which answers scripts with 403; that link is

@@ -33,6 +33,9 @@
    :warn/capsule-worktree-artifact-parse
    "WARN: failed to parse capsule worktree artifact at %s — %s"
 
+   :warn/role-file-unread
+   "WARN: could not read role file at %s — %s"
+
    :warn/no-artifact-found
    "WARN: no artifact found after session — checked MCP path %s and worktree role files under %s (roles: %s)"
 

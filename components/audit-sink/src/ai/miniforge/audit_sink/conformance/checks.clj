@@ -35,18 +35,6 @@
    change, as a retention lock does. Any other return means it was made."
   :tamper/refused)
 
-(defn ^{:stratum 0} result
-  [id passed? detail]
-  {:check/id id
-   :check/outcome (if passed? :check/passed :check/failed)
-   :check/detail detail})
-
-(defn ^{:stratum 0} unrun
-  [id]
-  {:check/id id
-   :check/outcome :check/unrun
-   :check/detail {}})
-
 (defn ^{:stratum 0} summary
   "What a check's detail records of `x`: an anomaly's subtype or type, or
    how many entries were read."

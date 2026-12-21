@@ -5,7 +5,8 @@
   "`mf resume` checks the spec a run started from against the hash its
    manifest recorded: a changed spec is refused unless --force, the check
    holds when the snapshot cannot be restored, an unknown hash is said out
-   loud, and a new attempt keeps the recorded spec."
+   loud, and a new attempt keeps the recorded spec. The run's repository
+   comes from the same records."
   (:require [ai.miniforge.automation-edge-correlator.interface :as correlator]
             [ai.miniforge.cli.main :as main]
             [ai.miniforge.cli.main.commands.resume :as sut]
@@ -29,6 +30,10 @@
   {:completed-phases [:plan] :phase-results {:plan {}} :event-count 3
    :completed-dag-tasks #{} :completed-dag-artifacts []
    :workflow-spec {:name "canonical-sdlc" :version "1.0.0"}})
+
+(def ^{:stratum 0} ^:private recorded-repository
+  "The repository a run's snapshot recorded its worktree was cut from."
+  "/recorded-repo")
 
 (defn- ^{:stratum 0} manifest-for [spec content]
   {:workflow/spec-path spec :workflow/spec-hash (config/sha256-hex content)})
@@ -126,5 +131,36 @@
           manifest (manifest-for spec "same")]
       (spit spec "same")
       (is (= manifest (:checkpoint/spec (:run-opts (resume-with events-only manifest {}))))))))
+
+;; The repository the resumed run works in
+(defn- ^{:stratum 1} snapshot-run
+  "A run whose snapshot recorded `recorded-repository`."
+  []
+  (assoc events-only :machine-snapshot
+         {:execution/id (random-uuid)
+          :execution/environment-metadata {:repo-path recorded-repository}}))
+
+(deftest ^{:stratum 1} a-run-with-no-record-of-its-repository-uses-the-working-directorys
+  (is (= "." (:repo-path (:run-opts (resume-with events-only nil {}))))))
+
+(deftest ^{:stratum 1} without-a-snapshot-the-run-uses-its-specs-repository
+  (fs/with-temp-dir [dir {:prefix "resume-spec-"}]
+    (let [repo (fs/canonicalize dir)
+          spec (str (fs/path repo "work" "task.spec.edn"))]
+      (fs/create-dirs (fs/path repo ".git"))
+      (fs/create-dirs (fs/parent spec))
+      (spit spec "same")
+      (is (= (str repo)
+             (:repo-path (:run-opts (resume-with events-only (manifest-for spec "same") {}))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-resumed-run-uses-the-repository-its-snapshot-recorded
+  (testing "given a restored snapshot → the repository it recorded"
+    (is (= recorded-repository (:repo-path (:run-opts (resume-with (snapshot-run) nil {}))))))
+  (testing "given a rewind, which drops the snapshot → still the recorded one"
+    (let [{:keys [run-opts]} (resume-with (snapshot-run) nil {:from-phase :plan})]
+      (is (nil? (:resume-machine-snapshot run-opts)))
+      (is (= recorded-repository (:repo-path run-opts))))))
 
 (comment ::resume-spec-drift)

@@ -37,7 +37,8 @@ Analyzes the spec and codebase to produce a task DAG (directed acyclic graph).
 Each task has a description, type, dependencies, and acceptance criteria.
 
 If the spec is already satisfied by existing code, the planner returns
-`:already-satisfied` with evidence, and the pipeline skips to done.
+`:already-satisfied` with evidence. The run still goes through implement,
+verify and review, which check that claim.
 
 For multi-task plans, tasks execute in parallel where dependencies allow.
 
@@ -140,10 +141,17 @@ What happens next depends on the failure:
    implement.
 3. A failed check in a phase without `:on-fail` ends the run as failed.
 4. Timeouts, rate limits and other provider errors get a limited number of
-   retries. Then the run fails, even when `:on-fail` is set.
+   retries. Then the run fails. It follows `:on-fail` here only when that phase
+   cannot lead back to the failed one.
 
-The run also fails after three tries of the same phase in a row, or five returns
-through `:on-fail`. `mf events show <workflow-id>` lists what happened.
+Two limits cover every phase, including phases you add yourself:
+
+1. A run fails after three tries of the same phase in a row.
+2. A run allows five redirects that can lead back to the failed phase, then
+   fails. A redirect that cannot lead back is not limited, so end an undo phase
+   with `:on-success :done` to make sure it always runs.
+
+`mf events show <workflow-id>` lists what happened.
 
 The implement → verify → review loop can iterate multiple times until all
 gates pass or the limit is reached.

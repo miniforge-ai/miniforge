@@ -252,6 +252,20 @@
       (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch))))))
     (is (= [:queued] (mapv :event/to (:job-store/events (history ledger run-id)))))))
 
+(deftest ^{:stratum 2} test-a-recheck-refused-after-a-stale-write-is-the-answer
+  (let [ledger (store/memory-store)
+        authorizer (atom f/allowing)
+        rechecked (reify identity/Authorizer
+                    (authorize [_ acting action resource]
+                      (identity/authorize @authorizer acting action resource)))
+        stale (anomaly/sub-anomaly :conflict :anomalies.job-store/stale-revision "stale fixture" {})
+        svc (service/service (f/ports {:store ledger :authorizer rechecked :confirm-control-target! (constantly true)}))
+        run-id (get-in (service/submit! svc (f/as "alice") "recheck" (f/body "fixture")) [:job-service/job :run-id])]
+    (with-redefs [store/append-event! (fn [& _]
+                                        (reset! authorizer (f/denying :run/control))
+                                        stale)]
+      (is (= :not-found (code (queue! svc "alice" run-id cancellation)))))))
+
 (deftest ^{:stratum 2} test-decision-controls-require-their-own-action
   (doseq [[kind action binding] [[:approval-decision :run/approve {:approval-id (random-uuid)}]
                                 [:acceptance-decision :run/accept {:candidate-hash (apply str (repeat 64 "a"))}]]]

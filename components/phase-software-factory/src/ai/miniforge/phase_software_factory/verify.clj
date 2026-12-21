@@ -64,6 +64,11 @@
    (retrying implement won't fix a stalled test process)."
   "timed out")
 
+(def ^{:stratum 0} ^:private already-done-statuses
+  "Implement result statuses that report the task already done without
+   changing code. The :tests-pass gate fails such a claim when no test ran."
+  #{:already-implemented :already-satisfied})
+
 (def ^{:stratum 0} default-test-timeout-ms
   "Default wall-clock budget for `run-tests!` before the test process is
    destroyed. Picked so an absent override still bounds the verify phase:
@@ -106,7 +111,7 @@
 
 (def ^{:stratum 0} ^:private verify-rate-limit-pattern
   "Pattern for non-actionable verify failures caused by provider throttling."
-  #"(?i)rate.?limit|429|you've hit your limit|quota.?exceeded")
+  #"(?i)rate.?limit|429|you've hit your (?:\w+ )?limit|quota.?exceeded")
 
 (defn- ^{:stratum 0} test-error-result
   "Build a test-results map representing an error (exception, unparseable output, etc.)."
@@ -294,11 +299,17 @@
                                   :on-fail-configured? (some? on-fail)
                                   :timeout?            timeout?
                                   :rate-limited?       rate-limited?})
+        termination (phase-terminal/derive-termination-reason
+                      result {:stalled?      timeout?
+                              :rate-limited? rate-limited?})
         updated-ctx (-> ctx
                         (assoc-in [:phase :ended-at] end-time)
                         (assoc-in [:phase :duration-ms] duration-ms)
                         (assoc-in [:phase :status] phase-status)
                         (assoc-in [:phase :metrics] metrics)
+                        ;; The runner's :workflow/phase-completed reads the
+                        ;; termination reason from the phase map.
+                        (update :phase merge termination)
                         (assoc-in [:phase :verdict] verdict)
                         (assoc-in [:phase :result :output :phase/verdict] verdict)
                         (assoc-in [:metrics :verification :duration-ms] duration-ms)
@@ -324,13 +335,11 @@
     ;; static situation mapping, so its misses classify :uncovered —
     ;; honest: no codex board addresses a failing-verify loop yet.
     (gap-wiring/record-phase-misses! next-ctx :verify)
-    (phase/emit-phase-completed! next-ctx :verify
+    (phase/emit-phase-milestone! next-ctx :verify
       (merge {:outcome     (phase/outcome result (= :completed phase-status))
               :duration-ms duration-ms
               :tokens      (get metrics :tokens 0)}
-             (phase-terminal/derive-termination-reason result
-               {:stalled?      timeout?
-                :rate-limited? rate-limited?})))
+             termination))
     next-ctx))
 
 (defn ^{:stratum 1} run-tests!
@@ -474,8 +483,8 @@
         {:keys [gates budget]} config
         start-time (System/currentTimeMillis)
 
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :verify)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :verify)
 
         ;; Fail fast if no executor environment has been acquired
         _ (require-environment! ctx)
@@ -536,6 +545,11 @@
                      ;; tells it apart from a run that counted no tests.
                      (:no-tests? test-results)
                      (assoc :no-tests? true)
+                     ;; Implement reported the task already done; a claim
+                     ;; needs a test that ran.
+                     (contains? already-done-statuses
+                                (get-in ctx [:execution/phase-results :implement :result :status]))
+                     (assoc :already-done-claim? true)
                      ;; The summary quotes the run's compile errors, which can
                      ;; hold any text; a timed-out run's summary never does.
                      (and (seq (:compile-errors test-results))

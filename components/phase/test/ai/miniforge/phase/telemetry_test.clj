@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.telemetry-test
   "Tests for phase telemetry event emission."
   (:require
@@ -24,24 +23,22 @@
    [ai.miniforge.event-stream.interface :as event-stream]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Helpers
 
-(defn- make-ctx
+;; Helpers
+(defn- ^{:stratum 0} make-ctx
   "Build a minimal execution context with a fresh event stream."
   []
   (let [stream (event-stream/create-event-stream {:sinks []})]
     {:execution/id  (random-uuid)
      :event-stream  stream}))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Nil stream is a safe no-op
+(deftest ^{:stratum 0} test-nil-stream-no-ops
+  (testing "given no stream, a successful phase's milestone → nil, no throw"
+    (is (nil? (telemetry/emit-phase-milestone! {} :verify {:outcome :success}))))
 
-(deftest test-nil-stream-no-ops
-  (testing "emit-phase-started! with nil stream does not throw"
-    (is (nil? (telemetry/emit-phase-started! {} :verify))))
-
-  (testing "emit-phase-completed! with nil stream does not throw"
-    (is (nil? (telemetry/emit-phase-completed! {} :verify {:outcome :success}))))
+  (testing "given no stream, a failed phase's milestone → nil, no throw"
+    (is (nil? (telemetry/emit-phase-milestone! {} :verify {:outcome :failure}))))
 
   (testing "emit-agent-started! with nil stream does not throw"
     (is (nil? (telemetry/emit-agent-started! {} :verify :tester))))
@@ -61,10 +58,10 @@
   (testing "emit-milestone-reached! with nil stream does not throw"
     (is (nil? (telemetry/emit-milestone-reached! {} :verify {})))))
 
-;------------------------------------------------------------------------------ Layer 2
-;; Milestone functions publish events
+;------------------------------------------------------------------------------ Layer 1
 
-(deftest test-milestone-started-publishes
+;; Milestone functions publish events
+(deftest ^{:stratum 1} test-milestone-started-publishes
   (testing "emit-milestone-started! publishes a :phase/milestone-started event"
     (let [ctx    (make-ctx)
           stream (:event-stream ctx)]
@@ -73,7 +70,7 @@
         (is (<= 1 (count events)))
         (is (= :phase/milestone-started (:event/type (last events))))))))
 
-(deftest test-milestone-completed-publishes
+(deftest ^{:stratum 1} test-milestone-completed-publishes
   (testing "emit-milestone-completed! publishes a :phase/milestone-completed event"
     (let [ctx    (make-ctx)
           stream (:event-stream ctx)]
@@ -82,7 +79,7 @@
         (is (<= 1 (count events)))
         (is (= :phase/milestone-completed (:event/type (last events))))))))
 
-(deftest test-milestone-failed-publishes
+(deftest ^{:stratum 1} test-milestone-failed-publishes
   (testing "emit-milestone-failed! publishes a :phase/milestone-failed event"
     (let [ctx    (make-ctx)
           stream (:event-stream ctx)]
@@ -91,33 +88,19 @@
         (is (<= 1 (count events)))
         (is (= :phase/milestone-failed (:event/type (last events))))))))
 
-(deftest test-phase-started-publishes
-  (testing "emit-phase-started! publishes phase-started and milestone-started events"
+(deftest ^{:stratum 1} test-phase-milestone-success-publishes
+  (testing "given a :success outcome → milestone-completed then milestone-reached, no phase-completed"
     (let [ctx    (make-ctx)
           stream (:event-stream ctx)]
-      (telemetry/emit-phase-started! ctx :implement)
-      (let [events      (event-stream/get-events stream)
-            event-types (set (map :event/type events))]
-        (is (contains? event-types :workflow/phase-started))
-        (is (contains? event-types :phase/milestone-started))))))
+      (telemetry/emit-phase-milestone! ctx :implement {:outcome :success :duration-ms 500})
+      (is (= [:phase/milestone-completed :workflow/milestone-reached]
+             (mapv :event/type (event-stream/get-events stream)))))))
 
-(deftest test-phase-completed-success-publishes
-  (testing "emit-phase-completed! on success publishes phase-completed + milestone-completed + milestone-reached"
+(deftest ^{:stratum 1} test-phase-milestone-failure-publishes
+  (testing "given a :failure outcome → milestone-failed with the error message, no phase-completed"
     (let [ctx    (make-ctx)
           stream (:event-stream ctx)]
-      (telemetry/emit-phase-completed! ctx :implement {:outcome :success :duration-ms 500})
-      (let [events      (event-stream/get-events stream)
-            event-types (set (map :event/type events))]
-        (is (contains? event-types :workflow/phase-completed))
-        (is (contains? event-types :phase/milestone-completed))
-        (is (contains? event-types :workflow/milestone-reached))))))
-
-(deftest test-phase-completed-failure-publishes
-  (testing "emit-phase-completed! on failure publishes phase-completed + milestone-failed"
-    (let [ctx    (make-ctx)
-          stream (:event-stream ctx)]
-      (telemetry/emit-phase-completed! ctx :verify {:outcome :failure :error {:message "tests failed"}})
-      (let [events      (event-stream/get-events stream)
-            event-types (set (map :event/type events))]
-        (is (contains? event-types :workflow/phase-completed))
-        (is (contains? event-types :phase/milestone-failed))))))
+      (telemetry/emit-phase-milestone! ctx :verify {:outcome :failure :error {:message "tests failed"}})
+      (let [events (event-stream/get-events stream)]
+        (is (= [:phase/milestone-failed] (mapv :event/type events)))
+        (is (= "tests failed" (:message (first events))))))))

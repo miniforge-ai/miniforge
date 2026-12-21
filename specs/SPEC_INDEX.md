@@ -573,6 +573,12 @@ Documents superseded by normative specs. Retained for reference during migration
 
 ### Approved contract decisions
 
+On 2026-12-13 the product owner approved tagging stable commits as Polylith's tagging
+guide describes. CI tags each `main` commit whose run passes. Dogfooding and the P0/P1
+check stay required, before a release tag rather than a stable tag. This is the decision
+source for N1 §4.2.2. The associated PR record is
+`docs/pull-requests/2026-12-10-ci-auto-stable-tag.md`.
+
 On 2026-11-04 the product owner approved separate temporary staging experiment
 authority in N7/N10. Execution defaults off; recommend-only alone remains read-only.
 Trial/load effects require exact attempt/target/payload grants, dedicated load-test

@@ -51,6 +51,13 @@
   (= text (binding [*print-namespace-maps* false]
             (content-hash/canonical-edn m))))
 
+(defn- ^{:stratum 0} stack-overflow?
+  "Whether `t`, a thrown value, is a StackOverflowError. Matched by class
+   name: Babashka 1.12.215, the declared minimum, cannot resolve the
+   class symbol, so a catch clause naming it stops the namespace loading."
+  [t]
+  (= "java.lang.StackOverflowError" (.getName ^Class (class t))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} receipt
@@ -67,7 +74,9 @@
   (try
     (encode first-sequence nil record)
     (catch Exception _ nil)
-    (catch StackOverflowError _ nil)))
+    (catch Throwable t
+      (when-not (stack-overflow? t)
+        (throw t)))))
 
 (defn ^{:stratum 1} decode
   "The entry `text` holds, or nil unless it is one: a map of `entry-keys`
@@ -86,7 +95,9 @@
                  (utf8-lossless? text))
         m))
     (catch Exception _ nil)
-    (catch StackOverflowError _ nil)))
+    (catch Throwable t
+      (when-not (stack-overflow? t)
+        (throw t)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

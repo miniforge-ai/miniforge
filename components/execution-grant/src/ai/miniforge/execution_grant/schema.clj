@@ -42,7 +42,8 @@
    :effect/pr-create
    :effect/comment
    :effect/load-test
-   :effect/provision])
+   :effect/provision
+   :effect/publish])
 
 (def ^{:stratum 0} constraint-axes
   "Ceiling axes a grant may carry. Every axis is an upper bound: a

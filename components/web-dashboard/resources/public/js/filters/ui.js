@@ -1,11 +1,8 @@
 /* Miniforge Web Dashboard - Filter UI */
 
-(function registerFilterUI(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
+import { t } from '../i18n.js';
 
+export function registerFilterUI(runtime) {
   const filterState = runtime.filterState;
 
   function syncCloudOptionButtons() {
@@ -75,18 +72,18 @@
     };
 
     if (typeof value === 'boolean') {
-      const yesNo = window.miniforge.t(value ? 'value/yes' : 'value/no');
-      return window.miniforge.t('filter/chip-label-value', { field: id, value: yesNo });
+      const yesNo = t(value ? 'value/yes' : 'value/no');
+      return t('filter/chip-label-value', { field: id, value: yesNo });
     }
 
     if (Array.isArray(value)) {
-      return window.miniforge.t('filter/chip-label-value', {
+      return t('filter/chip-label-value', {
         field: id,
         value: value.map(normalizeDisplay).join(', ')
       });
     }
 
-    return window.miniforge.t('filter/chip-label-value', {
+    return t('filter/chip-label-value', {
       field: id,
       value: normalizeDisplay(value)
     });
@@ -121,26 +118,26 @@
 
     if (scope === 'local') {
       const pinBtn = document.createElement('button');
-      pinBtn.textContent = window.miniforge.t('filter/menu-pin-global');
-      pinBtn.addEventListener('click', () => window.miniforge.filters.promoteToGlobal(filterId));
+      pinBtn.textContent = t('filter/menu-pin-global');
+      pinBtn.addEventListener('click', () => runtime.callApi('promoteToGlobal', filterId));
       items.appendChild(pinBtn);
     }
 
     if (scope === 'global') {
       const makeLocalBtn = document.createElement('button');
-      makeLocalBtn.textContent = window.miniforge.t('filter/menu-make-local');
-      makeLocalBtn.addEventListener('click', () => window.miniforge.filters.demoteToLocal(filterId));
+      makeLocalBtn.textContent = t('filter/menu-make-local');
+      makeLocalBtn.addEventListener('click', () => runtime.callApi('demoteToLocal', filterId));
       items.appendChild(makeLocalBtn);
     }
 
     const copyBtn = document.createElement('button');
-    copyBtn.textContent = window.miniforge.t('filter/menu-copy');
-    copyBtn.addEventListener('click', () => window.miniforge.filters.showCopyMenu(filterId));
+    copyBtn.textContent = t('filter/menu-copy');
+    copyBtn.addEventListener('click', () => runtime.callApi('showCopyMenu', filterId));
     items.appendChild(copyBtn);
 
     const removeMenuBtn = document.createElement('button');
-    removeMenuBtn.textContent = window.miniforge.t('filter/menu-remove');
-    removeMenuBtn.addEventListener('click', () => window.miniforge.filters.removeFilter(filterId, scope, filterValue));
+    removeMenuBtn.textContent = t('filter/menu-remove');
+    removeMenuBtn.addEventListener('click', () => runtime.callApi('removeFilter', filterId, scope, filterValue));
     items.appendChild(removeMenuBtn);
 
     menu.appendChild(toggleBtn);
@@ -149,7 +146,7 @@
     const removeBtn = document.createElement('button');
     removeBtn.className = 'filter-remove';
     removeBtn.textContent = '×';
-    const removeLabel = window.miniforge.t('filter/remove-title');
+    const removeLabel = t('filter/remove-title');
     removeBtn.title = removeLabel;
     removeBtn.setAttribute('aria-label', removeLabel);
     removeBtn.addEventListener('click', () => runtime.callApi('removeFilter', clause['filter/id'], scope, clause.value));
@@ -187,7 +184,7 @@
     const panes = runtime.DEFAULT_PANES.filter((pane) => pane !== runtime.currentPane);
 
     const options = panes.map((pane, idx) => `${idx + 1}. ${pane}`).join('\n');
-    const menu = prompt(window.miniforge.t('prompt/copy-which-pane', { options }), '1');
+    const menu = prompt(t('prompt/copy-which-pane', { options }), '1');
 
     if (!menu) {
       return;
@@ -196,7 +193,7 @@
     const idx = parseInt(menu, 10) - 1;
     if (idx >= 0 && idx < panes.length) {
       runtime.callApi('copyToPane', filterId, panes[idx]);
-      alert(window.miniforge.t('filter/copied-to-pane', { pane: panes[idx] }));
+      alert(t('filter/copied-to-pane', { pane: panes[idx] }));
     }
   }
 
@@ -206,4 +203,4 @@
     renderFilterChips,
     showCopyMenu
   });
-})(window);
+}

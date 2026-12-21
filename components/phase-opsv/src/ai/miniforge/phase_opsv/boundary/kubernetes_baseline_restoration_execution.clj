@@ -34,6 +34,7 @@
     :native restore!
     :issue authority/issue!
     :invoke dispatch/invoke!
+    :track-commit dispatch/track-commit!
     :material [:native-baseline-restoration-readiness :opsv-verification-report :opsv/native-baseline-restoration-readiness]
     :observation-key :recovery/effect-admission
     :material-observation-key :recovery/effect-admission))
