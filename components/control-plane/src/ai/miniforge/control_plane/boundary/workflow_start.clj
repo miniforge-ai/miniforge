@@ -7,7 +7,6 @@
             [ai.miniforge.control-plane.boundary.initial-attempt :as initial]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.event-stream.interface.attested :as journal]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.runtime-signing.interface :as signing]
@@ -44,7 +43,7 @@
                      :workflow/id id :scope/type :workflow :message (messages/t :workflow-start/started))]
     ;; The publication identity includes both spec and intent. Neither may be silently redacted.
     (when (and (map? (:workflow/spec inputs)) (map? (:workflow/intent inputs))
-               (vector? (events/prepare-current-publication event))
+               (journal/portable-draft? event)
                ;; The event adds one level beyond each individually encodable snapshot.
                (bytes? (signing/canonical-bytes event)))
       event)))

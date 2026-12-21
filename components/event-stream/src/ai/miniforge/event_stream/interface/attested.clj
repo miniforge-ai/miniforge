@@ -9,6 +9,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} portable-draft?
+  "Check publication policy and journal artifact encoding before reservation.
+   The final signed receipt still requires durable publication and verification."
+  attested/portable-draft?)
+
 (def ^{:stratum 0} open!
   "Check a protected directory against an independent count and sequence-to-owner function.
    Return an exclusively owned store or an anomaly. Close each accepted store."

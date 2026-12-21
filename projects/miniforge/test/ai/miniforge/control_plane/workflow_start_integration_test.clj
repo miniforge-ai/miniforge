@@ -87,6 +87,14 @@
                                         (fn [input principal]
                                           (assoc-in (resolution input principal)
                                                     [:inputs :workflow/spec] (byte-array 1))))
+                 :artifact-depth
+                 (assoc-in host [:controller :resolve-inputs]
+                           (fn [input principal]
+                             ;; Maps add an entry node per level in artifact traversal.
+                             (let [snapshot (nth (iterate #(hash-map :nested %) :leaf) 63)
+                                   field (:field sample)]
+                               (is (bytes? (signing/canonical-bytes {field snapshot})))
+                               (assoc-in (resolution input principal) [:inputs field] snapshot))))
                  :depth (assoc-in host [:controller :resolve-inputs]
                                   (fn [input principal]
                                     (let [leaf (nth (iterate vector :leaf) 63)
@@ -107,7 +115,7 @@
     (is (anomaly/any-anomaly? ((start/launcher target) request actor)))
     (is (empty? @submitted))
     (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded)))
-    (when (contains? #{:unqualified :mismatched :unsupported :sensitive :depth} fault)
+    (when (contains? #{:unqualified :mismatched :unsupported :sensitive :depth :artifact-depth} fault)
       (is (nil? @consumed))
       (is (empty? @copies))
       (is (empty? @(get-in target [:controller :store]))))))
@@ -119,7 +127,7 @@
     (fn [root]
       (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
       (doseq [field [:workflow/spec :workflow/intent]
-              fault [:sensitive :depth]]
+              fault [:sensitive :depth :artifact-depth]]
         (support/with-directory
           (fn [dir] (check-refusal! (assoc (scenario root dir) :field field) fault))))
       (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]

@@ -4,8 +4,10 @@
 (ns ai.miniforge.event-stream.attested
   "Controller-only publication into an exclusively owned, per-run durable journal."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.event-stream.boundary.publication-input :as input]
             [ai.miniforge.event-stream.commit-model :as model]
+            [ai.miniforge.event-stream.journal-record :as record]
             [ai.miniforge.event-stream.journal-storage :as storage]
             [ai.miniforge.event-stream.attested-receipt :as receipt]
             [slingshot.slingshot :refer [try+]]))
@@ -39,6 +41,14 @@
       :else (receipt/refused signed))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} portable-draft? [draft]
+  (boolean
+   (when (clean-draft? draft)
+     (let [prepared (input/prepare draft)]
+       (when (vector? prepared)
+         (let [[scope clean] prepared]
+           (string? (artifact/encode-snapshot (record/wrap-event scope clean)))))))))
 
 (defn- ^{:stratum 1} publish! [store controller owner [scope clean]]
   (let [state (get-in store [:journal :state])]
