@@ -71,16 +71,19 @@
 
 (defn ^{:stratum 0} fold
   "`path` as a case-insensitive filesystem, such as macOS's default,
-   compares names: upper case then lower case, so that a letter whose
-   lower case is not ASCII folds too (macOS opens `ſtandards`, with a
-   long s, as `standards`), then composed (NFC), as macOS compares a
-   decomposed name. Case is folded in no locale's rules: in Turkish, `I`
-   folds to a dotless `ı`. Folding more than the filesystem does only
-   refuses more."
+   compares names: lower case, then upper and lower case again, so that a
+   letter whose lower case is not ASCII folds too (macOS opens
+   `ſtandards`, with a long s, as `standards`), then composed (NFC), as
+   macOS compares a decomposed name. Lower case comes first so that `fold`
+   depends only on the path's lower case: two paths equal in lower case
+   (`STRAẞE` and `straße`) fold alike. Case is folded in no locale's
+   rules: in Turkish, `I` folds to a dotless `ı`. Folding more than the
+   filesystem does only refuses more."
   [^String path]
-  (java.text.Normalizer/normalize
-   (.toLowerCase (.toUpperCase path java.util.Locale/ROOT) java.util.Locale/ROOT)
-   java.text.Normalizer$Form/NFC))
+  (let [lower #(.toLowerCase ^String % java.util.Locale/ROOT)]
+    (java.text.Normalizer/normalize
+     (lower (.toUpperCase ^String (lower path) java.util.Locale/ROOT))
+     java.text.Normalizer$Form/NFC)))
 
 (defn ^{:stratum 0} changed-files
   "The paths the PR's own commits change, `git diff --name-only

@@ -45,6 +45,7 @@
                            ["standards/k.mdc" "standards/\u212A.mdc"]                ; Kelvin sign
                            ["r\u00E9gles" "re\u0301gles/x.mdc"]                     ; decomposed é
                            ["strasse" "stra\u00DFe/x.mdc"]                           ; sharp s
+                           ["stra\u00DFe" "STRA\u1E9EE/x.mdc"]                      ; capital sharp s
                            ["fix.mdc" "\uFB01x.mdc"]]]                               ; fi ligature
       (is (sut/touches? rel changed) changed)))
   (testing "in a Turkish default locale, where I folds to a dotless i"

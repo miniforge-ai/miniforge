@@ -27,16 +27,18 @@ shows it can.
 
 ## Changes in Detail
 
-1. New `fold`: upper case, then lower case, both with `Locale/ROOT`, then NFC. Upper then lower folds what APFS folds
-   and `toLowerCase` does not: `ſ` to `s`, `ß` to `ss`, the ligature `ﬁ` to `fi`. NFC makes a decomposed `é` equal the
-   composed one, as macOS compares names.
+1. New `fold`: lower case, then upper case, then lower case again, all with `Locale/ROOT`, then NFC. The upper and lower
+   pass folds what APFS folds and `toLowerCase` does not: `ſ` to `s`, `ß` to `ss`, the ligature `ﬁ` to `fi`. Lower case
+   comes first so that `fold` depends only on a path's lower case: `STRAẞE` (a capital sharp s, which upper case leaves
+   as it is) and `straße` both fold to `strasse`. NFC makes a decomposed `é` equal the composed one, as macOS compares
+   names.
 2. `touches?` compares `fold`ed paths in place of lowercased ones. Where `fold` folds more than APFS, it only refuses
    more: a dotless `ı` folds to `i`, which APFS keeps apart.
 
 ## Behavior Changes
 
 1. A PR that changes a path folding to a rule path under these rules is refused. Every path refused before is still
-   refused: `fold` of a string equals its `toLowerCase` for every ASCII path.
+   refused: `fold` is a function of a path's `toLowerCase`, so two paths equal in lower case fold alike.
 
 ## Known Limits
 
@@ -51,13 +53,14 @@ shows it can.
 
 ## Testing Plan
 
-1. `rule-source-test` under babashka: 16 tests, 85 assertions, 0 failures. New cases: a long s in a directory, a
-   Kelvin sign (U+212A) in a file name, a decomposed `é`, a sharp s, and the ligature `ﬁ`, each touching its rule
-   path; and a PR on a real repository that adds `ruleſ/a.mdc` under `--standards rules`, refused.
-2. Mutants of `fold`, each failing `a-changed-path-touches-the-rule-path-test`: lower case only (the old code), and no
-   NFC.
+1. `rule-source-test` under babashka: 16 tests, 86 assertions, 0 failures. New cases: a long s in a directory, a
+   Kelvin sign (U+212A) in a file name, a decomposed `é`, a sharp s, a capital sharp s (U+1E9E) against `straße`, and
+   the ligature `ﬁ`, each touching its rule path; and a PR on a real repository that adds `ruleſ/a.mdc` under
+   `--standards rules`, refused.
+2. Mutants of `fold`, each failing `a-changed-path-touches-the-rule-path-test`: lower case only (the old code), no
+   first lower case (upper then lower, which fails the capital sharp s), and no NFC.
 3. On this Mac's APFS volume, a file under each of these opens the same file: `standards` and `ſtandards`, `strasse`
-   and `straße`, `fix` and `ﬁx`. `fix` and `fıx` (dotless) are different directories.
+   and `straße` and `STRAẞE`, `fix` and `ﬁx`. `fix` and `fıx` (dotless) are different directories.
 4. clj-kondo reports nothing on the changed files.
 
 ## Deployment Plan
