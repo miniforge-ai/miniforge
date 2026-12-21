@@ -49,9 +49,10 @@ task commits its work.
     `dag-merge/merge-parent-branches!` under a synthetic task id
     (`dag-combined-output`), so it gets the single-parent fast path, parent
     collapse and conflict handling a fan-in task gets. Returns a `:ready` map
-    with the merge's branch and commit, `:unavailable` with the leaves the
-    run's branch registry lacks, the merge's anomaly, or nil when no task
-    completed.
+    with the merge's branch and commit, `:unavailable` with the leaves that
+    finished in an earlier attempt (`:pre-completed-ids`) and so have no
+    branch in this run, the merge's anomaly, or nil when no task completed or
+    no leaf has a branch.
   - `land!`: diffs the combined commit against its merge base with the
     checkout's HEAD, checks the patch with `git apply --check`, then applies
     it. Binary changes, new files and deletions are carried. When the check
