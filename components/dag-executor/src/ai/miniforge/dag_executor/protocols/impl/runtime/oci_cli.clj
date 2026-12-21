@@ -47,7 +47,8 @@
             workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-name-prefix container-name-uuid-slice copy-from-container copy-to-container
-            create-container exec-in-container inspect-container remove-container stop-container]]
+            container-git-count create-container exec-in-container inspect-container remove-container
+            stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
@@ -183,7 +184,8 @@
             until (exec-deadline started opts)]
         (exec-in-container descriptor environment-id command
                            (with-git-credentials
-                             opts (delay (remote-credential-env descriptor git-remotes environment-id until)))
+                             opts (delay (remote-credential-env descriptor git-remotes environment-id until))
+                             (delay (container-git-count descriptor environment-id until)))
                            started))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
