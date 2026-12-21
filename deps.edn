@@ -566,6 +566,7 @@
                        "components/job-service/test"
                        "bases/job-service-http/test"
                        "components/qualification/test"
+                       "components/hosting-target/test"
                        "components/caller-identity/test"
                        "components/deliberation-workspace/test"
                        "components/deliberation-harness/test"
