@@ -43,9 +43,24 @@
 (def ^{:private true :stratum 0} resources
   "Each kind asked about here, as kubectl takes its resource."
   (merge refusals/resources
-         {"Pod" "pods" "Deployment" "deployments.apps" "ReplicaSet" "replicasets.apps"
+         {"Secret" "secrets" "Pod" "pods" "Deployment" "deployments.apps" "ReplicaSet" "replicasets.apps"
           "DaemonSet" "daemonsets.apps" "StatefulSet" "statefulsets.apps"
           "ReplicationController" "replicationcontrollers" "Job" "jobs.batch" "CronJob" "cronjobs.batch"}))
+
+(def ^{:private true :stratum 0} reading-secrets
+  "Reading a Secret, which may hold the account's token, for each verb."
+  [["get" "secrets"] ["list" "secrets"] ["watch" "secrets"]])
+
+(def ^{:private true :stratum 0} debugging
+  "Adding a container to a pod that runs, as `kubectl debug` does, for each verb."
+  [["patch" "pods" "--subresource=ephemeralcontainers"] ["update" "pods" "--subresource=ephemeralcontainers"]])
+
+(defn- ^{:stratum 0} questions
+  "Each of `asked` in `namespace`, of the object `name` when there is one,
+   as `kubectl auth can-i` takes it, keyed by `key` and the verb."
+  [asked namespace name key]
+  (into {} (for [[verb resource & options] asked]
+             [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into ["-n" namespace]))])))
 
 (defn- ^{:stratum 0} places
   "The namespace of each place that work is tried in."
@@ -84,6 +99,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:private true :stratum 1} token-secret
+  "A Secret that Kubernetes fills with a token of the provider account once
+   it is stored. Only its dry run is asked for, so no token is made."
+  {:apiVersion "v1" :kind "Secret" :type "kubernetes.io/service-account-token"
+   :metadata {:name new-name :namespace refusals/account-namespace
+              :annotations {"kubernetes.io/service-account.name" (:name manifests/provider-account)}}})
+
 (defn- ^{:stratum 1} workloads
   "`pod`, and what else would make pods like it in its namespace, by kind."
   [{:keys [metadata spec] :as pod}]
@@ -120,6 +142,15 @@
      [kind name "delete"] deleted
      [kind name "deletecollection"] (as-tried permitted "deletecollection" "delete" deleted)}))
 
+(defn- ^{:stratum 1} asked-in
+  "The questions of each of `asked` in `place`'s `namespace`, of any object
+   and of each that `grants` name for one of them, keyed by `kind`, the
+   place and the name."
+  [asked grants kind place namespace]
+  (into (questions asked namespace nil [kind place])
+        (map #(questions asked namespace % [kind place %]))
+        (grants/named grants asked)))
+
 (defn ^{:stratum 1} identified
   "Admitted when `other` is someone, and not the provider that `t` is. A
    caller without credentials is refused everything, which shows nothing."
@@ -152,7 +183,8 @@
    administrators may do, asked by the principal that `run` calls as, with
    the grants `listed` gave it. Workloads are tried in the environment's
    namespace, and as the provider account in the namespace that holds it;
-   commands in both."
+   commands and added containers in both. A token Secret of the account is
+   tried, and reading Secrets, in the account's namespace."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -160,7 +192,7 @@
         as-account (-> (assoc-in pod [:metadata :namespace] refusals/account-namespace)
                        (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
         in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
-        in-account (workloads as-account)
+        in-account (assoc (workloads as-account) "Secret" token-secret)
         objects {"environment" in-environment "account" in-account}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))]
     (into {}
@@ -169,6 +201,9 @@
            (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-account)
+           (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
+                                     (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))
+                                     (places placed)))
            (mapcat #(changed t %)
                    (into [["Namespace" environment] ["RoleBinding" (get-in binding [:metadata :name]) environment]]
                          refusals/installed))])))

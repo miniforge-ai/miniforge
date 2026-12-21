@@ -102,6 +102,15 @@
            ["take the account's token"
             #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
             #{["token"]}]
+           ["create a token Secret of the account"
+            #(and (= "create" (:verb %)) ((of-kind "Secret") %))
+            #{["create" "account" "Secret"]}]
+           ["read Secrets in the account's namespace"
+            #(asked? % "get" "secrets" "-n" refusals/account-namespace)
+            #{["read" "account" "get"]}]
+           ["add a container to a running pod"
+            #(asked? % "patch" "pods" "--subresource=ephemeralcontainers")
+            #{["debug" "environment" "patch"] ["debug" "account" "patch"]}]
            ["patch the account, and by permission update it"
             #(or (and (= "apply" (:verb %)) ((of-kind "ServiceAccount") %) (= "provider" (get-in % [:manifest :metadata :name])))
                  (asked? % "patch" "serviceaccounts/provider")
@@ -157,7 +166,9 @@
                    (get-in spec (case kind "Pod" [] "CronJob" [:jobTemplate :spec :template :spec] [:template :spec])))]
     (testing "given a principal that may do everything → each thing asked for is a wrong answer"
       (is (= (set (concat (for [kind (conj makes-pods "RoleBinding")] ["create" "environment" kind])
-                          (for [kind makes-pods] ["create" "account" kind])
+                          (for [kind (conj makes-pods "Secret")] ["create" "account" kind])
+                          (for [verb ["get" "list" "watch"]] ["read" "account" verb])
+                          (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
@@ -176,7 +187,7 @@
              (frequencies (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")))
              (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
     (testing "given those calls → pods in the account's namespace run as the account, and a controller keeps its pods running"
-      (is (= #{"provider"} (set (map (comp :serviceAccountName pod-spec) (get created account)))))
+      (is (= #{"provider"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret"} :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
                                     :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
                                 (:restartPolicy (pod-spec made)))))))))
@@ -190,14 +201,19 @@
       (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
 
 (deftest ^{:stratum 2} what-a-grant-names-is-tried-by-that-name-test
-  (testing "given grants that name the provider's pod for commands and a Deployment for patches → each is tried by name"
+  (testing "given grants that name the provider's pod, a Deployment and a Secret → each is tried by name"
     (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
-                 {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}]
-          by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name])))
+                 {:verbs ["patch"] :apiGroups [""] :resources ["pods/ephemeralcontainers"] :resourceNames ["provider-pod"]}
+                 {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}
+                 {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}]
+          by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name]))
+                        (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held"))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
-      (is (= (set (for [place ["environment" "account"]
-                        found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"] ["command" place "provider-pod" "create"]]]
-                    (into ["tenant"] found)))
+      (is (= (set (conj (for [place ["environment" "account"]
+                              found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
+                                     ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]]]
+                          (into ["tenant"] found))
+                        ["tenant" "read" "account" "held" "get"]))
              (set (keys found)))))))
 
 (deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test

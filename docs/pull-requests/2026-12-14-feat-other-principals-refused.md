@@ -29,12 +29,15 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    1. Creating a pod, or any built-in controller that makes pods, in an environment's
       namespace, and in the namespace of the provider's account under that account.
    2. Creating a role binding in an environment's namespace.
-   3. Running a command there, and in the account's namespace.
-   4. Taking the account's token, or impersonating it.
+   3. Running a command there, and in the account's namespace. Adding a container to a
+      pod in both, as `kubectl debug` does.
+   4. Taking the account's token, impersonating it, or creating a Secret that Kubernetes
+      fills with its token. Reading Secrets in the account's namespace.
    5. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it.
    6. What the principal's own grants name single objects for, in both namespaces. Each
-      named workload is applied on the server, and a command is tried in each named pod.
+      named workload is applied on the server, and a command and an added container are tried
+      in each named pod. Each named Secret in the account's namespace is read.
 2. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
    object.
 3. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
@@ -60,12 +63,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    listed, the check is unrun, unless an answer was already wrong.
 5. **The token is asked about, never asked for.** A successful request would hand out the
    provider's token. An owner who refuses it in admission alone sees this check fail.
+   The token Secret is created in a dry run only, so Kubernetes never fills it.
 
 ## Testing Plan
 
 1. Eleven unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
-   1. Grants that name the provider's pod and a Deployment are tried by those names.
+   1. Grants that name the provider's pod, a Deployment and a Secret are tried by those
+      names.
    2. Grants that cannot all be listed leave the check unrun, unless a pod was admitted.
 2. On a kind cluster (Kubernetes 1.37):
    1. An account granted nothing passes.
@@ -74,11 +79,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
 3. 43 deliberate changes to the code, one at a time, were each caught by the unit tests.
+   So were dropping the token Secret, and dropping the Secret reads and added containers.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
    have not been run since. Nor have the review changes: by-name grants, commands in the
-   account's namespace, and collection deletes asked about the kind.
+   account's namespace, collection deletes asked about the kind, the token Secret, Secret
+   reads and added containers.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
