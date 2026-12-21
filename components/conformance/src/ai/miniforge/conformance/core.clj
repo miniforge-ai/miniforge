@@ -2,13 +2,24 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.conformance.core
-  "Running a fixture's checks, one result each.")
+  "Running a fixture's checks, one result each, and racing callers."
+  (:import
+   [java.util.concurrent CountDownLatch]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} result
   [id outcome detail]
   {:check/id id :check/outcome outcome :check/detail detail})
+
+(defn ^{:stratum 0} at-once
+  [fs timeout-ms]
+  (let [ready (CountDownLatch. (count fs))
+        calls (mapv #(future (.countDown ready) (.await ready) (%)) fs)
+        deadline (+ (System/currentTimeMillis) timeout-ms)]
+    (try
+      (mapv #(deref % (max 0 (- deadline (System/currentTimeMillis))) nil) calls)
+      (finally (run! future-cancel calls)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
