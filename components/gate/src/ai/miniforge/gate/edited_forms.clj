@@ -64,6 +64,9 @@
    is edited on its own. Other files are edited exactly on their added
    lines.
 
+   `gate.written-lines` gives the narrower reading: the lines a change
+   wrote, and every unit it edited without writing a line in it.
+
    Forms are located with edamame, which reads past aliases, reader
    conditionals and tagged literals it cannot resolve, so one unknown
    `::alias/kw` does not end the read. Content it cannot read is an
@@ -211,7 +214,7 @@
             (map (fn [{at :loc} group] [position (if group [[group group]] []) at at]) parts groups))
       [[nil [] loc loc]])))
 
-(defn- ^{:stratum 0} span-lines
+(defn ^{:stratum 0} span-lines
   "Every line number of FORM, from its :start to its :end."
   [{:keys [start end]}]
   (range start (inc end)))
@@ -235,7 +238,7 @@
   [text covered]
   (apply str (keep-indexed (fn [i c] (when-not (covered i) c)) text)))
 
-(defn- ^{:stratum 0} holds-added?
+(defn ^{:stratum 0} holds-added?
   "True when FORM holds one of the ADDED lines."
   [added {:keys [start end]}]
   (boolean (some #(<= start % end) added)))
@@ -280,7 +283,7 @@
   [path]
   (contains? form-extensions (file-extension path)))
 
-(defn- ^{:stratum 1} data-file?
+(defn ^{:stratum 1} data-file?
   "True when PATH is EDN data, whose maps and vectors are split into their
    entries and elements."
   [path]

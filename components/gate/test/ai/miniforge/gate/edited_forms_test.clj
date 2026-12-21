@@ -22,8 +22,9 @@
    hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
+            [ai.miniforge.gate.written-lines :as written-lines]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -194,6 +195,23 @@
 (deftest ^{:stratum 1} a-changed-form-is-edited-whole-test
   (is (= #{2} (edited-forms/edited-lines path (str/replace two-forms "(def a 1)" "(def a 2)") two-forms #{2}))
       "b, directly below, is unchanged"))
+
+(deftest ^{:stratum 1} written-lines-are-the-lines-a-change-wrote-test
+  (let [b-edited (str/replace two-forms "  2)" "  3)")
+        tmp-base (str/replace two-forms "  2)" "  ;; tmp\n  2)")
+        both     (juxt written-lines/written-lines edited-forms/edited-lines)]
+    (testing "given a line written inside a form → that line alone, where edited-lines takes the form"
+      (is (= [#{5} #{3 4 5}] (both path b-edited two-forms #{5}))))
+    (testing "given a form the change only deleted a line from → the whole form, as edited-lines"
+      (is (= [#{3 4 5} #{3 4 5}] (both path two-forms tmp-base #{}))))
+    (testing "given one form written in and another only deleted from → the written line and the other form"
+      (is (= #{2 3 4 5} (written-lines/written-lines path (str/replace two-forms "(def a 1)" "(def a 2)")
+                                                     tmp-base #{2}))))
+    (testing "given EDN data, or a file not read as forms → the written lines"
+      (is (= #{3} (written-lines/written-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3})))
+      (is (= #{2} (written-lines/written-lines "README.md" "a\nb\n" "a\n" #{2}))))
+    (testing "given content that cannot be read → an anomaly"
+      (is (anomaly/anomaly? (written-lines/written-lines path (str two-forms "(defn c\n") two-forms #{6}))))))
 
 (deftest ^{:stratum 1} a-form-whose-prefix-was-removed-is-edited-test
   (is (= #{3 4 5} (edited-forms/edited-lines path two-forms

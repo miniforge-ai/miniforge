@@ -180,6 +180,14 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings off the lines a change wrote
+  :policy-pack/outside-written-lines
+  "Outside the lines this change wrote, so not blocking: {message} ({sites})"
+
+  ;; Policy-pack gate — a [:governance :policy-judge :finding-scope] it does not know
+  :policy-pack/unknown-finding-scope
+  "Unknown policy judge finding scope {value} at [:governance :policy-judge :finding-scope]; use :edited-lines or :edited-forms."
+
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor
   "Graded minor by the judge, so not blocking: {message} ({sites})"

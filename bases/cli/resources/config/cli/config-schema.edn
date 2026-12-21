@@ -69,6 +69,7 @@
   [:governance :risk]                               :map
   [:governance :tiers]                              :map
   [:governance :knowledge-safety]                   :map
+  [:governance :policy-judge]                       :map
 
   [:policy-packs :extra-search-paths]               :vector
   [:policy-packs :disabled-pack-ids]                :vector
