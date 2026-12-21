@@ -51,7 +51,9 @@ Every validate stage's run also gains `:quality/rejections`, by position when no
 1. `record-identity-test`, through `execute-stage`: ids from one field, from two and by position, and values that hold
    the separator. Missing, blank and repeated ids fail the stage with nothing published. Rejected records are listed
    by id.
-2. `rule-errors-test` covers `rejections`, and `record-id-test` in `pipeline` covers the new field.
+2. `record-identity-test`, through `execute-pipeline`: the pipeline's record id reaches its stages, so a rejection and
+   the sink use the declared ids, and an ingested record without one stops the run before anything is published.
+3. `rule-errors-test` covers `rejections`, and `record-id-test` in `pipeline` covers the new field.
 
 ## Deployment Plan
 
