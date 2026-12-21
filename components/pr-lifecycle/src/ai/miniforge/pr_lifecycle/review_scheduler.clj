@@ -29,6 +29,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
@@ -52,14 +53,16 @@
 
 ;; Per-PR ephemeral worktree
 (defn- ^{:stratum 0} git-sh
-  "Run a git subcommand from `repo` and return DAG result. Args are
-   the trailing args after `git -C <repo>`."
+  "Run a git subcommand from `repo` with no hook
+   (`git-dir/hooks-disabled-args`) and return DAG result. Args are the
+   trailing args after `git -C <repo>`. A relative `core.hooksPath` names
+   a directory in a working tree, so a hook there can be PR content."
   [repo & args]
   (try
     (let [r (apply process/shell
                    {:dir (str repo)
                     :out :string :err :string :continue true}
-                   "git" "-C" (str repo) args)]
+                   "git" (concat git-dir/hooks-disabled-args ["-C" (str repo)] args))]
       (if (zero? (:exit r))
         (dag/ok {:output (str/trim (:out r ""))})
         (dag/err :git-command-failed (str/trim (:err r ""))
