@@ -30,9 +30,14 @@ Adapter, in the `agent` component.
    a session starts. Besides the link, it is the file in the worktree that a
    write would change, with its bytes.
    1. A chain of links is followed to its end, up to 40 of them.
-   2. A file that does not exist yet is recorded as absent.
-   3. A file outside the worktree is not recorded. Nor is a directory.
-2. `artifact_session/readers.clj`:
+   2. A file that does not exist yet is recorded as absent. So is one in
+      directories not made yet, unless a name below them is `.` or `..`.
+   3. A file outside the worktree is not recorded. Nor is a directory or a
+      root.
+2. `artifact_session/link_path.clj`, new: follows the links on a path and
+   finds where a write to its end lands. It is apart from `link_target.clj`
+   so that each file has at most three layers.
+3. `artifact_session/readers.clj`:
    1. `role-file-bytes` records links this way.
    2. `restore-role-files!` puts the file behind a link back as it does a
       role file. One that was absent is deleted. If the session has put a
@@ -55,8 +60,14 @@ Adapter, in the `agent` component.
    2. A link that the session wrote through and then replaced.
    3. Links that lead outside the worktree.
    4. A directory on the way to the file, swapped for a link.
-   5. Links to a directory, to nothing, to itself and to a device.
-2. 12 deliberate changes to the new code, one at a time, were each caught by
+   5. Links to a directory, to nothing, to itself, to a device and to `/`.
+   6. A write into directories the session makes, behind a link.
+   7. A chain of 40 links is followed to its file, and one of 41 is not.
+   8. A link through a directory not made yet, then `..`, to a file in the
+      worktree. The session makes the directory; the file is not deleted.
+2. The code before the review fix fails items 5 to 7, one with a
+   `NullPointerException`.
+3. 12 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not: a check that keeps a named pipe from being
    read, which git cannot commit.
 

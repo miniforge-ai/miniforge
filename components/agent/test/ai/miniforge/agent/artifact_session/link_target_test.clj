@@ -6,11 +6,17 @@
    cleanup puts back the file behind it when that is in the worktree, and
    touches nothing outside."
   (:require
+   [ai.miniforge.agent.artifact-session.link-target :as link-target]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private linux-link-limit
+  "How many links in a row Linux follows before it gives up on a path. The
+   session follows as many."
+  40)
 
 (defn- ^{:stratum 0} write! [f text]
   (fs/create-dirs (fs/parent f))
@@ -19,6 +25,14 @@
 (defn- ^{:stratum 0} link! [f to]
   (fs/create-dirs (fs/parent f))
   (fs/create-sym-link f to))
+
+(defn- ^{:stratum 0} make-then-write!
+  "A session that makes the directory `unmade` in its worktree, then
+   writes through the role link."
+  [unmade]
+  (fn [worktree]
+    (fs/create-dirs (fs/path worktree unmade))
+    (spit (str (fs/path worktree ".miniforge" "implement.edn")) "session")))
 
 (defn- ^{:stratum 0} contents
   "The text of each file under `dir`, and the target of each link, by path."
@@ -53,6 +67,18 @@
         {:before before
          :left-alone (mapv #(str (fs/file-name %)) (readers/restore-role-files! (str worktree) saved))
          :after (contents base)}))))
+
+(deftest ^{:stratum 1} a-chain-of-as-many-links-as-linux-follows-test
+  (doseq [[links found?] {linux-link-limit true (inc linux-link-limit) false}]
+    (testing (str "given " links " links in a row to a file in the worktree → " (if found? "it is put back" "it is not reached"))
+      (fs/with-temp-dir [worktree {}]
+        (let [role (fs/path worktree ".miniforge" "implement.edn")]
+          (write! (fs/path worktree "notes" "kept.edn") "kept")
+          (link! role "../chain/1")
+          (doseq [i (range 1 (dec links))] (link! (fs/path worktree "chain" (str i)) (str (inc i))))
+          (link! (fs/path worktree "chain" (str (dec links))) "../notes/kept.edn")
+          (is (= (when found? "kept")
+                 (some-> (link-target/record (str worktree) role role) :behind :bytes String.))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -99,7 +125,23 @@
   (doseq [[behind to] {"a directory" "../notes"
                        "a directory that is not there" "../none/implement.edn"
                        "itself" "implement.edn"
-                       "a device" "/dev/zero"}]
+                       "a device" "/dev/zero"
+                       "the root" "/"}]
     (testing (str "the role link leads to " behind " → the session starts, and a link it replaces is put back")
       (let [{:keys [before after]} (after-session {".miniforge/implement.edn" to} replace-link!)]
         (is (= before after))))))
+
+(deftest ^{:stratum 2} a-file-written-into-directories-the-session-makes-is-put-back-test
+  (doseq [unmade ["generated" "generated/roles"]]
+    (testing (str "the role link leads into " unmade ", not made yet, and the session makes it and writes there → the worktree is as it was")
+      (let [{:keys [before left-alone after]}
+            (after-session {".miniforge/implement.edn" (str "../" unmade "/implement.edn")}
+                           (make-then-write! unmade))]
+        (is (= before after))
+        (is (= [] left-alone))))))
+
+(deftest ^{:stratum 2} a-file-reached-through-a-directory-the-session-makes-is-kept-test
+  (testing "the role link leads into generated, not made yet, then up to a file in the worktree, and the session makes generated and writes there → that file is not deleted"
+    (let [{:keys [after]} (after-session {".miniforge/implement.edn" "../generated/../notes/kept.edn"}
+                                         (make-then-write! "generated"))]
+      (is (contains? after "wt/notes/kept.edn")))))
