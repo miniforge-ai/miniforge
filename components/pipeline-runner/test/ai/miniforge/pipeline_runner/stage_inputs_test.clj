@@ -39,8 +39,7 @@
 
 (defn- ^{:stratum 0} sink
   "A sink that puts what its publish stage gave it in atom `given`: the
-   stages that extracted the :records, and those of each of the :datasets.
-   It acknowledges every record."
+   stages that extracted the :records, and those of each of the :datasets."
   [given]
   (reify
     conn/Connector
@@ -71,8 +70,8 @@
 
 (defn- ^{:stratum 1} given-to-last-stage
   "Run an ingest stage for each of `stage-names`, with `config`, and a
-   publish stage after them all. Returns what its sink was given, see
-   `sink`, and the run's :status."
+   publish stage after them all. Returns what its sink was given; see
+   `sink`. Its :status is the run's."
   [stage-names config spawn-fns]
   (let [given   (atom nil)
         ingest  (mapv #(stage % :ingest config []) stage-names)
