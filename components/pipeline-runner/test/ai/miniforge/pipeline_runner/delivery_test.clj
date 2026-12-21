@@ -73,9 +73,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} publish-with [connection answer]
-  (runner/execute-stage (stage :publish []) {:conn/sink (sink connection records answer)} {}
-                        {:datasets {"ingest" records} :records records}))
+(defn- ^{:stratum 1} publish-with
+  ([connection answer] (publish-with (stage :publish []) records connection answer {}))
+  ([publish rs connection answer context]
+   (runner/execute-stage publish {:conn/sink (sink connection rs answer)} context
+                         {:datasets {"ingest" rs} :records rs})))
 
 (defn- ^{:stratum 1} run-with
   "Run a pipeline that ingests `records` and publishes them to a sink that
@@ -93,30 +95,24 @@
      {:conn/sink (sink connected records answer)}
      {})))
 
-(deftest ^{:stratum 1} test-a-sink-that-refuses-an-empty-batch-fails-the-stage
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-sink-that-refuses-an-empty-batch-fails-the-stage
   (doseq [answer [unavailable refused]]
     (testing (str "no records, and the sink answers " (pr-str (keys answer)) " → the stage does not complete")
-      (let [result (runner/execute-stage (stage :publish [])
-                                         {:conn/sink (sink connected [] (constantly answer))}
-                                         {}
-                                         {:datasets {} :records []})]
+      (let [result (publish-with (stage :publish []) [] connected (constantly answer) {})]
         (is (= :failed (:status result)))
         (is (= "the sink is down" (:error-message result)))))))
 
-(deftest ^{:stratum 1} test-a-failed-spawn-keeps-the-deliveries
+(deftest ^{:stratum 2} test-a-failed-spawn-keeps-the-deliveries
   (testing "the sink acknowledged every record, then the stage's spawn fn threw an error a retry may clear → no retry is suggested"
     (let [publish (assoc-in (stage :publish []) [:stage/config :stage/spawn-fn] :notes)
           throws  (fn [_ _] (throw (ex-info "timed out" {:anomaly/category :anomalies/timeout})))
-          result  (runner/execute-stage publish
-                                        {:conn/sink (sink connected records conn/acknowledge-all)}
-                                        {:spawn-fns {:notes throws}}
-                                        {:datasets {"ingest" records} :records records})]
+          result  (publish-with publish records connected conn/acknowledge-all {:spawn-fns {:notes throws}})]
       (is (= :failed (:status result)))
       (is (= "timed out" (:error-message result)))
       (is (= [:delivered :delivered :delivered] (map :record/delivery (:publish/deliveries result))))
       (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind]))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-each-receipt-becomes-a-delivery
   (testing "every record acknowledged → the stage completes, with each record delivered"
