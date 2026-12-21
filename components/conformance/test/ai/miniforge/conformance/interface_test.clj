@@ -3,6 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.conformance.interface-test
   (:require
+   [ai.miniforge.conformance.core :as core]
    [ai.miniforge.conformance.interface :as sut]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -52,6 +53,10 @@
         stuck (fn [] (try @(promise) (catch InterruptedException _ (deliver stopped :stopped))))]
     (is (= [nil :answer] (deref (future (sut/at-once [stuck (constantly :answer)] 20)) 2000 :waiting)))
     (is (= :stopped (deref stopped 5000 :running)))))
+
+(deftest ^{:stratum 0} a-wait-is-rounded-up-to-whole-milliseconds-test
+  (testing "given nanoseconds left → enough whole milliseconds to reach the deadline"
+    (is (= [0 0 1 1 2 20] (mapv (partial core/ms-left 0) [-5 0 1 1000000 1000001 20000000])))))
 
 (deftest ^{:stratum 0} a-caller-that-throws-makes-the-race-throw-test
   (is (thrown? java.util.concurrent.ExecutionException
