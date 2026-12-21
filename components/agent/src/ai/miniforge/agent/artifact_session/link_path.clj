@@ -24,6 +24,26 @@
   ^Path [f]
   (.resolve ^Path (fs/parent f) ^Path (fs/read-link f)))
 
+(defn- ^{:stratum 0} unmade?
+  "True when nothing, not even a link, is at `p`."
+  [p]
+  (not (fs/exists? p {:nofollow-links true})))
+
+(defn- ^{:stratum 0} ancestry
+  "`end`'s directories, nearest first, up to the root."
+  [end]
+  (take-while some? (iterate fs/parent (fs/parent end))))
+
+(defn- ^{:stratum 0} names-below
+  "The names below the directories `unmade`, nearest first, down to `end`."
+  [unmade ^Path end]
+  (conj (mapv #(.getFileName ^Path %) (reverse unmade)) (.getFileName end)))
+
+(defn- ^{:stratum 0} under
+  "`names` resolved in turn below `dir`."
+  ^Path [^Path dir names]
+  (reduce #(.resolve ^Path %1 ^Path %2) dir names))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} chain-end
@@ -33,17 +53,23 @@
   ^Path [f]
   (first (drop-while fs/sym-link? (take (inc most-links) (iterate next-path (fs/path f))))))
 
-(defn ^{:stratum 1} landing
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} landing
   "Where a write to `end`, which is not a link, lands: the nearest of its
    directories that is there, every link followed, then the names below it
-   not made yet. Nil for a root, or when one of those names is `.` or `..`,
-   as where it leads depends on what is made there."
+   not made yet. A directory there that is a link counts as where the link
+   leads, which may not be made yet either. Nil for a root, when one of
+   those names is `.` or `..`, as where it leads depends on what is made
+   there, or past `most-links` directory links."
   ^Path [^Path end]
-  (let [[unmade [made]] (split-with #(not (fs/exists? % {:nofollow-links true}))
-                                    (take-while some? (iterate fs/parent (fs/parent end))))
-        names (conj (mapv #(.getFileName ^Path %) (reverse unmade)) (.getFileName end))]
-    (when (and made (not-any? (comp stepping-names str) names))
-      (reduce #(.resolve ^Path %1 ^Path %2) (fs/real-path made) names))))
+  (loop [end end hops 0]
+    (let [[unmade [made]] (split-with unmade? (ancestry end))
+          names (names-below unmade end)]
+      (cond
+        (or (nil? made) (some (comp stepping-names str) names)) nil
+        (not (fs/sym-link? made)) (under (fs/real-path made) names)
+        (< hops most-links) (when-let [beyond (some-> (chain-end made) (under names))] (recur beyond (inc hops)))))))
 
 (comment
   (landing (chain-end ".miniforge/implement.edn")))

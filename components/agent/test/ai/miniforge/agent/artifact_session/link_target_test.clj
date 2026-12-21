@@ -9,7 +9,8 @@
    [ai.miniforge.agent.artifact-session.link-target :as link-target]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [babashka.fs :as fs]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,13 +27,17 @@
   (fs/create-dirs (fs/parent f))
   (fs/create-sym-link f to))
 
-(defn- ^{:stratum 0} make-then-write!
-  "A session that makes the directory `unmade` in its worktree, then
-   writes through the role link."
-  [unmade]
-  (fn [worktree]
-    (fs/create-dirs (fs/path worktree unmade))
-    (spit (str (fs/path worktree ".miniforge" "implement.edn")) "session")))
+(defn- ^{:stratum 0} write-role!
+  "A session that writes its role file in `worktree`."
+  [worktree]
+  (spit (str (fs/path worktree ".miniforge" "implement.edn")) "session"))
+
+(defn- ^{:stratum 0} replace-link!
+  "Put a file where the role link of `worktree` is."
+  [worktree]
+  (let [link (fs/path worktree ".miniforge" "implement.edn")]
+    (fs/delete link)
+    (spit (str link) "session")))
 
 (defn- ^{:stratum 0} contents
   "The text of each file under `dir`, and the target of each link, by path."
@@ -44,12 +49,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} replace-link!
-  "Put a file where the role link of `worktree` is."
+(defn- ^{:stratum 1} make-then-write!
+  "A session that makes the directory `unmade` in `worktree`, then writes
+   through the role link."
+  [unmade worktree]
+  (fs/create-dirs (fs/path worktree unmade))
+  (write-role! worktree))
+
+(defn- ^{:stratum 1} write-then-replace-link!
+  "A session that writes through the role link, then puts a file in its
+   place."
   [worktree]
-  (let [link (fs/path worktree ".miniforge" "implement.edn")]
-    (fs/delete link)
-    (write! link "session")))
+  (write-role! worktree)
+  (replace-link! worktree))
+
+(defn- ^{:stratum 1} swap-notes-for-a-link-out!
+  "A session that replaces the notes directory of `worktree` with a link
+   out of the worktree."
+  [worktree]
+  (fs/delete-tree (fs/path worktree "notes"))
+  (link! (fs/path worktree "notes") "../outside"))
 
 (defn- ^{:stratum 1} after-session
   "What cleanup returned and what `base` holds, before the session and
@@ -67,6 +86,30 @@
         {:before before
          :left-alone (mapv #(str (fs/file-name %)) (readers/restore-role-files! (str worktree) saved))
          :after (contents base)}))))
+
+(deftest ^{:stratum 1} a-file-that-cannot-be-seen-is-not-recorded-as-absent-test
+  (testing "the role link leads into a directory that cannot be searched, and the session opens it and writes → the file there is not deleted"
+    (fs/with-temp-dir [worktree {}]
+      (let [notes (fs/path worktree "notes")
+            kept (fs/path notes "kept.edn")]
+        (write! kept "kept")
+        (link! (fs/path worktree ".miniforge" "implement.edn") "../notes/kept.edn")
+        (fs/set-posix-file-permissions notes "rw-------")
+        (try+
+         (let [saved (readers/role-file-bytes (str worktree))]
+           (fs/set-posix-file-permissions notes "rwx------")
+           (write-role! worktree)
+           (readers/restore-role-files! (str worktree) saved)
+           (is (fs/exists? kept)))
+         (finally (fs/set-posix-file-permissions notes "rwx------")))))))
+
+(deftest ^{:stratum 1} a-directory-link-into-itself-is-not-followed-forever-test
+  (testing "the role file's directory is a link into itself → the link is kept, with no file behind it"
+    (fs/with-temp-dir [worktree {}]
+      (let [link (fs/path worktree ".miniforge")]
+        (link! link ".miniforge/sub")
+        (let [recorded (future (link-target/record (str worktree) link (fs/path link "implement.edn")))]
+          (is (= {:link (str link) :target ".miniforge/sub"} (deref recorded 2000 :hung))))))))
 
 (deftest ^{:stratum 1} a-chain-of-as-many-links-as-linux-follows-test
   (doseq [[links found?] {linux-link-limit true (inc linux-link-limit) false}]
@@ -93,31 +136,26 @@
                           "a directory behind a second link" {".miniforge" "second"
                                                               "second" "notes"}}]
     (testing (str "the role link leads to " behind ", and the session writes through it → the worktree is as it was")
-      (let [{:keys [before left-alone after]}
-            (after-session links #(spit (str (fs/path % ".miniforge" "implement.edn")) "session"))]
+      (let [{:keys [before left-alone after]} (after-session links write-role!)]
         (is (= before after))
         (is (= [] left-alone))))))
 
 (deftest ^{:stratum 2} a-role-link-the-session-replaces-is-put-back-with-its-file-test
-  (let [{:keys [before after]} (after-session {".miniforge/implement.edn" "../notes/kept.edn"}
-                                              #(do (spit (str (fs/path % ".miniforge" "implement.edn")) "session")
-                                                   (replace-link! %)))]
+  (let [links {".miniforge/implement.edn" "../notes/kept.edn"}
+        {:keys [before after]} (after-session links write-then-replace-link!)]
     (is (= before after))))
 
 (deftest ^{:stratum 2} a-file-outside-the-worktree-is-left-as-the-session-wrote-it-test
   (doseq [links [{".miniforge/implement.edn" "../../outside/implement.edn"}
                  {".miniforge" "../outside"}]]
     (testing (pr-str links)
-      (let [{:keys [before after]}
-            (after-session links #(spit (str (fs/path % ".miniforge" "implement.edn")) "session"))]
+      (let [{:keys [before after]} (after-session links write-role!)]
         (is (= (assoc before "outside/implement.edn" "session") after))))))
 
 (deftest ^{:stratum 2} a-link-put-on-the-way-to-the-file-is-left-alone-test
   (testing "the session swaps the file's directory for a link out of the worktree → nothing is written there"
-    (let [{:keys [left-alone after]}
-          (after-session {".miniforge/implement.edn" "../notes/implement.edn"}
-                         #(do (fs/delete-tree (fs/path % "notes"))
-                              (link! (fs/path % "notes") "../outside")))]
+    (let [links {".miniforge/implement.edn" "../notes/implement.edn"}
+          {:keys [left-alone after]} (after-session links swap-notes-for-a-link-out!)]
       (is (= ["notes"] left-alone))
       (is (= "outside" (get after "outside/implement.edn"))))))
 
@@ -132,16 +170,17 @@
         (is (= before after))))))
 
 (deftest ^{:stratum 2} a-file-written-into-directories-the-session-makes-is-put-back-test
-  (doseq [unmade ["generated" "generated/roles"]]
-    (testing (str "the role link leads into " unmade ", not made yet, and the session makes it and writes there → the worktree is as it was")
-      (let [{:keys [before left-alone after]}
-            (after-session {".miniforge/implement.edn" (str "../" unmade "/implement.edn")}
-                           (make-then-write! unmade))]
+  (doseq [[links unmade] [[{".miniforge/implement.edn" "../generated/implement.edn"} "generated"]
+                          [{".miniforge/implement.edn" "../generated/roles/implement.edn"} "generated/roles"]
+                          [{".miniforge" "generated"} "generated"]
+                          [{".miniforge" "second" "second" "generated/roles"} "generated/roles"]]]
+    (testing (str (pr-str links) ", " unmade " not made yet, and the session makes it and writes there → the worktree is as it was")
+      (let [{:keys [before left-alone after]} (after-session links (partial make-then-write! unmade))]
         (is (= before after))
         (is (= [] left-alone))))))
 
 (deftest ^{:stratum 2} a-file-reached-through-a-directory-the-session-makes-is-kept-test
   (testing "the role link leads into generated, not made yet, then up to a file in the worktree, and the session makes generated and writes there → that file is not deleted"
-    (let [{:keys [after]} (after-session {".miniforge/implement.edn" "../generated/../notes/kept.edn"}
-                                         (make-then-write! "generated"))]
+    (let [links {".miniforge/implement.edn" "../generated/../notes/kept.edn"}
+          {:keys [after]} (after-session links (partial make-then-write! "generated"))]
       (is (contains? after "wt/notes/kept.edn")))))

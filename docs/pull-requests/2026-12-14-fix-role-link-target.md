@@ -34,9 +34,12 @@ Adapter, in the `agent` component.
       directories not made yet, unless a name below them is `.` or `..`.
    3. A file outside the worktree is not recorded. Nor is a directory or a
       root.
+   4. Nor is a file in a directory that cannot be searched. Whether it is
+      there cannot be told, and cleanup deletes a file recorded as absent.
 2. `artifact_session/link_path.clj`, new: follows the links on a path and
-   finds where a write to its end lands. It is apart from `link_target.clj`
-   so that each file has at most three layers.
+   finds where a write to its end lands. A directory on the way that is a
+   link counts as where it leads, made or not, up to 40 such links. It is
+   apart from `link_target.clj` so that each file has at most three layers.
 3. `artifact_session/readers.clj`:
    1. `role-file-bytes` records links this way.
    2. `restore-role-files!` puts the file behind a link back as it does a
@@ -65,11 +68,18 @@ Adapter, in the `agent` component.
    7. A chain of 40 links is followed to its file, and one of 41 is not.
    8. A link through a directory not made yet, then `..`, to a file in the
       worktree. The session makes the directory; the file is not deleted.
+   9. A file in a directory that cannot be searched when the session starts.
+      The session opens the directory and writes; the file is not deleted.
+   10. The role file's directory as a link to a directory not made yet,
+       directly and through a second link.
+   11. A directory link into itself: the link is kept, and following it ends.
 2. The code before the review fix fails items 5 to 7, one with a
    `NullPointerException`.
 3. 12 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not: a check that keeps a named pipe from being
    read, which git cannot commit.
+4. After the second review, 7 changes to the fixed lines were each caught.
+   Two of them never end, and the test's 2-second limit fails them.
 
 ## Deployment Plan
 

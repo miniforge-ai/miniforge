@@ -9,7 +9,7 @@
    [babashka.fs :as fs]
    [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file Path)))
+   (java.nio.file Files LinkOption Path)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -17,14 +17,18 @@
   "Where a write to `f` lands when a link is on the way to it: `:file`, its
    `:bytes` now (nil when there is no file yet), and `:root`, `workdir` with
    its links followed. Nil when that is outside `workdir`, or is not a file
-   that can be read."
+   that can be read. Nil too when whether a file is there cannot be told,
+   as in a directory that cannot be searched: cleanup deletes a file
+   recorded as not there."
   [workdir f]
   (try+
    (when-let [file ^Path (some-> (link-path/chain-end f) link-path/landing)]
      (let [root ^Path (fs/real-path workdir)
-           there? (fs/exists? file)]
-       (when (and (.startsWith file root) (or (not there?) (fs/regular-file? file)))
-         {:root (str root) :file (str file) :bytes (when there? (fs/read-all-bytes file))})))
+           there? (fs/exists? file)
+           absent? (Files/notExists file (make-array LinkOption 0))]
+       (when (and (.startsWith file root) (or absent? (and there? (fs/regular-file? file))))
+         (let [bytes (when there? (fs/read-all-bytes file))]
+           {:root (str root) :file (str file) :bytes bytes}))))
    (catch java.io.IOException _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
