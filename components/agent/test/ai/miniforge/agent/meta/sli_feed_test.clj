@@ -95,6 +95,16 @@
       (is (some? (entry-of-type :gate-metrics entries)))
       (is (nil? (second (sli-feed/process-event state event)))))))
 
+(deftest ^{:stratum 1} sli-4-event-phase-test
+  (testing "a gate event's own :workflow/phase keys it, with no phase start"
+    (let [[s1 e-impl]   (sli-feed/process-event
+                         (sli-feed/initial-state)
+                         (gate-event :gate/passed "wf-1" :lint :workflow/phase :implement))
+          [_ e-verify]  (sli-feed/process-event
+                         s1 (gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
+      (is (some? (entry-of-type :gate-metrics e-impl)))
+      (is (some? (entry-of-type :gate-metrics e-verify))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} sli-4-first-attempt-test

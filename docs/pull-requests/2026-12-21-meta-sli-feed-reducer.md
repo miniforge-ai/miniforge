@@ -30,10 +30,12 @@ event's `:event/timestamp` as `:timestamp`.
   `:failure-events` entry.
 - SLI-4: the first `:gate/passed` or `:gate/failed` for a workflow id, phase
   and gate id gives a `:gate-metrics` entry (N1 §5.5.2 counts first-attempt
-  passes); later evaluations of that gate in that phase give none. Gate events
-  do not name their phase, so the state keeps each workflow id's phase from its
-  latest `:workflow/phase-started`. Each DAG task publishes under its own
-  workflow id, so each task's first evaluation counts.
+  passes); later evaluations of that gate in that phase give none. The phase is
+  the gate event's `:workflow/phase` (N3 §3.9). The current event-stream
+  constructors leave it out, so for an event without one the state supplies
+  the phase from the workflow id's latest `:workflow/phase-started`. Each DAG
+  task publishes under its own workflow id, so each task's first evaluation
+  counts.
 - Any other event gives no entry and leaves the state unchanged.
 
 ## Testing plan
@@ -43,11 +45,13 @@ phase start or an unknown event; a failure class only when the event carries
 one; a gate's passing retry after a failed first evaluation in the same phase
 gives none; the same gate in two phases gives one entry each; two workflow ids
 in different phases each keep their own phase and first evaluations; a gate
-event before any phase-started event is still counted once; every entry's
+event before any phase-started event is still counted once; two gate events
+that carry their own `:workflow/phase` give one entry each with no phase
+start; every entry's
 timestamp is the event's. Each of these changes fails a test: keying the
 first-attempt check without the phase, or without the workflow id; a phase
 start that replaces the other workflow ids' phases; remembering only passed
-evaluations.
+evaluations; ignoring the event's own phase.
 
 ## Deployment plan
 

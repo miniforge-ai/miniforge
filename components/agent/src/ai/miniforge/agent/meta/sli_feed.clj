@@ -10,8 +10,9 @@
      :failure-events entry.
    - SLI-4: the first :gate/passed or :gate/failed for a workflow id, phase
      and gate id gives a :gate-metrics entry; later evaluations of that gate
-     in that phase give none. Gate events do not name their phase: it is the
-     phase of the workflow id's latest :workflow/phase-started.
+     in that phase give none. The phase is the event's :workflow/phase
+     (N3 §3.9); for an event without one, it is the phase of the workflow
+     id's latest :workflow/phase-started.
 
    `process-event` is a pure reducer step: no atom, no event stream.
 
@@ -63,12 +64,15 @@
                                              {:failure/class failure-class :timestamp ts})))]))
 
 (defn- ^{:stratum 1} translate-gate
-  "SLI-4: an entry for the first evaluation of a gate in a workflow id's
-   current phase, none for a later one."
+  "SLI-4: an entry for the first evaluation of a gate in a phase of a
+   workflow id, none for a later one. The phase is EVENT's :workflow/phase,
+   or the workflow id's current phase when EVENT has none."
   [state event passed?]
   (let [workflow-id (:workflow/id event)
         gate-id     (:gate/id event)
-        attempt     [workflow-id (get-in state [:current-phase workflow-id]) gate-id]]
+        phase       (or (:workflow/phase event)
+                        (get-in state [:current-phase workflow-id]))
+        attempt     [workflow-id phase gate-id]]
     (if (first-attempt? state attempt)
       [(update state :gate-attempts conj attempt)
        [(feed-entry :gate-metrics
