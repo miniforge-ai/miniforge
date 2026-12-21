@@ -116,7 +116,7 @@
         (try
           (is (= :conflict
                  (try+ (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
-                                            {:resume-machine-snapshot {:execution/id id}
+                                            {:resume-machine-snapshot {:execution/mode :local :execution/id id}
                                              :checkpoint/root (str root)})
                        :started
                        (catch [:anomaly/type :conflict] _ :conflict))))
@@ -143,7 +143,7 @@
           #(try (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
                                      {:checkpoint/root (str alias)
                                       :execution/checkpoint-root (str alias)
-                                      :resume-machine-snapshot {:execution/id (random-uuid)
+                                      :resume-machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                                                 :execution/checkpoint-root (str alias)}
                                       :resume-phase-results {}})
                 (catch clojure.lang.ExceptionInfo _ nil)))
@@ -162,7 +162,7 @@
                                          :snapshot (owner/owner snapshot-root id)})
                            (throw (ex-info "stop here" {})))}
           #(try (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
-                                     {:resume-machine-snapshot {:execution/id id
+                                     {:resume-machine-snapshot {:execution/mode :local :execution/id id
                                                                 :execution/checkpoint-root snapshot-root}
                                       :checkpoint/root opts-root})
                 (catch clojure.lang.ExceptionInfo _ nil)))

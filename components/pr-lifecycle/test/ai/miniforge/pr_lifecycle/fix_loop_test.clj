@@ -28,6 +28,7 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
@@ -210,8 +211,11 @@
                    :summary "1 requested change"
                    :comment-id 456
                    :parent-pr-number 123}]
-      (with-redefs [fix/generate-fix
+      (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
+                    fix-head/state (constantly {:head "c0" :branch "c0"})
+                    fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
+                    fix/check-fix (fn [& _] (dag/ok {}))
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
                     fix/resolve-comment-thread
