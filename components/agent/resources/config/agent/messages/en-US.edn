@@ -7,6 +7,9 @@
   :artifact-session/session-files-failed
   "Could not write the agent session's config files into the task capsule, so the agent CLI was not started: {reason}"
 
+  :artifact-session/session-files-in-checkout
+  "the executor put them in the checkout ({dir}), which the agent can change"
+
   ;; Reviewer scope-bound verdict — missing scope at dispatch time.
   ;; Raised when no scope signal can be resolved from the review task; spec
   ;; authors must declare `:spec/intent {:scope [...]}` or callers must

@@ -43,7 +43,7 @@
    [malli.core :as m]
    [slingshot.slingshot :refer [throw+ try+]])
   (:import
-   [java.nio.file Files]
+   [java.nio.file Files Path]
    [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -151,9 +151,17 @@
                   {:missing :execution/write-session-files-fn
                    :component :agent/artifact-session})))
 
+(defn- ^{:stratum 0} in-checkout?
+  "True when `dir` is relative (the CLI resolves it in the checkout), or is
+   the checkout `workdir` or under it, by normalized path elements."
+  [dir workdir]
+  (let [path #(.normalize (.toPath (java.io.File. (str %))))]
+    (boolean (or (not (.isAbsolute ^Path (path dir))) (and workdir (.startsWith ^Path (path dir) ^Path (path workdir)))))))
+
 (defn ^{:stratum 0} cleanup-capsule-session!
   "Remove the session's writable directory inside the capsule, then its
-   session files (`:remove-session-files!`).
+   session files (`:remove-session-files!`), also when the first throws an
+   exception or is interrupted; a JVM Error propagates at once.
 
    Runs with the thread's interrupt flag cleared and sets it again
    afterwards. An interrupted agent call (the implement watchdog's kill)
@@ -477,7 +485,8 @@
    (`context-server` is the CLI subcommand; `mcp-context-server` is only a
    bb task name). The server's artifact dir is the session's writable
    `:dir`. Throws, after removing the session, when the files cannot be
-   written: the CLI must not run without them."
+   written or the writer put them in the checkout: the CLI must not run
+   without them, nor with config the agent can change."
   [session]
   (let [write!     (or (:write-session-files! session)
                        (do (cleanup-capsule-session! session) (missing-session-files-fn!)))
@@ -493,11 +502,14 @@
         written    (try+ (write! (:executor session) (:environment-id session) (:session-id session)
                                  {"mcp-config.json" mcp-config "claude-settings.json" settings})
                          (catch Object _ (cleanup-capsule-session! session) (throw+)))
-        config-dir (get-in written [:data :dir])]
-    (when-not (and (:ok? written) config-dir)
+        config-dir (get-in written [:data :dir])
+        ;; The checkout is agent-writable, so config there could be changed.
+        refusal    (cond
+                     (not (and (:ok? written) config-dir)) (get-in written [:error :message] (pr-str written))
+                     (in-checkout? config-dir (:workdir session)) (msg/t :artifact-session/session-files-in-checkout {:dir config-dir}))]
+    (when refusal
       (cleanup-capsule-session! session)
-      (throw (ex-info (msg/t :artifact-session/session-files-failed
-                                  {:reason (get-in written [:error :message] (pr-str written))})
+      (throw (ex-info (msg/t :artifact-session/session-files-failed {:reason refusal})
                       {:component :agent/artifact-session
                        :error     (:error written)})))
     (assoc session

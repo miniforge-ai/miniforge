@@ -29,11 +29,19 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
    1. The context has no writer: `:artifact-session/session-files-fn-missing`.
    2. The writer fails or returns no directory: `:artifact-session/session-files-failed`, with the writer's
       reason.
-   3. The writer throws: its exception.
-4. `cleanup-capsule-session!` removes the writable directory, then the session files. Each step runs even
-   if the other throws or is interrupted (a JVM Error still propagates); an interrupt during either is set
-   again on the thread afterwards.
-5. `governed-session-args` reads the session's arguments from the context in one place for `with-session`
+   3. The writer returns a directory in the checkout (the capsule workdir or under it, compared by path
+      elements once both are normalized), or a relative one, which the CLI would resolve against the
+      checkout: the same key, with `:artifact-session/session-files-in-checkout` as the reason.
+   4. The writer throws: its exception.
+4. `cleanup-capsule-session!` removes the writable directory, then the session files. The second step runs
+   when the first throws an exception or is interrupted, not when it throws a JVM Error, which propagates at
+   once. An interrupt during either is set again on the thread afterwards.
+5. The hook's Bash deny list refuses a command naming `miniforge-artifacts-`, absolute or relative. The writable
+  directory is
+   outside the checkout, so the file tools already refuse it; the old `.miniforge-session/` Bash pattern kept
+   the shell from writing `artifact.edn`, `answers.edn` or `context-reads.edn` there, and this one does the
+   same for the new directory.
+6. `governed-session-args` reads the session's arguments from the context in one place for `with-session`
    and `with-readonly-session`. The unused `with-capsule-artifact-session` macro is removed.
 
 ## Behavior Changes
@@ -51,6 +59,16 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
    what the hook runs. The image contract PR moves both to a fixed path on the image's read-only root.
 2. The workflow does not pass the executor's session-file functions yet. The governed client wiring PR
    puts them, with `:execution/execute-fn`, in the context.
+3. The `.miniforge-session` entries stay in `tool-policy.edn` (protected paths, managed config paths, the
+   Bash pattern, OpenCode's edit denies). After this PR miniforge writes nothing there and nothing loads it.
+   A branch from a governed run before this PR can hold one, since the old directory was in the checkout,
+   but nothing reads it either. They protect no path in use; they are removed in a follow-up, with the
+   tool-policy test that uses the name, because this PR is at its size limit.
+4. A deny pattern is defense in depth. A shell command can still reach the writable directory without
+   naming it (a glob, a variable). The context server writes there as the same capsule user.
+5. The session trusts the writer's directory once it is absolute and outside the checkout. That it is
+   read-only to the agent rests on the executor's `write-session-files!` (the OCI session mount PR); these
+   tests stub the writer.
 
 ## Testing Plan
 
@@ -64,12 +82,17 @@ call and answer as the executors do):
    `<dir>` under `/tmp/miniforge-artifacts-`; nothing writes either file through the shell; both are
    removed afterwards.
 2. No writer: refused before the body, with the catalog message, and the session removed. A writer that
-   fails, or answers ok with no directory: refused with its reason, only the removal ran, and that
-   session's directory removed. A writer that throws: its exception, and the session removed.
+   fails (also with a directory), answers ok with no directory, or answers with a directory in the checkout
+   (`/workspace/.cfg`, `/workspace`, `cfg`, `/./workspace//x`): refused with its reason, only the removal ran, and that
+   session's directory removed. A writer that
+   throws: its exception, and the session removed.
 3. On a real git checkout with a host stand-in for the capsule, `git add -A` after the session wrote its
    files and outputs stages nothing (`git status` exits 0 with no output; no global excludes file).
 4. Cleanup whose directory removal throws still removes the session files, and an interrupt during that
-   removal is set on the thread afterwards.
+   removal is set on the thread afterwards (the test first checks that no interrupt is set). Cleanup with no
+   failure and no interrupt leaves none set.
+5. `tool-policy-test`: a Bash write to `/tmp/miniforge-artifacts-s-1/artifact.edn` is denied, and one to
+   `miniforge-artifacts-s-1/artifact.edn` after `cd /tmp`.
 
 ### Updated tests
 
@@ -80,13 +103,13 @@ the files from the writer.
 
 ### Counts and mutants
 
-These ran under babashka, since the shared JVM slots were busy; CI runs the brick suite on the JVM.
+These ran under babashka on the head after merging main (`3f74ffcc2`); CI runs the brick suite on the JVM.
 
-1. agent brick suite: 705 tests, 3530 assertions passed, 0 failures, 1 error:
+1. agent brick suite: 74 of 74 namespaces, 721 tests, 3714 assertions passed, 0 failures, 1 error:
    `invoke-catch-rethrows-errors`, which constructs a `StackOverflowError` by reflection; babashka's
    native image has no reflection entry for it. This PR does not change that test or the code it covers.
-2. The changed and new test namespaces, with the cli `capsule-mcp-command-test`: 71 tests, 318 assertions, 0 failures.
-3. 9 mutants of `artifact-session`, each run against those namespaces, all killed:
+2. The cli `capsule-mcp-command-test`: 2 tests, 5 assertions, 0 failures.
+3. 16 mutants, each run against the tests that cover it, all killed:
    1. A failed write that still starts the CLI.
    2. A missing writer replaced by one that reports success.
    3. A failed write that leaves the session in place.
@@ -96,6 +119,13 @@ These ran under babashka, since the shared JVM slots were busy; CI runs the bric
    7. A write answered ok with no directory accepted.
    8. An interrupt during cleanup not set again.
    9. Cleanup that stops when the directory removal throws.
+   10. A failed write that returns a directory accepted (`(:ok? written)` dropped).
+   11. A directory in the checkout accepted.
+   12. The `/tmp/miniforge-artifacts-` Bash pattern removed.
+   13. Cleanup that always sets the interrupt.
+   14. A relative directory accepted.
+   15. The checkout compared as text (`/./workspace//x` accepted).
+   16. The Bash pattern only for the absolute path.
 
 ## Deployment Plan
 

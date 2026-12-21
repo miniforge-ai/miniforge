@@ -163,6 +163,9 @@
   ;; the shell instead.
   "(?i)(^|[\\s'\"=:/<>])\\.git(/|\\s|$|['\"])"
   "(?i)(^|[\\s'\"=:/<>])(\\.claude/settings(\\.local)?\\.json|\\.mcp\\.json|\\.codex/config\\.toml|\\.cursor/(mcp|cli)\\.json|opencode\\.jsonc?|\\.miniforge-session/)"
+  ;; A capsule session's writable directory, the context server's artifact
+  ;; dir: outside the checkout, so only the shell reaches it.
+  "miniforge-artifacts-"
   ;; Destructive commands.
   "rm\\s+-rf\\s+/"
   "rm\\s+-rf\\s+~"

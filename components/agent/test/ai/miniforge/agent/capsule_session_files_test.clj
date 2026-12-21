@@ -49,9 +49,13 @@
           session {:exec! (fn [& _] (swap! calls conj :rm) (throw (ex-info "no container" {})))
                    :remove-session-files! (fn [_ _ id] (swap! calls conj id) (throw (InterruptedException.)))
                    :executor :capsule :environment-id "env-1" :session-id "s-1" :dir "/tmp/x" :workdir "/workspace"}
+          _ (is (not (.isInterrupted (Thread/currentThread))) "no interrupt before the cleanup")
           interrupted? (do (session/cleanup-capsule-session! session) (Thread/interrupted))]
       (is (= [:rm "s-1"] @calls))
-      (is (true? interrupted?)))))
+      (is (true? interrupted?))))
+  (testing "given both steps working and no interrupt → none set afterwards"
+    (session/cleanup-capsule-session! {:exec! (constantly {:ok? true}) :remove-session-files! (constantly {:ok? true}) :dir "/tmp/x"})
+    (is (false? (Thread/interrupted)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -101,8 +105,11 @@
       (is (= (messages/t :artifact-session/session-files-fn-missing) (ex-message e)))
       (is (false? @ran))
       (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))))
-  (doseq [[written reason] [[{:ok? false :error {:code :pod-not-found :message "no pod"}} "no pod"]
-                            [{:ok? true :data {}} (pr-str {:ok? true :data {}})]]]
+  (doseq [[written reason] (concat [[{:ok? false :error {:code :pod-not-found :message "no pod"}} "no pod"]
+                                    [{:ok? false :error {:code :pod-not-found :message "no pod"} :data {:dir "/x"}} "no pod"]
+                                    [{:ok? true :data {}} (pr-str {:ok? true :data {}})]]
+                                   (for [d ["/workspace/.cfg" "/workspace" "cfg" "/./workspace//x"]]
+                                     [{:ok? true :data {:dir d}} (messages/t :artifact-session/session-files-in-checkout {:dir d})]))]
     (testing (str "given a writer that answers " (pr-str written) " → refused with its reason, the session removed")
       (let [log   (atom [])
             calls (atom [])
