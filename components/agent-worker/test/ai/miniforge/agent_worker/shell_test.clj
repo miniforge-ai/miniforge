@@ -152,6 +152,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-hosted-launch-keeps-bearer-and-prompt-on-separate-channels
+  (let [root (str (Files/createTempDirectory "hosted-launch" (make-array FileAttribute 0)))
+        dir (str root "/1-1")
+        staging (str dir "/inputs-1")
+        exit (io/file dir "exit")
+        token (apply str (repeat 43 "x"))
+        fixture-command (fn [op & _]
+                          (str "test -z \"$MINIFORGE_MODEL_TOKEN\" && "
+                               (if (= op "identity") (str "printf '%s' " sample-ref) "true")))]
+    (try
+      (.mkdirs (io/file staging))
+      (spit (io/file staging "prompt.txt") "fixture prompt")
+      (with-redefs-fn {#'shell/group-tool "env" #'shell/process-command fixture-command}
+        #(let [script (shell/launch-script root dir staging
+                                           ["sh" "-c" "printf '%s\n' \"$MINIFORGE_MODEL_TOKEN\"; cat"] "MINIFORGE_MODEL_TOKEN")]
+           (is (zero? (:exit (sh/sh "sh" "-c" script :in (str token "\n")))))))
+      (loop [n 0]
+        (when (and (< n 100) (not (.exists exit)))
+          (Thread/sleep 20)
+          (recur (inc n))))
+      (is (= "0" (str/trim (slurp exit))))
+      (is (= (str token "\nfixture prompt") (slurp (io/file dir "out.jsonl"))))
+      (finally (doseq [file (reverse (file-seq (io/file root)))] (io/delete-file file true))))))
+
 (deftest ^{:stratum 1} test-cancel-has-no-numeric-pid-fallback
   (is (= "exit 1" (shell/cancel-script "/w/1-1" "42")))
   (is (= "exit 1" (shell/cancel-script "/w/1-1" "1:12:44:00000000000000000000000000000001")))

@@ -161,6 +161,8 @@
    :action/requester control-action/requester?
    :action/timestamp inst?
    :action/result control-action/result?
+   (optional-key/optional-key :action/request-event-id) uuid?
+   (optional-key/optional-key :action/execution-event-id) uuid?
    (optional-key/optional-key :action/justification) string?
    (optional-key/optional-key :action/target) map?
    (optional-key/optional-key :action/parameters) map?

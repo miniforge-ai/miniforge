@@ -17,6 +17,7 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-verification-fixtures :as target]
+            [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.phase-opsv.protected-material :as protected]
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [babashka.fs :as fs]
@@ -25,6 +26,11 @@
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} preflight-fault [interrupted? fault fixture]
+  (let [[result restored?] (faults/execute-with-preflight-fault fault fixture)]
+    (is (= interrupted? restored?))
+    result))
 
 (defn- ^{:stratum 0} check-refused [transform reads? fixture]
   (let [[result calls] (fixtures/execute (transform fixture))]
@@ -148,13 +154,17 @@
     (check-fenced-without-mutation :failed runtime result calls)))
 
 (defn- ^{:stratum 1} check-commit-drift [path value {:keys [host/runtime] :as fixture}]
-  (let [[result calls] (faults/execute-with-drift path value fixture)]
-    (check-fenced-without-mutation :failed runtime result calls)))
-
-(defn- ^{:stratum 1} check-revised-proposal [{:keys [host/runtime] :as fixture}]
-  (let [[result calls] (faults/execute-with-revision-change fixture)
+  (let [[result calls] (faults/execute-with-drift path value fixture)
         record (get-in result [:anomaly/data :effect/transaction])]
-    (check-fenced-without-mutation :unknown-outcome runtime result calls)
+    (check-fenced-without-mutation :failed runtime result calls)
+    (is (= record (effect/read-record (:effects-directory runtime) (get-in fixture [:request :effect/id]))))))
+
+(defn- ^{:stratum 1} check-claim-refusal [reason execute {:keys [host/runtime] :as fixture}]
+  (let [[result calls] (execute fixture)
+        record (get-in result [:anomaly/data :effect/transaction])]
+    (check-fenced-without-mutation :failed runtime result calls)
+    (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))
+    (is (= (msg/ts reason) (:effect/failure record)))
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
     (is (some? (:grant/revoked-at (fixtures/current-grant fixture))))))
 
@@ -229,8 +239,17 @@
 (deftest ^{:stratum 2} readiness-publication-refusal-preserves-the-real-protected-native-observation-without-patching-test
   (fixtures/with-executable check-publication-failure))
 
-(deftest ^{:stratum 2} revised-native-request-after-claim-refuses-without-reusing-the-old-payload-grant-test
-  (fixtures/with-executable check-revised-proposal))
+(deftest ^{:stratum 2} provider-preflight-failure-is-journaled-before-restoring-interruption
+  (doseq [[reason interrupted? fault]
+          [[:replicas/preflight-interrupted true #(throw (InterruptedException.))]
+           [:replicas/preflight-interrupted true #(.interrupt (Thread/currentThread))]
+           [:replicas/preflight-unavailable false #(throw (java.io.IOException.))]
+           [:replicas/provider-rejected false #(anomaly/anomaly :invalid-input (msg/ts :replicas/invalid-provider) {})]]]
+    (fixtures/with-executable (partial check-claim-refusal reason (partial preflight-fault interrupted? fault)))))
+
+(deftest ^{:stratum 2} revision-or-baseline-drift-after-claim-refuses-before-committing-audit
+  (doseq [execute [faults/execute-with-revision-change (partial faults/execute-with-count-change replicas/trial-count)]]
+    (fixtures/with-executable (partial check-claim-refusal :replicas/baseline-unverified execute))))
 
 (deftest ^{:stratum 2} initial-count-environment-and-unprojectable-native-drift-retain-linked-protected-comparison-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]

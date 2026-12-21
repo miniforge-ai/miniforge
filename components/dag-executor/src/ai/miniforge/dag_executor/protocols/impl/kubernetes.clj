@@ -89,6 +89,7 @@
                                :component "task-executor"
                                :job-name job-name}}
            :spec {:restartPolicy "Never"
+                  :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10
                   :containers
                   [{:name "task"

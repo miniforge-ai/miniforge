@@ -168,6 +168,9 @@
   (doseq [[image-key text] (dockerfiles)]
     (testing (str "given " (name image-key) " → no unpinned image, download or piped install")
       (is (some #(str/starts-with? % "FROM ") (instructions text)) "the text read is a Dockerfile")
+      (is (= (count (mapcat #(re-seq #"\b(?:curl|wget)\s+-" %) (instructions text)))
+             (count (mapcat #(re-seq download %) (filter #(str/starts-with? % "RUN ") (instructions text)))))
+          "every curl or wget run with an option is read as a download")
       (is (empty? (violations text))))))
 
 (deftest ^{:stratum 2} test-a-checked-fetch-from-pinned-images-passes

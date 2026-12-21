@@ -239,9 +239,8 @@
       (testing "and the probe actually pipes that prompt in"
         (is (= "Reply with exactly {\"ok\":true}" stdin))))))
 
-(deftest ^{:stratum 0} run-backend-preflight-keeps-argv-backend-prompt-in-argv-test
-  (testing "a backend declaring :prompt-via :argv still carries the prompt as an argument, with no
-            stdin; the OpenCode probe runs isolated, as a real call outside a session does"
+(deftest ^{:stratum 0} run-backend-preflight-pipes-opencode-prompt-test
+  (testing "the OpenCode probe uses stdin and keeps its isolated permissions"
     (let [llm-client (llm/create-client {:backend :opencode})
           seen (atom nil)
           output (with-out-str
@@ -260,8 +259,8 @@
           {:keys [cmd stdin env]} @seen]
       (is (str/includes? output "Backend: opencode"))
       (is (= ["/opt/homebrew/bin/opencode" "run" "--pure" "--agent"] (take 4 cmd)))
-      (is (= "Reply with exactly {\"ok\":true}" (last cmd)))
-      (is (nil? stdin))
+      (is (= "Reply with exactly {\"ok\":true}" stdin))
+      (is (not (some #{stdin} cmd)))
       (is (contains? env "OPENCODE_CONFIG_CONTENT")))))
 
 ;------------------------------------------------------------------------------ Layer 1

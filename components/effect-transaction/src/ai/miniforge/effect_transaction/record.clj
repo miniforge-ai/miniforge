@@ -23,6 +23,7 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.execution-grant.interface :as grant]
    [malli.core :as m]
    [malli.error :as me])
   (:import
@@ -71,18 +72,22 @@
     (.toInstant ^Date value)
     value))
 
+(defn- ^{:stratum 0} proposal-fields
+  [{:keys [effect-id effect-class grant-id envelope-id proposal]}]
+  {:effect/id (if (some? effect-id) effect-id (random-uuid))
+   :effect/class effect-class
+   :effect/grant-id grant-id
+   :effect/envelope-id envelope-id
+   :effect/proposal (or proposal {})})
+
+(defn- ^{:stratum 0} proposal-allowed? [{:keys [effect/class effect/id effect/proposal]}]
+  (or (not (grant/policy-apply-authority-required? class proposal))
+      (grant/valid-policy-apply-proposal? class id proposal)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} advance!
-  "Compare-and-set `changes` against the exact durable value of `t`."
-  [dir t changes ^Instant now]
-  (if (not= (:effect/id t) (get changes :effect/id (:effect/id t)))
-    (store/identity-conflict t changes)
-    (let [t' (assoc (merge t changes)
-                    :effect/updated-at (normalize-instant now))]
-      (if (valid? t')
-        (store/transition! dir t t')
-        (invalid (msg/t :record/change-invalid) t')))))
+(defn ^{:stratum 1} next-record [t changes now]
+  (assoc (merge t changes) :effect/updated-at (normalize-instant now)))
 
 (defn ^{:stratum 1} propose!
   "Record an irreversible effect durably before anything happens."
@@ -93,19 +98,48 @@
                           (msg/t :proposal/no-store)
                           {})
      (propose! dir opts (Instant/now))))
-  ([dir {:keys [effect-id effect-class grant-id envelope-id envelope proposal]} ^Instant now]
+  ([dir {:keys [envelope] :as opts} ^Instant now]
    (let [at (normalize-instant now)
-         t {:effect/id (if (some? effect-id) effect-id (random-uuid))
-            :effect/class effect-class
-            :effect/grant-id grant-id
-            :effect/envelope-id envelope-id
-            :effect/proposal (if proposal proposal {})
-            :effect/state :proposed
-            :effect/at at
-            :effect/updated-at at}
-         t (cond-> t envelope (-> (assoc :effect/envelope envelope)
-                                  envelope-signature/bind))]
+         t (assoc (proposal-fields opts) :effect/state :proposed :effect/at at :effect/updated-at at)
+         t (cond-> t envelope (-> (assoc :effect/envelope envelope) envelope-signature/bind))]
      (cond
        (anomaly/anomaly? t) t
+       (not (proposal-allowed? t))
+       (anomaly/anomaly :invalid-input (msg/t :proposal/policy-apply-binding-required) {:effect/id (:effect/id t)})
        (valid? t) (store/create! dir t)
        :else (invalid (msg/t :record/input-invalid) t)))))
+
+(defn ^{:stratum 1} save-signed-proposal!
+  "Publish a signed proposal, or replace the exact supplied proposed record.
+   The trusted caller verifies that a replacement describes the same work."
+  [dir expected {:keys [envelope owner-store-id] :as opts} now]
+  (let [at (normalize-instant now)
+        fields (proposal-fields opts)
+        t (cond-> (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
+                                :effect/updated-at at :effect/envelope envelope)
+            owner-store-id (assoc :effect/owner-store-id owner-store-id))]
+    (if (and expected
+             (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected) (:effect/owner-store-id expected)]
+                   [(:effect/id t) (:effect/class t) :proposed owner-store-id]))
+      (wrong-state (msg/t :commit/not-proposed) (lifecycle-position expected))
+      (anomaly/let-ok [signed (envelope-signature/bind t true)
+                       bound? (envelope-signature/check-binding signed)]
+        (cond
+          (not bound?) (anomaly/anomaly :unauthorized (msg/t :grant/recheck-failed {:outcome "envelope-unsigned"}) {})
+          (not (proposal-allowed? signed))
+          (anomaly/anomaly :invalid-input (msg/t :proposal/policy-apply-binding-required) {:effect/id (:effect/id signed)})
+          (not (valid? signed)) (invalid (msg/t :record/input-invalid) signed)
+          expected (store/transition! dir expected signed)
+          :else (store/create! dir signed))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} advance!
+  "Compare-and-set `changes` against the exact durable value of `t`."
+  [dir t changes ^Instant now]
+  (if (not= (:effect/id t) (get changes :effect/id (:effect/id t)))
+    (store/identity-conflict t changes)
+    (let [t' (next-record t changes now)]
+      (if (valid? t')
+        (store/transition! dir t t')
+        (invalid (msg/t :record/change-invalid) t')))))

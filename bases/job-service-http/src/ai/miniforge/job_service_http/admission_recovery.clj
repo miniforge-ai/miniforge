@@ -51,7 +51,8 @@
    [:candidates [:vector [:map {:closed true}
                          [:scope [:vector {:min 1} :string]]
                          [:run-id :uuid]
-                         [:control-id {:optional true} :uuid]]]]
+                         [:control-id {:optional true} :uuid]
+                         [:running? {:optional true} [:= true]]]]]
    [:next-cursor [:maybe :string]]])
 
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
@@ -83,7 +84,8 @@
     (when (candidate/ready? svc)
       (let [{:keys [candidates] :as page} (read-page! @cursor page-size)]
         (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page)
-                   (or reconcile-control! (not-any? :control-id candidates)))
+                   (or reconcile-control! (not-any? :control-id candidates))
+                   (not-any? #(and (:control-id %) (:running? %)) candidates))
           (advance-page! svc cursor settings page))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e

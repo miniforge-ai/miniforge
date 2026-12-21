@@ -54,6 +54,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} full-stop-evidence-requires-distinct-event-links
+  (let [request-id (random-uuid)
+        action (assoc (control-fixtures/action) :action/type :full-stop
+                      :action/request-event-id request-id :action/execution-event-id (random-uuid))
+        pending (assoc action :action/result {:status :pending})
+        acceptable? #(valid? (assoc (base-bundle) :evidence/control-actions [%]))]
+    (is (acceptable? action))
+    (is (acceptable? (dissoc pending :action/execution-event-id)))
+    (doseq [invalid [pending
+                     (dissoc action :action/request-event-id)
+                     (dissoc action :action/execution-event-id)
+                     (assoc action :action/request-event-id (str request-id))
+                     (assoc action :action/execution-event-id request-id)]]
+      (is (not (acceptable? invalid))))))
+
 (deftest ^{:stratum 1} canonical-boundary-checks-defined-optional-sections
   (let [bundle (base-bundle)]
     (is (valid? bundle))

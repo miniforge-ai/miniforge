@@ -32,7 +32,8 @@
   (throw (AssertionError.)))
 
 (defn- ^{:stratum 0} read-with-missing-path [read-output missing args input]
-  (read-output (conj args missing) input #{0}))
+  ;; Invoke the captured implementation directly, without redispatching through the test double.
+  (read-output (conj args missing) input #{0} nil))
 
 ;------------------------------------------------------------------------------ Layer 1
 
