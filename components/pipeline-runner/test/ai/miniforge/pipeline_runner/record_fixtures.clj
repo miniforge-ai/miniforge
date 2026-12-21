@@ -78,6 +78,11 @@
 (defn- ^{:stratum 0} failing [_records _config]
   (throw (ex-info "transform failed" {})))
 
+(defn- ^{:stratum 0} fragile
+  "The records as they are, unless one of them has :boom?."
+  [records _config]
+  (if (some :boom? records) (throw (ex-info "transform failed" {})) records))
+
 (defn- ^{:stratum 0} one-publish
   "A spawn fn's request for one publish stage, with the config's :child/name,
    when there are records."
@@ -106,22 +111,26 @@
 
 (defn ^{:stratum 1} result-after
   "The result of running `stages` on `records` with `sink-connector`, as a
-   pipeline that also has the fields of `declared`. The run goes on from the
-   run `earlier` when there is one."
-  [earlier declared stages records sink-connector]
-  (runner/execute-pipeline
-   (merge {:pipeline/id              #uuid "00000000-0000-4000-8000-00000000000a"
-           :pipeline/name            "Records"
-           :pipeline/version         "1.0.0"
-           :pipeline/mode            :full-refresh
-           :pipeline/stages          stages
-           :pipeline/input-datasets  []
-           :pipeline/output-datasets []}
-          declared)
-   {:source (source records) :sink sink-connector}
-   (cond-> {:transforms {:summed summed :failing failing}
-            :spawn-fns  {:failing failing :one-publish one-publish}}
-     earlier (assoc :pipeline-run/recovers earlier))))
+   pipeline that also has the fields of `declared`, and with the keys of
+   `context` in the run's context. The run goes on from the run `earlier`
+   when there is one."
+  ([earlier declared stages records sink-connector]
+   (result-after earlier declared stages records sink-connector {}))
+  ([earlier declared stages records sink-connector context]
+   (runner/execute-pipeline
+    (merge {:pipeline/id              #uuid "00000000-0000-4000-8000-00000000000a"
+            :pipeline/name            "Records"
+            :pipeline/version         "1.0.0"
+            :pipeline/mode            :full-refresh
+            :pipeline/stages          stages
+            :pipeline/input-datasets  []
+            :pipeline/output-datasets []}
+           declared)
+    {:source (source records) :sink sink-connector}
+    (cond-> (merge {:transforms {:summed summed :failing failing :fragile fragile}
+                    :spawn-fns  {:failing failing :one-publish one-publish}}
+                   context)
+      earlier (assoc :pipeline-run/recovers earlier)))))
 
 (def ^{:stratum 1} checked-stages
   "Ingest, a quality check and a publish."
@@ -132,5 +141,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} run
-  "The run of `result-after` with no run before it."
+  "The run of `result-after` with no run before it, with or without a
+   context."
   (comp :pipeline-run (partial result-after nil)))
+
+(comment
+  (run {:pipeline/record-id :id} checked-stages [{:id "a"}] (sink (atom []) {}) {:cancelled? (constantly true)}))

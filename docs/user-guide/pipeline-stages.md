@@ -132,7 +132,9 @@ Its stage run lists every record under `:publish/deliveries` as `:delivered`,
 2. A receipt that is missing, malformed, repeated, contradicted by another or
    for a record the sink was not given means the answer cannot be trusted.
    Every delivery is `:unknown`, and `:error-kind` is `:receipts`. A result
-   holding only counts has every receipt missing.
+   holding only counts has every receipt missing. One that holds something
+   other than a list under `:publish/receipts` is malformed, even with no
+   records.
 3. When the sink throws or returns an anomaly, every delivery is `:unknown`:
    it may have written some records first.
 4. When the connector does not connect, no record was sent and there are no
@@ -182,7 +184,7 @@ The finished run lists one outcome per record under
 | Key | Values |
 |-----|--------|
 | `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
-| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids`; `:unchecked` when none ran on it |
+| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids` and the names of their stages under `:rule/stages`; `:unchecked` when none ran on it |
 | `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
 
 Deliveries are listed by stage name, so with a declaration each publish stage

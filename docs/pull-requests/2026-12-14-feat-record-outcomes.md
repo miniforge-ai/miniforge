@@ -50,6 +50,7 @@ Other pipelines run as before.
 6. An ingest stage that waits for another neither consumes nor fails that one's records.
 7. Records read before a spawn function failed are listed as failed.
 8. So is a record read beside one without an id.
+9. Records a validate stage never took up, because the run was cancelled or another stage failed first, are pending.
 
 ## Deployment Plan
 
