@@ -4,8 +4,10 @@
  :compact-views #{}
  :vcs {:name "git"
        :auto-add false}
- :tag-patterns {:stable "stable/*"
-                :release "v[0-9]*"}
+ ;; Polylith's documented defaults. Poly searches for each pattern inside
+ ;; every tag and branch name on a commit, so both need their `^`.
+ :tag-patterns {:stable "^stable-.*"
+                :release "^v[0-9].*"}
  ;; Polylith's built-in clojure.test runner aborts a project's entire brick
  ;; list as soon as one test namespace reports an error or failure. This
  ;; runner behaves identically but runs every namespace in the project to
@@ -25,18 +27,34 @@
                                 ;; llm's own tests require agent, a test-only dependency this
                                 ;; project does not contain; projects that do test llm.
                                 :test {:exclude ["llm"]}}
-            ;; Opt-in development-agent environments (#2439). No base yet, so
-            ;; every brick is listed; no default project may depend on them.
+            ;; Opt-in development-agent environments and model transport (#2439).
+            ;; No default project may depend on these bricks.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-environment-kubernetes" "agent-worker"
-                                              "anomaly" "content-hash"
+                                  :necessary ["effect-transaction" "worker-model" "worker-model-http"
+                                              "agent-environment" "agent-environment-kubernetes"
+                                              "agent-environment-readiness" "agent-worker"
+                                              "caller-identity" "job-contract" "job-runner" "job-runner-environment"
+                                              "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "messages" "subprocess" "tenancy"]}
+                                              "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
+                                              "redaction" "registry-admission" "registry-scope"
+                                              "response" "subprocess" "tenancy"]
+                                  ;; llm's own tests need the agent brick, which this project
+                                  ;; does not include; they run in the projects that include it.
+                                  :test {:exclude ["llm"]}}
+            ;; Opt-in hosted job service (#2508), served over HTTP by the
+            ;; job-service-http base. No default project may depend on these bricks.
+            "job-service" {:alias "js"
+                           :necessary ["anomaly" "caller-identity" "conformance" "content-hash" "file-durability" "fsm" "job-contract"
+                                       "job-run" "job-runner" "job-service" "job-service-http" "job-store" "ledger-store"
+                                       "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "content-hash" "messages" "qualification"]}
-            "data-foundry"   {:alias "df"}
+                             :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
+            ;; :necessary holds test-only bricks (the project's :test alias).
+            "data-foundry"   {:alias "df"
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -52,12 +70,18 @@
                                           "pr-sync"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]}
+                                          "workflow-compliance-scanner" "workflow-identity"]
+                              ;; cli's tests assume the full product: workflow-runner's
+                              ;; context-test requires phase-software-factory, which this
+                              ;; project does not contain, and home-agreement-test expects
+                              ;; the CLI home to be the components' ~/.miniforge, where this
+                              ;; project's app profile names ~/.miniforge-core. miniforge and
+                              ;; miniforge-tui test cli.
+                              :test {:exclude ["cli"]}}
             "miniforge"      {:alias "cli"
                               ;; Same pattern: workflow-*/phase-deployment are bundled so the
                               ;; CLI has every phase/workflow interceptor on the classpath at
@@ -84,7 +108,6 @@
                                           "pr-label-watcher"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -102,7 +125,14 @@
                                           "workflow-deployment"
                                           "workflow-financial-etl"
                                           "workflow-opsv"
-                                          "workflow-software-factory"]}
+                                          "workflow-software-factory"
+                                          ;; Test-only (the project's :test alias):
+                                          "adapter-miniforge"
+                                          "buzzword-bingo"
+                                          "gate-classification"
+                                          "policy-calibration"
+                                          "pr-scoring"
+                                          "workflow-security-compliance"]}
             "miniforge-tui"  {:alias "tui"
                               ;; miniforge-tui is being replaced by miniforge-console; the
                               ;; bundled components below are still present so downstream
@@ -117,7 +147,6 @@
                                           "policy"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -137,6 +166,7 @@
                                           "bb-etl-runner"
                                           "bb-generate-icon"
                                           "bb-platform"
+                                          "bb-qualify"
                                           "bb-r2"
                                           "bb-task-classpath"
                                           "bb-test-runner"]}}}

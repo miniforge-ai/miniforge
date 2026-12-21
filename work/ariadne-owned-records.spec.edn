@@ -3,7 +3,12 @@
 ;; =============================================================================
 ;;
 ;; Normative refs: docs/architecture/rfc-ariadne-adoption.md (adoption
-;; step 3, "Owner on every record"); Ariadne §2-§4. Prior art:
+;; step 3, "Owner on every record"); Ariadne
+;; (docs/architecture/ariadne/tenancy-ownership-access.md, tag
+;; ariadne/v1.6.1) A2 in §2 (one owner slot), §6 (ownership defaults),
+;; §9 M3 (stamp ownership), §11.1 (execution artifacts vs domain
+;; outputs); N3 §1.1 (append-only events), §7.1 (envelope changes);
+;; N6 §1.1, §2.14 (immutable, sealed bundles). Prior art:
 ;; thesium-career ADR 008 migration M4, "every record born owned +
 ;; backfilled", and its finding that a derived-identity shortcut had to
 ;; be deleted rather than kept alongside.
@@ -22,14 +27,23 @@
   rather than after the first customer org exists.
 
   GROUP 1: Ownership on the canonical entities
-  `:owner/tenant-id` and `:owner/principal-id` on workflow runs, specs,
-  tasks, agent sessions, PR records, evidence bundles, and effect
-  transactions. Required, not optional. An optional owner is an owner
-  nobody fills in.
+  `:owner/tenant-id` on workflow runs, checkpoints, event-stream
+  records, specs, tasks, agent sessions, PR records, evidence bundles,
+  and effect transactions. Required, not optional. An optional owner is
+  an owner nobody fills in. One owner slot only (Ariadne A2): the
+  principal and channel that created a record go in its provenance, not
+  in an owner field, because an agent principal owns nothing (Ariadne
+  §6, §11.1). The RFC lists events among the install-scoped records,
+  but N3's envelope has no owner field, and an envelope change is a
+  change to N3 itself (N3 §7.1). Events carry an owner only after an
+  operator-approved N3 amendment adds it.
 
   GROUP 2: Stamped at birth, from the acting context
-  Ownership is written where the record is created, from 3b's acting
-  context. Never assigned later, never inferred from a neighbouring
+  Ownership is written where the record is created. Execution artifacts
+  take the launching tenant from 3b's acting context; domain outputs take
+  the owner of their target (the repo or channel), per Ariadne §6 and
+  §11.1, which forbids stamping every output with the session owner.
+  Never assigned later, never inferred from a neighbouring
   record, never derived from an id shape. The career migration
   specifically had to DELETE a derived run identity that looked like a
   reasonable shortcut and turned out to be a second, disagreeing source
@@ -40,6 +54,11 @@
   operator tenant, marked `:owner/backfilled? true`. Not because the
   provenance is real, but because pretending it is real is worse: a
   reader must be able to tell an asserted owner from an observed one.
+  Backfill never rewrites an immutable record. Emitted events are
+  append-only (N3 §1.1) and evidence bundles are never modified after
+  creation (N6 §1.1, §2.14), so their backfilled owner goes in a
+  sidecar ownership record that references them. New bundles get their
+  owner before sealing.
 
   GROUP 4: The negative test is the point
   A record created without an acting context does not get a default
@@ -56,12 +75,15 @@
                :scope ["components/tenancy/"
                        "components/workflow/src/"
                        "components/supervisory-state/src/"
+                       "components/event-stream/src/"
                        "components/effect-transaction/src/"
                        "components/evidence-bundle/src/"]}
 
  :spec/constraints
- ["Owner fields are REQUIRED on the listed entities, not optional"
-  "Ownership is written at record creation from the acting context, never assigned later"
+ ["The owner field is REQUIRED on the listed entities, not optional; there is one owner slot, the tenant"
+  "Ownership is written at record creation (execution artifacts from the acting context, domain outputs from their target's owner), never reassigned by routine code"
+  "Backfill never modifies an emitted event (N3 §1.1) or an evidence bundle (N6 §1.1, §2.14); their backfilled owner is a sidecar record that references them"
+  "Events carry an owner only once an operator-approved N3 amendment adds it to the envelope (N3 §7.1)"
   "No owner is inferred from a neighbouring record or from an id shape"
   "Backfilled ownership is marked as backfilled and is distinguishable from observed ownership"
   "A record created with no acting context FAILS - there is no default owner"
@@ -69,13 +91,14 @@
   "Stratified design, max 3 layers per file"]
 
  :spec/acceptance-criteria
- ["A workflow run created through the normal path carries owner tenant and principal"
-  "A spec, task, agent session, PR record, evidence bundle, and effect transaction each carry an owner"
+ ["A workflow run created through the normal path carries its owner tenant, and its provenance names the creating principal"
+  "A checkpoint, spec, task, agent session, PR record, evidence bundle, and effect transaction each carry an owner tenant; an event-stream record does too once the N3 envelope amendment lands"
   "Creating any of those without an acting context fails rather than defaulting"
   "An execution artifact is owned by the launching tenant"
   "A domain output is owned by the repo owner's tenant, and a test proves the two can differ"
   "Backfilled records are marked :owner/backfilled? true and are queryable as such"
-  "No code path assigns ownership after creation - a test asserts the setter does not exist"
+  "No routine code path reassigns ownership after creation - a test asserts no such setter exists; corrections are a privileged, audited process (Ariadne §6) outside this slice"
+  "Backfill leaves every pre-existing event and evidence bundle byte-identical; each one's backfilled owner is queryable from its sidecar record"
   "full bb test green"]
 
  :spec/priority

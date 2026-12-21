@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change
-  "What a change does to a file, read from git: the base and diff helpers
-   the :no-secrets and policy-pack gates share.
+  "What a change does to a file, read from git: the base, diff and
+   changed-path helpers the :no-secrets, :syntax and policy-pack gates
+   share.
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
    paths, and for diff --no-textconv --no-ext-diff --text --no-color
@@ -29,13 +30,32 @@
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
    resume-aware candidates), then the environment's base SHA."
-  (:require [babashka.fs :as fs]
+  (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+            [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} regular-file-cat
+  "A POSIX sh script printing $1 only when it is a regular file, following
+   links; anything else exits nonzero unopened. A FIFO blocks its reader
+   until a writer comes, and a device such as /dev/zero never ends."
+  "test -f \"$1\" && exec cat -- \"$1\"")
+
+(defn ^{:stratum 0} checkout?
+  "True when CTX names a checkout to read: an executor (a governed run) or
+   a worktree path (a local run)."
+  [ctx]
+  (boolean (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))))
+
+(defn ^{:stratum 0} checkout-path
+  "Where CTX's checkout is, as a message names it: the capsule workdir of a
+   governed run, else the worktree path."
+  [ctx]
+  (str (or (get ctx :execution/capsule-workdir) (get ctx :execution/worktree-path))))
 
 (defn ^{:stratum 0} run
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
@@ -47,10 +67,9 @@
   ([ctx argv ok-exits]
    (let [r (try+
              (if-let [exec! (get ctx :execution/execute-fn)]
-               (let [quote #(str "'" (str/replace (str %) "'" "'\"'\"'") "'")
-                     wd    (get ctx :execution/capsule-workdir)
+               (let [wd    (get ctx :execution/capsule-workdir)
                      r     (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                  (str/join " " (map quote argv)) (cond-> {} wd (assoc :workdir wd)))]
+                                  (shell-quote/command-line argv) (cond-> {} wd (assoc :workdir wd)))]
                  {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
                   :out  (str (get-in r [:data :stdout] ""))})
                (let [dir (get ctx :execution/worktree-path)]
@@ -114,6 +133,25 @@
                     not-empty)))
         (filter #(and (string? %) (not (str/blank? %))) candidates)))
 
+(defn ^{:stratum 1} changed-paths
+  "The paths CTX's checkout changes against BASE and still holds: tracked
+   files whose content differs from BASE's, committed or not, and untracked
+   files git does not ignore, each once. Nil when git cannot list either."
+  [ctx base]
+  (let [tracked   (run ctx (git-argv "diff" "-z" "--name-only" "--no-renames" "--diff-filter=d" base "--"))
+        untracked (run ctx (git-argv "ls-files" "-z" "--others" "--exclude-standard"))]
+    (when (and tracked untracked)
+      (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
+           (remove empty?)
+           distinct
+           vec))))
+
+(defn ^{:stratum 1} file-text
+  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
+   (following links) or cannot be read."
+  [ctx path]
+  (run ctx ["sh" "-c" regular-file-cat "sh" path]))
+
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
    cannot read it."
@@ -122,6 +160,14 @@
     (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} base-or-head
+  "The commit a gate that reads CTX's checkout measures it from: the first
+   resolvable of `base-candidates`, then HEAD, so a run with no resolvable
+   base still has its uncommitted and untracked changes read. Nil when not
+   even HEAD resolves."
+  [artifact ctx]
+  (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 
 (defn ^{:stratum 2} version-diff
   "The zero-context diff of TEXT, the artifact's version of PATH, against

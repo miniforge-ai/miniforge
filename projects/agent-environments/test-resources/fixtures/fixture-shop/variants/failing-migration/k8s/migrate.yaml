@@ -1,0 +1,146 @@
+# The schema and seed rows, applied by a Job once the database is ready.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: migrations
+  labels:
+    app: migrate
+data:
+  # Applies the numbered migrations in name order, then the seed rows, in
+  # one transaction under an advisory lock, so concurrent or repeated
+  # runs apply each version once. Each version is recorded with the
+  # sha256 of its file; a recorded version whose file changed stops the
+  # run, and psql's nonzero exit fails the Job.
+  migrate.sh: |
+    set -eu
+    cd /migrations
+    # Waits up to 120s for the database to accept connections, so a slow
+    # first start does not spend the Job's two retries.
+    tries=0
+    until pg_isready -q; do
+      tries=$((tries + 1))
+      [ "$tries" -lt 120 ] || break
+      sleep 1
+    done
+    {
+      echo 'BEGIN;'
+      echo "SELECT pg_advisory_xact_lock(hashtext('fixture-shop.migrations'));"
+      echo 'CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY, checksum text NOT NULL);'
+      for file in [0-9]*.sql; do
+        version="$(basename "$file" .sql)"
+        checksum="$(sha256sum "$file" | cut -d ' ' -f 1)"
+        cat <<SQL
+    DO \$\$ BEGIN
+      IF EXISTS (SELECT 1 FROM schema_migrations WHERE version = '$version' AND checksum <> '$checksum') THEN
+        RAISE EXCEPTION 'migration % changed after it was applied', '$version';
+      END IF;
+    END \$\$;
+    SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '$version') AS pending \gset
+    \if :pending
+    \i $file
+    INSERT INTO schema_migrations (version, checksum) VALUES ('$version', '$checksum');
+    \endif
+    SQL
+      done
+      printf '%s\n' '\i seed.sql'
+      echo 'COMMIT;'
+    } | psql -X -q -v ON_ERROR_STOP=1
+  001_orders.sql: |
+    CREATE SCHEMA api;
+
+    CREATE TABLE api.orders (
+      id          bigint PRIMARY KEY,
+      customer    text NOT NULL,
+      total_cents integer NOT NULL,
+      status      text NOT NULL DEFAULT 'placed'
+    );
+  002_queue.sql: |
+    CREATE SCHEMA queue;
+
+    CREATE TABLE queue.jobs (
+      id       bigint PRIMARY KEY,
+      order_id bigint NOT NULL REFERENCES api.orders (id),
+      state    text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done'))
+    );
+
+    CREATE INDEX jobs_pending ON queue.jobs (id) WHERE state = 'pending';
+  # Roles belong to the server, so the check keeps a rerun from failing.
+  003_api_access.sql: |
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'web_anon') THEN
+        CREATE ROLE web_anon NOLOGIN;
+      END IF;
+    END
+    $$;
+
+    GRANT USAGE ON SCHEMA api TO web_anon;
+    GRANT SELECT ON api.orders TO web_anon;
+  004_order_notes.sql: |
+    ALTER TABLE api.order_notes ADD COLUMN body text;
+  seed.sql: |
+    INSERT INTO api.orders (id, customer, total_cents) VALUES
+      (1, 'Avery Example', 1250),
+      (2, 'Blake Sample', 4999),
+      (3, 'Casey Placeholder', 0)
+    ON CONFLICT (id) DO NOTHING;
+
+    INSERT INTO queue.jobs (id, order_id) VALUES
+      (1, 1),
+      (2, 2),
+      (3, 3)
+    ON CONFLICT (id) DO NOTHING;
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    app: migrate
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: docker.io/library/postgres:18.7-alpine3.25@sha256:28d7b78a525431923d3d0131e6c35b0daea76c6f05d764fecfadc72f6203e607
+          command: ["sh", "/migrations/migrate.sh"]
+          env:
+            - name: PGHOST
+              value: db
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: postgres
+          volumeMounts:
+            - name: migrations
+              mountPath: /migrations
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: migrations
+          configMap:
+            name: migrations

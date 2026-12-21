@@ -64,8 +64,8 @@
   "Delete `namespace` while it has the namespace UID `bound` names, then wait
    up to `timeout-seconds`. Applied once a read on the handle's cluster shows
    the UID gone; failed when nothing was sent (the first read failed or
-   reached another cluster) or the API refused and the UID is still there;
-   else uncertain. `run` must allow the wait its full timeout."
+   reached another cluster, or the delete never started) or the API refused
+   and the UID is still there; else uncertain. `run` must allow the wait its full timeout."
   [run namespace bound timeout-seconds]
   (if (not= (:handle/cluster-uid bound) (:cluster/uid (cluster/namespace-identity run namespace)))
     :outcome/failed
@@ -75,5 +75,5 @@
           after (cluster/namespace-identity run namespace)]
       (cond
         (gone? bound after) :outcome/applied
-        (and (cluster/refused? deleted) (still-there? bound after)) :outcome/failed
+        (or (cluster/unsent? deleted) (and (cluster/refused? deleted) (still-there? bound after))) :outcome/failed
         :else :outcome/uncertain))))

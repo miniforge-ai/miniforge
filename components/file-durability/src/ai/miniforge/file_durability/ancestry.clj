@@ -34,6 +34,9 @@
 (defn ^{:stratum 2} sync! [^File directory]
   (force-chain! (.getAbsoluteFile directory)))
 
+(defn ^{:stratum 2} sync-relative! [directory]
+  (force-chain! directory))
+
 (defn ^{:stratum 2} absolute-publication! [file] (force-chain! (absolute-parent file)))
 
 (defn ^{:stratum 2} relative-publication! [file] (force-chain! (relative-parent file)))

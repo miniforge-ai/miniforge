@@ -80,7 +80,7 @@
    worktree — `git-dirty-files` then returns empty even though the
    files exist as committed content on the task branch.
 
-   Modeled after review.clj/rehydrate-from-paths but with two
+   Modeled after review_task.clj/rehydrate-from-paths but with two
    differences:
    - Returns a `:code/files` vector directly (review wraps it back
      into the outer artifact); release wants the vector to feed
@@ -178,7 +178,7 @@
         commit lands on the task branch the worktree is clean at HEAD,
         so `git-dirty-files` returns empty even though the files exist
         as committed content. Reading the recorded paths off disk is
-        the same pattern review.clj/rehydrate-from-paths uses.
+        the same pattern review_task.clj/rehydrate-from-paths uses.
      2. `git-dirty-files` (or its capsule-aware twin) for files the
         agent wrote to the worktree but the boundary did not commit
         (legacy / partial-write path).

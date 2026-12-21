@@ -30,14 +30,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} prepare-current-publication
-  "Validate and redact a sequence-free chain v2, intervention v2, Spec snapshot, OPSV or workflow lifecycle
-   draft. Returns [scope draft] or an anomaly, not an acknowledgment. Other families
-   are unsupported here. Historical replay and legacy publish! remain separate."
+  "Validate and redact a sequence-free draft for a supported current profile.
+   Returns [scope draft] or an anomaly, not an acknowledgment. Historical replay
+   and legacy publish! remain separate."
   publication-input/prepare)
 
 (def ^{:stratum 0} create-current-event-stream
   "Own an existing canonical :journal-directory and restore supported typed records.
-   Supports chain v2, intervention v2, Spec snapshots, OPSV and workflow lifecycle drafts. No volatile fallback.
+   Supports chain v2, intervention v2, Spec snapshots, OPSV, workflow lifecycle,
+   gates, recovery, heartbeats and full-stop request drafts. No volatile fallback.
    Optional :sinks are best-effort listeners after durable commit (default []).
    Also accepts :logger and :snowflake-generator. Returns a stream or anomaly."
   current-stream/create)
@@ -94,6 +95,12 @@
    (:org/id, :workspace/id, :repo/id, :auth/context, :event/parent-id,
    :agent/id, :agent/instance-id)."
   core/create-envelope)
+
+(def ^{:stratum 0} continue-sequence!
+  "Start a workflow's sequence numbers on a stream after the highest one in
+   the events earlier processes published for it (N3 §3.21). Never lowers
+   the stream's counter. Returns the next sequence number."
+  core/continue-sequence!)
 
 (def ^{:stratum 0} create-event-draft
   "Create event identity and optional metadata without reserving a sequence number.

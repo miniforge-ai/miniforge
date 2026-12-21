@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.governance-evaluation
-  (:require [ai.miniforge.gate.interface :as gate]
+  (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.phase-opsv.runtime-context :as context]))
 
@@ -39,7 +40,7 @@
         pins {:pins/pack-revision revision
               :pins/rule-ids ids
               :pins/event-watermark watermark}]
-    (gate/gates->envelope evaluated artifact-nil? pins)))
+    (effect/sign-envelope (gate/gates->envelope evaluated artifact-nil? pins))))
 
 (defn- ^{:stratum 1} evaluate-checks [ids ctx artifact evidence policy]
   (gate/check-gates (mapv registry-key ids) artifact (gate-context ctx evidence policy)))

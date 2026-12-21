@@ -4,7 +4,8 @@
  "Expose the six canonical fleet opsv commands through the CLI, localize every
   user-visible string, and add the N5 Fleet to Service to OPSV Runs drill-down.
   Project current, proposed, and verified policy state from events/evidence and
-  detect monitored-policy drift with a suggested rerun disposition."
+  detect monitored-policy drift with a suggested-rerun flag. Drift uses the
+  N3 §3.14 drift event and N6 §2.8 evidence linkage (N7 §6.3)."
 
  :spec/intent
  {:type :feature
@@ -16,8 +17,10 @@
           "components/opsv/src/**"]}
 
  :normative-refs
- ["specs/normative/N4-policy-packs.md"
+ ["specs/normative/N3-event-stream.md"
+  "specs/normative/N4-policy-packs.md"
   "specs/normative/N5-cli-tui-api.md"
+  "specs/normative/N6-evidence-provenance.md"
   "specs/normative/N7-Operational-Policy-Synthesis.md"
   "specs/normative/N8-observability-control-interface.md"
   "specs/normative/N10-governed-tool-execution.md"]
@@ -25,15 +28,18 @@
  :spec/constraints
  ["Command names and positional SERVICE argument MUST match N5 exactly"
   "CLI and TUI state MUST be projections of canonical events/evidence"
-  "fleet opsv apply MUST preserve the normal N4/N8/N10 authorization path"
+  "fleet opsv apply and emit MUST preserve the normal N4/N8/N10 authorization path: emit needs a matching PR-creation grant (N7 §5.4), a failed candidate's PR is marked ineligible for merge (N7 §6.2), safe mode queues new work rather than running it (N8 §3.4.2), and a full stop refuses PR creation and apply (N8 §3.5)"
+  "fleet opsv run performs no temporary experiment effect without the separate N7 §5.5 authority"
+  "Every command accepts --help, --version, --json and --locale (N5.CLI.3) and exits with the N5 §8.4.2 codes; a gate refusal exits 4"
   "All user-visible text MUST resolve through message catalogs"]
 
  :spec/acceptance-criteria
- ["fleet opsv plan, run, verify, propose, emit, and apply dispatch with SERVICE and documented flags"
+ ["fleet opsv plan, run, verify, propose, emit, and apply dispatch with SERVICE and the N5.CLI.3 standard flags; any command-specific flag is added to N5 §2.3.3 first"
+  "fleet opsv emit or apply refused by a gate exits 4"
   "fleet opsv apply cannot bypass verification, gates, safe mode, or execution grants"
-  "The TUI drill-down displays Experiment Pack, Events, Evidence, Policy Diff, and Verification views"
+  "The TUI drill-down displays Experiment Pack, Events, Evidence, Policy Diff, and Verification views, with experiment progress, convergence iterations, and verification results (N5 §3.2.6)"
   "The policy-state view distinguishes current, proposed, verified, and failed candidates"
-  "Drift detection emits :opsv.drift/detected with the originating workflow, bundle, deviation, and rerun suggestion"]
+  "Drift detection emits :opsv.drift/detected with :workflow/id, :opsv/evidence-bundle-id, :opsv/signal, :opsv/deviation, and :opsv/suggested-rerun? (N3 §3.14)"]
 
  :spec/priority
  {:tier :high

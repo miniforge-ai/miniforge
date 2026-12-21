@@ -67,7 +67,7 @@
           result (dag-orch/plan->dag-tasks plan {})]
       (is (= :minimal (:task/id (first result))))
       (is (= :implement (:task/type (first result))))
-      (is (= #{} (:task/deps (first result))))
+      (is (= [] (:task/deps (first result))))
       (is (= [] (:task/acceptance-criteria (first result)))))))
 
 ;; execute-single-task tests
@@ -126,10 +126,10 @@
 ;; Failure propagation tests
 (deftest ^{:stratum 0} test-propagate-failures
   (testing "transitively skips tasks depending on failed tasks"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{:a}}
-                     :c {:task/deps #{:b}}
-                     :d {:task/deps #{}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps [:a]}
+                     :c {:task/deps [:b]}
+                     :d {:task/deps []}}
           ;; :a failed => :b and :c should be propagated, :d unaffected
           all-failed (dag-orch/propagate-failures tasks-map #{:a})]
       (is (contains? all-failed :a))
@@ -139,25 +139,25 @@
 
 (deftest ^{:stratum 0} test-compute-ready-tasks-excludes-failed
   (testing "does not return tasks whose deps have failed"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{:a}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps [:a]}}
           ;; :a failed, :b depends on :a => :b should not be ready
           ready (dag-loop/compute-ready-tasks tasks-map #{} #{:a})]
       (is (empty? ready) ":b should not be ready since :a failed"))))
 
 (deftest ^{:stratum 0} test-compute-ready-tasks-returns-roots
   (testing "returns tasks with no deps when nothing is completed"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{}}
-                     :c {:task/deps #{:a :b}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps []}
+                     :c {:task/deps [:a :b]}}
           ready (dag-loop/compute-ready-tasks tasks-map #{} #{})]
       (is (= #{:a :b} (set (map first ready)))))))
 
 (deftest ^{:stratum 0} test-compute-ready-tasks-unlocks-dependents
   (testing "completing deps unlocks dependent tasks"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{:a}}
-                     :c {:task/deps #{:a :b}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps [:a]}
+                     :c {:task/deps [:a :b]}}
           ;; :a completed, :b should be ready, :c still blocked on :b
           ready (dag-loop/compute-ready-tasks tasks-map #{:a} #{})]
       (is (= [:b] (map first ready))))))
@@ -223,32 +223,32 @@
 ;; Additional propagate-failures scenarios
 (deftest ^{:stratum 0} test-propagate-failures-diamond
   (testing "diamond: failure at root cascades to all dependents"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{:a}}
-                     :c {:task/deps #{:a}}
-                     :d {:task/deps #{:b :c}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps [:a]}
+                     :c {:task/deps [:a]}
+                     :d {:task/deps [:b :c]}}
           all-failed (dag-orch/propagate-failures tasks-map #{:a})]
       (is (= #{:a :b :c :d} all-failed)))))
 
 (deftest ^{:stratum 0} test-propagate-failures-no-deps
   (testing "independent tasks: failure in one doesn't affect others"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{}}
-                     :c {:task/deps #{}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps []}
+                     :c {:task/deps []}}
           all-failed (dag-orch/propagate-failures tasks-map #{:a})]
       (is (= #{:a} all-failed)))))
 
 (deftest ^{:stratum 0} test-propagate-failures-empty
   (testing "no failures yields empty set"
-    (let [tasks-map {:a {:task/deps #{}} :b {:task/deps #{:a}}}
+    (let [tasks-map {:a {:task/deps []} :b {:task/deps [:a]}}
           all-failed (dag-orch/propagate-failures tasks-map #{})]
       (is (empty? all-failed)))))
 
 (deftest ^{:stratum 0} test-propagate-failures-partial-deps
   (testing "task with one failed dep and one ok dep still fails"
-    (let [tasks-map {:a {:task/deps #{}}
-                     :b {:task/deps #{}}
-                     :c {:task/deps #{:a :b}}}
+    (let [tasks-map {:a {:task/deps []}
+                     :b {:task/deps []}
+                     :c {:task/deps [:a :b]}}
           ;; :a failed but :b did not — :c still transitively fails
           all-failed (dag-orch/propagate-failures tasks-map #{:a})]
       (is (contains? all-failed :c) ":c depends on :a which failed"))))
@@ -411,9 +411,9 @@
       (is (= 2 (count result)))
       (is (= :a (:task/id (first result))))
       (is (= "Task A" (:task/description (first result))))
-      (is (= #{} (:task/deps (first result))))
+      (is (= [] (:task/deps (first result))))
       (is (= :b (:task/id (second result))))
-      (is (= #{:a} (:task/deps (second result)))))))
+      (is (= [:a] (:task/deps (second result)))))))
 
 (deftest ^{:stratum 1} test-plan-to-dag-tasks-context
   (testing "includes context in task definitions"

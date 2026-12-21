@@ -25,7 +25,7 @@
      same-file dependents yet
    Layer 1: violation location/message builders, detect-custom,
      detect-violation (unified per-type dispatcher) (over Layer 0)
-   Layer 2: violation->error, check-rules (over Layer 1)
+   Layer 2: violation->error, violation->warning, check-rules (over Layer 1)
 
    3 real strata — at the rule 210 budget. Pattern-matching and
    terraform-plan-parsing primitives live in the sibling
@@ -261,12 +261,6 @@
   [line]
   (when (and (integer? line) (pos? line)) line))
 
-(defn ^{:stratum 0} violation->warning
-  [{:keys [rule violation]}]
-  {:code (:rule/id rule)
-   :message (:message violation)
-   :severity (:rule/severity rule)})
-
 ;; AST analysis detection (tree-sitter CLI)
 (defn ^{:stratum 0} detect-ast-analysis
   "Detect violations by structural pattern matching via tree-sitter.
@@ -318,13 +312,16 @@
    Honors `:rule/detection :multiline?`: when true the patterns are matched
    against the whole content instead of line-by-line, so a pattern that spans
    lines (`resources:\\n  limits:`) can match. Line-oriented patterns keep the
-   default per-line behavior.
+   default per-line behavior. A whole-content scan skips an artifact marked
+   `:artifact/partial-content?` (a diff's added lines of an existing file):
+   part of a file cannot show what the whole file holds.
 
    Returns:
    - Violation map if detected, nil otherwise"
   [rule artifact _context]
   (let [detection (:rule/detection rule)
-        content (:artifact/content artifact)
+        content (when-not (and (:multiline? detection) (:artifact/partial-content? artifact))
+                  (:artifact/content artifact))
         patterns (matching/extract-patterns detection)
         context-lines (:context-lines detection 2)
         mode (:mode detection :positive)
@@ -552,6 +549,12 @@
    :severity (:rule/severity rule)
    :location (violation-location violation)
    :remediation (get-in rule [:rule/enforcement :remediation])})
+
+(defn ^{:stratum 2} violation->warning
+  [{:keys [rule violation]}]
+  {:code (:rule/id rule)
+   :message (violation-message violation)
+   :severity (:rule/severity rule)})
 
 (defn ^{:stratum 2} check-rules
   "Check multiple rules against an artifact.

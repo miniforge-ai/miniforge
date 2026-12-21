@@ -30,7 +30,7 @@
 
 (defn ^{:stratum 0} specification [config candidate record]
   (let [evidence (json/generate-string candidate {:pretty true})]
-    (assoc (plan/work-spec (:template config) candidate record evidence)
+    (assoc (plan/work-spec config candidate record evidence)
            :spec/branch (get record :baseline_commit (get-in config [:template :source-branch])))))
 
 (defn ^{:stratum 0} outcome [record context publication now]

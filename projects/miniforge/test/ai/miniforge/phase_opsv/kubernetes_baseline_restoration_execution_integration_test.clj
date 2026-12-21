@@ -4,11 +4,14 @@
 (ns ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.opsv-actuation.interface :as actuation]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as permit]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-effect-publication-fault-fixtures :as publication]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
+            [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-request-fixtures :as replicas]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.prometheus-test-support :as http]
@@ -16,6 +19,22 @@
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} full-stop-during-last-grant-read-prevents-restoration-test
+  (fixtures/with-input
+    (fn [{:keys [host/runtime ctx request] :as fixture}]
+      (let [reads (atom 0)
+            stop! #(is (= :locally-fenced
+                          (phase/fence-attempt-control! (:control runtime) (:execution/id ctx)
+                                                        authority/identity-digest)))
+            admit! (partial timing/publishing-admission! permit/call! reads stop!)
+            [result calls] (with-redefs [permit/call! admit!] (fixtures/execute fixture))
+            record (effect/read-record (:effects-directory runtime) (:effect/id request))]
+        (is (= 2 @reads))
+        (is (anomaly/anomaly? result))
+        (is (empty? (fixtures/mutations calls)))
+        (is (= :failed (:effect/state record)))
+        (is (some? (:grant/revoked-at (fixtures/current-grant fixture (:effect/grant-id record)))))))))
 
 (defn- ^{:stratum 0} check-restored [{:keys [host/runtime] :as fixture}]
   (let [[result calls requests] (fixtures/execute fixture)
@@ -31,10 +50,12 @@
     (is (= 1 (count (fixtures/mutations calls))))
     (is (= :patch (:method (last calls))))
     (is (= 1 (count requests)))
-    (is (= (:execution/status @(:host/context fixture)) (:workflow-run/status issuance)))
+    (is (= (:execution/status (forward/current fixture)) (:workflow-run/status issuance)))
     (is (= (:opsv/experiment (:effect/proposal result)) (:opsv/experiment issuance)))
     (is (= [:opsv/recovery-effect-gate] (get-in decision [:envelope/pins :pins/rule-ids])))
     (is (= (:effect/envelope-id result) (:envelope/id decision)))
+    (is (= (:envelope/id decision) (get-in result [:effect/envelope :envelope/id])))
+    (is (effect/envelope-signed? (:effect/envelope result)) "the record carries the signed decision")
     (is (= [true] (mapv :gate/passed? (:opsv/gate-results admitted))))
     (is (= (:effect/proposal result) (:effect/proposal admitted)))
     (is (true? (:stopped? (actuation/mutation-status (:fence runtime)))))
@@ -152,8 +173,8 @@
     (is (some? (:grant/revoked-at (fixtures/current-grant fixture before))))
     (is (uuid? after))
     (is (not= before after))
-    (is (= :cancelled (:execution/status @(:host/context fixture))))
-    (is (true? (get-in @(:host/context fixture) [:execution/input :opsv/safe-mode?])))
+    (is (= :cancelled (:execution/status (forward/current fixture))))
+    (is (true? (get-in (forward/current fixture) [:execution/input :opsv/safe-mode?])))
     (is (= [:proposed :committing :succeeded :proposed :committing :succeeded]
            (mapv :opsv/effect-state (forward/dispositions fixture))))))
 

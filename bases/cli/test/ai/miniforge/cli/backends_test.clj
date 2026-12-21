@@ -29,4 +29,7 @@
     (is (= "OpenCode" (get-in backend-config/backend-specs [:opencode :provider]))))
 
   (testing "current backend fallback comes from resource defaults"
-    (is (= :opencode (backend-status/get-current-backend {})))))
+    (is (= :opencode (backend-status/get-current-backend {}))))
+
+  (testing "the backend the config names wins over the shipped default"
+    (is (= :claude (backend-status/get-current-backend {:llm {:backend :claude}})))))

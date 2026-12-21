@@ -6,12 +6,13 @@
 
 # N6 — Evidence & Provenance Standard
 
-**Version:** 0.8.1-draft
-**Date:** 2026-10-01
+**Version:** 0.10.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
-_v0.8.1 clarifies the portable resolved-rule and waiver-join fields required by
+_v0.9.0 adds an explicit unresolved OPSV rollback disposition (§2.8).
+v0.8.1 clarifies the portable resolved-rule and waiver-join fields required by
 N4 §5.5 and N6.GE.1. v0.8.0 supplies the sealing mechanism behind the spec's
 immutability claim (§2.14).
 It adds event-stream linkage (§2.12), gate-execution evidence (§2.13), retention
@@ -407,13 +408,23 @@ artifact, execution grant, and governed effect accumulated during the run.
    :pr-refs [string ...]              ; PR URLs if PR_ONLY
    :apply-refs [string ...]           ; Applied resource refs if APPLY_ALLOWED
    :postcondition-artifact-refs [uuid ...]
-   :rollback {:status keyword         ; :not-required, :not-triggered, :succeeded, :failed
+   :rollback {:status keyword         ; :not-required, :not-triggered, :succeeded, :failed, :unresolved
               :artifact-refs [uuid ...]}}
 
   :opsv/metric-query-artifact-refs [uuid ...]
   :opsv/metric-snapshot-artifact-refs [uuid ...]
   :opsv/diff-artifact-refs [uuid ...]}}
 ```
+
+Required rollback MUST be recorded as `:unresolved` when it cannot be
+authorized, an N8 fence forbids it, or its outcome remains unknown.
+The rollback entry MUST reference at least one artifact recording the
+unresolved disposition. That reference MUST appear in `:opsv/artifact-refs`.
+`:unresolved` MUST NOT imply that recovery executed, succeeded, or failed.
+It does not replace a confirmed `:failed` result.
+
+Decision source: the [full-stop approval record](../../docs/pull-requests/2026-11-15-docs-run-full-stop-contract.md#approval-record)
+and the resulting [N7 apply contract](N7-Operational-Policy-Synthesis.md#73-apply-emission-optional-gated).
 
 ### 2.9 Control Action Evidence (N8)
 
@@ -664,6 +675,28 @@ enforce this (write-once or equivalent) rather than relying on callers.
 An unsealed bundle MUST NOT be exported (§8.3) or presented as evidence.
 
 ---
+
+### 2.15 Attested workflow provenance
+
+An evidence bundle for an attested run MUST contain `:workflow/identity-digest` and `:record/binding` (N1 §2.34),
+linked to its existing `:evidence-bundle/workflow-id`. It MUST retain resolvable identity and authenticated attempt
+references, exact admitted specification and policy digests, and actual mode and runtime evidence for each attempt.
+A declared governed mode is not proof of capsule execution. Missing, contradictory or unverifiable runtime evidence
+MUST NOT be presented as governed conformance. Artifacts, gate and decision evidence and checkpoint recovery links
+MUST authenticate their content and origin, including the attempt that produced them. A resumed run MUST NOT
+attribute old work to a new attempt. Full-stop or terminal recovery retains the distinct source identity and binding.
+
+For the bundle RunBinding, use record kind `:evidence/bundle`, record ID the bundle UUID string, and hash the bundle
+with `:record/binding`, `:evidence/content-hash` and `:evidence/signature` absent. Insert this step between
+§2.14 steps 1 and 2, after scanning, redaction and both timestamps. Seal the bundle including its binding
+without resetting either timestamp. A bundle spanning multiple attempts
+has a run-owned binding and authenticated per-attempt references rather than a fabricated single attempt. The optional
+bundle signature of §2.14 is distinct from mandatory attested identity/record authentication.
+For an artifact use kind `:evidence/artifact` and the artifact UUID string. Bind the canonical artifact
+descriptor including its provenance and SHA-256 of the exact bytes. Verify the bytes and descriptor together.
+Validation MUST verify both the seal and attested joins against trusted identity and provenance records. Retain
+historical unbound bundles as unverified, without promoting or resealing them. Identity and verification metadata
+MUST be retained for as long as any dependent evidence exists; missing verification is not a passing result.
 
 ## 3. Artifact Provenance Schema
 
@@ -1156,6 +1189,7 @@ withdrawn requirement is marked withdrawn, not deleted.
 | N6.EB.6 | MUST | Report a bundle whose recomputed hash differs as tampered, never repair or re-seal it (§2.14, §9.1). |
 | N6.EB.7 | MUST NOT | Export or present an unsealed bundle as evidence (§2.14, §8.3). |
 | N6.EB.8 | MUST | Seal only after scanning and redaction have completed (§7.2). |
+| N6.EB.9 | MUST | Authenticate attested bundle/record provenance and distinguish admitted constraints from observed execution (§2.15). |
 
 #### Provenance
 
@@ -1208,6 +1242,9 @@ withdrawn requirement is marked withdrawn, not deleted.
 | N6.PS.3 | MUST NOT | Render a waived gate as passing (§8.1, N5 §6.2). |
 
 ### 9.5 Test Obligations
+
+Test bundle binding/seal order, swapped artifact/attempt and cross-run references, historical unsigned evidence,
+and governed claims without matching runtime evidence. A correctly signed identity alone MUST NOT pass conformance.
 
 A conformance suite MUST cover, at minimum:
 
@@ -1370,6 +1407,8 @@ Immutability provides:
 
 ### 12.1 Cryptographic Signatures (Post-OSS)
 
+This future work concerns agent signatures and public non-repudiation, not the required runtime attestation of §2.15.
+
 Evidence bundles will support:
 
 - Digital signatures by agents
@@ -1445,6 +1484,11 @@ backing (N6.EB.5).
 
 **Version History:**
 
+- 0.10.0-draft (2026-12-12): Bind evidence and artifact provenance to attested workflow identity and actual
+  execution (§2.15).
+
+- 0.9.0-draft (2026-12-09): Represent required OPSV rollback without a known
+  outcome as unresolved, with a linked disposition artifact.
 - 0.8.1-draft (2026-10-01): Clarify resolved-rule evidence, post-overlay proposals,
   evaluation identity, and captured waiver eligibility in §2.13.
   Fix prose lint without changing unrelated requirements or historical annex claims.

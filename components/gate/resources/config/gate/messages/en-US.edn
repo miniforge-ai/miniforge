@@ -25,11 +25,15 @@
 
   ;; Stale-references gate — registry description
   :stale-references/description
-  "Fails when a removed keyword or def'd name is still referenced elsewhere in the repo (contract drift)"
+  "Fails when a removed def'd name is still referenced elsewhere in the repo, and warns when a removed keyword still is (contract drift)"
 
   ;; Stale-references gate — stale token found
   :stale-references/stale
   "'{token}' was removed by this change but is still referenced by: {files}"
+
+  ;; Stale-references gate — a removed keyword still appears (a warning)
+  :stale-references/stale-keyword
+  "'{token}' was removed by this change and still appears in: {files}. Check whether each reads the value this change stopped producing; a same-name key of another map is not stale."
 
   ;; Stale-references gate — the token still appears in another changed file
   :stale-references/survives
@@ -50,6 +54,58 @@
   ;; Stale-references gate — changed files carried no readable content
   :stale-references/no-content
   "Changed files carried no readable after-content — stale-references check skipped"
+
+  ;; Lint gate — a declared linter exited non-zero; its output is the repair instruction
+  :lint/failed
+  "The repository's {linter} check (`{command}`) failed on files this change touches. Fix every finding in its output:\n{output}"
+
+  ;; Lint gate — a declared linter outlived its deadline
+  :lint/timed-out
+  "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped. Output before the stop:\n{output}"
+
+  ;; Lint gate — the run was interrupted (the phase is stopping)
+  :lint/interrupted
+  "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
+
+  ;; Lint gate — the declared command could not start where the checkout is
+  :lint/not-started
+  "The repository's {linter} check (`{command}`) could not start in this environment.\n{output}"
+
+  ;; Lint gate — output past the per-denial limit was dropped
+  :lint/output-cut
+  "[output cut at {chars} characters]"
+
+  ;; Lint gate — the declaration at the base commit is not one EDN map
+  :lint/unreadable
+  "{path} at the task's base commit does not read as one EDN map, so the repository's declared linters cannot run. Fix the file on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — :lint/linters at the base commit fails its schema
+  :lint/invalid
+  "{path} at the task's base commit declares :lint/linters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — git could not list the files the change touches
+  :lint/no-changes
+  "Git could not list the files this change touches, so the repository's declared linters cannot run on them."
+
+  ;; Lint gate — git could not list the base commit's tree
+  :lint/no-listing
+  "Git could not list the task's base commit, so whether the repository declares linters is unknown — lint check skipped"
+
+  ;; Lint gate — nowhere to run (no worktree path, no executor)
+  :lint/no-worktree
+  "No worktree path or executor on the execution context — lint check skipped"
+
+  ;; Lint gate — the declaration is read only at the base commit
+  :lint/no-base
+  "The task's base commit cannot be resolved, and the lint declaration is read only from it — lint check skipped"
+
+  ;; Lint gate — the base requires lint but declares no linter
+  :lint/required-undeclared
+  "{path} at the task's base commit sets :lint/required? true but declares no :lint/linters, so the required lint cannot run. Declare the linters on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — required lint, and changed files no declared linter covers
+  :lint/uncovered
+  "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
 
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
@@ -124,6 +180,10 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings the judge graded :minor
+  :policy-pack/graded-minor
+  "Graded minor by the judge, so not blocking: {message} ({sites})"
+
   ;; Edited-forms — content that cannot be read as Clojure forms.
   :edited-forms/unreadable
   "Content cannot be read as Clojure forms"
@@ -163,13 +223,17 @@
   ;; Tests-pass gate — the change-aware test runner reported nothing to test
   :tests-pass/nothing-to-test "The test runner reported nothing to test for this change; no test ran"
 
+  ;; Tests-pass gate — the task was reported already done and no test ran
+  :tests-pass/claim-untested
+  "The task was reported already done, but the test runner ran no test for it. Add tests that show each acceptance criterion holds; another already-done report is not accepted"
+
   ;; Format capability — artifact content differs from its formatted form
   :format/not-formatted
   "Artifact content is not formatted"
 
   ;; Mechanical capability — lint registry description
   :capability/lint-description
-  "Lint Clojure code via the clj-kondo gate"
+  "Run the :lint gate: the linters the repository declares in .miniforge/config.edn"
 
   ;; Mechanical capability — format registry description
   :capability/format-description
@@ -203,17 +267,9 @@
   :gate/no-repair-fn
   "No repair function for gate"
 
-  ;; Lint gate — repair is not mechanical
-  :lint/repair-requires-llm
-  "Lint repair requires LLM agent"
-
-  ;; Lint gate — policy-pack check returned nothing although packs are configured (fail closed)
-  :lint/policy-check-nil
-  "Policy-pack check returned nil with packs configured"
-
   ;; Lint gate — registry description
   :lint/description
-  "Validates code passes linting rules (clj-kondo)"
+  "Runs the lint commands the repository declares in .miniforge/config.edn over the files a change touches"
 
   ;; Plan gate — no plan in the artifact
   :plan/no-plan
@@ -246,10 +302,6 @@
   ;; Policy gate — registry description
   :policy-gate/description
   "Validates code against loaded policy packs by enforcement action"
-
-  ;; Pre-verify lint gate — registry description
-  :pre-verify-lint/description
-  "Run language linters before test execution to catch errors fast"
 
   ;; Pre-commit discipline gate — violations need a human fix, with the steps
   :precommit/repair-impossible
@@ -297,7 +349,27 @@
 
   ;; Syntax gate — registry description
   :syntax/description
-  "Validates code parses without syntax errors"
+  "Fails when a Clojure-family source the change leaves does not read"
+
+  ;; Syntax gate — a source does not read; location is file:line:column
+  :syntax/unreadable
+  "{location} does not read as Clojure: {error}"
+
+  ;; Syntax gate — location label for the artifact's own content
+  :syntax/artifact-content
+  "artifact content"
+
+  ;; Syntax gate — a changed file could not be read
+  :syntax/file-unreadable
+  "Could not read the changed file {path}; its syntax is unchecked."
+
+  ;; Syntax gate — a supplied worktree could not be read
+  :syntax/uninspectable
+  "Could not list the changes in the worktree at {path} (base commit or changed files unreadable); the change is unchecked."
+
+  ;; Syntax gate — neither artifact content nor a worktree was supplied
+  :syntax/nothing-to-check
+  "The artifact carries no content and no worktree was supplied, so there is no source to check."
 
   ;; Coverage gate — no measurement reached the gate (fails closed)
   :coverage/no-data

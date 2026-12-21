@@ -1,0 +1,2 @@
+{:provider/connect-timeout-ms 5000
+ :provider/read-timeout-ms 120000}

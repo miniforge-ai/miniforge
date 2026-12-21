@@ -324,7 +324,14 @@
                      :violation {:message "Warning"}}
           warning (detection/violation->warning violation)]
       (is (= :test-rule (:code warning)))
-      (is (= :low (:severity warning))))))
+      (is (= :low (:severity warning)))))
+
+  (testing "a warning names each judge finding and its rationale, as an error does"
+    (let [warning (detection/violation->warning
+                   {:rule      {:rule/id :test-rule}
+                    :violation {:message    "Rule"
+                                :violations [{:file "a.clj" :line 3 :rationale "why" :current "x"}]}})]
+      (is (clojure.string/includes? (:message warning) "a.clj:3 — why  [x]")))))
 
 ;; Capability detection tests
 ;;

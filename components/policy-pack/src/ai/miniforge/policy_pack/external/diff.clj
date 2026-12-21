@@ -35,6 +35,17 @@
   (when-let [[_ path] (re-find #"^diff --git a/.+ b/(.+)$" header-line)]
     path))
 
+(defn ^{:stratum 0} new-file-lines?
+  "True when a file's diff lines create it (its header's old side is
+   /dev/null), so its added lines are the whole file. Only the header,
+   before the first hunk, is read: a hunk's removed line can show the
+   same text."
+  [lines]
+  (->> lines
+       (take-while #(not (str/starts-with? % "@@")))
+       (some #(= "--- /dev/null" %))
+       boolean))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} parse-pr-diff
@@ -45,8 +56,10 @@
 
    Returns:
    [{:artifact/path string
-     :artifact/content string   ;; the new file content (+ lines)
-     :artifact/diff string}]    ;; the raw diff hunk"
+     :artifact/content string   ;; the added (+) lines
+     :artifact/diff string      ;; the raw diff hunk
+     :artifact/partial-content? true}]  ;; only for a file that existed:
+                                        ;; its content is not the whole file"
   [diff-content]
   (when (and diff-content (not (str/blank? diff-content)))
     (let [lines (str/split-lines diff-content)
@@ -69,7 +82,8 @@
                                         (filter #(str/starts-with? % "+"))
                                         (remove #(str/starts-with? % "+++"))
                                         (map #(subs % 1)))]
-                   {:artifact/path path
-                    :artifact/content (str/join "\n" added-lines)
-                    :artifact/diff diff-text})))
+                   (cond-> {:artifact/path path
+                            :artifact/content (str/join "\n" added-lines)
+                            :artifact/diff diff-text}
+                     (not (new-file-lines? lines)) (assoc :artifact/partial-content? true)))))
              segments)))))

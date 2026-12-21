@@ -42,12 +42,14 @@
   :checkpoint/read-failed    "Checkpoint file {path} could not be read: {error}"
   :checkpoint/no-record      "it holds no checkpoint record"
   :checkpoint/unreadable     "The checkpoint for run {run-id} cannot be restored. {files}"
+  :checkpoint/recovery-source-refused "The committed checkpoint could not be verified for recovery."
   :checkpoint/newer-format   "Checkpoint file {path} was written in checkpoint format {version}; this miniforge reads up to format {supported}. Resume it with a newer miniforge."
 
   ;; Event publishing warnings
   :warn/websocket-send       "Warning: Failed to send event via WebSocket: {error}"
   :warn/publish-event        "Warning: Failed to publish event: {error}"
   :warn/publish-started      "Warning: Failed to publish workflow-started event: {error}"
+  :warn/publish-resumed      "Warning: Failed to publish workflow-resumed event: {error}"
   :warn/publish-completed    "Warning: Failed to publish workflow-completed event: {error}"
   :warn/publish-pr           "Warning: Failed to publish auxiliary PR notification: {error}"
   :warn/publish-phase-started   "Warning: Failed to publish phase-started event: {error}"
@@ -158,6 +160,8 @@
   "Guard function rejected supervision transition"
   :supervision/invalid-transition
   "No supervision transition defined for [{state} {event}]"
+
+  :resume/controller-required "The host cannot establish a local run from this history. Use the workflow controller."
 
   ;; Execution mode
   :governed/no-capsule      "No capsule executor available for governed workflow"

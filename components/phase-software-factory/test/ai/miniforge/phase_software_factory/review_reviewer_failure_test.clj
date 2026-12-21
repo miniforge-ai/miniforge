@@ -23,6 +23,8 @@
    run."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [ai.miniforge.agent.interface :as agent]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.phase-software-factory.review]
@@ -52,6 +54,20 @@
    :error {:message "Adaptive timeout: No stream output for 360000ms"
            :data {:code :reviewer/backend-timeout}}
    :metrics {:tokens 9 :duration-ms 360087}})
+
+(def ^{:stratum 0} ^:private unparseable-outputs
+  "Reviewer LLM output that is not a review, for the first call and for
+   the one enumeration retry."
+  ["The change looks fine to me." "Still no review map here."])
+
+(def ^{:stratum 0} ^:private reviewed-change
+  "A one-file change inside its review scope."
+  {:artifact/id (random-uuid)
+   :artifact/type :code
+   :artifact/content {:code/files [{:path "src/example.clj"
+                                    :content "(ns example)"
+                                    :action :create}]}
+   :task/scope ["src"]})
 
 (def ^{:stratum 0} ^:private decision-inputs
   "`compute-review-decision` inputs other than the result: a first review
@@ -121,6 +137,14 @@
            :result result}
           overrides)))
 
+(defn- ^{:stratum 1} unparseable-review-result
+  "The reviewer agent's result when its LLM never returns a review."
+  []
+  (let [reviewer (agent/create-reviewer
+                  {:llm-backend (llm/mock-client {:outputs unparseable-outputs})
+                   :gates []})]
+    (agent/invoke reviewer reviewed-change {})))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} reviewer-failed?-test
@@ -163,6 +187,15 @@
     (is (= :failed (:phase-status (decide launch-failure-result {:gate-failed? false})))))
   (testing "given a backend timeout → its own verdict keeps priority"
     (is (= :review/backend-timeout (:verdict (decide backend-timeout-result {}))))))
+
+(deftest ^{:stratum 2} unparseable-review-is-a-reviewer-failure-test
+  (testing "given reviewer output that never parses, even on the enumeration retry → :review/reviewer-failed"
+    (let [result (unparseable-review-result)
+          {:keys [verdict phase-status]} (decide result {:gate-failed? false})]
+      (is (= :review/reviewer-failed verdict))
+      (is (= :failed phase-status))
+      (is (nil? (get-in result [:output :review/decision]))
+          "no synthesized review decision"))))
 
 ;------------------------------------------------------------------------------ Fixtures
 (use-fixtures :each

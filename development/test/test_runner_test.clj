@@ -32,10 +32,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} integration-classpath-roots
-  "Keep project scenarios and their shared storage/executor fixtures out of production builds."
+  "Keep project scenarios and their shared component fixtures out of production builds."
   ["test" "integration"
+   "../../components/control-plane/test"
+   "../../components/execution-grant/test"
    "../../components/file-durability/test"
-   "../../components/dag-executor/test"])
+   "../../components/dag-executor/test"
+   "../../components/gate/test"
+   "../../components/subprocess/test"
+   "../../components/llm/test"])
 
 (def ^{:stratum 0} previously-unrun
   "Project tests the hand-written list never named."
@@ -117,6 +122,7 @@
   {"test:poly"        sut/poly-all
    "test:integration" sut/integration
    "test:kind"        sut/kind-integration
+   "test:native"      sut/kind-integration
    "test:dev"         sut/development
    "test:conformance" sut/conformance
    "test:graalvm"     sut/graalvm
@@ -192,7 +198,7 @@
     (testing "integration tests stay out of :test, which Polylith runs under poly test :all"
       (is (empty? (filter #{"test" "integration" "e2e"}
                           (get-in aliases [:test :extra-paths])))))
-    (testing "the :integration alias carries project tests and shared storage/executor fixtures"
+    (testing "the :integration alias carries project tests and shared component fixtures"
       (is (= integration-classpath-roots
              (get-in aliases [:integration :extra-paths]))))
     (testing "the :e2e alias carries test/, whose support namespaces e2e requires"

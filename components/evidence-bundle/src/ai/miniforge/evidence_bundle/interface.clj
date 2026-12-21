@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.evidence-bundle.interface
-  "Public API for the evidence-bundle component.
+  "API surface class 1: in-process evidence operations using EDN values.
    Handles evidence collection, storage, and provenance tracing per N6 spec."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -32,6 +32,7 @@
    [ai.miniforge.evidence-bundle.extraction-bulk :as extraction-bulk]
    [ai.miniforge.evidence-bundle.opsv-assembly :as opsv-assembly]
    [ai.miniforge.evidence-bundle.opsv-finalization :as opsv-finalization]
+   [ai.miniforge.evidence-bundle.interface.opsv-policy :as opsv-policy]
    [ai.miniforge.evidence-bundle.opsv-sealed-validation :as opsv-sealed-validation]
    [ai.miniforge.evidence-bundle.opsv-sealed-restoration :as opsv-sealed-restoration]
    [ai.miniforge.evidence-bundle.publication-validation :as publication-validation]
@@ -213,6 +214,22 @@
   "Validate canonical domain values and a required complete N6 seal. No authenticity claim."
   [bundle]
   (publication-validation/validate bundle))
+
+(def ^{:stratum 0} opsv-policy-state
+  "Project a sealed N6 OPSV bundle into a run-scoped read model, or nil when
+   evidence is absent, invalid, or missing declared artifact links. Candidate
+   rows preserve the N6 proposal and add :policy-candidate/status. Only a sole
+   candidate inherits the run verdict. :policy-state/current is :unknown:
+   this query does not observe deployment, establish authenticity, or grant authority."
+  opsv-policy/run-state)
+
+(def ^{:stratum 0} opsv-service-policy-state
+  "Scope the sealed run view to a service using its linked N3 planned event.
+   Supply finite positioned replay events from the authorized run. Missing or
+   conflicting targets return nil. Multi-service runs have no per-service
+   verdict. Verified does not mean deployed; current remains unknown.
+   This query makes no authenticity or authority claim."
+  opsv-policy/service-state)
 
 (defn ^{:stratum 0} export-bundle
   "Export a valid, sealed evidence bundle to canonical EDN.
@@ -586,6 +603,7 @@
 
   ;; Query bundles
   (query-bundles evidence-mgr {:intent-type :import})
+  (opsv-policy-state nil)
 
   ;; Trace provenance
   (def example-artifact-id #uuid "00000000-0000-0000-0000-000000000000")

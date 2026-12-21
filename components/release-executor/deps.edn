@@ -9,4 +9,5 @@
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/redaction {:local/root "../redaction"}
         babashka/fs {:mvn/version "0.5.34"}
-        babashka/process {:mvn/version "0.5.22"}}}
+        babashka/process {:mvn/version "0.5.22"}}
+ :aliases {:test {:extra-paths ["test"]}}}

@@ -79,6 +79,18 @@
    no match or a bad pattern."
   registry-support/glob-matches?)
 
+(def ^{:stratum 0} path-in-scope?
+  "Predicate. (path-in-scope? applies-to path) returns true when a rule's
+   `:rule/applies-to` path scope covers `path` — `:file-globs` (absent or
+   empty means everything) minus `:exclude-globs`, with an exclusion
+   winning.
+
+   It is the single-path form of the scope test `filter-applicable-rules`
+   applies for the workflow gate. The compliance scanner and the semantic
+   judge select files with it, so a declared `:exclude-globs` means the same
+   thing to all three."
+  registry-support/path-in-scope?)
+
 (def ^{:stratum 0} compare-versions
   "Compare two DateVer (YYYY.MM.DD) version strings. Returns a negative int if
    a < b, 0 if equal, positive if a > b; unparseable versions compare as

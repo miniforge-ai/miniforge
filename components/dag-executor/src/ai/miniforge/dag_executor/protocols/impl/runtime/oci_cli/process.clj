@@ -19,7 +19,10 @@
   "Runtime CLI invocation for the OCI-CLI executor: the command line for a
    descriptor, timed runs of it, and the default timeouts."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-input :as input]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [clojure.string :as str]))
@@ -70,8 +73,9 @@
   "Drains for `process`'s stdout and stderr. A stream that passes the
    capture limit stops the runtime CLI's process tree, since output cut
    short is not a result a runtime call can return. A command it runs
-   inside a container is not in that tree and runs on until the container
-   is released, as on a timeout."
+   inside a container is not in that tree: it runs on until its deadline
+   there (`env-deadline/supervised-argv`), or until the container is
+   released when it has none."
   [^Process process]
   (let [opts {:on-overflow (partial runtime-process/destroy-process-tree! process)}]
     [(runtime-process/drain-stream (.getInputStream process) opts)
@@ -119,7 +123,26 @@
     (do (doseq [{f :future} drains] @f)
         true)))
 
+(defn ^{:stratum 0} start-stdin!
+  "Write `stdin-bytes` to `process` and close its stdin, or hold it open
+   until `close-stdin-at`. Nil, leaving stdin alone, without either."
+  [^Process process stdin-bytes close-stdin-at]
+  (cond
+    stdin-bytes    (let [s (.getOutputStream process)]
+                     (future
+                       (try
+                         (.write s ^bytes stdin-bytes)
+                         (finally (.close s)))))
+    close-stdin-at (input/hold! process close-stdin-at)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} exec-deadline
+  "Where the deadline of an exec that began at `started` falls
+   (System/nanoTime units): `(:timeout-ms opts)`, else
+   `default-exec-timeout-ms`, after it. nil when that sets none."
+  [started opts]
+  (env-deadline/call-deadline started (get opts :timeout-ms default-exec-timeout-ms)))
 
 (defn ^{:stratum 1} run-runtime-timed
   "Execute a runtime CLI command with an optional deadline over the whole
@@ -170,20 +193,17 @@
    When `timeout-ms` is nil or <= 0 the call is unbounded. On timeout,
    including output still open at the deadline, the process tree is
    destroyed forcibly and a result with :exit 124 is returned so callers
-   that check `(zero? :exit)` surface it as a command failure."
-  [timeout-ms descriptor args & {:keys [stdin-bytes]}]
+   that check `(zero? :exit)` surface it as a command failure. With
+   `close-stdin-at` (System/nanoTime units) and no `stdin-bytes`, the
+   CLI's stdin stays open, nothing written, until then."
+  [timeout-ms descriptor args & {:keys [stdin-bytes close-stdin-at]}]
   (try
     (let [pb       (ProcessBuilder. (into-array String (apply runtime-cmd descriptor args)))
           timed?   (and timeout-ms (pos? timeout-ms))
           deadline (when timed? (+ (System/nanoTime) (* timeout-ms 1000000)))
           process  (.start pb)
           drains   (stopping-drains process)
-          stdin-fut  (when stdin-bytes
-                       (let [s (.getOutputStream process)]
-                         (future
-                           (try
-                             (.write s ^bytes stdin-bytes)
-                             (finally (.close s))))))]
+          stdin-fut (start-stdin! process stdin-bytes close-stdin-at)]
       (try
         (let [completed? (and (if timed?
                                 (.waitFor process timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
@@ -191,7 +211,6 @@
                               (await-output! drains deadline))]
           (if-not completed?
             (do
-              (when stdin-fut (future-cancel stdin-fut))
               (runtime-process/destroy-process-tree! process)
               (run! runtime-process/cancel-drain! drains)
               (binding [*out* *err*]
@@ -203,7 +222,6 @@
                :err-bytes (byte-array 0)})
             (exited-bytes-result process drains)))
         (catch InterruptedException e
-          (when stdin-fut (future-cancel stdin-fut))
           (runtime-process/destroy-process-tree! process)
           (run! runtime-process/cancel-drain! drains)
           (.interrupt (Thread/currentThread))
@@ -211,7 +229,8 @@
            :err       (or (ex-message e) (messages/t :oci/command-interrupted))
            :out       ""
            :out-bytes (byte-array 0)
-           :err-bytes (byte-array 0)})))
+           :err-bytes (byte-array 0)})
+        (finally (when stdin-fut (future-cancel stdin-fut)))))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out "" :out-bytes (byte-array 0) :err-bytes (byte-array 0)})))
 
@@ -232,3 +251,16 @@
    directly; this public entry point is unbounded for backward-compatibility."
   [descriptor args & {:keys [stdin-bytes]}]
   (run-runtime-process-timed nil descriptor args :stdin-bytes stdin-bytes))
+
+(defn ^{:stratum 2} run-runtime-process-until
+  "`run-runtime-process-timed` for a call whose deadline is `close-at`
+   (System/nanoTime units; nil for none). The CLI's stdin closes then. Past
+   it, the CLI is not started, and the result is a timeout's."
+  [close-at timeout-ms descriptor args]
+  (if (and close-at (deadline/expired? close-at))
+    {:exit      124
+     :out       ""
+     :out-bytes (byte-array 0)
+     :err       (messages/t :oci/command-timeout {:ms timeout-ms})
+     :err-bytes (byte-array 0)}
+    (run-runtime-process-timed timeout-ms descriptor args :close-stdin-at close-at)))

@@ -22,10 +22,14 @@
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :dynamic true} *bound* nil)
 
 (defn- ^{:stratum 0} world
   ([] (world {}))
@@ -39,6 +43,15 @@
 
 (defn- ^{:stratum 0} lease-of [environment] (:environment/lease environment))
 
+(deftest ^{:stratum 0} test-uninterruptible-work-runs-on-its-own-thread-as-if-here
+  (let [caller (Thread/currentThread)]
+    (testing "given work → run on another thread, with this one's bindings, its value returned"
+      (is (= [false :here] (binding [*bound* :here]
+                             (support/uninterruptible #(vector (= caller (Thread/currentThread)) *bound*))))))
+    (testing "given work that throws → the throw reaches the caller"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"settle failed"
+                            (support/uninterruptible #(throw (ex-info "settle failed" {}))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-duplicate-acquire-returns-one-environment
@@ -48,6 +61,18 @@
     (is (= first-env (fx/acquire w (:a w) req)))
     (is (= [:outcome/applied :outcome/duplicate] (fx/outcomes w :environment/acquire)))
     (is (= 1 (count (live w))))))
+
+(deftest ^{:stratum 1} test-workload-identity-stays-with-the-original-provision
+  (let [uid (str (random-uuid))
+        options {:fake/workload-uid uid}
+        w (world options)
+        request (fx/request w (:a w))
+        first-env (fx/acquire w (:a w) request)]
+    (is (= uid (:environment/workload-uid first-env)))
+    (is (= first-env (fx/acquire w (:a w) request)))
+    (let [recovered (acquire (world (assoc options :fake/omit-uid? true)))]
+      (is (some? (:environment/uid recovered)))
+      (is (not (contains? recovered :environment/workload-uid))))))
 
 (deftest ^{:stratum 1} test-conflicting-request-is-refused-and-leaves-the-environment
   (let [w (world)
@@ -131,6 +156,10 @@
            (reason (env/acquire! (:c w) (:a w) nil (dissoc (fx/request w (:a w)) :environment/policy-hash)))))
     (is (= :anomalies.agent-environment/invalid-input (reason (env/create-controller {:provider :not-a-provider}))))
     (is (empty? @(:receipts w)))))
+
+(deftest ^{:stratum 1} test-a-built-controller-matches-the-controller-schema
+  (is (m/validate env/Controller (:c (world))))
+  (is (not (m/validate env/Controller {:controller/provider :not-a-provider}))))
 
 (deftest ^{:stratum 1} test-release-of-an-already-deleted-namespace-is-confirmed
   (let [w (world)

@@ -1,0 +1,2 @@
+;; The Apache Maven Central endpoint is used by Clojure CLI calls in CI.
+{:mvn/repos {"central" {:url "https://repo.maven.apache.org/maven2/"}}}

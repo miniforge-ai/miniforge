@@ -120,7 +120,7 @@
 (deftest ^{:stratum 1} agent-card-unnamed-agent
   (testing "nil :agent/name falls back to 'Unnamed Agent'"
     (let [out (render-str (sut/agent-card (make-agent {:agent/name nil})))]
-      (is (contains-substr? out "Unnamed Agent")))))
+      (is (contains-substr? out "Unnamed agent")))))
 
 (deftest ^{:stratum 1} agent-card-pause-button-shown-for-running-and-idle
   (doseq [status [:running :idle]]
@@ -163,9 +163,11 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 1} agents-grid-fragment-empty
   (let [out (str (sut/agents-grid-fragment []))]
-    (testing "Empty state shows robot emoji and register hint"
-      (is (contains-substr? out "No Agents Registered"))
-      (is (contains-substr? out "POST /api/control-plane/agents/register")))))
+    (testing "Empty state shows its heading and register hint, no emoji icon"
+      (is (contains-substr? out "No agents registered"))
+      (is (contains-substr? out "POST /api/control-plane/agents/register"))
+      (is (not (contains-substr? out "\uD83E\uDD16")))
+      (is (not (contains-substr? out "empty-icon"))))))
 
 (deftest ^{:stratum 1} agents-grid-fragment-renders-all-agents
   (let [agents [(make-agent {:agent/name "A1"})
@@ -188,11 +190,17 @@
 ;; Layer 1 — decision-item / decision-queue-fragment
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 1} decision-item-renders-priority-badge
-  (doseq [priority [:critical :high :medium :low]]
-    (let [d   (make-decision {:decision/priority priority})
-          out (render-str (sut/decision-item d))]
-      (is (contains-substr? out (str/upper-case (name priority)))
-          (str "Should show " (name priority) " badge")))))
+  (testing "given each known priority → its badge reads in sentence case (UI-013)"
+    (are [priority label] (contains-substr? (render-str (sut/decision-item
+                                                         (make-decision {:decision/priority priority})))
+                                            (str ">" label "</span>"))
+      :critical "Critical"
+      :high     "High"
+      :medium   "Medium"
+      :low      "Low"))
+  (testing "given a priority the catalog does not name → the badge shows its name"
+    (is (contains-substr? (render-str (sut/decision-item (make-decision {:decision/priority :urgent})))
+                          ">urgent</span>"))))
 
 (deftest ^{:stratum 1} decision-item-renders-summary
   (let [out (render-str (sut/decision-item (make-decision {:decision/summary "Choose approach"})))]
@@ -254,7 +262,16 @@
 (deftest ^{:stratum 1} summary-bar-zero-defaults
   (let [stats {:total-agents 0 :by-status {} :pending-decisions 0}
         out   (render-str (sut/summary-bar stats))]
-    (is (contains-substr? out "0"))))
+    (is (contains-substr? out "0"))
+    (testing "zero counts carry no attention or decision status color"
+      (is (not (contains-substr? out "stat-attention")))
+      (is (not (contains-substr? out "stat-decisions"))))))
+
+(deftest ^{:stratum 1} summary-bar-colors-counts-only-when-nonzero
+  (let [stats {:total-agents 3 :by-status {:blocked 1} :pending-decisions 2}
+        out   (render-str (sut/summary-bar stats))]
+    (is (contains-substr? out "<div class=\"cp-stat stat-attention\"><span class=\"cp-stat-value\">1</span>"))
+    (is (contains-substr? out "<div class=\"cp-stat stat-decisions\"><span class=\"cp-stat-value\">2</span>"))))
 
 ;; ---------------------------------------------------------------------------
 ;; control-plane-content (full page)
@@ -265,7 +282,7 @@
         stats     {:total-agents 1 :by-status {:running 1} :pending-decisions 1}
         out       (render-str (sut/control-plane-content agents decisions stats))]
     (testing "Page header"
-      (is (contains-substr? out "Agent Control Plane")))
+      (is (contains-substr? out "Agent control plane")))
     (testing "Summary bar present"
       (is (contains-substr? out "cp-summary-bar")))
     (testing "Agents grid present with htmx polling"
@@ -281,7 +298,7 @@
 
 (deftest ^{:stratum 1} control-plane-content-empty-state
   (let [out (render-str (sut/control-plane-content [] [] {:total-agents 0 :by-status {} :pending-decisions 0}))]
-    (is (contains-substr? out "No Agents Registered"))
+    (is (contains-substr? out "No agents registered"))
     (is (contains-substr? out "No decisions pending"))))
 
 ;; ---------------------------------------------------------------------------
@@ -293,7 +310,7 @@
                  :agent/status :idle
                  :agent/vendor :miniforge}
           out   (render-str (sut/agent-card agent))]
-      (is (contains-substr? out "Unnamed Agent"))
+      (is (contains-substr? out "Unnamed agent"))
       (is (contains-substr? out "idle"))
       (is (contains-substr? out "M")))))
 

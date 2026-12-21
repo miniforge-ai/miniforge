@@ -2,26 +2,39 @@
  * Theme switching, WebSocket management, and real-time updates
  */
 
-// Theme management
-const THEMES = [
-  'warm_light',
-  'cool_light',
-  'royal_light',
-  'aurora_light',
-  'warm_dark',
-  'cool_dark',
-  'royal_dark',
-  'aurora_dark',
-  'high-contrast'
-];
+import { filters } from './filters/index.js';
+import { t } from './i18n.js';
+
+// Theme management. 'auto' follows the OS (prefers-color-scheme) and is the
+// state when nothing is stored; any other stored value, such as a retired
+// palette id, falls back to it.
+const THEMES = ['auto', 'light', 'dark', 'high-contrast'];
+const DEFAULT_THEME = 'auto';
+const THEME_STORAGE_KEY = 'miniforge-theme';
 
 function normalizeTheme(theme) {
-  const legacyMap = {
-    dark: 'aurora_dark',
-    light: 'aurora_light'
-  };
-  const normalized = legacyMap[theme] || theme;
-  return THEMES.includes(normalized) ? normalized : 'aurora_dark';
+  return THEMES.includes(theme) ? theme : DEFAULT_THEME;
+}
+
+// localStorage can be unavailable (private windows, blocked site data).
+function readStoredTheme() {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeStoredTheme(theme) {
+  try {
+    if (theme === DEFAULT_THEME) {
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    } else {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    }
+  } catch (e) {
+    // The choice still applies to this page; it just is not remembered.
+  }
 }
 
 function syncThemeControls(theme) {
@@ -31,14 +44,16 @@ function syncThemeControls(theme) {
   }
 }
 
-(function initTheme() {
-  // Load saved theme or default to Aurora Dark.
-  const savedTheme = normalizeTheme(localStorage.getItem('miniforge-theme') || 'aurora_dark');
+function initTheme() {
+  const savedTheme = normalizeTheme(readStoredTheme());
   document.documentElement.setAttribute('data-theme', savedTheme);
-  localStorage.setItem('miniforge-theme', savedTheme);
+  // Rewrites a retired value as the default so it is not read again.
+  writeStoredTheme(savedTheme);
   syncThemeControls(savedTheme);
   document.addEventListener('DOMContentLoaded', () => syncThemeControls(savedTheme), { once: true });
-})();
+}
+
+initTheme();
 
 function switchTheme(theme) {
   const normalized = normalizeTheme(theme);
@@ -48,7 +63,7 @@ function switchTheme(theme) {
   }
 
   document.documentElement.setAttribute('data-theme', normalized);
-  localStorage.setItem('miniforge-theme', normalized);
+  writeStoredTheme(normalized);
   syncThemeControls(normalized);
 
   // Emit custom event for other components to react
@@ -56,7 +71,7 @@ function switchTheme(theme) {
 }
 
 function cycleTheme() {
-  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark');
+  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme'));
   const currentIndex = THEMES.indexOf(currentTheme);
   const nextTheme = THEMES[(currentIndex + 1) % THEMES.length];
   switchTheme(nextTheme);
@@ -70,134 +85,35 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Control plane - send commands to workflows
-function sendWorkflowCommand(command, params = {}) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    console.error('WebSocket not connected');
-    return;
-  }
-
-  const message = {
-    command: command,
-    params: params,
-    timestamp: new Date().toISOString()
-  };
-
-  ws.send(JSON.stringify(message));
-  console.log('Sent workflow command:', command);
-}
-
-// Filter management
-const activeFilters = new Map();
-
-function addFilterChip(label, type, value) {
-  const filterKey = `${type}:${value}`;
-
-  // Avoid duplicates
-  if (activeFilters.has(filterKey)) {
-    return;
-  }
-
-  activeFilters.set(filterKey, { label, type, value });
-
-  // Create filter chip element
-  const filterChipsContainer = document.getElementById('filter-chips');
-  if (!filterChipsContainer) return;
-
-  const chip = document.createElement('div');
-  chip.className = 'filter-chip';
-  chip.setAttribute('data-filter-key', filterKey);
-
-  const labelEl = document.createElement('span');
-  labelEl.className = 'filter-label';
-  labelEl.textContent = label;
-  chip.appendChild(labelEl);
-
-  const removeBtn = document.createElement('button');
-  removeBtn.className = 'filter-remove';
-  const removeLabel = window.miniforge.t('filter/remove-title');
-  removeBtn.title = removeLabel;
-  removeBtn.setAttribute('aria-label', removeLabel);
-  removeBtn.textContent = '×';
-  removeBtn.addEventListener('click', () => removeFilterChip(filterKey));
-
-  filterChipsContainer.appendChild(chip);
-
-  // Close the filter modal after adding
-  const modal = document.querySelector('.filter-modal');
-  if (modal) {
-    modal.remove();
-  }
-
-  // Trigger filter update
-  applyFilters();
-}
-
-function removeFilterChip(filterKey) {
-  activeFilters.delete(filterKey);
-
-  const chip = document.querySelector(`[data-filter-key="${filterKey}"]`);
-  if (chip) {
-    chip.remove();
-  }
-
-  applyFilters();
-}
-
-function applyFilters() {
-  const clauses = Array.from(activeFilters.values()).map(({ type, value }) => ({
-    'filter/id': type,
-    op: '=',
-    value: value
-  }));
-
-  const filtersJson = clauses.length > 0
-    ? JSON.stringify({ op: 'and', clauses: clauses })
-    : null;
-
-  document.querySelectorAll('[data-filter-refresh="true"]').forEach(function (el) {
-    if (filtersJson) {
-      el.setAttribute('hx-vals', JSON.stringify({ filters: filtersJson }));
-    } else {
-      el.removeAttribute('hx-vals');
-    }
-    if (window.htmx) {
-      window.htmx.process(el);
-    }
-  });
-
-  dispatchRefresh();
-}
-
 // Request a workflow intervention via HTTP (GraalVM-safe, no WebSocket needed).
 // A non-2xx response means the request never reached the operator directory,
 // so it must surface as a failure toast — not as "command sent".
 function postWorkflowCommand(workflowId, command) {
-  fetch('/api/workflow/' + workflowId + '/command', {
+  return fetch('/api/workflow/' + encodeURIComponent(workflowId) + '/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command: command })
   })
-  .then(r => r.json().then(data => {
-    if (!r.ok) {
-      throw new Error((data && data.error && data.error.message) || ('HTTP ' + r.status));
+  .then(r => signInOr(r, (res) => res.json().then(data => {
+    if (!res.ok) {
+      throw new Error(apiErrorMessage(data, 'HTTP ' + res.status));
     }
     return data;
-  }))
+  })))
   .then(data => {
-    showToast(window.miniforge.t('toast/intervention-requested', { command }), 'info', 3000);
+    showToast(t('toast/intervention-requested', { command }), 'info', 3000);
     console.log('Intervention requested:', data);
   })
   .catch(err => {
-    showToast(window.miniforge.t('toast/intervention-failed', { error: err.message }), 'error');
+    showToast(t('toast/intervention-failed', { error: err.message }), 'error');
     console.error('Error requesting intervention:', err);
   });
 }
 
+// Every refreshing panel listens with `hx-trigger="refresh from:body"`, so
+// one event on body reaches them all. A second one queues a second request
+// per panel behind the first.
 function dispatchRefresh() {
-  if (window.htmx && typeof window.htmx.trigger === 'function') {
-    window.htmx.trigger(document.body, 'refresh');
-  }
   document.body.dispatchEvent(new CustomEvent('refresh'));
 }
 
@@ -269,44 +185,66 @@ function scheduleWorkflowRefresh(workflowId, delay = 200) {
   }, delay));
 }
 
-function postJson(url) {
-  return fetch(url, { method: 'POST' }).then((r) => r.json());
+// With operator login on, a request whose session has expired gets a 401
+// naming the login page in HX-Redirect. htmx follows it for its own
+// requests; follow it for fetch too, and leave the request unsettled while
+// the page navigates. Only a same-origin target is followed. Any other
+// response goes to `read`.
+function signInOr(response, read) {
+  const target = response.status === 401 && response.headers.get('HX-Redirect');
+  const url = target && new URL(target, window.location.href);
+  if (url && url.origin === window.location.origin) {
+    window.location.assign(url.href);
+    return new Promise(() => {});
+  }
+  return read(response);
 }
 
+function postJson(url) {
+  return fetch(url, { method: 'POST' }).then((r) => signInOr(r, (res) => res.json()));
+}
+
+// Error bodies come in three shapes: an anomaly, {error: {message}}; the
+// operator-auth 401, {error: "authentication-required", message}, whose
+// message says what to do; and {error: "..."}. Prefer the readable text.
 function apiErrorMessage(res, fallback) {
-  return (res && (res.error || res.message)) || fallback;
+  const error = res && res.error;
+  return (res && res.message)
+    || (error && error.message)
+    || (typeof error === 'string' && error)
+    || fallback;
 }
 
 function toastError(detail) {
-  showToast(window.miniforge.t('toast/error-with-detail', { detail }), 'error');
+  showToast(t('toast/error-with-detail', { detail }), 'error');
 }
 
 function fleetAddRepo() {
-  const repo = prompt(window.miniforge.t('prompt/repo-input'));
+  const repo = prompt(t('prompt/repo-input'));
   if (!repo) return;
 
-  postJson('/api/fleet/repos/add?repo=' + encodeURIComponent(repo))
+  return postJson('/api/fleet/repos/add?repo=' + encodeURIComponent(repo))
     .then((res) => {
       if (res.success) {
         const messageKey = res['added?'] ? 'toast/repo-added' : 'toast/repo-existing';
-        showToast(window.miniforge.t(messageKey, { repo: res.repo || repo }), 'success');
+        showToast(t(messageKey, { repo: res.repo || repo }), 'success');
         dispatchRefresh();
         return;
       }
-      toastError(apiErrorMessage(res, window.miniforge.t('fleet/error-add-repo')));
+      toastError(apiErrorMessage(res, t('fleet/error-add-repo')));
     })
     .catch((err) => toastError(err.message));
 }
 
 function fleetDiscoverRepos() {
-  const owner = prompt(window.miniforge.t('prompt/discover-owner'), '') || '';
+  const owner = prompt(t('prompt/discover-owner'), '') || '';
   const suffix = owner.trim() ? ('?owner=' + encodeURIComponent(owner.trim())) : '';
 
-  postJson('/api/fleet/repos/discover' + suffix)
+  return postJson('/api/fleet/repos/discover' + suffix)
     .then((res) => {
       if (res.success) {
         showToast(
-          window.miniforge.t('toast/discover-done', {
+          t('toast/discover-done', {
             discovered: res.discovered || 0,
             added: res.added || 0
           }),
@@ -315,25 +253,25 @@ function fleetDiscoverRepos() {
         dispatchRefresh();
         return;
       }
-      toastError(apiErrorMessage(res, window.miniforge.t('fleet/error-discover')));
+      toastError(apiErrorMessage(res, t('fleet/error-discover')));
     })
     .catch((err) => toastError(err.message));
 }
 
 function fleetSyncPrs() {
-  postJson('/api/fleet/prs/sync')
+  return postJson('/api/fleet/prs/sync')
     .then((res) => {
       if (res.success) {
         const summary = res.summary || {};
         showToast(
-          window.miniforge.t('toast/sync-done', {
+          t('toast/sync-done', {
             synced: res.synced || 0,
             tracked: summary['tracked-prs'] || 0
           }),
           'success'
         );
       } else {
-        const fallback = window.miniforge.t('fleet/error-sync', { count: res.failed || 0 });
+        const fallback = t('fleet/error-sync', { count: res.failed || 0 });
         toastError(apiErrorMessage(res, fallback));
       }
       dispatchRefresh();
@@ -342,86 +280,190 @@ function fleetSyncPrs() {
 }
 
 function fleetDiscoverAndSync() {
-  postJson('/api/fleet/repos/discover')
+  return postJson('/api/fleet/repos/discover')
     .then((res) => {
       if (!res.success) {
-        throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-discover')));
+        throw new Error(apiErrorMessage(res, t('fleet/error-discover')));
       }
       return postJson('/api/fleet/prs/sync');
     })
     .then((syncRes) => {
       if (syncRes.success) {
-        showToast(window.miniforge.t('toast/discover-and-sync-done'), 'success');
+        showToast(t('toast/discover-and-sync-done'), 'success');
       } else {
-        const detail = apiErrorMessage(syncRes, window.miniforge.t('fleet/error-sync-fallback'));
-        showToast(window.miniforge.t('toast/sync-error', { detail }), 'error');
+        const detail = apiErrorMessage(syncRes, t('fleet/error-sync-fallback'));
+        showToast(t('toast/sync-error', { detail }), 'error');
       }
       dispatchRefresh();
     })
     .catch((err) => toastError(err.message));
 }
 
-// Export functions for global use
-window.miniforge = {
-  switchTheme,
-  cycleTheme,
-  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark'),
-  getAvailableThemes: () => [...THEMES],
-  sendWorkflowCommand,
-  postWorkflowCommand,
-  addFilterChip,
-  removeFilterChip,
-  getActiveFilters: () => Array.from(activeFilters.entries()),
-  queryEvents,
-  fleet: {
-    addRepo: fleetAddRepo,
-    discoverRepos: fleetDiscoverRepos,
-    syncPrs: fleetSyncPrs,
-    discoverAndSync: fleetDiscoverAndSync
-  },
-  filters: {
-    addFilter(field, op, value, _scope) {
-      addFilterChip(window.miniforge.t('filter/chip-label-op', { field, op, value }), field, value);
-    },
-    toggleFilter(field, value, _scope) {
-      const filterKey = `${field}:${value}`;
-      if (activeFilters.has(filterKey)) {
-        removeFilterChip(filterKey);
-      } else {
-        addFilterChip(window.miniforge.t('filter/chip-label-value', { field, value }), field, value);
-      }
-    },
-    setTextFilter(field, value) {
-      // key is always text:<field> so only one text filter per field exists at a time
-      const existingKey = `text:${field}`;
-      if (activeFilters.has(existingKey)) {
-        removeFilterChip(existingKey);
-      }
-      if (value && value.trim()) {
-        const trimmed = value.trim();
-        addFilterChip(window.miniforge.t('filter/chip-label-text', { field, value: trimmed }), 'text', field);
-      }
-    },
-    clearFilters(_scope) {
-      Array.from(activeFilters.keys()).forEach(key => removeFilterChip(key));
-    },
-    shareCurrentView() {
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(window.location.href)
-          .then(() => showToast(window.miniforge.t('toast/link-copied'), 'info', 2000))
-          .catch(() => {});
-      }
-    },
-    toggleCloudFilter(el) {
-      const filterKey = 'cloud:enabled';
-      if (el && el.checked) {
-        addFilterChip(window.miniforge.t('filter/cloud-only-label'), 'cloud', 'enabled');
-      } else {
-        removeFilterChip(filterKey);
-      }
-    }
+// Delegated actions. Markup names its handler with data-action, plus
+// data-* arguments; no handler or script is written into the markup.
+// Listeners sit on document, so content htmx swaps in later is covered.
+
+function workflowCommand(el) {
+  const { workflowId, command } = el.dataset;
+  return postWorkflowCommand(workflowId, command);
+}
+
+// The server answers success only when the train changed, so the toast
+// names the button the operator pressed. Merge Next also sends the PR its
+// confirmation named; the server acts only while that PR is next. The panel
+// refreshes either way: a refused Merge Next means the train moved on, and
+// the next attempt must name the PR that is next now.
+function trainAction(el) {
+  const { trainId, trainAction: action, prNumber } = el.dataset;
+  const label = el.textContent.trim();
+  const query = new URLSearchParams({ 'train-id': trainId, action });
+  if (prNumber) {
+    query.set('pr-number', prNumber);
   }
+  return postJson('/api/train/action?' + query)
+    .then((res) => {
+      if (!res.success) {
+        throw new Error(apiErrorMessage(res, t('fleet/error-train-action')));
+      }
+      showToast(t('toast/train-action-applied', { action: label }), 'success');
+    })
+    .catch((err) => toastError(err.message))
+    .finally(dispatchRefresh);
+}
+
+// JS-006: while a control's request is in flight, the control says so and
+// cannot send it again. A request is keyed by what its control does, so a
+// copy of the control that a panel refresh renders meanwhile is pending
+// too. The toast that follows shows success or failure.
+const requestsInFlight = new Set();
+const idleLabels = new WeakMap();
+
+function requestKey(el) {
+  const target = Object.entries(el.dataset).filter(([name]) => name !== 'confirm');
+  return JSON.stringify(target.sort());
+}
+
+function controlsFor(key) {
+  return Array.from(document.querySelectorAll('[data-action]'))
+    .filter((el) => requestKey(el) === key);
+}
+
+function showPending(el) {
+  if (!idleLabels.has(el)) {
+    idleLabels.set(el, el.textContent);
+  }
+  el.disabled = true;
+  el.setAttribute('aria-busy', 'true');
+  el.textContent = t('status/working');
+}
+
+function showIdle(el) {
+  if (!idleLabels.has(el)) {
+    return;
+  }
+  el.textContent = idleLabels.get(el);
+  idleLabels.delete(el);
+  el.disabled = false;
+  el.removeAttribute('aria-busy');
+}
+
+function whilePending(el, start) {
+  const key = requestKey(el);
+  if (requestsInFlight.has(key)) {
+    return;
+  }
+  const request = start();
+  if (!request) {
+    return;
+  }
+  requestsInFlight.add(key);
+  showPending(el);
+  controlsFor(key).forEach(showPending);
+  request.finally(() => {
+    requestsInFlight.delete(key);
+    showIdle(el);
+    controlsFor(key).forEach(showIdle);
+  });
+}
+
+document.addEventListener('htmx:afterSettle', () => {
+  document.querySelectorAll('[data-action]').forEach((el) => {
+    if (requestsInFlight.has(requestKey(el))) {
+      showPending(el);
+    }
+  });
+});
+
+// A click on a row follows the row's own link. The link itself and any
+// other control in the row handle their own clicks.
+function followRowLink(el, event) {
+  if (event.target.closest('a, button, input, select, textarea')) {
+    return;
+  }
+  el.querySelector('a[href]')?.click();
+}
+
+function saveView() {
+  const name = window.prompt(t('prompt/save-view-name'));
+  if (name) {
+    filters.saveView(name);
+  }
+}
+
+const clickActions = {
+  'add-filter': (el) => filters.addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
+  'clear-filters': () => filters.clearFilters('global'),
+  'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
+  'fleet-add-repo': (el) => whilePending(el, fleetAddRepo),
+  'fleet-discover-and-sync': (el) => whilePending(el, fleetDiscoverAndSync),
+  'fleet-discover-repos': (el) => whilePending(el, fleetDiscoverRepos),
+  'fleet-sync-prs': (el) => whilePending(el, fleetSyncPrs),
+  'follow-row-link': followRowLink,
+  'reload-page': () => window.location.reload(),
+  'save-view': saveView,
+  'share-view': () => filters.shareCurrentView(),
+  'toggle-cloud-filter': (el) => filters.toggleCloudFilter(el),
+  'train-action': (el) => whilePending(el, () => trainAction(el)),
+  'workflow-command': (el) => whilePending(el, () => workflowCommand(el))
 };
+
+const changeActions = {
+  'set-text-filter': (el) => filters.setTextFilter(el.dataset.filterId, el.dataset.scope, el.value, el.dataset.filterOp),
+  'switch-theme': (el) => switchTheme(el.value),
+  // A checkbox without a value attribute is a yes/no filter: its value is true.
+  'toggle-filter': (el) => filters.toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
+};
+
+// JS-007: a control whose action cannot be taken back carries the question
+// in data-confirm, and its action runs only if the operator agrees.
+function dispatchAction(actions, event) {
+  const el = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  const action = el && el.dataset.action;
+  if (!action || !Object.hasOwn(actions, action)) {
+    return;
+  }
+  if (el.dataset.confirm && !window.confirm(el.dataset.confirm)) {
+    return;
+  }
+  actions[action](el, event);
+}
+
+document.addEventListener('click', (event) => dispatchAction(clickActions, event));
+document.addEventListener('change', (event) => dispatchAction(changeActions, event));
+
+// A panel marked data-hold-refresh skips its request while one of its
+// data-refresh-holder elements is open: swapping the panel would close the
+// card the operator is reading.
+function holdsRefresh(panel) {
+  return panel.matches('[data-hold-refresh]')
+    && panel.querySelector('[data-refresh-holder][open]') !== null;
+}
+
+document.addEventListener('htmx:beforeRequest', (event) => {
+  if (holdsRefresh(event.detail.elt)) {
+    event.preventDefault();
+  }
+});
 
 // WebSocket connection management
 let ws = null;
@@ -435,6 +477,7 @@ function connectWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${window.location.host}/ws`;
 
+  updateConnectionStatus('connecting');
   try {
     ws = new WebSocket(wsUrl);
 
@@ -456,9 +499,9 @@ function connectWebSocket() {
       scheduleReconnect();
     };
 
+    // A close event always follows an error; onclose sets the status.
     ws.onerror = (error) => {
       console.error('WebSocket error:', error);
-      updateConnectionStatus('error');
     };
 
     ws.onmessage = (event) => {
@@ -471,7 +514,7 @@ function connectWebSocket() {
     };
   } catch (e) {
     console.error('Error creating WebSocket:', e);
-    updateConnectionStatus('error');
+    updateConnectionStatus('disconnected');
     scheduleReconnect();
   }
 }
@@ -482,7 +525,6 @@ function scheduleReconnect() {
   }
 
   reconnectAttempts++;
-  updateConnectionStatus('reconnecting');
   // Exponential backoff capped at MAX_RECONNECT_DELAY, with full jitter
   const expDelay = BASE_RECONNECT_DELAY * Math.pow(2, Math.min(reconnectAttempts, 5));
   const cappedDelay = Math.min(MAX_RECONNECT_DELAY, expDelay);
@@ -491,6 +533,8 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(connectWebSocket, delay);
 }
 
+// The socket's real state: connecting (an attempt is open), connected, or
+// disconnected (waiting for the next attempt).
 function updateConnectionStatus(status) {
   const statusDot = document.getElementById('ws-indicator');
   if (statusDot) {
@@ -501,13 +545,12 @@ function updateConnectionStatus(status) {
   const statusText = document.getElementById('ws-text');
   if (statusText) {
     const statusKeys = {
+      connecting: 'ws/status-connecting',
       connected: 'ws/status-connected',
-      disconnected: 'ws/status-disconnected',
-      reconnecting: 'ws/status-reconnecting',
-      error: 'ws/status-error'
+      disconnected: 'ws/status-disconnected'
     };
     statusText.textContent = statusKeys[status]
-      ? window.miniforge.t(statusKeys[status])
+      ? t(statusKeys[status])
       : status;
   }
 }
@@ -538,7 +581,7 @@ function handleWebSocketMessage(data) {
       // Unwrap envelope — prefer the inner event, fall back to envelope itself.
       // Overlay envelope's pre-resolved metadata since Cheshire strips namespaces
       // from inner keyword map keys (e.g. :event/type → "type" not "event/type").
-      var innerEvent = data.data || data.event || data;
+      const innerEvent = data.data || data.event || data;
       if (data.event_type) {
         innerEvent.event_type = innerEvent.event_type || data.event_type;
       }
@@ -572,10 +615,12 @@ function showToast(message, type = 'info', duration = 5000) {
 
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
-  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:#fff;opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-
-  const colors = { info: '#2196F3', success: '#4CAF50', error: '#f44336', warning: '#ff9800' };
-  toast.style.background = colors[type] || colors.info;
+  // Theme tokens: a raised surface with the status color as a side mark.
+  const status = ['success', 'warning', 'error'].includes(type) ? type : 'info';
+  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:var(--text-primary);'
+    + 'background:var(--bg-secondary);border:1px solid var(--border-color);'
+    + `border-left:4px solid var(--color-status-${status});`
+    + 'opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:var(--shadow-md);';
   toast.textContent = message;
 
   container.appendChild(toast);
@@ -590,124 +635,68 @@ function showToast(message, type = 'info', duration = 5000) {
 // Event type normalization — handles all envelope key variants and strips
 // leading colons from Clojure keyword serialization
 function normalizeEventType(event) {
-  var raw = event['event/type'] || event.event_type || event['event-type'] || event.eventType || '';
+  let raw = event['event/type'] || event.event_type || event['event-type'] || event.eventType || '';
   raw = String(raw);
   return raw.charAt(0) === ':' ? raw.substring(1) : raw;
 }
 
 // Stream buffers for accumulating agent chunks per workflow
-var streamBuffers = {};
-
-// Update the live event banner (top-of-page activity ticker)
-function updateEventBanner(eventType, event) {
-  var banner = document.getElementById('event-banner');
-  if (!banner) return;
-
-  var icons = {
-    'workflow/started': '\u{1F680}', 'workflow/phase-started': '\u25B6',
-    'workflow/phase-completed': '\u2713', 'workflow/completed': '\u2705',
-    'workflow/failed': '\u274C', 'agent/started': '\u{1F916}',
-    'agent/completed': '\u{1F916}', 'agent/chunk': '\u{1F4AC}',
-    'gate/passed': '\u{1F513}', 'gate/failed': '\u{1F512}'
-  };
-
-  var icon = icons[eventType] || '\u{1F4E1}';
-  var phase = event['workflow/phase'] || event['phase'] || '';
-  if (typeof phase === 'string' && phase.charAt(0) === ':') {
-    phase = phase.substring(1);
-  }
-  var message = eventType + (phase ? ' \u00B7 ' + phase : '');
-
-  // Build DOM node safely (no innerHTML)
-  var item = document.createElement('div');
-  item.className = 'event-banner-item';
-
-  var iconSpan = document.createElement('span');
-  iconSpan.className = 'event-icon';
-  iconSpan.textContent = icon;
-
-  var textSpan = document.createElement('span');
-  textSpan.className = 'event-text';
-  textSpan.textContent = message;
-
-  item.appendChild(iconSpan);
-  item.appendChild(textSpan);
-
-  // Keep last 5 items
-  while (banner.children.length >= 5) {
-    banner.removeChild(banner.firstChild);
-  }
-  banner.appendChild(item);
-}
+const streamBuffers = {};
 
 // Update streaming preview panel with latest agent chunk
 function updateStreamingPreview(workflowId, chunk) {
   if (!workflowId || !chunk) return;
 
-  var key = String(workflowId);
+  const key = String(workflowId);
   if (!streamBuffers[key]) {
     streamBuffers[key] = '';
   }
   // Accept both namespaced (from serialize-for-json) and legacy key forms
-  var text = chunk['chunk/delta'] || chunk['chunk/text'] || chunk.delta || chunk.text || chunk.content || '';
+  const text = chunk['chunk/delta'] || chunk['chunk/text'] || chunk.delta || chunk.text || chunk.content || '';
   streamBuffers[key] = (streamBuffers[key] + text).slice(-500);
 
-  var selector = '#wf-streaming-' + escapeSelectorValue(key);
-  var el = document.querySelector(selector);
+  const selector = '#wf-streaming-' + escapeSelectorValue(key);
+  const el = document.querySelector(selector);
   if (el) {
     el.textContent = streamBuffers[key];
   }
-}
-
-// Query historical events from the /api/events endpoint
-function queryEvents(params) {
-  var qs = Object.keys(params || {}).map(function(k) {
-    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
-  }).join('&');
-  return fetch('/api/events' + (qs ? '?' + qs : ''))
-    .then(function(r) { return r.json(); });
 }
 
 // Handle individual workflow events
 function handleWorkflowEvent(event) {
   if (!event) return;
 
-  var eventType = normalizeEventType(event);
-  var workflowId = normalizeWorkflowId(event);
-
-  // Update the live event banner for all event types
-  if (eventType) {
-    updateEventBanner(eventType, event);
-  }
+  const eventType = normalizeEventType(event);
+  const workflowId = normalizeWorkflowId(event);
 
   switch (eventType) {
     case 'workflow/started': {
-      var startedName = event['workflow/spec']?.name || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/workflow-started', { name: startedName }), 'info');
+      const startedName = event['workflow/spec']?.name || t('value/unknown');
+      showToast(t('toast/workflow-started', { name: startedName }), 'info');
       break;
     }
 
     case 'workflow/phase-started': {
-      var startedPhase = event['workflow/phase'] || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/phase-started', { phase: startedPhase }), 'info');
+      const startedPhase = event['workflow/phase'] || t('value/unknown');
+      showToast(t('toast/phase-started', { phase: startedPhase }), 'info');
       break;
     }
 
     case 'workflow/phase-completed': {
-      var outcome = event['phase/outcome'] || 'completed';
-      var toastType = outcome === 'success' ? 'success' : 'warning';
-      var completedPhase = event['workflow/phase'] || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/phase-completed', { phase: completedPhase }), toastType);
+      const outcome = event['phase/outcome'] || 'completed';
+      const toastType = outcome === 'success' ? 'success' : 'warning';
+      const completedPhase = event['workflow/phase'] || t('value/unknown');
+      showToast(t('toast/phase-completed', { phase: completedPhase }), toastType);
       break;
     }
 
     case 'workflow/completed':
-      showToast(window.miniforge.t('toast/workflow-completed'), 'success');
+      showToast(t('toast/workflow-completed'), 'success');
       break;
 
     case 'workflow/failed': {
-      var failureReason = event['workflow/failure-reason'] || window.miniforge.t('value/unknown-error');
-      showToast(window.miniforge.t('toast/workflow-failed', { reason: failureReason }), 'error', 8000);
+      const failureReason = event['workflow/failure-reason'] || t('value/unknown-error');
+      showToast(t('toast/workflow-failed', { reason: failureReason }), 'error', 8000);
       break;
     }
 
@@ -735,12 +724,9 @@ function handleWorkflowEvent(event) {
   scheduleWorkflowRefresh(workflowId, 75);
 }
 
-// Initialize WebSocket on page load
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', connectWebSocket);
-} else {
-  connectWebSocket();
-}
+// Open the socket once htmx has wired its refresh triggers on
+// DOMContentLoaded, so the refresh that follows the connection reaches them.
+document.addEventListener('DOMContentLoaded', connectWebSocket);
 
 // Clean up on page unload
 window.addEventListener('beforeunload', () => {

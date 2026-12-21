@@ -10,6 +10,7 @@
             [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.fsm :as workflow-fsm]
+            [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-environment :as env]))
@@ -74,6 +75,17 @@
   (if (or (not (map? input)) (:resume-machine-snapshot opts) (:resume-phase-results opts))
     input
     (apply dissoc input (mapcat :owned-input-keys pipeline))))
+
+(defn- ^{:stratum 0} with-governed-client
+  "`opts` with a governed run's LLM client marked governed
+   (`llm/governed-client`), so no call through it starts the agent CLI as
+   a host process (N11 §6.1). The run's agents, judges and curator take
+   their client from the context built from these opts, or derive it from
+   that one with the mark kept. A local run's opts are returned unchanged."
+  [opts]
+  (cond-> opts
+    (and (= :governed (get opts :execution-mode)) (some? (get opts :llm-backend)))
+    (update :llm-backend llm-impl/governed-client)))
 
 (defn- ^{:stratum 0} governed-capsule? [opts]
   (boolean (and (= :governed (:execution-mode opts))
@@ -167,17 +179,20 @@
 (defn ^{:stratum 2} build-initial-context
   "Build the initial execution context from workflow, input, and opts.
 
-   Returns the assembled execution context on success, or an
+   Returns an `:unauthorized` anomaly for controller-only or inconsistent history,
+   the assembled execution context on success, or an
    `:invalid-input` anomaly when `:governed` mode is requested but no
    capsule executor + `:environment-id` were supplied in `opts` (governed
    mode forbids worktree fallback, N11 §7.4), or when `:require-operator?`
-   is set and a fresh run has no valid acting context.
+   is set and a fresh run has no valid acting context. A governed run's
+   context carries its LLM client marked governed (`with-governed-client`).
 
    The supplied run-pipeline port is stored unchanged for nested execution;
    context preparation has no dependency on the runner namespace."
   [workflow input opts run-pipeline]
-  (or (governed-capsule-missing-anomaly opts)
+  (or (host-restore/refusal workflow input opts :context)
+      (governed-capsule-missing-anomaly opts)
       (unowned-run-anomaly opts)
-      (assemble-initial-context workflow input opts run-pipeline)))
+      (assemble-initial-context workflow input (with-governed-client opts) run-pipeline)))
 
 (comment ::runner-preparation)

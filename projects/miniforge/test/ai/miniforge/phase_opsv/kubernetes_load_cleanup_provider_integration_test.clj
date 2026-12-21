@@ -51,7 +51,7 @@
                     (assoc-in [:opsv/experiment :opsv/payload-hash] (hash/content-hash payload)))]
     (when-let [rebound (recovery/rebind! fixture changed)]
       (let [[result calls] (fixtures/execute rebound)]
-        (is (not= :succeeded (:effect/state result)))
+        (is (= :unknown-outcome (:effect/state result)) "refused by the provider's own check, not at commit")
         (is (empty? (fixtures/mutations calls)))))))
 
 (defn- ^{:stratum 0} check-current-grant [fixture]

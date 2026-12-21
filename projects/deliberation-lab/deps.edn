@@ -7,6 +7,7 @@
         ai.miniforge/deliberation-lab {:local/root "../../bases/deliberation-lab"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/deliberation-harness {:local/root "../../components/deliberation-harness"}
         ai.miniforge/deliberation-workspace {:local/root "../../components/deliberation-workspace"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}

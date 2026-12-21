@@ -8,6 +8,7 @@
             [clojure.edn :as edn]
             [malli.core :as m])
   (:import [java.io File InputStreamReader PushbackReader StringReader]
+           [java.nio ByteBuffer]
            [java.nio.charset CodingErrorAction StandardCharsets]
            [java.nio.file Files LinkOption NoSuchFileException OpenOption StandardOpenOption]))
 
@@ -35,9 +36,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} checked-record
-  [encoded id record-schema on-error]
+  [encoded identity-key id record-schema on-error]
   (let [value (decode-record encoded)]
-    (if (and (m/validate record-schema value) (= id (:grant/id value)))
+    (if (and (m/validate record-schema value) (= id (get value identity-key)))
       value
       (on-error))))
 
@@ -50,17 +51,23 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} decode-utf8-record [bytes identity-key id record-schema on-error]
+  (try
+    (let [encoded (str (.decode (utf8-decoder) (ByteBuffer/wrap bytes)))]
+      (checked-record encoded identity-key id record-schema on-error))
+    (catch Exception _ (on-error))))
+
 (defn ^{:stratum 2} read-record
-  ([file id record-schema on-error]
-   (read-record file id record-schema on-error true))
-  ([file id record-schema on-error may-retry?]
+  ([file identity-key id record-schema on-error]
+   (read-record file identity-key id record-schema on-error true (constantly true)))
+  ([file identity-key id record-schema on-error may-retry? protected?]
    (try
-     (if-not (path/safe? file)
+     (if-not (and (path/safe? file) (or (absent? file) (protected? file)))
        (on-error)
-       (checked-record (read-text file) id record-schema on-error))
+       (checked-record (read-text file) identity-key id record-schema on-error))
      (catch NoSuchFileException _
        (cond (absent? file) nil
-             may-retry? (read-record file id record-schema on-error false)
+             may-retry? (read-record file identity-key id record-schema on-error false protected?)
              :else (on-error)))
      (catch Exception _ (on-error)))))
 

@@ -22,8 +22,8 @@
    the store holds for the key."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.edn :as edn]))
 
 ;------------------------------------------------------------------------------ Layer 0

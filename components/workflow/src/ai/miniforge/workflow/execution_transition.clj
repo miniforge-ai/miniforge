@@ -178,10 +178,10 @@
       (phase/retrying? phase-result)
       :phase/retry
 
-      (phase/already-done? phase-result)
-      :phase/already-done
-
-      (phase/succeeded? phase-result)
+      ;; A phase that reports its work already done made a claim, not a
+      ;; pass: the run goes on to the next phase, so verify and review
+      ;; check it as they would new code.
+      (phase/succeeded-or-done? phase-result)
       :phase/succeed
 
       ;; Failed phase with a verdict — send a map event so the FSM's

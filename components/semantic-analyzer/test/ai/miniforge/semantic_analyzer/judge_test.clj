@@ -4,8 +4,14 @@
 (ns ai.miniforge.semantic-analyzer.judge-test
   "Tests for the per-file judge calls, against a mock LLM."
   (:require
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest testing is]]
-   [ai.miniforge.semantic-analyzer.judge :as sut]))
+   [ai.miniforge.semantic-analyzer.git-fixture :as git-fixture]
+   [ai.miniforge.semantic-analyzer.judge :as sut]
+   [ai.miniforge.semantic-analyzer.selection :as selection])
+  (:import
+   [java.nio.file Files]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,6 +40,18 @@
                           {:success true :content "[]"})
           result     (sut/analyze-file nil mock-complete rule "src/ok.clj" "(defn ok [] :ok)")]
       (is (= [] result)))))
+
+(deftest ^{:stratum 0} judge-calls-request-the-configured-effort-test
+  (testing "single-rule and batched judge calls both ask for limits/judge-effort"
+    (let [efforts  (atom [])
+          complete (fn [_client request]
+                     (swap! efforts conj (:effort request))
+                     {:success true :content "[]"})
+          rule     {:rule/id :std/e :rule/title "E" :rule/category "001"
+                    :rule/severity :info :rule/knowledge-content "K"}]
+      (sut/analyze-file nil complete rule "src/a.clj" "(def a 1)")
+      (sut/analyze-file-batched nil complete [rule] "src/a.clj" "(def a 1)")
+      (is (= [:low :low] @efforts)))))
 
 (def ^{:stratum 0} ^:private rule-t
   {:rule/id :std/test :rule/title "T" :rule/category "001"
@@ -69,3 +87,58 @@
           result        (sut/analyze-file-batched nil mock-complete [rule-t rule-b] "f.clj" "code")]
       (is (= #{:std/test :std/b} (set (map :rule/id result))))
       (is (every? #(= :call-failed (:semantic/judge-failure %)) result)))))
+
+(deftest ^{:stratum 1} analyze-file-in-repo-reads-no-link-put-in-after-selection-test
+  (git-fixture/with-git-repo
+    (fn [dir]
+      (git-fixture/write! dir "build.clj" "(ns build)")
+      (git-fixture/write! dir ".env" "SECRET=1")
+      (git-fixture/git! dir "add" "build.clj")
+      (let [repo     (str dir)
+            selected (shell/with-sh-env (git-fixture/isolated-env dir)
+                       (vec (selection/select-files-for-rule repo rule-t)))
+            sent     (atom [])
+            judge    (fn [_ request] (swap! sent conj request) {:success true :content "[]"})]
+        (testing "the tracked file is selected and judged; the ignored one is not selected"
+          (is (= ["build.clj"] (mapv #(selection/relativize repo %) selected)))
+          (is (= [] (sut/analyze-file-in-repo nil judge repo rule-t (first selected))))
+          (is (= 1 (count @sent))))
+        (testing "replaced by a link to .env after selection, it is not read or sent: it gets a
+                  :symlink judge failure, which blocks the rule"
+          (Files/delete (.toPath (io/file dir "build.clj")))
+          (git-fixture/link! dir "build.clj" (io/file dir ".env"))
+          (let [[v & more] (sut/analyze-file-in-repo nil judge repo rule-t (first selected))]
+            (is (nil? more))
+            (is (= [:std/test "build.clj" :symlink] ((juxt :rule/id :file :semantic/judge-failure) v)))
+            (is (= 1 (count @sent)) "the judge was not called again")
+            (is (not-any? #(re-find #"SECRET" (pr-str %)) @sent))))
+        (testing "a file that cannot be read for another reason is an :unreadable judge failure"
+          (let [[v & more] (sut/analyze-file-in-repo nil judge repo rule-t (io/file dir "gone.clj"))]
+            (is (nil? more))
+            (is (= [:std/test "gone.clj" :unreadable]
+                   ((juxt :rule/id :file :semantic/judge-failure) v)))))))))
+
+(deftest ^{:stratum 1} analyze-file-in-repo-reads-nothing-under-a-directory-linked-after-selection-test
+  (testing "a selected file whose directory is replaced by a link to a directory outside the repo is not
+            read or sent: the real-path recheck catches the link above the file, which NOFOLLOW_LINKS does not"
+    (git-fixture/with-temp-dir
+      (fn [outside]
+        (git-fixture/write! outside "build.clj" "SECRET=1")
+        (git-fixture/with-git-repo
+          (fn [dir]
+            (git-fixture/write! dir "sub/build.clj" "(ns build)")
+            (git-fixture/git! dir "add" "sub/build.clj")
+            (let [repo     (str dir)
+                  selected (shell/with-sh-env (git-fixture/isolated-env dir)
+                             (vec (selection/select-files-for-rule repo rule-t)))
+                  sent     (atom [])
+                  judge    (fn [_ request] (swap! sent conj request) {:success true :content "[]"})]
+              (is (= ["sub/build.clj"] (mapv #(selection/relativize repo %) selected)))
+              (Files/delete (.toPath (io/file dir "sub/build.clj")))
+              (Files/delete (.toPath (io/file dir "sub")))
+              (git-fixture/link! dir "sub" outside)
+              (let [[v & more] (sut/analyze-file-in-repo nil judge repo rule-t (first selected))]
+                (is (nil? more))
+                (is (= [:std/test "sub/build.clj" :symlink]
+                       ((juxt :rule/id :file :semantic/judge-failure) v)))
+                (is (= [] @sent) "the judge was not called")))))))))

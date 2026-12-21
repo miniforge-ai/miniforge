@@ -6,8 +6,8 @@
 
 # N10 — Governed Tool Execution
 
-**Version:** 0.5.2-draft
-**Date:** 2026-11-15
+**Version:** 0.7.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -59,6 +59,17 @@ rechecked at commit, and the runtime decision that allowed it:
 
 At commit, the durable proposed effect MUST satisfy the grant's recorded scope.
 A parallel caller-supplied scope MUST NOT override the durable proposal.
+
+The existing Ariadne contracts MUST bind attempt-owned workflow effects through authenticated issued and proposed fields.
+Those fields MUST carry the verified Workflow UUID, identity digest, attempt UUID and fence generation (N1 §2.34).
+A grant MUST scope
+its action, target and payload, and delegation MUST NOT weaken the identity's constraints. At commit and dispatch,
+verify these bindings, current authority, policy and fencing against the actual durable effect proposal. A valid
+signature copied from another run or older attempt MUST NOT authorize work. Missing or unenforced bindings MUST
+NOT execute governed effects, including resumed, retried and recovery effects. Any needed new-attempt grant is
+freshly issued; restore never revives one. Use the existing execution-grant/effect-transaction contracts, not a
+second capability broker. Run-owned containment under N8 §3.5 MUST bind the run and identity digest and
+require independent containment authority without reopening an attempt. It MUST NOT authorize workload effects.
 
 ### 1.2 What This Specification Defines
 
@@ -154,6 +165,45 @@ this profile MUST NOT introduce an unregistered event or artifact type.
 This profile MUST NOT authorize production experiments or relax final PR/apply
 gates. Candidate verification success MUST remain required for permanent apply,
 not for an otherwise admitted temporary trial intended to obtain that result.
+
+### 1.6 OPSV permanent policy apply
+
+Permanent policy mutation under N7 §7.3 MUST use the distinct
+`:effect/policy-apply` class on the adopted Ariadne path.
+Generic deploy, trial, load-test, and PR-creation grants MUST NOT authorize it.
+This class MUST NOT authorize those effects or grant an exception to N8.
+The default in N7 §5.3 remains `:recommend-only`.
+
+Before an apply mutation, N7 §5.4 MUST allow apply for the exact candidate.
+The durable proposal and matching grant MUST bind the workflow, candidate
+hash, and corresponding N6 evidence-bundle ID.
+Both MUST pin the successful verification report by reference and digest.
+They MUST bind the exact operation, target environment, resource identities,
+and current provider preconditions.
+They MUST also bind the canonical payload hash, verified rollback-plan
+reference and digest, and declared postconditions.
+The report MUST be retained before grant issuance. The final N6 bundle MAY be
+sealed later, so that it can include apply and rollback outcomes.
+
+The issuer and commit path MUST check current authority and the N8 fence.
+Grants MUST be time-bounded, revocable, non-delegable, and scoped to one effect.
+A change to any bound value MUST invalidate that effect approval.
+The provider result and the declared postconditions MUST be checked separately.
+An unknown outcome MUST be reconciled before any potential duplicate effect.
+
+The verified rollback plan MUST bind the retained original target state and
+the bounds for restoring and verifying that state. Plan approval MUST NOT
+grant permission to execute rollback. A rollback MUST use a distinct
+operation of `:effect/policy-apply`, its own durable proposal and transaction,
+and a separate current allowing decision and exact grant. That grant MUST
+bind the original apply transaction, the retained plan, the rollback payload,
+and fresh provider identities and preconditions. A forward grant MUST NOT
+authorize rollback, and a rollback grant MUST NOT authorize forward apply.
+
+When required rollback is forbidden by N8 or lacks separate authority,
+the runtime MUST retain unresolved rollback evidence without a workload write.
+An N8 §3.5 full stop MUST prohibit both operations, including after restart.
+The runtime MUST use registered N3 events and N6 evidence for the dispositions.
 
 ---
 
@@ -979,6 +1029,9 @@ _Proposed N6 §3.1.1 artifact type. Not emittable until registered there._
 
 ## 13. Conformance Requirements
 
+Workflow-effect qualification MUST cover cross-run and cross-attempt grant/envelope substitution, stale generation,
+revoked authority, rollback to an older signed record and restart after full stop. Refusal MUST precede actuation.
+
 ### 13.1 Tool Registration
 
 | ID | Level | Requirement |
@@ -1068,6 +1121,20 @@ name reuse and recovery after forward-grant revocation (N10.OT.2).
 Tests MUST show that plan approval precedes trial effects but does not authorize recovery.
 Exact recovery grants MUST require fresh resource versions or proven provider-assigned identities.
 Refused issuance MUST leave forward effects fenced with unresolved recovery evidence (N10.OT.2).
+
+### 13.11 OPSV Permanent Apply Authority
+
+| ID | Level | Requirement |
+|----|-------|-------------|
+| N10.PA.1 | MUST | Authorize permanent apply only through the exact `:effect/policy-apply` scope after N7 verification and gates (§1.6). |
+| N10.PA.2 | MUST | Bind rollback to a separate operation, decision, grant, and transaction within the retained plan and current N8 posture (§1.6). |
+
+Tests MUST reject generic deploy and temporary-effect grants for permanent
+apply. Tests MUST reject changed candidate, report, target, precondition,
+payload, or rollback-plan bindings before mutation (N10.PA.1).
+Tests MUST reject forward/recovery grant substitution and any rollback after
+full stop, including after restart. The disposition MUST remain unresolved
+when required rollback is not authorized or its outcome is unknown (N10.PA.2).
 
 ---
 
@@ -1207,6 +1274,11 @@ guarantees and are currently assertions.
 
 **Version History:**
 
+- 0.7.0-draft (2026-12-12): Bind signed decisions, grants and transactions to workflow identity and current
+  attempt (§1.1).
+
+- 0.6.0-draft (2026-12-09): Added the operator-approved permanent policy apply
+  class, exact apply bindings, and independent rollback authorization.
 - 0.5.2-draft (2026-11-15): Require adopted Ariadne boundaries to honor the
   dominant N8 §3.5 full-stop fence, including recovery effects and restarts.
 

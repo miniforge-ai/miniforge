@@ -104,7 +104,7 @@
   (let [{:keys [landings]} (codex/consider fixture-dir "process-stuck-or-slow")
         fail-closed (first (filter #(= "fail-closed-by-default" (:id %)) landings))]
     (testing "operational problem with a strategic-cost scar (§7.6.3)"
-      (is (= ["autodev-governance-leak"] (:escalations fail-closed))))))
+      (is (= ["fail-open-enablement-leak"] (:escalations fail-closed))))))
 
 (deftest ^{:stratum 1} substring-matches-a-situation
   (let [resp (codex/consider fixture-dir "stuck")]

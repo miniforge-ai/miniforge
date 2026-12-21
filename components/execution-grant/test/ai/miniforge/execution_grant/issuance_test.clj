@@ -114,10 +114,20 @@
            {:pulumi/stack "dev" :pulumi/stack-dir "infra/gcp"
             :pulumi/plan-hash (apply str (repeat 64 "b"))}))
 
+(def ^{:stratum 1} publish-request
+  (request workflow-run-id effect-id :effect/publish :preflight/publish-readiness
+           {:publish/tenant-id (UUID/fromString "0a9c3f0e-3f0f-4d55-8f6e-0d1f4b0c7a11")
+            :publish/stage-id (UUID/fromString "5f7a1e36-0b3a-4c6e-9a53-6a1f6b1f2d22")
+            :publish/operation-key (UUID/fromString "c1b7a6de-94c7-4a0b-8a6f-2f6a7c9d3e33")
+            :publish/target "handbook/onboarding"
+            :publish/target-revision "7"
+            :publish/payload-hash (apply str (repeat 64 "c"))}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} generic-profiles-never-inherit-stopped-recovery-admission-test
-  (doseq [request [merge-request deploy-request push-request comment-request provision-request]
+  (doseq [request [merge-request deploy-request push-request comment-request provision-request
+                   publish-request]
           status fixtures/stopped-statuses]
     (is (false? (valid-arguments? [(assoc request :workflow-run/status status) now])))))
 
@@ -228,10 +238,13 @@
     (is (= now (:grant/issued-at g)))
     (is (= (.plusSeconds now (* 15 60)) (:grant/expires-at g)))))
 
-(deftest ^{:stratum 2} push-comment-and-provision-grants-bind-their-exact-target-test
+(deftest ^{:stratum 2} push-comment-provision-and-publish-grants-bind-their-exact-target-test
   (doseq [[r target-keys] [[push-request [:git/remote-url :git/branch :git/sha :git/force?]]
                            [comment-request [:pr/repo :pr/number :github/action :github/payload-hash]]
-                           [provision-request [:pulumi/stack :pulumi/stack-dir :pulumi/plan-hash]]]]
+                           [provision-request [:pulumi/stack :pulumi/stack-dir :pulumi/plan-hash]]
+                           [publish-request [:publish/tenant-id :publish/stage-id :publish/operation-key
+                                             :publish/target :publish/target-revision
+                                             :publish/payload-hash]]]]
     (let [g (issue r)]
       (is (grant/valid? g) (pr-str (:effect/class r)))
       (is (= (:effect/class r) (:grant/effect-class g)))
@@ -243,3 +256,25 @@
             (str "missing " field)))
       (is (= :unauthorized
              (:anomaly/type (issue (assoc-in r [:effect/preflight :preflight/result] :deny))))))))
+
+(deftest ^{:stratum 2} a-publish-grant-covers-only-the-write-it-names-test
+  (let [scope    #(dissoc % :workflow-run/status :effect/class :effect/preflight)
+        outcome  (fn [granted attempted]
+                   (:grant/outcome (grant/authorize (issue granted)
+                                                    {:effect/scope (scope attempted) :usage/count 1}
+                                                    now)))
+        anywhere (assoc publish-request :publish/target-revision nil)]
+    (is (= :authorized (outcome publish-request publish-request)))
+    (is (= :authorized (outcome anywhere anywhere)))
+    (doseq [[field value] {:publish/tenant-id       (random-uuid)
+                           :publish/target          "handbook/leave"
+                           :publish/target-revision "8"
+                           :publish/payload-hash    (apply str (repeat 64 "d"))}]
+      (is (= :scope-mismatch (outcome publish-request (assoc publish-request field value)))
+          (str field)))
+    (testing "a write that expects no revision is another write than one that does"
+      (is (= :scope-mismatch (outcome anywhere publish-request)))
+      (is (= :scope-mismatch (outcome publish-request anywhere))))))
+
+(comment
+  (issue publish-request))

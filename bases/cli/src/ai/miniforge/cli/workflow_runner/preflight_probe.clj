@@ -100,7 +100,11 @@
                                                                    :workdir workdir
                                                                    :stdin stdin
                                                                    :env (merge (llm/agent-env) env))
-        content (support/decoded-preflight-content backend-config out)]
+        content (support/decoded-preflight-content backend-config out)
+        ;; The probe is a real model call; the run's ledger counts it.
+        _ (llm/record-usage! (llm/client-usage-ledger llm-client)
+                             (support/preflight-usage backend-config out
+                                                      (get-in llm-client [:config :model])))]
     (cond
       timeout-ms
       (support/failure-response :anomalies/unavailable
@@ -138,11 +142,14 @@
                                  :exit-code exit}))))
 
 (defn- ^{:stratum 1} run-claude-backend-preflight
-  [cmd-path workdir]
+  [llm-client cmd-path workdir]
   (let [{:keys [out err exit timeout-ms]} (process/run-cli-command (claude-preflight-command cmd-path)
                                                                    (support/backend-preflight-timeout-ms)
                                                                    :workdir workdir
                                                                    :env (llm/agent-env))
+        ;; A real model call, counted; Claude reports its cost, so no model is needed.
+        _ (llm/record-usage! (llm/client-usage-ledger llm-client)
+                             (support/preflight-usage (get llm/backends :claude) out nil))
         trimmed (some-> out str/trim)
         content (support/normalized-preflight-content trimmed)]
     (cond
@@ -188,5 +195,5 @@
 (defn ^{:stratum 2} run-backend-probe
   [llm-client {:keys [backend cmd-path]} workdir]
   (if (= backend :claude)
-    (run-claude-backend-preflight cmd-path workdir)
+    (run-claude-backend-preflight llm-client cmd-path workdir)
     (run-generic-backend-preflight llm-client cmd-path workdir)))

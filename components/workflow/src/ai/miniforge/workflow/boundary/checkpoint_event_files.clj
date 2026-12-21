@@ -22,6 +22,13 @@
 (def ^{:stratum 0} ^:private strict-calendar
   (.withResolverStyle (DateTimeFormatter/ofPattern "uuuuMMdd'T'HHmmss") ResolverStyle/STRICT))
 
+(defn- ^{:stratum 0} manifest-file?
+  "The event-stream manifest shares the run's directory but is never an
+   event, and its name records no time: counted, it would make the run's
+   announcements look uncertain."
+  [file]
+  (= events/manifest-filename (str (fs/file-name file))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} file-time [file]
@@ -36,7 +43,7 @@
 
 (defn- ^{:stratum 1} event-files [events-directory id]
   (when-let [directory (events/workflow-events-dir events-directory id)]
-    (fs/glob directory event-file-pattern {:hidden true})))
+    (remove manifest-file? (fs/glob directory event-file-pattern {:hidden true}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -22,45 +22,34 @@
    dispatches on, and filters pack rules by the :rules selector. Rule/
    category selector matching lives in `scan-rule-selector`.
 
-   Layer 0: Glob matching, suggest-fn building, scannable-types,
-            violation enrichment
-   Layer 1: Pack-rule filtering by the :rules option + detection config
-            conversion"
+   File selection is NOT implemented here: `:file-pred` delegates to
+   `policy-pack/path-in-scope?`, the single-path form of the scope test the
+   workflow gate reaches through `filter-applicable-rules`. Two glob implementations
+   would give a rule's declared `:exclude-globs` different meanings in the
+   gate and in a scan — `**/*.sh` covers a root-level `build.sh` under
+   policy-pack's matcher and not under java.nio's.
+
+   Layer 0: first-match replacement, scannable-types, violation enrichment
+   Layer 1: suggest-fn building, pack-rule filtering by the :rules option
+   Layer 2: detection config conversion"
   (:require [ai.miniforge.compliance-scanner.scan-rule-selector :as rule-selector]
-            [clojure.string :as str])
-  (:import [java.nio.file FileSystems Paths]))
+            [ai.miniforge.policy-pack.interface :as policy-pack]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Pack-driven detection config
-(defn- ^{:stratum 0} globs->file-pred
-  "Convert a vector of glob patterns into a file-path predicate function.
-   Uses java.nio.file.PathMatcher for standard glob matching."
-  [globs]
-  (let [fs       (FileSystems/getDefault)
-        matchers (mapv #(.getPathMatcher fs (str "glob:" %)) globs)]
-    (fn [path]
-      (let [p (Paths/get path (into-array String []))]
-        (boolean (some #(.matches ^java.nio.file.PathMatcher % p) matchers))))))
-
-(defn- ^{:stratum 0} build-suggest-fn
-  "Build a suggest function from pack detection and remediation config.
-   Uses str/replace-first with $1/$2/$3 group references for mechanical fixes."
-  [detection remediation]
-  (let [replacement (get remediation :replacement)
-        pattern-str (get detection :pattern)]
-    (cond
-      replacement
-      (let [pat (re-pattern pattern-str)]
-        (fn [matched-text]
-          (when (and matched-text pat replacement)
-            (str/replace-first matched-text pat replacement))))
-
-      (= :prepend (get remediation :type))
-      (constantly nil)
-
-      :else
-      (constantly nil))))
+(defn- ^{:stratum 0} first-match-replacement
+  "The replacement for the first match of `pat` in `text`, with $1/$2/$3
+   group references expanded, or nil when `text` is nil or has no match.
+   `replace-first` rewrites that same match, so the replacement is what lies
+   between the unchanged head and tail."
+  [pat replacement text]
+  (let [^java.util.regex.Matcher m (some->> text (re-matcher pat))]
+    (when (and m (.find m))
+      (let [replaced (str/replace-first text pat replacement)
+            tail     (- (count text) (.end m))]
+        (subs replaced (.start m) (- (count replaced) tail))))))
 
 (def ^{:stratum 0} ^:private scannable-types
   "Detection types the compliance scanner can process."
@@ -89,28 +78,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} pack-rule->detection-config
-  "Convert a compiled pack rule into the detection config format used by scan-file.
-   Returns nil for rules without :content-scan detection."
-  [rule]
-  (let [detection   (get rule :rule/detection)
-        remediation (get rule :rule/remediation)
-        globs       (get-in rule [:rule/applies-to :file-globs])]
-    (when (= :content-scan (get detection :type))
-      (cond->
-        {:rule/id       (get rule :rule/id)
-         :rule/category (get rule :rule/category)
-         :title         (get rule :rule/title)
-         :pattern       (re-pattern (get detection :pattern))
-         :file-pred     (globs->file-pred (or globs ["**/*"]))
-         :suggest-fn    (build-suggest-fn detection remediation)
-         :detect-mode   (get detection :mode :positive)}
-
-        (get detection :email-pattern)
-        (assoc :email-pattern (re-pattern (get detection :email-pattern)))
-
-        remediation
-        (assoc :remediation remediation)))))
+(defn- ^{:stratum 1} build-suggest-fn
+  "Build a suggest function from pack detection and remediation config.
+   The function takes the text the rule was matched against: the line, or the
+   whole file for a `:multiline?` rule. It returns `first-match-replacement`
+   for that text. Run on the matched text alone, a lookaround or an
+   alternation can match differently and yield a wrong replacement. Without
+   a `:replacement` it suggests nothing."
+  [detection remediation]
+  (if-let [replacement (get remediation :replacement)]
+    (partial first-match-replacement (re-pattern (get detection :pattern)) replacement)
+    (constantly nil)))
 
 (defn ^{:stratum 1} filter-pack-rules
   "Filter compiled pack rules by the :rules option.
@@ -139,3 +117,38 @@
                                       (some #(rule-selector/rule-matches-selector? rule %) requested))
                                     scannable)
       :else                 scannable)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} pack-rule->detection-config
+  "Convert a compiled pack rule into the detection config format used by scan-file.
+   Returns nil for rules without :content-scan detection.
+
+   Returns the rule's `policy-pack/scope-glob-anomaly` in place of a config
+   when one of its `:file-globs` or `:exclude-globs` does not compile. Such an
+   exclusion matches nothing, so the rule is refused rather than run on, and
+   auto-fixed in, the files it excludes. `scan` reports it under
+   `:rules-refused`."
+  [rule]
+  (let [detection   (get rule :rule/detection)
+        remediation (get rule :rule/remediation)
+        applies-to  (get rule :rule/applies-to)]
+    (when (= :content-scan (get detection :type))
+      (or (policy-pack/scope-glob-anomaly rule)
+          (cond->
+            {:rule/id       (get rule :rule/id)
+             :rule/category (get rule :rule/category)
+             :title         (get rule :rule/title)
+             :pattern       (re-pattern (get detection :pattern))
+             :file-pred     #(policy-pack/path-in-scope? applies-to %)
+             :suggest-fn    (build-suggest-fn detection remediation)
+             :detect-mode   (get detection :mode :positive)}
+
+            (get detection :email-pattern)
+            (assoc :email-pattern (re-pattern (get detection :email-pattern)))
+
+            (true? (get detection :multiline?))
+            (assoc :multiline? true)
+
+            remediation
+            (assoc :remediation remediation))))))

@@ -3,7 +3,10 @@
 ;; =============================================================================
 ;;
 ;; Normative refs: docs/architecture/rfc-ariadne-adoption.md (adoption
-;; step 3; the mapping table's Engagement row); Ariadne §2-§4. Prior
+;; step 3; the mapping table's Engagement row); Ariadne
+;; (docs/architecture/ariadne/tenancy-ownership-access.md, tag
+;; ariadne/v1.6.1) §2-§4 (engagement, relations), §6 (commissioned
+;; outputs), §7 (offboarding and the takeaway export). Prior
 ;; art: thesium-career ADR 008, where employment became a relation
 ;; rather than containment — the same shape as this.
 
@@ -43,10 +46,20 @@
 
   GROUP 3: Ended engagements do not retroactively unown anything
   Ending an engagement stops NEW work being commissioned under it. It
-  does not orphan the records already created, and it does not delete
-  them. The takeaway-export right the RFC names depends on those records
-  remaining attributable after the relationship ends; an engagement that
-  erased its history on termination would defeat the point.
+  does not orphan, unown, or delete the records already created: they
+  keep their 3c owner and their engagement id. The takeaway export
+  follows ownership, not the engagement (Ariadne §7: a person exports
+  exactly what their tenant owns), so it depends on 3c, not on this
+  slice. Ariadne §2 also has ending an engagement revoke everything
+  derived through it; derived relations and their checks are step 4, so
+  this slice records the end and refuses new commissioning only.
+
+  Canon question: Ariadne §2 defines an engagement between two parties
+  (an org and a person) and §6 gives commissioned outputs to the person
+  by default, with the commissioning tenant holding #commissioner and
+  #viewer relations. The RFC re-targets engagements to runs on a repo or
+  fleet. Whether the default local engagement counts as self-serve (§6)
+  or commissioned is unstated.
 
   DELIBERATELY NOT HERE: entitlements, quotas, or any access check
   driven by engagement status. Those are Fleet re-scope (step 4)
@@ -70,7 +83,7 @@
   "A workflow run carries an engagement id"
   "Local single-operator use creates and reuses a default engagement rather than leaving the field empty"
   "Two tenants can hold engagements against the same target simultaneously"
-  "Ending an engagement leaves prior records readable and still attributed"
+  "Ending an engagement leaves prior records owned by their 3c owner and still citing the engagement"
   "A test asserts ownership and engagement can name different tenants for one run"
   "full bb test green"]
 

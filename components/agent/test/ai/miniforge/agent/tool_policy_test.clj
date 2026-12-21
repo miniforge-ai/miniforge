@@ -26,8 +26,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.implementer.session :as impl-session]
-   [ai.miniforge.agent.planner :as planner]
-   [ai.miniforge.agent.reviewer :as reviewer]
+   [ai.miniforge.agent.planner.session :as planner-session]
+   [ai.miniforge.agent.reviewer.session :as reviewer-session]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.tool-policy :as policy]
    [ai.miniforge.agent.tool-supervisor :as sut]))
@@ -254,9 +254,9 @@
 (deftest ^{:stratum 2} disallowed-native-tools-stay-denied-test
   (testing "every tool a role's --disallowedTools list removes is refused by the hook too"
     (doseq [[role tools] {:implementer @#'impl-session/implementer-disallowed-tools
-                          :planner     @#'planner/planner-disallowed-tools
+                          :planner     @#'planner-session/planner-disallowed-tools
                           :tester      @#'tester/tester-disallowed-tools
-                          :reviewer    @#'reviewer/reviewer-disallowed-tools}
+                          :reviewer    @#'reviewer-session/reviewer-disallowed-tools}
             tool tools]
       (is (= "deny" (decision role tool {})) (str role " " tool)))))
 

@@ -40,6 +40,32 @@
 
 (def ^{:stratum 0} ^:dynamic *run-id* nil)
 
+(def ^{:stratum 0} ^:private conflict-path
+  "File every conflicting parent in a test adds with its own content, so
+   merging any two of them stops on an add/add conflict."
+  "src/conflict.txt")
+
+(defn- ^{:stratum 0} resolution-content
+  "What the mock resolution agent writes for the conflict at `step`, so a
+   test can tell which resolution a merged tree holds."
+  [step]
+  (str "resolved at step " step "\n"))
+
+(def ^{:stratum 0} ^:private three-parent-branches
+  "Registry entries for parents :a, :b, :c on branches task-a, task-b, task-c."
+  {:a {:branch "task-a"}
+   :b {:branch "task-b"}
+   :c {:branch "task-c"}})
+
+(def ^{:stratum 0} ^:private sequential-three-parent-task
+  "A :sequential-merge task over the parents in `three-parent-branches`."
+  {:task/id "task-d"
+   :task/deps [:a :b :c]
+   :task/merge-strategy :sequential-merge})
+
+(defn- ^{:stratum 0} with-edit-fn [ctx edit-fn]
+  (assoc ctx :dag/resolution-overrides {:agent-edit-fn edit-fn}))
+
 (defn- ^{:stratum 0} branch-registry [entries]
   (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries)))
 
@@ -84,6 +110,32 @@
   (run-git! *repo* "checkout" "-b" branch-name "main")
   (commit-file! *repo* path content (str "edit on " branch-name))
   (run-git! *repo* "checkout" "main"))
+
+(defn- ^{:stratum 1} tree-paths [commit-sha]
+  (-> (run-git! *repo* "ls-tree" "-r" "--name-only" commit-sha)
+      :out
+      str/trim
+      str/split-lines
+      set))
+
+(defn- ^{:stratum 1} file-at [commit-sha path]
+  (:out (run-git! *repo* "show" (str commit-sha ":" path))))
+
+(defn- ^{:stratum 1} step-resolving-edit-fn
+  "Mock agent-edit-fn that resolves the conflict on `conflict-path` with
+   `resolution-content` for the conflicting step and stages it, as the
+   real agent leaves its edits. With `resolve-step?`, a conflict at a step
+   it rejects is left as it is, as the no-op stub agent leaves it.
+   Records each conflict input in `seen`."
+  ([seen] (step-resolving-edit-fn seen (constantly true)))
+  ([seen resolve-step?]
+   (fn [worktree conflict _iteration]
+     (swap! seen conj conflict)
+     (if (resolve-step? (:merge/step conflict))
+       (do (spit (str worktree "/" conflict-path) (resolution-content (:merge/step conflict)))
+           (run-git! worktree "add" conflict-path)
+           {:edits/applied 1})
+       {:edits/applied 0}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -457,6 +509,60 @@
              (:anomaly/category result)))
       (is (= :sequential-merge (:merge/strategy result))
           "strategy keyword preserved through resolution loop terminal"))))
+
+(deftest ^{:stratum 2} sequential-merge-resumes-after-a-resolved-conflict-test
+  (testing "given a :sequential-merge whose first step conflicts and is
+            resolved → the parents after that step still merge, so the
+            published base carries the third parent's file"
+    (create-parent-branch! "task-a" conflict-path "from a\n")
+    (create-parent-branch! "task-b" conflict-path "from b\n")
+    (create-parent-branch! "task-c" "src/c.txt" "from c\n")
+    (let [seen (atom [])
+          ctx (with-edit-fn (ctx-with-registry three-parent-branches) (step-resolving-edit-fn seen))
+          result (dag-orch/merge-parent-branches! ctx sequential-three-parent-task)
+          commit-sha (get-in result [:data :commit-sha])]
+      (is (dag/ok? result))
+      (is (true? (get-in result [:data :resolved?])))
+      (is (= [1] (map :merge/step @seen))
+          "only the first step conflicted")
+      (is (contains? (tree-paths commit-sha) "src/c.txt")
+          "the parent after the resolved step is in the base")
+      (is (= (resolution-content 1) (file-at commit-sha conflict-path))
+          "the resolution survives the later merge step"))))
+
+(deftest ^{:stratum 2} sequential-merge-resolves-each-conflicting-step-test
+  (testing "given a :sequential-merge where every step conflicts → each
+            conflict is resolved in turn and the base holds the last one"
+    (create-parent-branch! "task-a" conflict-path "from a\n")
+    (create-parent-branch! "task-b" conflict-path "from b\n")
+    (create-parent-branch! "task-c" conflict-path "from c\n")
+    (let [seen (atom [])
+          ctx (with-edit-fn (ctx-with-registry three-parent-branches) (step-resolving-edit-fn seen))
+          result (dag-orch/merge-parent-branches! ctx sequential-three-parent-task)
+          commit-sha (get-in result [:data :commit-sha])]
+      (is (dag/ok? result))
+      (is (= [1 2] (map :merge/step @seen))
+          "step 2 conflicted against step 1's resolution and was resolved")
+      (is (= 2 (get-in result [:data :resolution-iterations]))
+          "iterations sum over both resolutions")
+      (is (= (resolution-content 2) (file-at commit-sha conflict-path))))))
+
+(deftest ^{:stratum 2} sequential-merge-fails-on-a-later-unresolvable-conflict-test
+  (testing "given a :sequential-merge whose step 1 conflict is resolved and
+            whose step 2 conflict is not → the unresolvable anomaly is
+            returned and no base ref is written for step 1's resolution"
+    (create-parent-branch! "task-a" conflict-path "from a\n")
+    (create-parent-branch! "task-b" conflict-path "from b\n")
+    (create-parent-branch! "task-c" conflict-path "from c\n")
+    (let [seen (atom [])
+          ctx (with-edit-fn (ctx-with-registry three-parent-branches)
+                            (step-resolving-edit-fn seen #{1}))
+          result (dag-orch/merge-parent-branches! ctx sequential-three-parent-task)]
+      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category result)))
+      (is (= #{1 2} (set (map :merge/step @seen)))
+          "step 1 was resolved before step 2 conflicted")
+      (is (str/blank? (:out (run-git! *repo* "for-each-ref" "refs/miniforge/dag-base/")))
+          "no namespaced base ref"))))
 
 (use-fixtures :each temp-repo-fixture)
 

@@ -47,14 +47,17 @@
             workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-name-prefix container-name-uuid-slice copy-from-container copy-to-container
-            create-container exec-in-container inspect-container remove-container stop-container]]
+            container-git-count create-container exec-in-container inspect-container remove-container
+            stop-container]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-stop-timeout]]
+    :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]))
 
@@ -175,11 +178,26 @@
 
   (execute! [_this environment-id command opts]
     (try
-      (exec-in-container descriptor environment-id command
-                         (with-git-credentials
-                           opts (delay (remote-credential-env descriptor git-remotes environment-id))))
+      ;; The credential lookup runs within the call's deadline, and the
+      ;; command gets what is left of it.
+      (let [started (System/nanoTime)
+            until (exec-deadline started opts)]
+        (exec-in-container descriptor environment-id command
+                           (with-git-credentials
+                             opts (delay (remote-credential-env descriptor git-remotes environment-id until))
+                             (delay (container-git-count descriptor environment-id until)))
+                           started))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
+
+  (exec-argv [_this environment-id command opts]
+    (if (seq (:env opts))
+      (result/err :env-unsupported
+                  (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
+      ;; execute!'s deadline, its default included (`exec-deadline`).
+      (result/ok {:argv (apply runtime-cmd descriptor
+                               (exec-args environment-id command opts
+                                          (get opts :timeout-ms default-exec-timeout-ms) []))})))
 
   (copy-to! [_this environment-id local-path remote-path]
     (try
@@ -212,14 +230,14 @@
         (result/ok {:status :unknown :error (.getMessage e)}))))
 
   (persist-workspace! [_this environment-id opts]
-    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id))
+    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
       (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id))))
 
   (restore-workspace! [_this environment-id opts]
-    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id))
+    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]

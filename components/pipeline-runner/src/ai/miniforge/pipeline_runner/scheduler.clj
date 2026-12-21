@@ -17,14 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.scheduler
   "One scheduling step: run the next ready stage with its collected inputs,
-   inject any spawned children, and record the result in the run atom."
+   wire in the children its result says it spawned, and record the result
+   in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.pipeline-runner.connector-stage
-             :refer [cursor-entry execute-ingest-stage execute-publish-stage]]
-            [ai.miniforge.pipeline-runner.processing-stage
-             :refer [execute-transform-stage execute-validate-stage]]
-            [ai.miniforge.pipeline-runner.spawn
-             :refer [generate-spawns inject-spawned-stages!]]))
+            [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
+            [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
+            [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,61 +34,61 @@
     (dag/transition-task! run-atom task-id :skipped nil)))
 
 (defn- ^{:stratum 0} collect-inputs
-  "Collect input datasets and flattened records produced by upstream stages."
+  "What the stages upstream of `stage-def` produced: the :records, in the
+   order the stage lists those stages, and the same records by stage name
+   under :datasets. Stages spawned by different parents may share a name, and
+   then share a dataset."
   [stage-def stage-map stage-outputs]
-  (let [dep->dataset (fn [dep-id]
-                       (when-let [recs (get stage-outputs dep-id)]
-                         [(get-in stage-map [dep-id :stage/name]) recs]))
-        datasets    (into {} (keep dep->dataset) (:stage/dependencies stage-def))]
-    {:datasets datasets
-     :records  (vec (mapcat val datasets))}))
-
-(defn- ^{:stratum 0} run-stage
-  "Dispatch to the appropriate stage executor based on :stage/family."
-  [stage-def connectors context input-datasets input-records]
-  (case (:stage/family stage-def)
-    :ingest   (execute-ingest-stage stage-def connectors context)
-    :publish  (execute-publish-stage stage-def connectors
-                                     (assoc context :publish/datasets input-datasets)
-                                     input-records)
-    :validate (execute-validate-stage stage-def input-records)
-    (execute-transform-stage stage-def context input-records)))
+  (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
+                       :let   [records (get stage-outputs dep-id)]
+                       :when  records]
+                   [(get-in stage-map [dep-id :stage/name]) records])]
+    {:datasets (reduce (fn [datasets [stage-name records]]
+                         (update datasets stage-name (fnil into []) records))
+                       {}
+                       produced)
+     :records  (into [] (mapcat second) produced)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} apply-stage-result!
-  "Update run-atom based on stage result. Skips remaining tasks on failure."
+  "Update run-atom based on stage result. A stage that did not complete
+   (failed or cancelled) fails its task and skips the remaining tasks."
   [run-atom stage-id result]
-  (if (= :failed (:status result))
+  (if (= :completed (:status result))
+    (dag/mark-completed! run-atom stage-id nil)
     (do
       (dag/mark-failed! run-atom stage-id {:reason (:error-message result)} nil)
-      (skip-remaining-tasks! run-atom))
-    (dag/mark-completed! run-atom stage-id nil)))
+      (skip-remaining-tasks! run-atom))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} step-pipeline
   "Execute the next ready stage. Returns [stage-outputs stage-runs cursors stage-map].
-   If the stage defines a :stage/spawn-fn, spawned child tasks are injected into
+   Its stage run lists the stages it waited for under :stage/dependencies,
+   children spawned during the run included.
+   The children a stage's result lists under :stage/spawns are injected into
    the run-atom and stage-map before the parent is marked complete."
   [run-atom stage-map connectors context stage-outputs stage-runs cursors]
   (let [stage-id  (first (dag/ready-tasks @run-atom))
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        {:keys [datasets records]} (collect-inputs stage-def stage-map stage-outputs)
-        result    (run-stage stage-def connectors context datasets records)
+        inputs    (collect-inputs stage-def stage-map stage-outputs)
+        result    (execute-stage stage-def connectors context inputs)
+        waited-on (vec (:stage/dependencies stage-def))
 
-        ;; Inject spawned child stages before marking parent terminal so they
-        ;; depend on parent-id and become ready once parent completes.
-        spawns         (when (= :completed (:status result))
-                         (generate-spawns stage-def context (:records result)))
-        new-stage-map  (if (seq spawns)
-                         (inject-spawned-stages! run-atom stage-map spawns stage-def)
+        ;; Inject the children the stage decided on before marking parent
+        ;; terminal so they depend on parent-id and become ready once parent
+        ;; completes.
+        children       (:stage/spawns result)
+        new-stage-map  (if (seq children)
+                         (inject-spawned-stages! run-atom stage-map children stage-id)
                          stage-map)
         _              (apply-stage-result! run-atom stage-id result)]
     [(if (:records result) (assoc stage-outputs stage-id (:records result)) stage-outputs)
-     (conj stage-runs (dissoc result :records :cursor))
+     (conj stage-runs (-> (dissoc result :records :cursor)
+                          (assoc :stage/dependencies waited-on)))
      (if (:cursor result)
        (assoc cursors stage-id (cursor-entry stage-def (:schema-name result) (:cursor result)))
        cursors)

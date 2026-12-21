@@ -24,7 +24,7 @@
   "Gate denial — fix before resubmitting"
 
   :prompt/gate-failure-files
-  "files still referencing it:"
+  "files to fix:"
 
   :prompt/gate-failures-intro
   "Your previous attempt was DENIED by deterministic gates. The same change resubmitted unchanged will be denied again. Fix every item below (search the whole repo when a stale reference is named), then resubmit:"
@@ -36,9 +36,21 @@
   :prompt/earlier-gate-failures-intro
   "Gates denied the items below in earlier rounds of this task. The current code may already fix them. Your change this round must keep every one of them fixed; do not reintroduce any of them:"
 
+  ;; Implementer prompt — warnings the gates raised on the previous attempt
+  :prompt/gate-warnings-header
+  "Gate warnings — check these"
+
+  :prompt/gate-warnings-intro
+  "The gates raised the warnings below on your previous attempt. A warning does not deny on its own. Check each one against the code and fix the ones the code bears out:"
+
   ;; task->text section headers
   :prompt/plan-header             "Plan"
   :prompt/intent-header           "Intent"
+  :prompt/task-files-header       "Task Paths"
+  :prompt/task-files-intro
+  "These are this task's paths, each written as an EDN string; a directory covers the files under it. When the workflow reviews the task, the reviewer judges these paths and every other file the task changes; it records its findings on unchanged files outside these paths as out-of-scope observations, not as review issues. The paths do not limit the automated checks. Use exactly the path each string denotes: do not put a listed file's work under another name unless the task description or acceptance criteria ask for that name. The task description and acceptance criteria say whether to create, edit, delete or rename each file:"
+  :prompt/acceptance-criteria-header "Acceptance Criteria"
+  :prompt/acceptance-criteria-intro  "The task is done when each of these holds:"
   :prompt/phase-handoff-header    "Phase Handoff (MUST FIX)"
   :prompt/phase-handoff-intro
   "The previous phase emitted this structured repair request. Treat it as the durable phase-transition contract for this attempt:"
@@ -63,6 +75,7 @@
   :error/llm-failed               "LLM call failed"
   :error/llm-max-total-exceeded   "Implement turn was cut at the LLM run ceiling (:max-total-ms) before it finished; files written before the cut were not promoted"
   :error/llm-max-turns-exceeded   "Implement turn exhausted the --max-turns budget before it finished; files written before the cut were not promoted"
+  :error/session-stopped          "Implement turn was stopped by the caller's check after the session; the files it wrote were not read"
   :error/no-llm-backend           "No LLM backend provided"
   :error/unverified-already-implemented
   "Implementer claimed :already-implemented without artifact evidence after prior review or verify failures"

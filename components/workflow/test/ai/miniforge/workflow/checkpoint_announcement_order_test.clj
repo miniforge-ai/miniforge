@@ -59,9 +59,10 @@
       :invalid-snowflake (archive! directory "ffffffffffffffff__000000000001.transit.json" (announcement id old))
       :conflicting-tie (archive! directory tied-legacy-name (announcement id old))
       :same-location-tie (archive! directory tied-legacy-name (announcement id current))
+      :manifest (spit (fs/file directory events/manifest-filename) "{\"status\":\"active\"}")
       :mixed nil)
     (is (true? (events/retention-hold ::gc/checkpoint (str id) events-dir)))
-    (if (#{:mixed :same-location-tie} kind)
+    (if (#{:mixed :same-location-tie :manifest} kind)
       (is (= current (announcements/latest events-dir id)))
       (is (anomaly/anomaly? (gc/run-checkpoint-root id events-dir))))))
 
@@ -87,5 +88,8 @@
 
 (deftest ^{:stratum 2} agreeing-locators-in-a-timestamp-tie-do-not-create-false-uncertainty
   (fixture/call-with-temp-checkpoint-root (partial verify-ordering :same-location-tie)))
+
+(deftest ^{:stratum 2} the-run-manifest-beside-the-events-is-not-an-unknown-file
+  (fixture/call-with-temp-checkpoint-root (partial verify-ordering :manifest)))
 
 (comment ::mixed-retained-filename-order)

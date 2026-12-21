@@ -19,6 +19,9 @@
   "Tests for injecting mechanical tool gates into the policy-pack registry."
   (:require
    [ai.miniforge.gate.capabilities :as sut]
+   [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
+   [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.gate.lint.check-test :as lint-test]
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [clojure.test :refer [deftest is testing]]))
 
@@ -60,6 +63,36 @@
       (is (some? result))
       (is (= :capability (:type result)))
       (is (= :syntax (:capability result))))))
+
+(deftest ^{:stratum 0} scoped-syntax-capability-reads-only-its-files-test
+  (testing "a :syntax rule scoped to src/** is not failed by a broken changed file outside it"
+    (let [dir  (temp-git-repo {"src/core.clj" "(ns core)\n"})
+          rule {:rule/id :test/syntax :rule/enabled? true :rule/severity :critical
+                :rule/applies-to {:phases #{:verify} :file-globs ["src/**"]}
+                :rule/detection {:type :capability :capability :syntax}
+                :rule/enforcement {:action :hard-halt :message "does not read"}}
+          ctx  {:policy-packs [{:pack/id "p" :pack/name "P" :pack/rules [rule]}]
+                :execution/worktree-path dir}
+          code (fn [content] {:code/files [{:path "src/core.clj" :content content :action :modify}]})]
+      (spit (str dir "/src/core.clj") "(ns core)\n(def x 1)\n")
+      (spit (str dir "/scratch.clj") "(ns scratch\n")
+      (is (gate/passed? (gate/check-gate :policy-verify (code "(ns core)\n(def x 1)\n") ctx)))
+      (is (not (gate/passed? (gate/check-gate :policy-verify (code "(ns core)\n(def x\n") ctx)))
+          "a broken file in its scope still fails it"))))
+
+(deftest ^{:stratum 0} lint-capability-runs-the-declared-linters-test
+  (sut/register-mechanical-capabilities!)
+  (testing "described as the repository's declared linters, not one tool"
+    (is (= :declared-linters (get-in (policy-pack/get-capability :lint) [:meta :tool]))))
+  (testing "a rule's per-file artifact is denied by the declared linter for that file"
+    (let [dir   (temp-git-repo lint-test/declared-base)
+          base  (head-of dir)
+          _     (lint-test/write! dir {"src/wide.clj" lint-test/wide-src})
+          check (:check (policy-pack/get-capability :lint))
+          v     (check {:artifact/path "src/wide.clj" :code/base-refs [base]}
+                       {:execution/worktree-path dir})]
+      (is (= [:lint "src/wide.clj"] [(:capability v) (:artifact-path v)]))
+      (is (= :stratum-lint (-> v :matches first :linter))))))
 
 (deftest ^{:stratum 0} format-capability-surfaces-format-drift-test
   (testing "unformatted content surfaces as a deterministic format violation"

@@ -31,18 +31,23 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} enumerate-conflicts
-  "Parse `git ls-files --unmerged` output into a per-path summary
+  "Parse `git ls-files --unmerged -z` output into a per-path summary
    `[{:path <path> :stages [<stage>...]}]`.
 
    `git ls-files --unmerged` emits one line per stage entry per
    conflicted path (typically stages 1/2/3 = base/ours/theirs); we
    collapse to one entry per path with the observed stages so the
    resolution sub-workflow (Stage 2) sees each conflicted path once
-   alongside which stages git surfaced for it."
+   alongside which stages git surfaced for it.
+
+   `-z` keeps paths verbatim. Without it git C-quotes names with
+   non-ASCII bytes, double quotes, backslashes or control characters,
+   and no file in the worktree has the quoted name."
   [worktree-path]
-  (let [r (merge-git/run-git worktree-path "ls-files" "--unmerged")
+  (let [r (merge-git/run-git worktree-path "ls-files" "--unmerged" "-z")
         lines (when (zero? (:exit r))
-                (->> r :out str str/split-lines (remove str/blank?)))]
+                (->> (str/split (str (:out r)) #"\u0000")
+                     (remove empty?)))]
     (->> lines
          (map anomaly/parse-unmerged-line)
          anomaly/summarize-conflicts-by-path)))
@@ -102,28 +107,28 @@
 
 (defn ^{:stratum 2} run-sequential-merge!
   "The :sequential-merge strategy: pairwise merges in plan-declaration
-   order. Each step is a two-parent `ort` merge. Spec §4.2.
+   order, from `first-step` on. Step k is a two-parent `ort` merge of
+   parent k into HEAD, so N parents take steps 1 through N-1. Spec §4.2.
 
-   Returns response/success on the full chain (with HEAD's sha after
-   all parents merged) or the conflict anomaly on the first step that
-   conflicts. The conflict anomaly's :merge/strategy is preserved as
-   :sequential-merge so downstream consumers see what was actually
-   attempted."
-  [worktree-path task-id parents input-key strategy]
-  (let [pairwise-parents (rest parents)
-        total-steps      (count pairwise-parents)]
-    (loop [remaining pairwise-parents
-           step 1]
-      (if-not (seq remaining)
-        ;; All steps committed cleanly; HEAD is the final merge commit.
+   Returns response/success with HEAD's sha once the last step has
+   merged, or the anomaly of the first step that fails, with that step
+   as `:merge/step`. Once a conflict at step k is resolved and
+   committed, a call from step k+1 merges the remaining parents onto
+   the resolution commit. The anomaly's :merge/strategy stays
+   :sequential-merge so downstream consumers see what was attempted."
+  [worktree-path task-id parents input-key strategy first-step]
+  (let [total-steps (dec (count parents))]
+    (loop [step first-step]
+      (if (> step total-steps)
         (head-sha-or-anomaly worktree-path task-id)
-        (let [parent (first remaining)
+        (let [parent (nth parents step)
               message (anomaly/sequential-step-message task-id step total-steps parent)
               merge-args (concat ["merge" "-s" "ort"]
                                  (anomaly/pinned-merge-flags message)
                                  [(:commit-sha parent)])
               r (apply merge-git/run-git worktree-path merge-args)]
           (if (zero? (:exit r))
-            (recur (rest remaining) (inc step))
-            (merge-failure-anomaly worktree-path task-id strategy parents
-                                   input-key r)))))))
+            (recur (inc step))
+            (assoc (merge-failure-anomaly worktree-path task-id strategy parents
+                                          input-key r)
+                   :merge/step step)))))))

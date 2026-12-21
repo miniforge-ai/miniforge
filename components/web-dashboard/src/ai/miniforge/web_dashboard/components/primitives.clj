@@ -98,23 +98,16 @@
   "Metric card for dashboard with large value and label.
 
    Options:
-   - :trend - :up, :down, :neutral (optional)
    - :class - additional CSS classes
-   - :href - navigation link (optional)
+   - :href - navigation target; the card then renders as a link (optional)
 
-   Example: (stat-card \"47\" \"PRs\" {:trend :up :href \"/fleet\"})"
-  [value label & [{:keys [trend href] :as opts}]]
-  [:div (merge {:class (build-class opts "stat-card")}
-               (when href {:onclick (str "location.href='" href "'")}))
-   [:div.stat-value value]
-   [:div.stat-label label]
-   (when trend
-     [:div.stat-trend {:class (name trend)}
-      (case trend
-        :up "↑"
-        :down "↓"
-        :neutral "→"
-        "")])])
+   Example: (stat-card \"47\" \"PRs\" {:href \"/fleet\"})"
+  [value label & [{:keys [href] :as opts}]]
+  (let [tag (if href :a :div)]
+    [tag (merge {:class (build-class opts "stat-card")}
+                (when href {:href href}))
+     [:div.stat-value value]
+     [:div.stat-label label]]))
 
 (defn ^{:stratum 1} progress-bar
   "Progress bar component showing completion percentage.

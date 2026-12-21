@@ -240,8 +240,16 @@
    - :policy-packs - the packs the pack gates evaluate. Without it,
      :policy-verify and :policy-review use the shipped standards pack, and
      :policy-pack blocks.
+   - :resume-from - a resume's {:from-state :from-phase :skipping}. The run
+     publishes :workflow/resumed with these facts as its start event, never
+     :workflow/started (N3 §3.21). A refused publication fails the run, as a
+     refused :workflow/started does.
    - :checkpoint/root - where checkpoints are written; the default is the
-     configured root under the user's home."
+     configured root under the user's home.
+   - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is
+     held and before anything else runs. A start refused because the run
+     is live never calls it, so what a caller publishes there (a resume's
+     event) is published only by the run's owner."
   pipeline/run-pipeline)
 
 (def ^{:stratum 0} build-pipeline
@@ -435,7 +443,14 @@
 
 (def ^{:stratum 0} create-event-trigger
   "Subscribe to an event stream and fire workflows on matching events. Args:
-   [event-stream trigger-config opts]. Returns
+   [event-stream trigger-config opts]; `opts` reach each run, an
+   optional :prepare-run-opts (fn [workflow opts]) in them returns the
+   options for one run of the loaded workflow, an optional
+   :release-run-opts (fn [run-opts]) is called with those options when
+   the run ends, however it ends, and an optional :on-run-failure
+   (fn [run-spec throwable]) is called when a run throws or returns a
+   failed context. Throws an :invalid-input anomaly, before subscribing,
+   when config/workflow/trigger/defaults.edn fails its schema. Returns
    {:subscriber-id keyword :stop-fn (fn [])}."
   configurable/create-event-trigger)
 
@@ -446,8 +461,11 @@
   configurable/create-merge-trigger)
 
 (def ^{:stratum 0} stop-trigger!
-  "Stop a trigger: unsubscribe and cancel pending work. Args:
-   [trigger-handle] (the map returned by create-event-trigger). Returns nil."
+  "Stop a trigger: unsubscribe, cancel its runs, and wait up to
+   :run-stop-timeout-ms (config/workflow/trigger/defaults.edn) for runs
+   already running to end, since a cancelled run still cleans up. Args:
+   [trigger-handle] (the map returned by create-event-trigger). Returns
+   the run-specs of runs still running when the wait ended."
   configurable/stop-trigger!)
 
 (def ^{:stratum 0} load-state-profile-provider

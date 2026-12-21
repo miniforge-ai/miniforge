@@ -31,6 +31,12 @@
 (def ^{:stratum 0} ^:private md-rule
   {:rule/id :test/md :rule/applies-to {:file-globs ["**/*.md"]}})
 
+(def ^{:stratum 0} ^:private shell-rule
+  "Scoped like the bb-over-shell rule (740): shell scripts, minus fixtures."
+  {:rule/id :test/sh
+   :rule/applies-to {:file-globs ["**/*.sh"]
+                     :exclude-globs ["examples/demo-polyglot-repo/**" "**/fixtures/**"]}})
+
 (defn- ^{:stratum 0} paths-context
   "A rule-filter context whose artifact spans `paths`."
   [& paths]
@@ -65,3 +71,21 @@
     (is (not (registry-support/rule-applies? clj-rule (paths-context "README.md"))))
     (is (registry-support/rule-applies?
          clj-rule {:artifact {:artifact/path "src/core.clj"}}))))
+
+(deftest ^{:stratum 1} exclude-globs-remove-matching-paths-test
+  (testing "a path an exclude glob matches is out of scope, though a file
+            glob matches it"
+    (is (not (applicability/rule-applies-to-artifact?
+              shell-rule {:artifact/path "examples/demo-polyglot-repo/scripts/setup.sh"})))
+    (is (not (applicability/rule-applies-to-artifact?
+              shell-rule {:artifact/path "components/x/test/fixtures/run.sh"}))))
+  (testing "other paths stay in scope, including the rest of examples/"
+    (is (applicability/rule-applies-to-artifact?
+         shell-rule {:artifact/path "examples/demo/run-demo.sh"}))
+    (is (applicability/rule-applies-to-artifact?
+         shell-rule {:artifact/paths ["examples/demo-polyglot-repo/run-demo.sh"
+                                      "scripts/build.sh"]})))
+  (testing "the registry's rule-applies? honours exclude globs too"
+    (is (not (registry-support/rule-applies?
+              shell-rule (paths-context "examples/demo-polyglot-repo/scripts/setup.sh"))))
+    (is (registry-support/rule-applies? shell-rule (paths-context "scripts/build.sh")))))

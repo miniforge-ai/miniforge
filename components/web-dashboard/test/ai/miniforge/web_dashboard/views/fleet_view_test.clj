@@ -28,7 +28,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} mock-layout [title body]
+(defn ^{:stratum 0} mock-layout [_pane title body]
   [:html [:head [:title title]] [:body body]])
 
 (defn ^{:stratum 0} flat-strings
@@ -143,10 +143,14 @@
   (testing "fleet-view contains action buttons"
     (let [fleet-state {:summary {} :trains [] :last-sync nil}
           result (sut/fleet-view mock-layout fleet-state)]
-      (is (contains-string? result "Run Workflow"))
+      (is (contains-string? result "Run workflow"))
       (is (contains-string? result "Repo"))
-      (is (contains-string? result "Discover Repos"))
-      (is (contains-string? result "Sync PRs")))))
+      (is (contains-string? result "Discover repos"))
+      (is (contains-string? result "Sync PRs"))))
+  (testing "no button stands in for an action the server cannot run"
+    (let [result (sut/fleet-view mock-layout {:summary {} :trains [] :last-sync nil})]
+      (is (not (contains-string? result "Review All PRs")))
+      (is (not (contains-string? result "alert("))))))
 
 ;; ============================================================================
 ;; train-detail-view with dependencies
@@ -238,15 +242,17 @@
       (is (contains-string? result "#20")))))
 
 (deftest ^{:stratum 2} train-detail-view-actions-test
-  (testing "Train detail renders Pause and Merge Next buttons"
+  (testing "Train detail renders Pause, and Merge Next when a PR is ready"
     (let [train-id (random-uuid)
           train {:train/id train-id
                  :train/name "Action Train"
                  :train/description "Test actions"
-                 :train/prs []}
+                 :train/prs [{:pr/number 5 :pr/repo "acme/app" :pr/title "Ready"
+                              :pr/status :approved :pr/ci-status :passed :pr/merge-order 1}]
+                 :train/ready-to-merge [5]}
           result (sut/train-detail-view mock-layout train)]
       (is (contains-string? result "Pause"))
-      (is (contains-string? result "Merge Next"))
+      (is (contains-string? result "Merge next"))
       ;; API endpoints include train-id
       (is (contains-string? result (str train-id))))))
 

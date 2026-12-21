@@ -25,29 +25,25 @@
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as r-artifact]
+   [ai.miniforge.agent.reviewer.combine :as r-combine]
+   [ai.miniforge.agent.reviewer.session :as r-session]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.response.interface :as response]
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Regression-floor constants
-(def ^{:stratum 0} ^:private min-stagnation-threshold-ms
-  "Floor for the reviewer main-turn :stagnation-threshold-ms. Below this,
-   Opus's pre-first-chunk think on heavy review prompts (8+ files,
-   50–100k tokens) trips stagnation before the first structured-EDN
-   chunk lands. This is the regression floor PR #783 establishes; a
-   future drop below it would reintroduce the false-stagnation
-   rejection observed on the 2026-05-04 dogfood."
-  180000)
-
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the reviewer main-turn :max-total-ms. Below this, long
-   but legitimate reviews are killed mid-turn."
-  600000)
+  "Floor for the reviewer's :max-total-ms, which bounds a whole review.
+   Below this, long but legitimate reviews are killed mid-turn: one
+   turn at the 32,000-token output cap takes about 540s, and a review
+   that reaches the cap needs a second turn."
+  1200000)
 
 (def ^{:stratum 0} ^:private unparseable-output-token-count
   42)
@@ -66,6 +62,12 @@
 
 (def ^{:stratum 0} ^:private wrapped-timeout-elapsed-ms
   120228)
+
+(def ^{:stratum 0} ^:private hard-limit-max-total-ms
+  1200000)
+
+(def ^{:stratum 0} ^:private hard-limit-elapsed-ms
+  1200412)
 
 (def ^{:stratum 0} ^:private backend-timeout-stop-reason
   "timeout")
@@ -129,7 +131,7 @@
 
 (deftest ^{:stratum 0} split-review-failure-normalizes-response-map-test
   (testing "aggregate tokens are added to a valid failed response map"
-    (let [combined (#'reviewer/combine-normalized-review-results
+    (let [combined (r-combine/combine-normalized-review-results
                     [{:parsed-content nil
                       :content "failed"
                       :tokens 3
@@ -138,13 +140,45 @@
              (:response combined)))))
   (testing "absent and malformed failed responses become maps"
     (doseq [response [nil false :not-a-map 42 []]
-            :let [combined (#'reviewer/combine-normalized-review-results
+            :let [combined (r-combine/combine-normalized-review-results
                             [{:parsed-content nil
                               :content "failed"
                               :tokens 3
                               :response response}])]]
       (is (= {:tokens 3} (:response combined))
           (str "normalized " (pr-str response))))))
+
+(deftest ^{:stratum 0} split-review-failure-keeps-every-split-usage-marker-test
+  (testing "a later split refused: the failed result keeps the markers of earlier, parsed splits; the refused split spent nothing and marks nothing"
+    (let [refused {:parsed-content nil :content "" :tokens 0 :cost-usd nil
+                   :usage-unavailable? false :cost-unavailable? false
+                   :response {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}}
+          split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
+                                    :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
+                                   extra))
+          combined #(r-combine/combine-normalized-review-results [(split {}) (split %) refused])]
+      (doseq [[extra usage? cost? why]
+              [[{:tokens 0 :usage-unavailable? true :cost-usd 0.02M} true false "usage unreported, its cost reported"]
+               [{:cost-usd 0.01M :cost-unavailable? true} false true "only part of its cost reported"]
+               [{:tokens 0 :usage-unavailable? true :cost-usd nil} true true "neither usage nor cost reported"]
+               [{:tokens 40 :cost-usd nil} false true "exact usage reported, no cost"]
+               [{} false false "every split that spent tokens reported its cost"]
+               [{:tokens nil :cost-usd nil} false false "no token count, as a response with :tokens nil gives, and no cost"]]
+              :let [result (combined extra)]]
+        (is (= "cursor-allowlist-refused" (get-in result [:response :error :type])) why)
+        (is (= usage? (:usage-unavailable? result)) why)
+        (is (= cost? (:cost-unavailable? result)) why)))))
+
+(deftest ^{:stratum 0} split-review-success-keeps-every-split-usage-marker-test
+  (testing "every split parsed: the merged review holds the splits' tokens, cost and markers"
+    (let [split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
+                                    :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
+                                   extra))
+          spend #(select-keys (r-combine/combine-normalized-review-results [(split {}) (split %)])
+                              [:tokens :cost-usd :usage-unavailable? :cost-unavailable?])]
+      (is (= {:tokens 10 :cost-usd 0.10M :usage-unavailable? false :cost-unavailable? false} (spend {})))
+      (is (= {:tokens 5 :cost-usd 0.05M :usage-unavailable? true :cost-unavailable? true}
+             (spend {:tokens 0 :cost-usd nil :usage-unavailable? true}))))))
 
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
@@ -187,7 +221,7 @@
 
 (defn- ^{:stratum 0} adaptive-timeout-message
   [elapsed-ms]
-  (str "Adaptive timeout: Stagnation timeout: no progress for "
+  (str "Adaptive timeout: No stream output for "
        elapsed-ms
        "ms"))
 
@@ -256,16 +290,45 @@
        " :review/summary \"mixed\"}\n"
        "```"))
 
+;; Linux dogfood run 32: a DAG task planned to change one file also moved a
+;; vector into two others, and review approved a blocking defect in one of
+;; them as an out-of-scope observation.
+(def ^{:stratum 0} ^:private planned-file
+  "components/agent/src/ai/miniforge/agent/artifact_session/cli_config.clj")
+
+(def ^{:stratum 0} ^:private unplanned-file
+  "components/agent/resources/config/agent/tool-policy.edn")
+
+(def ^{:stratum 0} ^:private untouched-file
+  "components/agent/src/ai/miniforge/agent/tool_supervisor.clj")
+
+(defn- ^{:stratum 0} blocking-issue [file description]
+  {:severity :blocking :file file :description description})
+
+(defn- ^{:stratum 0} review-content
+  "The LLM's reply carrying `review` as the reviewer prompt asks for it."
+  [review]
+  (str "```clojure\n" (pr-str review) "\n```"))
+
+(defn- ^{:stratum 0} dag-review-input
+  "Review input as `build-review-task` builds it for a DAG task: the plan's
+   files at `:task/files-in-scope`, the curated artifact at `:task/artifact`."
+  [planned written]
+  (let [files (mapv (fn [path] {:path path :content "" :action :modify}) written)]
+    {:task/title          "T"
+     :task/files-in-scope planned
+     :task/artifact       {:code/files files}}))
+
 ;; Tool-disallow-list — the reviewer is forced onto the MCP context cache and
 ;; blocked from all mutation (Fable #4 context side, reviewer rewire).
 (deftest ^{:stratum 0} reviewer-disallowed-tools-contents-test
   (testing "names the native read/search tools (forced onto context_*)"
-    (let [dt @#'reviewer/reviewer-disallowed-tools]
+    (let [dt @#'r-session/reviewer-disallowed-tools]
       (doseq [t ["Read" "Grep" "Glob" "LS" "Agent"]]
         (is (some #{t} dt) (str "expected " t " in disallowed-tools")))))
 
   (testing "blocks ALL mutation — the reviewer inspects, never writes"
-    (let [dt @#'reviewer/reviewer-disallowed-tools]
+    (let [dt @#'r-session/reviewer-disallowed-tools]
       (doseq [t ["Write" "Edit" "MultiEdit" "Bash"]]
         (is (some #{t} dt) (str t " must be disallowed for a read-only reviewer")))))
 
@@ -274,7 +337,7 @@
             are never in this native disallow-list, so reads route through the
             cache. Pinned so any change is deliberate."
     (is (= #{"Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"}
-           (set @#'reviewer/reviewer-disallowed-tools)))))
+           (set @#'r-session/reviewer-disallowed-tools)))))
 
 ;------------------------------------------------------------------------------ Context-budget shedding (N12 §5)
 (def ^{:stratum 0} ^:private assemble-review-within-budget #'reviewer/assemble-review-within-budget)
@@ -293,7 +356,7 @@
 
 (deftest ^{:stratum 0} test-reviewer-split-session-summary-fallback
   (testing "split reviews without per-session summaries still produce a useful summary"
-    (let [combine #'reviewer/combine-parsed-reviews
+    (let [combine #'r-combine/combine-parsed-reviews
           result (combine [{:review/decision :approved
                             :review/issues []}
                            {:review/decision :changes-requested
@@ -304,6 +367,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ^:private unplanned-write-review
+  {:review/decision :changes-requested
+   :review/issues   [(blocking-issue unplanned-file "unplanned-write blocker")
+                     (blocking-issue untouched-file "untouched-file blocker")]
+   :review/summary  "mixed"})
+
 (def ^{:stratum 1} ^:private valid-review-blocking-description
   (test-t :reviewer-test/valid-review-blocking-description))
 
@@ -313,7 +382,7 @@
 (defn- ^{:stratum 1} wrapped-timeout-message
   [elapsed-ms]
   (str (adaptive-timeout-message elapsed-ms)
-       " (type: stagnation, elapsed: "
+       " (type: stream-idle, elapsed: "
        elapsed-ms
        "ms)"))
 
@@ -349,20 +418,42 @@
                :elapsed-ms elapsed-ms
                :stats {:lines-read 0}}}))
 
-(defn- ^{:stratum 1} stagnation-llm-error
+(defn- ^{:stratum 1} hard-limit-llm-error
   "Build the LLM-error shape `streaming-error-response` produces when the
-   STAGNATION adaptive timeout fires (provider streamed, but made no forward
-   progress for the configured window). The 2026-06-14 dogfood (`rn-03`) hit
-   exactly this path on review cycle #3 — and the OLD stream-idle-only check
-   missed it, synthesizing a false :rejected."
-  [elapsed-ms]
-  (let [message (str "Adaptive timeout: Stagnation timeout: no progress for "
-                     elapsed-ms "ms (type: stagnation, elapsed: " elapsed-ms "ms)")]
+   progress monitor's HARD-LIMIT adaptive timeout fires (the call ran past
+   its total budget) — a no-verdict timeout that is not stream-idle, the
+   class the OLD stream-idle-only check missed on the 2026-06-14 dogfood
+   (`rn-03`), synthesizing a false :rejected."
+  [max-total-ms elapsed-ms]
+  (let [timeout-message (str "Hard timeout: exceeded " max-total-ms "ms limit")
+        message (str "Adaptive timeout: " timeout-message
+                     " (type: hard-limit, elapsed: " elapsed-ms "ms)")]
     {:type backend-timeout-type
      :message message
-     :timeout {:type :stagnation
-               :message (str "no progress for " elapsed-ms "ms")
-               :elapsed-ms elapsed-ms}}))
+     :timeout {:type :hard-limit
+               :message timeout-message
+               :elapsed-ms elapsed-ms
+               :max-ms max-total-ms}}))
+
+(defn- ^{:stratum 1} invoke-reviewer-with-outputs
+  "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
+   `outputs` in order, one per call. Returns the agent result and the
+   number of LLM calls made."
+  [outputs]
+  (let [remaining (atom outputs)
+        calls (atom 0)]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                  llm/chat (fn [_client _prompt _opts]
+                             (let [content (first @remaining)]
+                               (swap! calls inc)
+                               (swap! remaining rest)
+                               (mock-llm-response content)))
+                  llm/success? :success?
+                  llm/get-content :content]
+      {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                       :gates []})
+                            {} sample-artifact)
+       :llm-calls @calls})))
 
 ;------------------------------------------------------------------------------ Core functionality tests
 (deftest ^{:stratum 1} test-create-reviewer
@@ -510,24 +601,54 @@
                        {} sample-artifact)
           (is (= [expected] @budget-models)))))))
 
-(deftest ^{:stratum 1} test-reviewer-rejects-unparseable-llm-output
-  (testing "successful LLM calls that cannot be parsed fail closed"
-    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/chat (fn [_client _prompt _opts]
-                             (mock-llm-response
-                              "not valid edn"
-                              :tokens unparseable-output-token-count))
-                  llm/success? :success?
-                  llm/get-content :content]
-      (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
-                                                :gates []})
-            result (core/invoke reviewer {} sample-artifact)
-            review (:artifact result)]
-        (is (= :rejected (:review/decision review)))
-        (is (= ["Reviewer LLM output could not be parsed into a review artifact"]
-               (:review/blocking-issues review)))
-        (is (= unparseable-output-token-count
-               (get-in result [:metrics :tokens])))))))
+(deftest ^{:stratum 1} test-reviewer-unparseable-llm-output-is-agent-error
+  (testing "given LLM output that does not parse, even on the enumeration retry → an error result with no review"
+    (let [calls (atom 0)
+          events (atom [])]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat (fn [_client _prompt _opts]
+                               (swap! calls inc)
+                               (mock-llm-response
+                                "not valid edn"
+                                :tokens unparseable-output-token-count))
+                    llm/success? :success?
+                    llm/get-content :content
+                    log/info (fn [_logger _category event payload]
+                               (swap! events conj {:event event :payload payload}))]
+        (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                  :gates []})
+              result (core/invoke reviewer {} sample-artifact)
+              completed (some #(when (= :reviewer/phase-completed (:event %)) %) @events)]
+          (is (= 2 @calls) "the first call and one enumeration retry")
+          (is (= :error (:status result)))
+          (is (nil? (:output result)))
+          (is (= :reviewer/parse-failed (get-in result [:error :data :code])))
+          (is (= "Reviewer LLM output could not be parsed into a review artifact"
+                 (get-in result [:error :message])))
+          (is (= :reviewer/parse-failed (get-in completed [:payload :data :error-code])))
+          (is (= (* 2 unparseable-output-token-count)
+                 (get-in result [:metrics :tokens]))
+              "both calls' tokens"))))))
+
+(deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
+  (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
+    (let [wt (str (fs/create-temp-dir))
+          out (str (fs/path (fs/create-temp-dir) "cli.json"))
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "{}"))]
+      (spit out "{}\n")
+      (fs/create-dirs (fs/path wt ".cursor"))
+      (fs/create-sym-link (fs/path wt ".cursor" "cli.json") out)
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat call!
+                    llm/chat-stream call!]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend (llm/create-client {:backend :cursor})
+                                                             :gates []})
+                                  {:execution/worktree-path wt} sample-artifact)]
+          (is (zero? @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (get-in result [:error :message]) "cli.json"))
+          (is (= "{}\n" (slurp out))))))))
 
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
@@ -693,14 +814,12 @@
 ;; per Stage 2 spec. The agent.reviewer namespace no longer hosts the
 ;; fingerprint logic, so the tests live with the detector.
 (deftest ^{:stratum 1} reviewer-progress-monitor-thresholds-loaded-test
-  ;; Guards the 2026-05-04 reviewer stagnation-threshold fix at the
-  ;; reviewer boundary: a regression in prompt loading or
-  ;; create-reviewer-progress-monitor would otherwise let the threshold
-  ;; values silently drift back to the framework default 120s and
-  ;; reintroduce the false-stagnation rejection that PR #783 fixes.
-  ;; Mirrors planner-progress-monitor-thresholds-loaded-test in
-  ;; planner_test.clj (Copilot review on PR #783 called for parity).
-  (testing ":progress-monitor passed to LLM reflects reviewer.edn thresholds"
+  ;; Guards the reviewer's total budget at the reviewer boundary: a
+  ;; regression in prompt loading or create-reviewer-progress-monitor
+  ;; would otherwise let :max-total-ms silently drift back to a
+  ;; too-tight default. Mirrors planner-progress-monitor-thresholds-loaded-test
+  ;; in planner_test.clj.
+  (testing "given reviewer.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
           parseable-review (str "```clojure\n"
                                 "{:review/decision :approved\n"
@@ -728,12 +847,8 @@
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
-            (let [state @monitor]
-              (is (>= (:stagnation-threshold-ms state)
-                      min-stagnation-threshold-ms)
-                  "Stagnation threshold must be ≥ min-stagnation-threshold-ms — Opus needs room for the pre-first-chunk think on heavy review prompts (8+ files, 50–100k tokens)")
-              (is (>= (:max-total-ms state) min-total-budget-ms)
-                  "Total budget must be ≥ min-total-budget-ms — covers heavy reviews"))))))))
+            (is (>= (:max-total-ms @monitor) min-total-budget-ms)
+                "Total budget must be ≥ min-total-budget-ms — covers heavy reviews")))))))
 
 (deftest ^{:stratum 1} reviewer-system-prompt-includes-behavior-addendum-test
   ;; Pins the wiring added so the reviewer agent actually sees the
@@ -873,7 +988,66 @@
       (is (false? (:shed? r)))
       (is (true? (:over-after-shed? r))))))
 
+(deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
+  (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
+    (let [checks (atom [])
+          calls (atom 0)
+          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          ;; Split 1 ran without reporting its usage or a cost, as a cut stream does.
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 0 :usage-unavailable? true))
+          addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/context-window-for-model-id (fn [_] 200)
+                    llm/prompt-size-telemetry
+                    (fn [system user-prompt]
+                      {:estimated-input-tokens
+                       (+ 40 (* 30 (count (re-seq #"RULE-" system)))
+                          (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
+                    ;; The first session may run; every later check refuses.
+                    artifact-session/cursor-allowlist-refusal
+                    (fn [session _ _]
+                      (swap! checks conj (some? session))
+                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    llm/chat call!
+                    llm/chat-stream call!
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates [(passing-gate :policy-check)]})
+                                  {} (assoc (review-input (code-artifact 1 5000))
+                                            :task/behavior-addendum addendum))]
+          (is (< 1 (count @checks)) "the review was split")
+          (is (every? true? @checks) "no check outside a session, so no retry ran")
+          (is (= 1 @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist"))
+          (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
+          (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
+  (testing "given a DAG task that writes a file its plan did not name → a blocking
+            finding there blocks; one in a file the task left alone stays advisory"
+    (let [user-prompt (atom nil)]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat (fn [_client prompt _opts]
+                               (reset! user-prompt prompt)
+                               (mock-llm-response (review-content unplanned-write-review)))
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                  :gates []})
+              input    (dag-review-input [planned-file] [planned-file unplanned-file])
+              review   (:artifact (core/invoke reviewer {} input))]
+          (is (= :changes-requested (:review/decision review)))
+          (is (= ["unplanned-write blocker"] (mapv :description (:review/issues review))))
+          (is (= ["unplanned-write blocker"] (:review/blocking-issues review)))
+          (is (= ["untouched-file blocker"]
+                 (mapv :description (:review/out-of-scope-observations review))))
+          (is (str/includes? @user-prompt (str "- " unplanned-file "\n"))
+              "the prompt's scope lists the unplanned write, so the LLM reports
+               findings there as issues"))))))
 
 (deftest ^{:stratum 2} test-reviewer-uses-parseable-content-even-when-backend-flags-failure
   (testing "parseable review content still drives the decision when backend success? is false"
@@ -895,6 +1069,25 @@
         (is (some #{valid-review-blocking-description} (:review/blocking-issues review)))
         (is (= parseable-backend-failure-token-count
                (get-in result [:metrics :tokens])))))))
+
+(deftest ^{:stratum 2} test-reviewer-parseable-enumeration-retry-is-the-review
+  (testing "given unparseable output, then a parseable enumeration retry → the retried review"
+    (let [{:keys [result]} (invoke-reviewer-with-outputs
+                            ["not valid edn" valid-review-content])]
+      (is (= :success (:status result)))
+      (is (= :changes-requested (get-in result [:output :review/decision])))
+      (is (some #{valid-review-blocking-description}
+                (get-in result [:output :review/blocking-issues]))))))
+
+(deftest ^{:stratum 2} test-reviewer-unenumerated-enumeration-retry-is-agent-error
+  (testing "given unparseable output, then a retry that rejects without enumerating findings → an error result with no review"
+    (let [unenumerated-rejection (pr-str {:review/decision :rejected :review/issues []})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      ["not valid edn" unenumerated-rejection])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :error (:status result)))
+      (is (nil? (:output result)))
+      (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).
@@ -996,19 +1189,18 @@
               "vector shape preserved end-to-end — pinned because PR #1058 review
                flagged the original implementation returning nil here."))))))
 
-(deftest ^{:stratum 2} test-reviewer-boundary-stagnation-is-agent-error
+(deftest ^{:stratum 2} test-reviewer-boundary-hard-limit-is-agent-error
   ;; The 2026-06-14 dogfood (`rn-03`) shape: on review cycle #3 the reviewer
-  ;; LLM streamed but stagnated (no forward progress for 318398ms) and returned
-  ;; NO parsed review. The OLD boundary check tested only `stream-idle-error?`,
-  ;; so this fell through to the parse-failed branch — the framework promoted
-  ;; the timeout text into `:review/blocking-issues` and synthesized a false
+  ;; LLM call hit a non-stream-idle adaptive timeout and returned NO parsed
+  ;; review. The OLD boundary check tested only `stream-idle-error?`, so this
+  ;; fell through to the parse-failed branch — the framework promoted the
+  ;; timeout text into `:review/blocking-issues` and synthesized a false
   ;; `:rejected` (decision routed back to IMPLEMENT, wasting a redirect cycle
   ;; "fixing" a non-rejection). The widened `backend-timeout-error?` covers
-  ;; `:stagnation` (and `:hard-limit`) too, so this must take the same
-  ;; `:reviewer/backend-timeout` exit as the stream-idle variant.
-  (testing "stagnation on the LLM-call boundary (no parsed review) → :reviewer/backend-timeout"
-    (let [stagnation-elapsed-ms 318398
-          err (stagnation-llm-error stagnation-elapsed-ms)]
+  ;; `:hard-limit` too, so this must take the same `:reviewer/backend-timeout`
+  ;; exit as the stream-idle variant.
+  (testing "given a hard-limit timeout on the LLM-call boundary (no parsed review) → :reviewer/backend-timeout"
+    (let [err (hard-limit-llm-error hard-limit-max-total-ms hard-limit-elapsed-ms)]
       (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                     llm/chat (fn [_client _prompt _opts]
                                (mock-llm-response ""
@@ -1022,7 +1214,7 @@
                                                   :gates []})
               result (core/invoke reviewer {} sample-artifact)]
           (is (= :error (:status result))
-              "Stagnation must surface as an agent-level error, not a synthetic :rejected review")
+              "Hard-limit must surface as an agent-level error, not a synthetic :rejected review")
           (is (= :reviewer/backend-timeout
                  (get-in result [:error :data :code]))
               "Error code must be :reviewer/backend-timeout — distinguishes infra timeout from real defect")

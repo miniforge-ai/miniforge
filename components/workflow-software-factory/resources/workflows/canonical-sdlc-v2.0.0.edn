@@ -34,6 +34,8 @@
  [{:phase :explore}
   {:phase :plan}
   {:phase :implement
+   ;; :lint runs the linters the repo declares in .miniforge/config.edn
+   ;; (its pre-commit lint, which hook-free task commits skip).
    :gates [:syntax :lint :no-secrets]
    ;; Self-repair on failure: a gate-denied implement re-enters with the
    ;; denial's structured errors in its prompt instead of dying

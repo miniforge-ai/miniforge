@@ -18,7 +18,7 @@
 (ns ai.miniforge.event-stream.sinks-test
   "Unit tests for event sink functions."
   (:require
-   [clojure.test :refer [deftest testing is]]
+   [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.edn :as edn]
@@ -30,7 +30,10 @@
    [ai.miniforge.event-stream.sinks.file :as file]
    [ai.miniforge.event-stream.sinks.fleet :as fleet]
    [ai.miniforge.file-durability.interface :as disk]
-   [ai.miniforge.event-stream.test-helpers.http-mock :as http-mock]))
+   [ai.miniforge.event-stream.test-helpers.http-mock :as http-mock]
+   [ai.miniforge.event-stream.test-helpers.retention-holds :as retention-holds]))
+
+(use-fixtures :each retention-holds/without-registered-holds)
 
 ;------------------------------------------------------------------------------ Layer 0
 

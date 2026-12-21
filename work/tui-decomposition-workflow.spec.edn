@@ -12,7 +12,7 @@
   logical sub-PRs, and optionally execute the plan to create the sub-PRs.
 
   This replaces the current stub that returns 'Decomposition analysis not yet wired'
-  with a real workflow that mirrors the Autodev decomposition pattern."
+  with a real workflow."
 
  :spec/intent
  {:type :feature
@@ -26,8 +26,7 @@
    ["TUI has :decompose command with confirmation dialog"
     "effect/decompose-pr effect constructor exists"
     "handle-decompose-pr in interface.clj is a stub returning empty sub-prs"
-    "Recommendation engine already suggests :decompose for PRs > 500 lines"
-    "Autodev has a working decomposition pattern"]
+    "Recommendation engine already suggests :decompose for PRs > 500 lines"]
 
    :desired-state
    ["User selects large PR → :decompose → confirmation dialog"

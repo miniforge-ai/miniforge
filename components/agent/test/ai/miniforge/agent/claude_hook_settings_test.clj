@@ -104,7 +104,7 @@
    :execution/worktree-path  "/workspace"
    :execution/execute-fn     (fn [_executor _env-id script _opts]
                                (swap! scripts conj script)
-                               {:exit-code 0 :data {:stdout ""}})})
+                               {:ok? true :data {:exit-code 0 :stdout ""}})})
 
 (deftest ^{:stratum 0} hook-command-runs-under-sh-test
   (testing "a missing miniforge command exits 2, the code Claude reads as block, not 127"

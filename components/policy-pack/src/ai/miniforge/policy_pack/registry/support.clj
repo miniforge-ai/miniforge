@@ -24,13 +24,15 @@
    InMemoryPackRegistry, and the registry constructor stay in the
    parent namespace; the pure functions they compose live here.
 
-   Layer 0: parse-datever, glob-matches?, decode-signature, dedupe-by-id,
-     artifact-paths
+   Layer 0: parse-datever, glob-matches? (a delegate to the `glob`
+     namespace, which owns the pattern syntax), decode-signature,
+     dedupe-by-id, artifact-paths
    Layer 1: compare-versions (over parse-datever), artifact-matches-globs?
      (over glob-matches? and artifact-paths)
-   Layer 2: latest-version (over compare-versions), rule-applies? (over
-     artifact-matches-globs?)"
+   Layer 2: latest-version (over compare-versions), rule-applies? and
+     path-in-scope? (over artifact-matches-globs?)"
   (:require
+   [ai.miniforge.policy-pack.glob :as glob]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,23 +48,16 @@
         nil))))
 
 ;; Rule applicability checking
-(defn ^{:stratum 0} glob-matches?
-  "Simple glob pattern matching.
-   Supports * (any within segment) and ** (any path segments)."
-  [pattern path]
-  (let [regex-pattern (str "^"
-                          (-> pattern
-                              (str/replace "." "\\.")
-                              (str/replace "**/" "<<<GLOBSTAR_SLASH>>>")
-                              (str/replace "**" "<<<GLOBSTAR>>>")
-                              (str/replace "*" "[^/]*")
-                              (str/replace "<<<GLOBSTAR_SLASH>>>" "(.*/)?")
-                              (str/replace "<<<GLOBSTAR>>>" ".*"))
-                          "$")]
-    (try
-      (boolean (re-matches (re-pattern regex-pattern) path))
-      (catch Exception _
-        false))))
+(def ^{:stratum 0} glob-matches?
+  "Glob pattern matching for rule path scope. Delegates to
+   `ai.miniforge.policy-pack.glob/matches?`, which owns the syntax
+   (`*`, `?`, `**`, `**/`, `{a,b}`, `[abc]`) and the one deliberate
+   difference from `java.nio.file.PathMatcher`: `**/x` matches a
+   root-level `x`.
+
+   Kept as a var here because `interface.registry` and
+   `external.matching` reference it by this name."
+  glob/matches?)
 
 (defn ^{:stratum 0} decode-signature
   "Base64 pack signature to bytes; nil when the field is not a string or not
@@ -102,12 +97,19 @@
     (compare va vb)))
 
 (defn ^{:stratum 1} artifact-matches-globs?
-  "True when `file-globs` is empty or any of the artifact's paths matches
-   one of them."
-  [file-globs artifact]
-  (letfn [(path-matches? [path] (some #(glob-matches? % path) file-globs))]
-    (boolean (or (empty? file-globs)
-                 (some path-matches? (artifact-paths artifact))))))
+  "True when any of the artifact's paths is in scope: it matches one of
+   `file-globs` (any path does when they are empty) and none of
+   `exclude-globs`. An exclusion wins, with or without `file-globs`.
+
+   This is the one implementation of a rule's path scope. `rule-applies?`,
+   `applicability/rule-applies-to-artifact?` and `path-in-scope?` all call
+   it, so an exclusion cannot hold on one path and not on another."
+  [file-globs exclude-globs artifact]
+  (letfn [(matches-any? [globs path] (some #(glob-matches? % path) globs))
+          (in-scope? [path]
+            (and (or (empty? file-globs) (matches-any? file-globs path))
+                 (not (matches-any? exclude-globs path))))]
+    (boolean (some in-scope? (artifact-paths artifact)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -121,7 +123,7 @@
    - :repo - Repository with :repo/type
    - :phase - Current workflow phase keyword"
   [rule context]
-  (let [{:keys [task-types file-globs repo-types phases]}
+  (let [{:keys [task-types file-globs exclude-globs repo-types phases]}
         (:rule/applies-to rule)]
     (and
      ;; Task type filter
@@ -130,7 +132,7 @@
          (contains? task-types (get-in context [:task :task/intent :intent/type])))
 
      ;; File glob filter
-     (artifact-matches-globs? file-globs (:artifact context))
+     (artifact-matches-globs? file-globs exclude-globs (:artifact context))
 
      ;; Repo type filter
      (or (nil? repo-types)
@@ -141,6 +143,23 @@
      (or (nil? phases)
          (empty? phases)
          (contains? phases (:phase context))))))
+
+(defn ^{:stratum 2} path-in-scope?
+  "Whether one `path` is inside a rule's `:rule/applies-to` path scope:
+   `artifact-matches-globs?` for a single-path artifact. For callers that
+   test files one at a time, such as the compliance scanner and the
+   semantic judge.
+
+   Arguments:
+   - applies-to - A rule's :rule/applies-to map (may be nil)
+   - path       - '/'-delimited path (nil is treated as \"\")
+
+   Returns:
+   - true when the rule's path scope covers `path`"
+  [applies-to path]
+  (let [{:keys [file-globs exclude-globs]} applies-to]
+    (artifact-matches-globs? file-globs exclude-globs
+                             {:artifact/path (or path "")})))
 
 (defn ^{:stratum 2} latest-version
   "Get the latest version from a collection of version strings."

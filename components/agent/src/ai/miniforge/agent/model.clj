@@ -143,7 +143,9 @@
    model is selected. The model is the role's model on that backend
    (`default-model-for-role`, which skips a catalog model the backend does
    not serve). When there is none, the client is returned as is, so the
-   backend's own default applies.
+   backend's own default applies. The role's client is derived with
+   `llm/client-with-model`, so it keeps every other setting of the
+   provided one, the governed mark included (N11 §6.1).
 
    Arguments:
      role           - Agent role keyword (:planner, :implementer, etc.)
@@ -153,8 +155,7 @@
     (let [backend  (llm/client-backend provided-client)
           model-id (default-model-for-role role backend)]
       (cond-> provided-client
-        model-id (assoc-in [:config :model]
-                           (model-id-for-backend model-id backend))))))
+        model-id (llm/client-with-model (model-id-for-backend model-id backend))))))
 
 (comment
   (default-model-for-role :planner)

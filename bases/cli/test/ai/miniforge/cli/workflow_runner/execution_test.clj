@@ -37,6 +37,7 @@
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.phase.interface :as phase]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -66,6 +67,12 @@
                                  :workflow-id (random-uuid)
                                  :opts opts})))]
       {:result @result :events @captured :out out})))
+
+(defn- ^{:stratum 0} ledger-with [& token-counts]
+  (let [ledger (llm/create-usage-ledger)]
+    (doseq [tokens token-counts]
+      (llm/record-usage! ledger {:tokens tokens}))
+    ledger))
 
 (defn- ^{:stratum 0} execute-recording-closes
   "Run `execute-with-events` with `overrides` merged over a minimal input,
@@ -121,6 +128,20 @@
     (let [{:keys [result closed]} (execute-recording-closes {})]
       (is (= :completed (:execution/status result)))
       (is (= [::sentinel-store] closed)))))
+
+(deftest ^{:stratum 1} execute-with-events-reports-the-run-usage-ledger-test
+  (testing "the ledger's totals ride on the result as :execution/llm-usage"
+    (let [{:keys [result]} (execute-recording-closes {:usage-ledger (ledger-with 225301 397432)})]
+      (is (= {:calls 2 :tokens (+ 225301 397432) :cost-usd 0.0 :cost-unavailable? true}
+             (:execution/llm-usage result)))))
+  (testing "a sandbox failure still reports what workflow selection spent"
+    (let [{:keys [result]} (execute-recording-closes
+                            {:usage-ledger (ledger-with 900)
+                             :context {:sandbox-error {:error {:message "no runtime"}}}})]
+      (is (= :failed (:execution/status result)))
+      (is (= 900 (get-in result [:execution/llm-usage :tokens])))))
+  (testing "without a ledger the result has no :execution/llm-usage"
+    (is (not (contains? (:result (execute-recording-closes {})) :execution/llm-usage)))))
 
 (deftest ^{:stratum 1} execute-with-events-closes-store-when-pipeline-throws-test
   (testing "a pipeline exception still releases the artifact store before rethrowing"

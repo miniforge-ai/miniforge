@@ -31,7 +31,7 @@
   (let [captured (atom {})]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   context/create-llm-client (fn [_ _ _] :llm-client)
-                  es/create-event-stream (fn [] :event-stream)
+                  es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
                   control/register-workflow-control! (fn [_ _ _] nil)
@@ -63,6 +63,7 @@
    :checkpoint-manifest {:workflow/phases-completed [:plan]}
    :checkpoint-read-failures [unreadable-plan]
    :machine-snapshot {:execution/id (random-uuid)
+                      :execution/mode :local
                       :execution/status :running
                       :execution/current-phase :implement
                       :execution/input {:task "original"}
@@ -73,6 +74,7 @@
   (let [output (with-redefs [wr/reconstruct-context
                              (fn [_events-dir _workflow-id]
                                {:completed? true
+                                :machine-snapshot {:execution/mode :local}
                                 :checkpoint-read-failures [unreadable-plan]})]
                  (with-out-str (sut/resume-workflow (str (random-uuid)) {:quiet true})))]
     (is (str/includes? output "/tmp/run/phases/plan.edn could not be read"))))

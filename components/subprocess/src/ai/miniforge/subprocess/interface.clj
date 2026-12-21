@@ -17,11 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.interface
   "Bounded capture of a child process's stdout and stderr, so no stream a
-   child writes can grow the JVM heap without limit, and stopping a child
-   with every process it started."
+   child writes can grow the JVM heap without limit, stopping a child
+   with every process it started, and running one command to its end
+   under a deadline with both."
   (:require
    [ai.miniforge.subprocess.capture :as capture]
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.run :as run]
    [ai.miniforge.subprocess.termination :as termination]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -30,6 +32,12 @@
   "Most bytes `drain-stream` keeps from one stream unless told otherwise:
    :subprocess/max-captured-bytes in config/subprocess/capture.edn."
   config/max-captured-bytes)
+
+(def ^{:stratum 0} ownership-margin-ms
+  "How long before an exited leader's :exited a member of its group must
+   have started for `stop-group!` to treat the group as the leader's:
+   :subprocess/ownership-margin-ms in config/subprocess/termination.edn."
+  config/ownership-margin-ms)
 
 (def ^{:stratum 0} output-limit-exit-code
   "Exit code for a child its caller stopped because a stream passed the
@@ -101,6 +109,46 @@
    return."
   [process grace-ms]
   (termination/stop-tree! process grace-ms))
+
+(defn ^{:stratum 0} group-leader
+  "The pid, start time and session id of `process`, a child started as
+   the leader of a session of its own, read once it has started and
+   while it runs; :session, its session id, is kept only when it is its
+   pid, and is left out where ps gives no session ids, as on macOS. Nil
+   for a Process with no native handle. `stop-group!` takes it."
+  [process]
+  (termination/group-leader process))
+
+(defn ^{:stratum 0} stop-group!
+  "Once the group leader `leader` (`group-leader`) has exited, stop the
+   processes still in its group: SIGTERM, then SIGKILL after up to
+   `grace-ms`, each through a ProcessHandle made when the group was
+   listed, never `kill` with a group id. Refused, with nothing signalled,
+   for a group id not above 1, this process or its group, a leader whose
+   start time is unknown, and a leader pid that is live now (the leader
+   itself or another process with its pid). Also refused, as
+   :ownership-unknown, when no listed member started at least the
+   configured margin (config/subprocess/termination.edn) before
+   `leader`'s :exited, the instant its exit was seen, which the caller
+   records before calling: the group's id may then have been freed and
+   taken by another process. Refused as :session-mismatch when a member
+   still alive is not in the leader's :session, and as :session-unknown when only one
+   of :session and the session listing is there. Pid 1 and this process
+   are never signalled. Returns {:stopped? :members} or {:stopped? false
+   :refused reason}."
+  [leader grace-ms]
+  (termination/stop-group! leader grace-ms))
+
+(defn ^{:stratum 0} run-bounded
+  "Run `argv` in `:dir` (default: this process's directory) to its end
+   within `:timeout-ms` (required), keeping at most `:max-bytes` of each
+   stream (default `max-captured-bytes`).
+   Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
+   :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
+   stopped the process and its live descendants with `:grace-ms` per
+   signal; or `{:outcome :not-started}` when the command cannot start."
+  [argv opts]
+  (run/run-bounded argv opts))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

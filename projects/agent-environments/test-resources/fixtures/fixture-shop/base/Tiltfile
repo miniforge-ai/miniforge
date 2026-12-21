@@ -1,0 +1,19 @@
+# fixture-shop: a fictional stack that miniforge's environment tests use
+# as a repository's own stack. Tilt applies these manifests and runs one
+# hook. Every image is a pinned public image, so nothing is built and no
+# Docker daemon is needed.
+
+k8s_yaml([
+    'k8s/db.yaml',
+    'k8s/migrate.yaml',
+    'k8s/api.yaml',
+    'k8s/worker.yaml',
+    'k8s/frontend.yaml',
+])
+
+k8s_resource('migrate', objects=['migrations:configmap'], resource_deps=['db'])
+k8s_resource('api', resource_deps=['migrate'])
+k8s_resource('worker', objects=['worker-script:configmap'], resource_deps=['migrate'])
+k8s_resource('frontend', objects=['frontend-site:configmap', 'frontend-nginx:configmap'], resource_deps=['api'])
+
+local_resource('smoke', cmd='sh hooks/smoke.sh', resource_deps=['frontend'])

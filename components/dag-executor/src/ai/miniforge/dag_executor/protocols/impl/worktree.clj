@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
    [clojure.java.shell :as shell]
    [clojure.string :as str])
   (:import
@@ -31,10 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} run-git
-  "Execute a git command and return the result."
+  "Execute Git. An optional leading {:timeout-ms n} bounds the owned process tree."
   [& args]
   (try
-    (apply shell/sh "git" args)
+    (if (map? (first args))
+      (apply timed-process/run-runtime-timed (:timeout-ms (first args))
+             {:runtime/executable "git"} (rest args))
+      (apply shell/sh "git" args))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
 

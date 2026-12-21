@@ -18,12 +18,17 @@
 (ns ai.miniforge.workflow.dag-task-execution-test
   "Tests for workflow-result->dag-result's error-shape handling: a plain
    string sub-workflow error vs. a v2 multi-parent merge anomaly map
-   short-circuited by run-mini-workflow before the sub-workflow runs."
+   short-circuited by run-mini-workflow before the sub-workflow runs; and
+   a failed task's rate-limit judgement reaching the DAG's batch loop."
   (:require
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
-   [ai.miniforge.workflow.dag-task-execution :as dag-task-execution]))
+   [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.dag-task-execution :as dag-task-execution]
+   [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,3 +59,64 @@
           "the full typed anomaly survives for downstream :anomaly/category classification")
       (is (= :anomalies/dag-multi-parent-branch-unresolvable
              (get-in result [:error :data :merge/anomaly :anomaly/category]))))))
+
+(defn- ^{:stratum 0} failed-task-result
+  "The DAG result of a task whose sub-workflow failed with PHASE-RESULTS and
+   recorded no run error, as `run-mini-workflow` and
+   `workflow-result->dag-result` build it."
+  [phase-results]
+  (let [run {:execution/status :failed
+             :execution/errors []
+             :execution/phase-results phase-results}
+        context {:execution/run-pipeline-fn (fn [_sw _in _opts] run)
+                 :execution/workflow {:workflow/pipeline []}
+                 :execution/opts {:branch "main"}}
+        task-def {:task/id (random-uuid) :task/description "desc" :task/deps []}]
+    (dag-task-execution/workflow-result->dag-result
+     :task-a "desc" (dag-task-execution/run-mini-workflow task-def context))))
+
+(defn- ^{:stratum 0} run-one-task-plan
+  "Run a one-task plan through the DAG, its task ending with RESULT."
+  [result]
+  (let [[logger _] (log/collecting-logger)
+        plan {:plan/id (random-uuid)
+              :plan/name "test-plan"
+              :plan/tasks [{:task/id (random-uuid)
+                            :task/description "Task A"
+                            :task/type :implement
+                            :task/dependencies []}]}]
+    (with-redefs [dag-orch/execute-single-task (fn [_task-def _context] result)]
+      (binding [resilience/*sleep!* (fn [_] (throw (ex-info "unexpected sleep" {})))]
+        (dag-orch/execute-plan-as-dag plan {:logger logger})))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-failed-task-carries-verify-s-rate-limit-judgement-test
+  (testing "given verify's error, which verify judged not a rate limit, as the only error → it is carried"
+    (let [result (failed-task-result
+                  {:verify (judgment/judged-phase judgment/failing-tests-summary false)})]
+      (is (= judgment/failing-tests-summary (get-in result [:error :message])))
+      (is (false? (get-in result [:error :data :rate-limited?])))))
+  (testing "given verify's error with no judgement against a rate limit → none is carried"
+    (let [result (failed-task-result {:verify (judgment/judged-phase judgment/limit-reply nil)})]
+      (is (= judgment/limit-reply (get-in result [:error :message])))
+      (is (not (contains? (get-in result [:error :data]) :rate-limited?)))))
+  (testing "given implement's error, which implement judged not a rate limit → none is carried"
+    (let [result (failed-task-result
+                  {:implement (judgment/judged-phase judgment/missed-limit-wording false)})]
+      (is (= judgment/missed-limit-wording (get-in result [:error :message])))
+      (is (not (contains? (get-in result [:error :data]) :rate-limited?))))))
+
+(deftest ^{:stratum 1} the-dag-keeps-verify-s-rate-limit-judgement-test
+  (testing "given a task that failed on verify's error, which reads as a rate limit → the run fails, not pauses"
+    (let [result (run-one-task-plan
+                  (failed-task-result
+                   {:verify (judgment/judged-phase judgment/failing-tests-summary false)}))]
+      (is (not (:success? result)))
+      (is (not (:paused? result)))
+      (is (= 1 (:tasks-failed result)))))
+  (testing "given a task that failed on implement's error → the run pauses for the rate limit"
+    (let [result (run-one-task-plan
+                  (failed-task-result
+                   {:implement (judgment/judged-phase judgment/missed-limit-wording false)}))]
+      (is (true? (:paused? result))))))

@@ -95,29 +95,32 @@
   (testing "Maps error categories to human-readable labels"
     (is (= "Auth"       (sut/error-category-label :auth)))
     (is (= "Access"     (sut/error-category-label :access)))
-    (is (= "Not Found"  (sut/error-category-label :not-found)))
-    (is (= "Rate Limit" (sut/error-category-label :rate-limit)))
+    (is (= "Not found"  (sut/error-category-label :not-found)))
+    (is (= "Rate limit" (sut/error-category-label :rate-limit)))
     (is (= "Parse"      (sut/error-category-label :parse)))
     (is (= "Network"    (sut/error-category-label :network)))))
 
 (deftest ^{:stratum 0} readiness-state-label-mapping-test
   (testing "Maps readiness states to human-readable labels"
     (is (= "Ready"             (sut/readiness-state-label :merge-ready)))
-    (is (= "CI Failing"        (sut/readiness-state-label :ci-failing)))
-    (is (= "Changes Requested" (sut/readiness-state-label :changes-requested)))
-    (is (= "Merge Conflicts"   (sut/readiness-state-label :merge-conflicts)))
-    (is (= "Policy Failing"    (sut/readiness-state-label :policy-failing)))
-    (is (= "Dep Blocked"       (sut/readiness-state-label :dep-blocked)))
-    (is (= "Needs Review"      (sut/readiness-state-label :needs-review)))))
+    (is (= "CI failing"        (sut/readiness-state-label :ci-failing)))
+    (is (= "Changes requested" (sut/readiness-state-label :changes-requested)))
+    (is (= "Merge conflicts"   (sut/readiness-state-label :merge-conflicts)))
+    (is (= "Policy failing"    (sut/readiness-state-label :policy-failing)))
+    (is (= "Dep blocked"       (sut/readiness-state-label :dep-blocked)))
+    (is (= "Needs review"      (sut/readiness-state-label :needs-review)))))
 
 ;; ============================================================================
 ;; train-list-fragment tests
 ;; ============================================================================
 (deftest ^{:stratum 0} train-list-fragment-empty-test
-  (testing "Empty trains renders empty state with emoji and actions"
+  (testing "Empty trains renders a text empty state with its actions, no emoji icon"
     (let [html-str (str (sut/train-list-fragment []))]
-      (is (str/includes? html-str "No PR Trains Yet"))
-      (is (str/includes? html-str "🚂")))))
+      (is (str/includes? html-str "No PR trains yet"))
+      (is (str/includes? html-str "Run workflow"))
+      (is (str/includes? html-str "Discover + sync"))
+      (is (not (str/includes? html-str "🚂")))
+      (is (not (str/includes? html-str "empty-icon"))))))
 
 (deftest ^{:stratum 0} train-list-fragment-with-trains-test
   (testing "Trains render table with name, status, counts"
@@ -141,14 +144,14 @@
 ;; ============================================================================
 (deftest ^{:stratum 0} train-detail-view-error-test
   (testing "Error train renders error message"
-    (let [layout (fn [title body] [:html [:head [:title title]] [:body body]])
+    (let [layout (fn [_pane title body] [:html [:head [:title title]] [:body body]])
           result (sut/train-detail-view layout {:error "Train not found"})]
       (is (some #(and (string? %) (str/includes? % "Train not found"))
                (flatten (tree-seq coll? seq result)))))))
 
 (deftest ^{:stratum 0} train-detail-view-renders-prs-test
   (testing "Train detail renders PR cards with readiness info"
-    (let [layout (fn [title body] [:html [:head [:title title]] [:body body]])
+    (let [layout (fn [_pane title body] [:html [:head [:title title]] [:body body]])
           train {:train/id (random-uuid)
                  :train/name "My Train"
                  :train/description "A test train"
@@ -182,12 +185,12 @@
     (is (nil? (sut/format-sync-time nil)))))
 
 ;; ============================================================================
-;; fleet-action-onclick tests
+;; fleet-data-action tests
 ;; ============================================================================
-(deftest ^{:stratum 0} fleet-action-onclick-test
-  (testing "Returns correct onclick handlers"
-    (is (str/includes? (sut/fleet-action-onclick :add-repo) "addRepo"))
-    (is (str/includes? (sut/fleet-action-onclick :discover-repos) "discoverRepos"))
-    (is (str/includes? (sut/fleet-action-onclick :sync-prs) "syncPrs"))
-    (is (str/includes? (sut/fleet-action-onclick :discover-sync) "discoverAndSync"))
-    (is (= "" (sut/fleet-action-onclick :unknown)))))
+(deftest ^{:stratum 0} fleet-data-action-test
+  (testing "Returns the data-action name app.js binds"
+    (is (= "fleet-add-repo" (sut/fleet-data-action :add-repo)))
+    (is (= "fleet-discover-repos" (sut/fleet-data-action :discover-repos)))
+    (is (= "fleet-sync-prs" (sut/fleet-data-action :sync-prs)))
+    (is (= "fleet-discover-and-sync" (sut/fleet-data-action :discover-sync)))
+    (is (nil? (sut/fleet-data-action :unknown)))))

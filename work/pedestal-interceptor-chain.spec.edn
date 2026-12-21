@@ -26,6 +26,17 @@
 ;;   shape here costs us little and buys the composition property for
 ;;   everything downstream (OPSV policy injection, N10 governed
 ;;   execution, supervisory interceptors).
+;;
+;; Canon notes:
+;;   - N2-delta-phase-checkpoint-and-resume §1: "When a phase's `:leave`
+;;     interceptor completes without error", the runner persists the
+;;     phase checkpoint and machine snapshot. With a chain, that point is
+;;     the end of the whole :leave fold: one checkpoint per phase, and
+;;     none when any :leave in the chain errors.
+;;   - N2 §3.1.3: phases MUST NOT choose the next phase by mutating
+;;     execution indexes, redirect targets or other control-flow fields;
+;;     they emit outcome events the machine acts on. That holds for every
+;;     interceptor in a chain, curators and pack-injected ones included.
 
 {:spec/title "Pedestal-style interceptor chain for phase lifecycle"
 
@@ -63,7 +74,7 @@
     leave-implement's retry decisions by having the curator write to
     [:phase :curator-result] and leave-implement read it.
   - verify / review / release: single-element chains today; ready
-    for curator interceptors from the adjacent curator spec.
+    for curator interceptors.
 
   GROUP 3 — Policy-pack-injected interceptors (follow-up)
   - Policy packs register interceptors by phase id. At phase
@@ -97,7 +108,9 @@
   "Interceptor execution order MUST be deterministic — :enter in registered order, :leave in reverse"
   ":error on an interceptor catches exceptions from that interceptor's :enter only; uncaught errors bubble and run :leave in reverse from the failing point (Pedestal contract)"
   "Gate validation runs after the main phase interceptor's :enter completes, BEFORE the chain's :leave fold — same observable point as today"
-  "Curators MUST remain deterministic (no LLM, no I/O) — same rule as the adjacent phase-exit-curator spec"
+  "Curators MUST remain deterministic (no LLM, no I/O)"
+  "The N2-delta §1 checkpoint and machine snapshot are written once per phase, after the whole :leave fold completes without error, and not when any :leave in the chain errors"
+  "No interceptor, curator or pack-injected interceptor mutates execution indexes, redirect targets or other control-flow fields; it reports an outcome for the execution machine to act on (N2 §3.1.3)"
   "No new public surface on the phase interface beyond the :interceptors key"]
 
  :spec/acceptance-criteria
@@ -109,14 +122,15 @@
   "plan-curator as the second interceptor in the plan chain rejects malformed plans at the same observable boundary as the :exit slot did"
   "Policy-pack-injected interceptors (stubbed test) can be appended to a phase's chain without modifying phase code"
   "`poly test` green on workflow + phase-software-factory after the migration"
-  "No reference to :exit remains in components/workflow or components/phase-software-factory after GROUP 2 lands"]
+  "No reference to :exit remains in components/workflow or components/phase-software-factory after GROUP 2 lands"
+  "A phase with a two-interceptor chain writes exactly one N2-delta §1 checkpoint, after both :leave fns complete; when either :leave throws, no checkpoint is written"]
 
  :spec/priority
  {:tier :high
   :axes #{:correctness :dogfood-enabler}
   :theme :dogfood-resilience
   :rationale "Flat :exit is a band-aid. A proper chain is the substrate for every future curator, OPSV policy interceptor, and supervisory pre-flight. Landing it now means every follow-up theme (curators, policy packs, governed execution) plugs in without re-opening phase registration code."
-  :blocks ["phase-exit-curator-interceptor.spec.edn"]
+  :blocks []
   :blocked-by []}
 
  :spec/workflow-type :canonical-sdlc}

@@ -38,12 +38,14 @@
    [ai.miniforge.cli.workflow-runner.setup :as setup]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as spec-kanban]
    [ai.miniforge.cli.workflow-runner.sandbox :as sandbox]
+   [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as clone-target]
    [ai.miniforge.cli.workflow-runner.dashboard :as dashboard]
    [ai.miniforge.workflow.interface :as workflow]
    [slingshot.slingshot :refer [try+ throw+]]
    [ai.miniforge.dag-executor.interface :as gc-queue]
    [ai.miniforge.cli.worktree :as worktree]
-   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]))
+   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -202,7 +204,11 @@
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
-          selection-llm-client (context/create-llm-client nil spec quiet backend-override)
+          ;; Counts every LLM call of the run, helper calls too, for the summary.
+          usage-ledger (llm/create-usage-ledger)
+          selection-llm-client (context/client-for-mode
+                                mode (context/create-llm-client nil spec quiet backend-override
+                                                                usage-ledger))
           _ (context/refuse-network-access-when-governed! mode selection-llm-client)
           workflow-type (setup/select-workflow-type spec selection-llm-client quiet)
           workflow-version (get spec :spec/workflow-version "latest")
@@ -211,6 +217,9 @@
           ;; Infer repo URL and branch for execution environment (Docker clone / worktree).
           ;; Reuses sandbox helpers which fall back to `git remote get-url origin`.
           repo-url (sandbox/infer-repo-url spec enriched-spec)
+          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
+          _ (when (or sandbox? (= :governed mode))
+              (clone-target/refuse-missing-repo-url! spec repo-url))
           ;; In governed mode, always clone main — the capsule creates a fresh
           ;; working copy, not a checkout of the host worktree's branch.
           branch   (if (= :governed mode)
@@ -228,7 +237,9 @@
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
           ;; Create workflow-specific LLM client for execution
-          llm-client (context/create-llm-client workflow spec quiet backend-override)
+          llm-client (context/client-for-mode
+                      mode (context/create-llm-client workflow spec quiet backend-override
+                                                      usage-ledger))
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context
@@ -262,7 +273,6 @@
                                        :execution-mode mode
                                        :runtime-config (runtime-env/selection-config))
 ))
-          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try
@@ -287,7 +297,8 @@
                                            :event-stream event-stream
                                            :workflow-id workflow-id
                                            :sandbox-cleanup sandbox-cleanup
-                                           :opts opts})
+                                           :opts opts
+                                           :usage-ledger usage-ledger})
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
           ;; Trigger meta-loop learning cycle in background. A cancel is

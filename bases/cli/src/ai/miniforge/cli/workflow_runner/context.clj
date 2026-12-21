@@ -144,7 +144,9 @@
    governed run whose client has it (`refuse-network-access-when-governed!`
    here, and again where the workflow acquires its environment)."
   ([workflow spec quiet] (create-llm-client workflow spec quiet nil))
-  ([workflow spec _quiet backend-override]
+  ([workflow spec quiet backend-override]
+   (create-llm-client workflow spec quiet backend-override nil))
+  ([workflow spec _quiet backend-override usage-ledger]
    (let [cfg (config/load-config)
          llm-backend (config/get-llm-backend
                       cfg
@@ -162,6 +164,7 @@
          (throw+ invalid (:anomaly/message invalid))))
      (if (contains? llm/backends llm-backend)
        (llm/create-client (cond-> {:backend llm-backend}
+                            usage-ledger (assoc :usage-ledger usage-ledger)
                             (and model (llm/backend-serves-model? llm-backend model))
                             (assoc :model model)
                             (and (true? network-access) (= :codex llm-backend))
@@ -173,6 +176,16 @@
                                                    :command (app-config/command-string "config backend <name>")})
                                       {:backend llm-backend})]
          (throw+ unknown (:anomaly/message unknown)))))))
+
+(defn ^{:stratum 0} client-for-mode
+  "`llm-client` as a run in `mode` uses it. A governed run's client is
+   marked governed (`llm/governed-client`), so no call through it starts
+   the agent CLI as a host process (N11 §6.1). The workflow runner marks
+   the run's client again when it builds the run's context; this mark
+   covers the CLI's own calls before then, such as workflow selection."
+  [mode llm-client]
+  (cond-> llm-client
+    (= :governed mode) llm/governed-client))
 
 (defn ^{:stratum 0} refuse-network-access-when-governed!
   "Throw an :anomalies/forbidden anomaly when a run in `mode` :governed has

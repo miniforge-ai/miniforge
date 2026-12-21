@@ -51,5 +51,32 @@
   :mdc/compile-failed
   "Failed to compile {filename}: {error}"
 
+  ;; A directory that does not compile as a whole defines none of its rules;
+  ;; a scan reports it as refused, like a file that does not compile.
+  :mdc/standards-dir-failed
+  "Standards directory {dir} did not compile, so none of its rules ran: {cause}"
+
+  :mdc/standards-dir-not-found
+  "Standards directory not found: {dir}"
+
+  :mdc/duplicate-slugs
+  "more than one file is named {slugs}. Rule IDs come from file names, so each must be unique across all subdirectories."
+
+  ;; A rule glob that does not compile would match no path; in excludeGlobs
+  ;; that scans the files the rule meant to skip, so loading refuses it.
+  :mdc/invalid-glob
+  "frontmatter {key} has '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). It would match no path, so the rule is not compiled."
+
+  ;; A quoted inline-array item with no closing quote ends nowhere; kept
+  ;; with its quote as a glob it matches no path, so the file is refused.
+  :mdc/unclosed-quote
+  "frontmatter inline-array item {item} has no closing quote, so where it ends cannot be told and the rule is not compiled"
+
+  :scope/invalid-glob
+  "rule {rule} has {key} pattern '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). Its path scope cannot be applied, so the rule is refused."
+
+  :schema/invalid-glob
+  "'{pattern}' is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class); it would match no path"
+
   :mdc/always-inject-no-phases
   "Some always-inject rules have no applicable phases (Dewey 900 meta range)"}}

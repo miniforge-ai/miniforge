@@ -130,8 +130,8 @@
 
 (def ^{:stratum 0} prepare-current-publication
   "Prepare a supported current-write draft as [scope redacted-draft] or an anomaly.
-   This validates chain v2, intervention v2, Spec snapshots, OPSV and workflow lifecycle drafts;
-   it grants no lifecycle authority or receipt."
+   Includes full-stop requests, not their execution. See interface.stream for
+   supported profiles. This grants no lifecycle authority or receipt."
   stream/prepare-current-publication)
 
 (def ^{:stratum 0} create-event-draft
@@ -149,6 +149,15 @@
    (:org/id, :workspace/id, :repo/id, :auth/context, :event/parent-id,
    :agent/id, :agent/instance-id)."
   stream/create-envelope)
+
+(def ^{:stratum 0} continue-sequence!
+  "`(continue-sequence! stream workflow-id persisted-events)`: start
+   `workflow-id`'s sequence numbers on `stream` (from `create-event-stream`)
+   after the highest one in `persisted-events`, the events earlier
+   processes published for that run. A resumed run continues its original
+   sequence (N3 §3.21). Never lowers the stream's counter. Pass the same id
+   value the run's events are built with. Returns the next sequence number."
+  stream/continue-sequence!)
 
 (def ^{:stratum 0} publish!
   "Publish an event to the stream: fan out to sinks, append to the
@@ -257,6 +266,11 @@
   "`(event-file-ms file-name)`: the epoch ms an event file name records,
    in any grammar the sink has used; nil for any other name."
   naming/event-file-ms)
+
+(def ^{:stratum 0} manifest-filename
+  "The per-workflow manifest's file name. The manifest sits beside the
+   event files in a workflow's events directory but is not an event."
+  cleanup/manifest-filename)
 
 (def ^{:stratum 0} serialize-event
   "Serialize an event map to the canonical Transit-JSON wire string —

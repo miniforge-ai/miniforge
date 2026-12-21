@@ -11,6 +11,31 @@
 ;;
 ;; No coordination existed to say "gates must wait for remediation."
 ;; The supervisor scheduled both because there was no declared dependency.
+;;
+;; Canon notes:
+;;   - Workflow-run statuses are N2 §2.2's: a run waiting on an unmet
+;;     dependency is :blocked; terminal success is :completed. For a run,
+;;     :pending is a withdrawn synonym of :queued, and :succeeded is not a
+;;     workflow status. DAG task states are a separate vocabulary (N2
+;;     §13.2) that starts at :pending; the §13.4.1 frontier is the
+;;     :pending tasks whose dependencies are all :merged.
+;;   - The task dependency key is spelled two ways in canon: N2 §13.4
+;;     says :task/deps; N6 §2.7.2 and N5-delta-3 say :task/dependencies,
+;;     which is what the planner emits today. This spec reads the
+;;     planner's :task/dependencies and leaves the canonical spelling to
+;;     the operator (the same conflict plan-from-agent-dag-wiring
+;;     records).
+;;   - Within one DAG, N2 §13.1 counts a task dependency satisfied only at
+;;     :merged. No normative spec covers cross-spec dependencies. For
+;;     work/ specs, Dewey 021's :spec/priority :blocked-by already lists
+;;     "specs that must land first"; whether the supervisor honors it or
+;;     :spec/depends-on replaces it is an operator decision.
+;;   - N2 §2.4: "A transition into :paused or :blocked MUST be
+;;     observable." N3 registers no event for a cross-spec dependency
+;;     block or for a dependency override, and N3 §6 forbids emitting an
+;;     unregistered type. Both events need an operator-approved N3
+;;     amendment (§6.1) before this spec can meet its observability
+;;     criteria.
 
 {:spec/title "Workflow dependency declarations — supervisor sequencing + DAG dependencies"
 
@@ -25,40 +50,56 @@
     :spec/depends-on [{:dep/spec 'work/polylith-compliance-remediation.spec.edn'
                        :dep/requirement :merged-to-main}
                       {:dep/spec :workflow/some-earlier-run
-                       :dep/requirement :succeeded}]
+                       :dep/requirement :completed}]
   Requirement types:
-    :succeeded     — dep workflow has :status/succeeded
+    :completed     — dep workflow reached :completed (N2 §2.2)
     :merged-to-main — dep's PR has been merged (uses git tag / commit check)
     :structural-clean — `poly check` passes (or equivalent external gate)
 
   GROUP 2: Supervisor scheduling check
-  Before transitioning a spec from :pending to :running, the supervisor
-  checks each :spec/depends-on entry. If any is unsatisfied, the spec
-  stays in :pending with :spec/blocked-by reason. Supervisor re-evaluates
-  on every workflow state change or every :heartbeat-interval-ms.
+  Before a spec's run leaves :queued for :running, the supervisor checks
+  each :spec/depends-on entry. If any is unsatisfied, the run is :blocked
+  (N2 §2.2: unmet dependency) with a :spec/blocked-by reason, and the
+  transition is observable (N2 §2.4). Supervisor re-evaluates on every
+  workflow state change or every :heartbeat-interval-ms.
+  The run's state is the compiled machine's (N2 §2.1), so :blocked is a
+  machine state, not a parallel status field. workflow/state-topology
+  has no such state today: its lifecycle-states add :blocked, entered
+  from the initial state on an unmet dependency and left on :start
+  (or :cancel/:fail), and workflow/state-projection's execution-status
+  projects it. The machine's initial state is still named :pending,
+  N2 §2.2's withdrawn synonym of :queued; this spec adds no new use of
+  it, and renaming it is separate conformance work.
 
   GROUP 3: Clear blocked-on status in UI
-  `miniforge list` (or equivalent) shows blocked workflows with their
-  unsatisfied deps:
-    pending  polylith-workflow-gates-and-scope  blocked-by: polylith-compliance-remediation (:merged-to-main not yet satisfied)
+  `mf workflow list` (N5 §2.3.2; `--status :blocked` filters to them)
+  shows blocked workflows with their unsatisfied deps. The `--status`
+  flag does not exist yet: workflow-list-flag-spec accepts only the help
+  flag and workflow-list-cmd drops its options, so this group adds both.
+    blocked  polylith-workflow-gates-and-scope  blocked-by: polylith-compliance-remediation (:merged-to-main not yet satisfied)
 
   GROUP 4: CLI override
-  `miniforge run --ignore-deps <spec>` bypasses the check for forced runs
-  (explicit opt-in, logs a warning). Useful when human knows deps are
-  satisfied but automation can't verify.
+  `mf workflow execute --ignore-deps SPEC_FILE` bypasses the check for
+  forced runs (explicit opt-in, recorded as an event). Useful when a
+  human knows deps are satisfied but automation can't verify. The flag
+  is added to N5 §2.3.2's execute flags before it ships.
 
   GROUP 5: DAG-internal dependencies
-  When a spec's plan phase emits a DAG of child workflows (see
-  spec-decomposition-into-dag-workflows.spec.edn), the plan declares
-  child-to-child :depends-on relationships. Same supervisor mechanism
-  enforces them. The schema and machinery are identical whether
-  dependencies are cross-spec or intra-DAG."
+  Dependencies between tasks in one spec's DAG are N2 §13's: the plan
+  declares each task's dependencies (the planner's :task/dependencies;
+  N2 §13.4 spells it :task/deps, see the canon notes), and a :pending
+  task becomes ready only when every dependency is :merged (§13.1,
+  §13.4.1). Cross-spec
+  :merged-to-main uses the same satisfaction rule. Do not build a second
+  intra-DAG mechanism beside the DAG executor's."
 
  :spec/intent {:type :feature
                :scope ["components/spec-parser/src"
-                       "components/workflow-runner/src"
                        "components/orchestrator/src"
+                       "components/workflow/src"
+                       "bases/cli/src/ai/miniforge/cli/main.clj"
                        "bases/cli/src/ai/miniforge/cli/main/commands/"
+                       "bases/cli/src/ai/miniforge/cli/workflow_runner/"
                        "components/schema/src"]}
 
  :spec/constraints
@@ -66,15 +107,18 @@
   ":merged-to-main requires a git remote call; cache results for a configurable window (default 60s)"
   ":structural-clean needs a pluggable gate interface — don't hardcode poly check"
   "Circular deps must be detected at schedule time, not runtime"
-  "Override flag must emit a warning event; never silent"
+  "The override is never silent: it emits an event that an operator-approved N3 amendment registers first (N3 §6, §6.1)"
+  "A transition into :blocked emits an N3-registered event (N2 §2.4), registered the same way"
+  "Workflow-run statuses this spec adds or emits use only N2 §2.2's vocabulary; never :executing or :succeeded, and no new use of :pending for a run (the existing initial state keeps its name until separate work renames it). DAG task states follow N2 §13.2"
+  ":blocked is a state of the compiled execution machine, projected by execution-status; no parallel status field (N2 §2.1)"
   "Default behavior for specs without :spec/depends-on must be unchanged (schedule immediately)"]
 
  :spec/acceptance-criteria
- ["Two specs with :depends-on relationship: dependent waits for dependency to succeed before scheduling"
+ ["Two specs with :depends-on relationship: the dependent is :blocked until its dependency reaches :completed, then runs"
   ":merged-to-main resolves by checking the current main branch commit against the declared PR"
-  "`miniforge list` shows blocked workflows with readable :blocked-by reason"
+  "`mf workflow list --status :blocked` shows blocked workflows with a readable :blocked-by reason"
   "Circular dep detection rejects at spec-load time with a helpful error"
-  "--ignore-deps override works, emits warning event, runs the spec"
+  "--ignore-deps override works, emits the registered override event, runs the spec"
   "Existing specs without :depends-on still schedule and run unchanged"]
 
  :spec/priority
@@ -83,6 +127,6 @@
   :theme :dogfood-resilience
   :rationale "Prevents cross-spec races like gates-vs-remediation (2026-04-17). Uses the same supervisor machinery DAG orchestration needs for intra-spec dependencies, so lands cheaply after DAG."
   :blocks []
-  :blocked-by ["plan-from-agent-dag-wiring.spec.edn"]}
+  :blocked-by []}
 
  :spec/workflow-type :canonical-sdlc}

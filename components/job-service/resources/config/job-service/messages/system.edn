@@ -1,0 +1,44 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; One message per refusal subtype. `:job-service/error` in a refusal's data
+;; is the job-contract error code a response carries.
+{:job-service/messages
+ {:anomalies.job-service/invalid-ports "The job service's ports or workflow catalog failed validation"
+  :schema/provider-control-pair "Provider control callbacks must be supplied together"
+  :anomalies.job-service/not-authenticated "The request's authentication material did not prove a caller acting for its principal"
+  :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
+  :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
+  :anomalies.job-service/invalid-request "The request does not match the /v1 contract"
+  :anomalies.job-service/invalid-input-schema "The published workflow input schema is invalid or unsupported"
+  :anomalies.job-service/invalid-workflow-inputs "The submitted inputs do not match the published workflow schema"
+  :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish, or one this principal may not submit"
+  :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
+  :anomalies.job-service/unsupported-resource-limits "The configured job runner cannot enforce explicit resource limits"
+  :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
+  :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
+  :anomalies.job-service/port-failed "A port the job service was given threw, or answered a value of the wrong type"
+  :anomalies.job-service/invalid-cursor "The cursor is malformed; pass back a cursor the job service answered, or none"
+  :anomalies.job-service/cursor-ahead "The cursor is past the end of this run's event history"
+  :anomalies.job-service/cursor-diverged "The run's history at the cursor's position does not match the cursor; read again from the start"
+  :anomalies.job-service/unreadable-history "A stored event of this run does not match the event record"
+  :anomalies.job-service/unknown-schema "This service has no schema document with this name"
+  :anomalies.job-service/unreadable-events-config "The event paging config is missing or is not EDN"
+  :anomalies.job-service/invalid-events-config "The event paging config failed validation"
+  :anomalies.job-service/unreadable-catalog "The workflow catalog config is missing or is not EDN"
+  :anomalies.job-service/invalid-catalog "The workflow catalog config failed validation"
+  :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
+  :anomalies.job-service/invalid-approval-snapshot "The approval authority returned an invalid pending snapshot"
+  :anomalies.job-service/not-found "No run with this id is visible to the caller"
+  :anomalies.job-service/unknown-control "No control with this id is visible to the caller"
+  :anomalies.job-service/control-id-conflict "The control id is already bound to another request or authority"
+  :anomalies.job-service/stale-control "The control's target or authorization changed"
+  :anomalies.job-service/hosted-placement-unavailable "The exact hosted placement is not ready for cancellation"
+  :anomalies.job-service/hosted-control-recovery-unsupported "No configured recovery handler supports this stored control"
+  :anomalies.job-service/no-evidence "No evidence is visible for this request"
+  :anomalies.job-service/invalid-evidence "The evidence reader returned an invalid reference"
+  :anomalies.job-service/artifact-content-unavailable "Artifact downloads are disabled or this artifact exceeds the download limit"
+  :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"
+  :anomalies.job-service/recovery-scope-mismatch "The stored run does not match the scope being recovered"
+  :anomalies.job-service/recovery-authorizer-required "Admitted job recovery requires a trusted authorizer"}}

@@ -29,6 +29,7 @@
    [clojure.string :as str]
    [ai.miniforge.cli.web.github :as sut]
    [ai.miniforge.cli.web.risk :as risk]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -69,7 +70,8 @@
           answer (json/generate-string {:type "result" :subtype "success" :result "answer"})
           record (fn [cmd opts] (swap! calls conj {:cmd cmd :opts opts}) {:out answer :err "" :exit 0})
           create llm/create-client]
-      (with-redefs [sut/check-claude-cli (constantly true)
+      (with-redefs [config/user-config-requires-governed? (constantly false)
+                    sut/check-claude-cli (constantly true)
                     sut/fetch-pr-diff    (constantly "diff --git a/x b/x")
                     sut/fetch-pr-body    (constantly {:title "t" :body "b"})
                     llm/create-client    (fn [opts]
@@ -88,6 +90,17 @@
                   sut/ask-claude       (constantly {:success false :text "Unknown"})]
       (is (= {:success false :response "❌ Claude CLI error: Unknown"}
              (sut/chat-about-pr "o/r" 1 "why?" "diff"))))))
+
+(deftest ^{:stratum 0} ask-claude-refused-under-a-config-that-requires-governed-test
+  (testing "given a user config that requires governed execution → refused, naming the config; no claude starts"
+    (let [host-start (fn [& _] (throw (ex-info "host start reached" {})))
+          create     llm/create-client]
+      (with-redefs [config/user-config-requires-governed? (constantly true)
+                    llm/create-client (fn [opts] (create (assoc opts :exec-fn host-start :stream-exec-fn host-start)))]
+        (let [{:keys [success text]} (sut/ask-claude "p")]
+          (is (false? success))
+          (is (str/includes? text "[:execution :require-governed?]"))
+          (is (str/includes? text "HTTP backends")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

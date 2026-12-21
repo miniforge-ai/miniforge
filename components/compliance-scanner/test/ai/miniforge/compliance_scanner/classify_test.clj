@@ -218,6 +218,28 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Batch classification
+(deftest ^{:stratum 1} classify-template-remediation-ignores-match-guards
+  (testing "a prepend or append patch uses its template, not the match"
+    (doseq [remediation-type [:prepend :append]]
+      (let [spanning  (assoc base-810 :remediation-type remediation-type
+                             :current "first\nsecond")
+            unchanged (assoc base-810 :remediation-type remediation-type
+                             :current "same" :suggested "same")
+            [r1 r2]   (classify/classify-violations [spanning unchanged])]
+        (is (true? (:auto-fixable? r1)) (str remediation-type " spanning"))
+        (is (true? (:auto-fixable? r2)) (str remediation-type " unchanged"))))))
+
+(deftest ^{:stratum 1} classify-line-replacement-match-guards
+  (testing "a line replacement that spans lines or changes nothing needs review"
+    (let [v       (assoc base-210 :file "components/foo/src/ai/miniforge/foo/core.clj")
+          [r1 r2] (classify/classify-violations
+                   [(assoc v :current "(or (:timeout m)\n 5000)")
+                    (assoc v :suggested (:current v))])]
+      (is (false? (:auto-fixable? r1)))
+      (is (re-find #"spans lines" (:rationale r1)))
+      (is (false? (:auto-fixable? r2)))
+      (is (re-find #"changes nothing" (:rationale r2))))))
+
 (deftest ^{:stratum 1} classify-batch-returns-all-violations
   (testing "classify-violations returns same count as input"
     (let [viols [base-210 base-730 base-810]

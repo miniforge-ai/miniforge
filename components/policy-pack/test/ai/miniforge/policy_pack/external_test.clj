@@ -44,6 +44,16 @@
       (is (= "a.tf" (:artifact/path (first result))))
       (is (= "b.tf" (:artifact/path (second result))))))
 
+  (testing "an existing file's added lines are partial content; a new file's are whole"
+    (let [[edited]  (diff/parse-pr-diff "diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -1 +1 @@\n-#!/bin/sh\n+#!/bin/bash\n")
+          [created] (diff/parse-pr-diff "diff --git a/b.sh b/b.sh\nnew file mode 100755\n--- /dev/null\n+++ b/b.sh\n@@ -0,0 +1 @@\n+#!/bin/bash\n")]
+      (is (true? (:artifact/partial-content? edited)))
+      (is (nil? (:artifact/partial-content? created)))))
+
+  (testing "a removed line reading like a new-file header does not make the file new"
+    (let [[edited] (diff/parse-pr-diff "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1,2 +1 @@\n--- /dev/null\n keep\n")]
+      (is (true? (:artifact/partial-content? edited)))))
+
   (testing "returns nil for blank input"
     (is (nil? (diff/parse-pr-diff "")))
     (is (nil? (diff/parse-pr-diff nil)))))

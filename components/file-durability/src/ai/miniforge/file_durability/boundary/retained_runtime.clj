@@ -9,7 +9,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} program-resource
-  "The native allowlist contains only the two internal storage proof entrypoints."
+  "The native allowlist contains only fixed internal storage entrypoints."
   "config/file-durability/native/retained-runtime.pl")
 
 (def ^{:stratum 0 :private true} locale-variable

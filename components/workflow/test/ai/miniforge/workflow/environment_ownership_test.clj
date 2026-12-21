@@ -11,12 +11,14 @@
   (doseq [[options calls] [[{:missing-worktree? true} []]
                            [{:acquire {:worktree :refused}} [[:acquire :worktree]]]]]
     (let [result (fixture/execute options)]
-      (is (nil? (:result result)))
+      (is (if (:missing-worktree? options)
+            (nil? (:result result))
+            (= :anomalies.executor/acquisition-failed (:anomaly/category (ex-data (:result result))))))
       (is (= calls (:calls result))))))
 
 (deftest ^{:stratum 0} refused-capsule-releases-worktree-once
   (let [result (fixture/execute {:acquire {:capsule :refused}})]
-    (is (nil? (:result result)))
+    (is (= :anomalies.executor/acquisition-failed (:anomaly/category (ex-data (:result result)))))
     (is (= [[:acquire :worktree] [:acquire :capsule] [:release :worktree :worktree]]
            (:calls result)))))
 

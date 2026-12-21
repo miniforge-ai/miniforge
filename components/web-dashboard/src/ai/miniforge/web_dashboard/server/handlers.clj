@@ -105,12 +105,16 @@
                                :workflows (:workflows evidence-state)}))))
 
 (defn ^{:stratum 0} handle-api-train-action
-  "API: Train action handler."
+  "API: Train action handler. `:success` is true only when the action
+   changed the train. Without a manager, for an unknown train or action,
+   with no PR ready to merge, on a manager error, or when Merge Next's
+   `pr-number` is not the next ready PR it is false."
   [state params]
   (let [action (filters/param-value params :action nil)
-        train-id (filters/param-value params :train-id nil)]
-    (state/train-action! state train-id action)
-    (responses/json-response {:success true})))
+        train-id (filters/param-value params :train-id nil)
+        pr-number (some-> (filters/param-value params :pr-number nil) str parse-long)]
+    (responses/json-response
+     {:success (some? (state/train-action! state train-id action pr-number))})))
 
 (defn ^{:stratum 0} handle-api-fleet-repos
   "API: Get configured fleet repositories."

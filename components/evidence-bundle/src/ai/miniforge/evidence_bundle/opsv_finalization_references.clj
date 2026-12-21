@@ -57,7 +57,12 @@
 (defn- ^{:stratum 1} ordered-effects [effects]
   (vec (sort-by governed-effect-sort-key effects)))
 
-(defn ^{:stratum 1} errors
+(defn ^{:stratum 1} linked-artifacts? [evidence]
+  (cset/subset? (detailed-artifact-refs evidence) (reference-set (:opsv/artifact-refs evidence))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} errors
   [record evidence available-artifact-ids]
   (let [event-refs (reference-set (:opsv/event-refs evidence))
         artifact-refs (reference-set (:opsv/artifact-refs evidence))
@@ -76,15 +81,13 @@
       (conj {:code :grant-reference-mismatch})
       (not= (:opsv/governed-effects record) effects)
       (conj {:code :governed-effect-mismatch})
-      (not (cset/subset? (detailed-artifact-refs evidence) artifact-refs))
+      (not (linked-artifacts? evidence))
       (conj {:code :detailed-artifact-reference-missing})
       (not (cset/subset? artifact-refs available-artifact-refs))
       (conj {:code :referenced-artifact-not-found
              :missing missing})
       (not (cset/subset? effect-grants grant-refs))
       (conj {:code :uncorrelated-governed-effect}))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} canonicalize [evidence]
   (-> (reduce order-path evidence reference-paths)

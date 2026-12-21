@@ -43,9 +43,9 @@
    found and something could not be read is the result
    :worktree-uninspectable.
 
-   The base is the first resolvable of `git-change/base-candidates`, then
-   HEAD. With neither an executor nor a worktree path, only the artifact
-   is scanned.
+   The base is `git-change/base-or-head`: the first resolvable of
+   `git-change/base-candidates`, then HEAD. With neither an executor nor a
+   worktree path, only the artifact is scanned.
 
    Detection is redaction/pattern-secret-spans: the shared patterns,
    without the payment-card checksum that ordinary numbers in code pass."
@@ -176,8 +176,8 @@
    commit, for history), never the matched value: the result is logged
    and shown to the agent, so quoting the secret would copy it into both."
   [artifact ctx]
-  (let [inspect?  (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
-        base      (when inspect? (git-change/resolve-base ctx (concat (git-change/base-candidates artifact ctx) ["HEAD"])))
+  (let [inspect?  (git-change/checkout? ctx)
+        base      (when inspect? (git-change/base-or-head artifact ctx))
         snapshot  (when base (snapshot-tree ctx))
         tmp       (git-change/scratch-dir scratch-prefix)
         parts     (try
@@ -205,9 +205,7 @@
       (some :unreadable? parts)
       {:passed? false
        :errors [{:type    :worktree-uninspectable
-                 :message (msg/t :no-secrets/uninspectable
-                                 {:path (str (or (get ctx :execution/capsule-workdir)
-                                                 (get ctx :execution/worktree-path)))})}]}
+                 :message (msg/t :no-secrets/uninspectable {:path (git-change/checkout-path ctx)})}]}
 
       :else {:passed? true})))
 

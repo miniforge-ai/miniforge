@@ -27,6 +27,10 @@
        (filter not-empty)
        first))
 
+(defn- ^{:stratum 0} verify-judged-otherwise? [phase-name error]
+  (and (= :verify phase-name)
+       (or (false? (:rate-limited? error)) (true? (:timeout? error)))))
+
 (defn- ^{:stratum 0} matching-summary? [summary diagnostic]
   (and (map? summary) (map? diagnostic) (string? (:message summary))
        (= (:message summary) (:message diagnostic))))
@@ -48,6 +52,31 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} rate-limit-message
+  "The error message of phase PHASE-NAME (its phase map PHASE) when it may be
+   read as a rate limit, or nil. Verify's is not when verify judged it not one
+   (`:rate-limited?` false), as for its summary of failing tests, or judged it
+   a timeout (`:timeout? true`), which its verdict puts first. Implement's
+   `false` is not taken: its matcher misses wordings the runner's and the
+   DAG's matchers read."
+  [phase-name phase]
+  (let [error (:error phase)]
+    (when-not (verify-judged-otherwise? phase-name error)
+      (not-empty (str (:message error))))))
+
+(defn ^{:stratum 1} verify-judged-no-rate-limit?
+  "True when MESSAGE is the error message of a phase in PHASE-RESULTS (phase
+   name to phase map) whose own judgement keeps it out of the rate-limit
+   candidates (`rate-limit-message`): verify's, when verify judged it not a
+   rate limit or judged it a timeout. The DAG reads a failed task's message
+   for a rate limit again; this carries verify's judgement to it."
+  [phase-results message]
+  (boolean (some (fn [[phase-name phase]]
+                   (let [error (:error phase)]
+                     (and (= message (:message error))
+                          (verify-judged-otherwise? phase-name error))))
+                 phase-results)))
+
 (defn- ^{:stratum 1} phase-error [phase]
   (let [summary (:error phase)
         diagnostic (get-in phase [:result :error])]
@@ -62,6 +91,13 @@
         (gate-cause context phase-name phase))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} rate-limit-candidates
+  "The non-empty phase error messages in PHASE-RESULTS (phase name to phase
+   map, as `:execution/phase-results` holds them) that may be read as a rate
+   limit (`rate-limit-message`)."
+  [phase-results]
+  (keep (fn [[phase-name phase]] (rate-limit-message phase-name phase)) phase-results))
 
 (defn ^{:stratum 2} select-failure [context phase-name execution-error phase]
   (let [error (or execution-error (phase-error phase))

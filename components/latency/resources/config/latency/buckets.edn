@@ -1,0 +1,18 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; Latency buckets in powers of ten, each named for what a person waiting on
+;; the work feels. A duration falls in the first bucket whose edge it is
+;; below, else in :latency/beyond. Edges must ascend.
+{:latency/buckets
+ [;; Under 100 ms: feels instant.
+  {:latency/bucket :latency/instant :latency/below-ms 100}
+  ;; Under 1 s: noticed, but the person stays in flow.
+  {:latency/bucket :latency/flow :latency/below-ms 1000}
+  ;; Under 10 s: the person still watches and waits.
+  {:latency/bucket :latency/attention :latency/below-ms 10000}
+  ;; Under 100 s: the person waits, and starts doing something else.
+  {:latency/bucket :latency/waiting :latency/below-ms 100000}]
+ ;; 100 s and over: the person has gone away and must be called back.
+ :latency/beyond :latency/away}

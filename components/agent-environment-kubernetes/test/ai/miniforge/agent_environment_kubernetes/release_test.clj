@@ -96,6 +96,12 @@
     (is (= :outcome/failed outcome))
     (is (= ["delete" "get"] (verbs calls)))))
 
+(deftest ^{:stratum 2} test-a-delete-that-never-started-is-failed
+  (let [{:keys [outcome calls]} (deleted [[["delete"] fx/unsent]
+                                          [["get" "namespace"] fx/unreachable]])]
+    (is (= :outcome/failed outcome))
+    (is (not (some #{"wait"} (verbs calls))))))
+
 (deftest ^{:stratum 2} test-a-refusal-is-failed-only-while-the-uid-is-seen
   (testing "given a refused delete and an unreadable namespace afterwards → uncertain, not failed"
     (is (= :outcome/uncertain (:outcome (deleted [[["delete"] (fx/refusal "Forbidden")]

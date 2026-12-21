@@ -20,21 +20,42 @@
 
    CLIClient - LLM client using CLI backends (claude, cursor, etc.)"
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defrecord ^{:stratum 0} CLIClient [config logger exec-fn stream-exec-fn]
+(defrecord ^{:stratum 0} CLIClient [config logger exec-fn stream-exec-fn usage-ledger]
   p/LLMClient
+  ;; Every call is added to the client's usage ledger, if any; one that
+  ;; throws is added as a call whose usage is unknown. The ledger wraps
+  ;; the backend call, not the system-prompt file: a failed file write
+  ;; starts no CLI and spends nothing. A streaming call gets the ledger's
+  ;; per-call recorder on the client: it records each backend invocation
+  ;; itself, before its final callback, which may throw. A governed
+  ;; client's call that would start the agent CLI on the host is refused
+  ;; before any of that (`governed/host-exec-refusal`).
   (complete* [this request]
-    (impl/call-with-system-prompt this request #(impl/complete-impl this %)))
+    (or (governed/host-exec-refusal this false)
+        (impl/call-with-system-prompt
+         this request
+         (fn [req] (usage-ledger/record-call! usage-ledger (fn [_] (impl/complete-impl this req)))))))
 
   (complete-stream* [this request on-chunk]
-    (impl/call-with-system-prompt this request
-                                  #(impl/complete-stream-impl this % on-chunk)))
+    (or (governed/host-exec-refusal this true)
+        (impl/call-with-system-prompt
+         this request
+         (fn [req]
+           (usage-ledger/record-call!
+            usage-ledger
+            (fn [record-own!]
+              (impl/complete-stream-impl (assoc this :usage-ledger/record-own! record-own!)
+                                         req on-chunk)))))))
 
   (get-config [this]
     (impl/get-config-impl this)))
@@ -72,8 +93,15 @@
                 another backend, throws an :anomalies/incorrect anomaly.
                 The caller decides whether a run may have it; the CLI
                 allows it for local runs only.
+   - :usage-ledger - Optional ledger (`llm/create-usage-ledger`); every
+                call this client completes adds its usage to it
    - :logger  - Optional logger for request/response logging
    - :exec-fn - Optional execution function override (for testing)
+
+   When the user config requires governed execution
+   ([:execution :require-governed?]), the client is marked with
+   :require-governed? and refuses any call that would start its agent CLI
+   on this host (`governed/host-exec-refusal`), whatever command made it.
 
    Example:
      (create-client)  ; uses codex CLI
@@ -83,7 +111,7 @@
      (create-client {:backend :anthropic-api :model \"claude-opus-4-8\"})"
   ([] (create-client {}))
   ([{:keys [backend logger exec-fn stream-exec-fn model api-key num-ctx
-            base-url isolated? network-access?]
+            base-url isolated? network-access? usage-ledger]
      :or {backend :codex}}]
    (when-not (contains? impl/backends backend)
      (response/throw-anomaly! :anomalies/incorrect
@@ -104,10 +132,12 @@
                   num-ctx (assoc :num-ctx num-ctx)
                   base-url (assoc :base-url base-url)
                   isolated? (assoc :isolated? true)
-                  network-access? (assoc :network-access? true))
+                  network-access? (assoc :network-access? true)
+                  (config/user-config-requires-governed?) (assoc :require-governed? true))
                 logger
                 ;; Normalize so 1-arity user-supplied exec-fns keep
                 ;; working when the impl invokes 2-arity (the
                 ;; :prompt-via :stdin path on the claude backend).
                 (impl/normalize-exec-fn (or exec-fn impl/default-exec-fn))
-                stream-exec-fn)))
+                stream-exec-fn
+                usage-ledger)))

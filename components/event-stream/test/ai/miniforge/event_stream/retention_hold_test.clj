@@ -6,8 +6,11 @@
    `retention-hold` still needs."
   (:require [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.event-stream.sinks.cleanup :as cleanup]
+            [ai.miniforge.event-stream.test-helpers.retention-holds :as retention-holds]
             [clojure.java.io :as io]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing use-fixtures]]))
+
+(use-fixtures :each retention-holds/without-registered-holds)
 
 ;------------------------------------------------------------------------------ Layer 0
 

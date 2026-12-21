@@ -35,15 +35,19 @@
   (and (not (str/blank? (:experiment row)))
        (some #(and (= "implementation" (:kind %)) (not (str/blank? (:path %)))) (:evidence row))))
 
-(defn ^{:stratum 0} work-spec [template candidate record evidence]
-  (let [{:keys [card assessment]} candidate
-        description (str (:description template) "\n\n" evidence)
-        scope (mapv :path (:evidence assessment))
+(defn ^{:stratum 0} work-spec [config candidate record evidence]
+  (let [template (:template config)
+        {:keys [card assessment]} candidate
+        ;; Only the trusted template supplies retry instructions. Prior output stays data.
+        guidance (when (seq (:retry_history record)) (:retry-guidance template))
+        description (str (:description template) (when guidance (str "\n\n" guidance))
+                         (when (and guidance (:proposal candidate)) (str "\n\n" (:proposal-guidance template)))
+                         "\n\n" evidence)
         criteria (conj (:acceptance-criteria template) (:experiment assessment))]
     {:spec/title (:title card)
      :spec/description description
      :spec/workflow-type :canonical-sdlc
-     :spec/intent {:type :feature :scope scope}
+     :spec/intent {:type :feature :scope (:allowed-path-prefixes config)}
      :spec/repo-url (:repo-url template)
      :spec/branch (:source-branch template)
      :spec/llm-backend :opencode

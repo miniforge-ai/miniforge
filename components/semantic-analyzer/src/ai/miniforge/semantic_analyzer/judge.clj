@@ -16,6 +16,8 @@
    Layer 1: the single-rule and batched judge calls (over Layer 0)
    Layer 2: the repo-file variant of the single-rule call (over Layer 1)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [ai.miniforge.semantic-analyzer.parsing :as parsing]
    [ai.miniforge.semantic-analyzer.prompts :as prompts]
@@ -24,12 +26,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} judge-call
-  "Ask the judge once with a built prompt. Returns {:raws [...]} with the
-   parsed findings, or {:failure kw :detail str} when the call failed
-   (`:success false`) or its answer did not parse."
+  "Ask the judge once with a built prompt, at `limits/judge-effort`.
+   Returns {:raws [...]} with the parsed findings, or {:failure kw :detail str}
+   when the call failed (`:success false`) or its answer did not parse."
   [llm-client complete-fn {:keys [system user]}]
   (let [response (complete-fn llm-client {:system   system
-                                          :messages [{:role "user" :content user}]})
+                                          :messages [{:role "user" :content user}]
+                                          :effort   limits/judge-effort})
         content  (str (get response :content ""))
         raws     (parsing/parse-judge-response content)]
     (cond
@@ -74,7 +77,7 @@
       (mapv #(parsing/judge-failure-violation % file-path failure detail) rules)
       (vec (mapcat
             (fn [v]
-              (if-let [rule (get by-id (parsing/->rule-kw (:rule-id v)))]
+              (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
                 [(parsing/raw->violation rule file-path v)]
                 (mapv #(parsing/raw->violation % file-path v) rules)))
             raws)))))
@@ -82,8 +85,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} analyze-file-in-repo
-  "Analyze a single file from the repo against a rule."
+  "Analyze a single file from the repo against a rule. Selection left
+   links out, so a file that is now a symbolic link, or under a directory
+   that is, was changed after selection. It is not read or sent, since it
+   could reach a file Git does not track, such as an ignored `.env`: it gets
+   a `:symlink` judge-failure violation, which blocks the rule like any
+   file the judge did not judge. A file that cannot be read for another
+   reason gets an `:unreadable` one."
   [llm-client complete-fn repo-path rule f]
   (let [rel-path (selection/relativize repo-path f)
-        content  (slurp f)]
-    (analyze-file llm-client complete-fn rule rel-path content)))
+        content  (scanner/read-in-repo repo-path rel-path)]
+    (if (anomaly/anomaly? content)
+      [(if (= :symlink (get (:anomaly/data content) :reason))
+         (parsing/judge-failure-violation rule rel-path :symlink rel-path)
+         (parsing/judge-failure-violation rule rel-path :unreadable (:anomaly/message content)))]
+      (analyze-file llm-client complete-fn rule rel-path content))))

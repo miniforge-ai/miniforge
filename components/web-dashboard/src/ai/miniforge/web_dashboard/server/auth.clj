@@ -65,13 +65,29 @@
             (str/split cookie-header #";"))))
 
 (defn- ^{:stratum 0} safe-return-to
+  "`value` when it is a path on this server, else \"/\". Browsers read a
+   backslash as a slash and drop tabs and newlines from a URL, so `/\\x`
+   or `/<tab>/x` would leave the site like `//x`: any backslash or
+   control character makes the path unsafe."
   [value]
   (let [path (or value "/")]
     (if (and (string? path)
              (str/starts-with? path "/")
-             (not (str/starts-with? path "//")))
+             (not (str/starts-with? path "//"))
+             (not (str/includes? path "\\"))
+             (not (re-find #"[\x00-\x1f\x7f]" path)))
       path
       "/")))
+
+(defn- ^{:stratum 0} url-path
+  "The path and query of `url`, or nil when it does not parse. Only the
+   path is kept, so a return-to built from it stays on this server."
+  [url]
+  (try
+    (let [uri (java.net.URI. url)]
+      (str (.getRawPath uri)
+           (when-let [query (.getRawQuery uri)] (str "?" query))))
+    (catch Exception _ nil)))
 
 (defn- ^{:stratum 0} redirect-response
   [location & [headers]]
@@ -215,15 +231,24 @@
       (swap! (:sessions auth-state) dissoc token))))
 
 (defn ^{:stratum 1} unauthorized-response
-  "Return an auth challenge response for the current request."
+  "Return an auth challenge response for the current request.
+   A page load returns to that page after sign-in. Any other request (an
+   API call, a POST, the socket) returns to the page that made it, named
+   by htmx's HX-Current-URL or the Referer, or else to /. The request's
+   own URI would send the browser to an API endpoint, often POST-only."
   [_auth-state req]
-  (let [return-to (safe-return-to
-                   (str (:uri req)
-                        (when-let [qs (:query-string req)]
-                          (when (seq qs) (str "?" qs)))))]
-    (if (and (= :get (:request-method req))
-             (not (.startsWith (:uri req) "/api/"))
-             (not= (:uri req) "/ws"))
+  (let [page? (and (= :get (:request-method req))
+                   (not (.startsWith (:uri req) "/api/"))
+                   (not= (:uri req) "/ws"))
+        return-to (safe-return-to
+                   (if page?
+                     (str (:uri req)
+                          (when-let [qs (:query-string req)]
+                            (when (seq qs) (str "?" qs))))
+                     (some #(some-> % url-path)
+                           [(get-in req [:headers "hx-current-url"])
+                            (get-in req [:headers "referer"])])))]
+    (if page?
       (redirect-response (str "/login?return-to="
                               (java.net.URLEncoder/encode return-to "UTF-8")))
       {:status 401

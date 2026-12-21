@@ -53,11 +53,22 @@
    caller's env is first put in the string→string form the command gets
    (`normalize-env`), so a keyword and a string spelling of one variable
    cannot both reach the command, and a numeric GIT_CONFIG_COUNT reads as
-   the text git sees."
-  [opts cred-env]
-  (let [opts (cond-> opts
-               (:env opts)              (update :env normalize-env)
-               (:git-credentials? opts) (update :env #(combine-git-env @cred-env %)))]
+   the text git sees.
+
+   When no credential resolved, or none was asked for, a caller's own
+   GIT_CONFIG_* entries (the push retry's, say) are numbered after the
+   container's count (`container-count`, a delay read only then), as a
+   credential's are, and so is a caller's GIT_CONFIG_COUNT with no entries
+   (a count of 0). The container's entries then stay in effect: the
+   image's, and the workdir's safe.directory (`workspace/safe-workdir-env`)."
+  [opts cred-env container-count]
+  (let [env  (normalize-env (:env opts))
+        own? (contains? env "GIT_CONFIG_COUNT")
+        base (cond-> (if (:git-credentials? opts) @cred-env {})
+               own? (update "GIT_CONFIG_COUNT" #(or % (str @container-count))))
+        opts (cond-> opts
+               (:env opts)                        (assoc :env env)
+               (or own? (:git-credentials? opts)) (assoc :env (combine-git-env base env)))]
     (cond-> opts
       (seq (git-config-entries (:env opts))) (update :env merge git-trace-off-env))))
 
@@ -67,11 +78,12 @@
    a trusted launch's or image's tuple (an http.proxy) stays in effect from
    the container env, unsent, and the credential's come last and win.
    `git-trace-off-env` keeps an inherited trace setting from writing the
-   header to a file the capsule can read."
-  [descriptor container-id https-url auth]
+   header to a file the capsule can read. Reading the count ends at `until`
+   (`container-git-count`)."
+  [descriptor container-id https-url auth until]
   (let [cred (git-credential-env https-url auth)]
     (if (seq cred)
-      (let [container-config {"GIT_CONFIG_COUNT" (str (container-git-count descriptor container-id))}]
+      (let [container-config {"GIT_CONFIG_COUNT" (str (container-git-count descriptor container-id until))}]
         (merge (combine-git-env container-config cred) git-trace-off-env))
       cred)))
 
@@ -113,11 +125,12 @@
         (exec! cmd nil)))))
 
 (defn ^{:stratum 1} remote-credential-env
-  "Credential env (`capsule-credential-env`) for the git remote recorded
-   when `environment-id` was bootstrapped, or {} when none was recorded."
-  [descriptor git-remotes environment-id]
+  "Credential env (`capsule-credential-env`, ending at `until`) for the git
+   remote recorded when `environment-id` was bootstrapped, or {} when none
+   was recorded."
+  [descriptor git-remotes environment-id until]
   (if-let [remote (some-> git-remotes deref (get environment-id))]
-    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote))
+    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote) until)
     {}))
 
 (defn ^{:stratum 1} bootstrap-workspace!
@@ -145,7 +158,7 @@
           clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
           result (-> (if auth (credential-git-check (exec! ["git" "--version"])) (result/ok nil))
                      (chain-container-command
-                      #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth)))
+                      #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth nil)))
                      ;; Use --local (not --global) since container rootfs is read-only
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.email" "miniforge@miniforge.ai"]))

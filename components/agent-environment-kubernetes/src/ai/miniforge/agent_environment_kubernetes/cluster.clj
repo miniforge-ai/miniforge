@@ -24,9 +24,12 @@
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [clojure.walk :as walk]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,14 +38,28 @@
 
 (def ^{:stratum 0} refusal-reasons
   "kubectl error reasons by which the API server refused a request outright,
-   so nothing was created or deleted."
-  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
+   so nothing was created or deleted. An admission policy's refusal is
+   Invalid by default, which kubectl prints as `The <kind> \"<name>\" is
+   invalid: ...`."
+  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)" " is invalid: "])
 
 (defn ^{:stratum 0} selector-arg [selector]
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
 
 (defn ^{:stratum 0} ready? [pod]
-  (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
+  (and (not (objects/deleting? pod)) (objects/condition? pod "Ready")))
+
+(defn ^{:stratum 0} containers-ready
+  "Each container's readiness by name from a pod's status; a container
+   with no status yet is absent."
+  [pod]
+  (into {} (map (juxt :name (comp true? :ready))) (get-in pod [:status :containerStatuses])))
+
+(defn ^{:stratum 0} await-ready!
+  "Wait up to `timeout-seconds` for `pod`'s Ready condition. Its exit is not
+   trusted: readiness comes from reading the pod afterwards."
+  [run namespace pod timeout-seconds]
+  (run ["wait" "--for=condition=Ready" (str "pod/" pod) "-n" namespace (str "--timeout=" timeout-seconds "s")] nil))
 
 (def ^{:stratum 0} remote-exit-line
   "What kubectl exec appends to stderr when the remote command exited
@@ -60,6 +77,12 @@
                        (msg/t :anomalies.agent-environment-kubernetes/exec-status-unknown)
                        {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)}))
 
+(def ^{:stratum 0} unsent-reasons
+  "Boundary failures before kubectl started, so nothing reached the API
+   server: the operation's deadline had passed, or kubectl could not start."
+  #{:anomalies.agent-environment-kubernetes/operation-deadline-passed
+    :anomalies.agent-environment-kubernetes/kubectl-unavailable})
+
 (def ^{:stratum 0} unseen-endings
   "Boundary failures after kubectl started whose end it did not see: the
    deadline passed, the caller was interrupted, or the output limit stopped
@@ -69,9 +92,9 @@
     :anomalies.agent-environment-kubernetes/output-limit-exceeded
     :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
-(def ^{:stratum 0} server-query
-  "Reads the API server URL the context names from the kubeconfig; no cluster call."
-  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+(def ^{:stratum 0} endpoint-query
+  "Read only the endpoint and its optional TLS hostname from the kubeconfig."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"])
 
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
@@ -98,10 +121,13 @@
 (defn- ^{:stratum 0} identity-of
   "What a namespace's `metadata` records; all nil for no metadata."
   [metadata]
-  {:namespace/uid (:uid metadata)
-   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
-   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
-   :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
+  (cond-> {:namespace/uid (:uid metadata)
+           :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
+           :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
+           :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])}
+    (get-in metadata [:annotations :miniforge.ai/placement-id])
+    (assoc :namespace/placement-id (get-in metadata [:annotations :miniforge.ai/placement-id]))
+    (:deletionTimestamp metadata) (assoc :namespace/terminating? true)))
 
 (defn- ^{:stratum 0} metadata-by-name
   "Each listed object's metadata by name; a one-name read prints no List."
@@ -129,33 +155,81 @@
     (assoc-in result [:anomaly/data :call/may-still-run?] true)
     result))
 
+(defn ^{:stratum 1} unsent? [result] (contains? unsent-reasons (anomaly/subtype result)))
+
 (defn ^{:stratum 1} refused?
   "The API server answered and refused. A timeout, a lost answer or an
    unconfirmed wait is not a refusal."
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
-(defn ^{:stratum 1} server
-  "The API server URL the context names now, or a `server-unresolved`
-   anomaly when the kubeconfig cannot be read or names none."
-  [run]
-  (let [result (run server-query nil)
-        url (when (ok? result) (not-empty (str/trim (:kubectl/out result))))]
-    (or url (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
-                                 (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {}))))
+(defn ^{:stratum 1} not-found?
+  "The API server answered that there is no such object."
+  [result]
+  (answered-with? "(NotFound)" result))
 
-(defn ^{:stratum 1} parsed [result]
-  (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+(defn ^{:stratum 1} endpoint
+  "The API server URL and optional TLS hostname named by the context, or a
+   `server-unresolved` anomaly when the kubeconfig cannot resolve the URL."
+  [run]
+  (let [result (run endpoint-query nil)
+        [url tls-name] (when (ok? result) (map str/trim (str/split-lines (:kubectl/out result))))]
+    (if (str/blank? url)
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                           (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {})
+      (cond-> {:kubernetes/server url}
+        (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
+
+(defn ^{:stratum 1} parsed
+  "The JSON object a successful `-o json` call printed, keys as keywords;
+   nil for a failed call; `output-unparseable` when a successful call
+   printed anything else, nothing included, so its answer confirms nothing."
+  [result]
+  (when (ok? result)
+    (let [value (try+
+                  (json/parse-string (:kubectl/out result) true)
+                  (catch Exception _ nil))]
+      (if (map? value)
+        value
+        (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/output-unparseable
+                             (msg/t :anomalies.agent-environment-kubernetes/output-unparseable) {})))))
 
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
 
-(defn ^{:stratum 1} eligible-nodes? [run selector]
-  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq selector) (into ["-l" (selector-arg selector)]))
+(defn ^{:stratum 1} runtime-class-scheduling
+  "`class-name`'s own scheduling as `{:nodeSelector {key value}
+   :tolerations [toleration]}`, both empty when it sets none; nil when no
+   such class is installed; the read's anomaly when it failed. Selector
+   keys stay strings, since a label key's `/` would become a keyword
+   namespace."
+  [run class-name]
+  (let [result (run ["get" "runtimeclass" class-name "-o" "json" "--ignore-not-found=true"] nil)
+        found (when (ok? result) (not-empty (str/trim (str (:kubectl/out result)))))
+        scheduling (when found (get (json/parse-string found) "scheduling"))]
+    (cond
+      (not (ok? result)) (unreadable result)
+      found {:nodeSelector (get scheduling "nodeSelector" {})
+             :tolerations (mapv walk/keywordize-keys (get scheduling "tolerations"))})))
+
+(defn ^{:stratum 1} placement-available?
+  "Require a successful node read. A runtime configured for scale-from-zero
+   can submit a pod for its selected pool even when the list is empty."
+  [run {:runtime/keys [node-selector allow-scale-from-zero?]}]
+  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq node-selector) (into ["-l" (selector-arg node-selector)]))
         result (run args nil)]
-    (and (ok? result) (not (str/blank? (:kubectl/out result))))))
+    (and (ok? result) (or allow-scale-from-zero? (not (str/blank? (:kubectl/out result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} created-outcome
+  "Applied when the API answered with the object, failed when it refused
+   or the call never started, uncertain when the answer was lost."
+  [result]
+  (cond
+    (ok? result) :outcome/applied
+    (or (refused? result) (unsent? result)) :outcome/failed
+    :else :outcome/uncertain))
 
 (defn ^{:stratum 2} exec
   "Run `argv` in `pod`'s workload container with `stdin`: the command's own
@@ -183,10 +257,14 @@
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
-  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`
-   for `pod`; a pod that cannot be read is not ready."
+  "Read readiness, placement and metadata together so the worker policy
+   check uses the same pod. An unreadable pod is never ready."
   [run namespace pod]
   (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
-    {:pod/ready? (ready? pod)
+    {:pod/uid (get-in pod [:metadata :uid])
+     :pod/metadata (:metadata pod)
+     :pod/host-network? (get-in pod [:spec :hostNetwork])
+     :pod/ready? (ready? pod)
+     :pod/containers (containers-ready pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])
      :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

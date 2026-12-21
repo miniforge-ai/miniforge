@@ -26,6 +26,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.spec-parser :as spec-parser]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
+   [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
    [ai.miniforge.cli.main.commands.plan-executor :as plan-executor]
    [ai.miniforge.cli.main.commands.resume :as resume]
    [ai.miniforge.cli.main.commands.shared :as shared]
@@ -217,7 +218,8 @@
                input-type (detect-input-type parsed)]
            (case input-type
              :spec      (run-spec-workflow spec opts)
-             (:dag :plan) (do (display/print-info (messages/t :run/detected-format {:format (name input-type) :path spec}))
+             (:dag :plan) (do (execution-mode/allowed-mode! opts :workflow-runner/governed-plan-unsupported)
+                              (display/print-info (messages/t :run/detected-format {:format (name input-type) :path spec}))
                               (plan-executor/execute-plan parsed opts))
              (do (display/print-error (messages/t :run/unrecognized-format {:path spec}))
                  nil)))

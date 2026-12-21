@@ -38,21 +38,47 @@
   [answer]
   (cluster/namespace-identity (fx/scripted (atom []) [[["get" "namespace"] answer]]) fx/namespace-name))
 
-(deftest ^{:stratum 0} test-eligible-nodes-need-a-match
+(deftest ^{:stratum 0} test-placement-needs-a-node-match-by-default
   (let [calls (atom [])
-        eligible? #(cluster/eligible-nodes? (fx/scripted calls [[["get" "nodes"] %]]) fx/kata-nodes)]
+        eligible? #(cluster/placement-available? (fx/scripted calls [[["get" "nodes"] %]])
+                                                 {:runtime/node-selector fx/kata-nodes})]
     (is (true? (eligible? (fx/result 0 "node/sandbox-1"))))
     (is (false? (eligible? (fx/result 0 ""))))
     (is (false? (eligible? fx/unreachable)))
     (is (= ["get" "nodes" "-o" "name" "-l" "sandbox.example/kata=true"] (:args (first @calls))))))
 
-(deftest ^{:stratum 0} test-the-api-server-is-read-from-the-kubeconfig-alone
-  (let [server-given #(cluster/server (fx/scripted (atom []) [[["config" "view"] %]]))]
+(deftest ^{:stratum 0} test-the-api-endpoint-is-read-from-the-kubeconfig-alone
+  (let [endpoint-given #(cluster/endpoint (fx/scripted (atom []) [[["config" "view"] %]]))]
     (testing "given the context's server → its URL"
-      (is (= fx/server (server-given (fx/result 0 fx/server)))))
+      (is (= {:kubernetes/server fx/server} (endpoint-given (fx/result 0 (str fx/server "\n"))))))
+    (testing "given a forwarded endpoint → its URL and the certificate hostname"
+      (is (= {:kubernetes/server "https://127.0.0.1:9443"
+              :kubernetes/tls-server-name "sandbox.example.invalid"}
+             (endpoint-given (fx/result 0 "https://127.0.0.1:9443\nsandbox.example.invalid")))))
     (testing "given no server, or an unreadable kubeconfig → server-unresolved"
-      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (server-given (fx/result 0 "")))))
-      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (server-given fx/unreachable)))))))
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (endpoint-given (fx/result 0 "\nsandbox.example.invalid")))))
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (endpoint-given fx/unreachable)))))))
+
+(deftest ^{:stratum 0} test-a-runtime-class-scheduling-is-read-with-its-selector-keys-whole
+  (let [scheduling-of #(cluster/runtime-class-scheduling (fx/scripted (atom []) [[["get" "runtimeclass"] %]]) fx/kata)
+        scheduled {:scheduling {:nodeSelector {"katacontainers.io/kata-runtime" "true"}
+                                :tolerations [{:key "pool" :operator "Exists" :effect "NoSchedule"}]}}]
+    (testing "given a class with scheduling → its selector by string key and its tolerations"
+      (is (= {:nodeSelector {"katacontainers.io/kata-runtime" "true"}
+              :tolerations [{:key "pool" :operator "Exists" :effect "NoSchedule"}]}
+             (scheduling-of (fx/result 0 (json/generate-string scheduled))))))
+    (testing "given a class without scheduling → both empty; given no class → nil"
+      (is (= {:nodeSelector {} :tolerations []} (scheduling-of (fx/result 0 (json/generate-string {:handler "runc"})))))
+      (is (nil? (scheduling-of (fx/result 0 "")))))
+    (testing "given a failed read → cluster-read-failed, never absence"
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (scheduling-of fx/unreachable)))))))
+
+(deftest ^{:stratum 0} test-only-json-is-parsed
+  (testing "given a JSON object → it; a failed call → nil; any other output, or none → output-unparseable"
+    (is (= {:kind "Pod"} (cluster/parsed (fx/result 0 "{\"kind\":\"Pod\"}"))))
+    (is (nil? (cluster/parsed fx/unreachable)))
+    (is (= (repeat 6 :anomalies.agent-environment-kubernetes/output-unparseable)
+           (mapv #(anomaly/subtype (cluster/parsed (fx/result 0 %))) ["pod/x created" "" "null" "5" "\"x\"" "[{}]"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -86,11 +112,18 @@
 (deftest ^{:stratum 1} test-only-an-answered-refusal-counts-as-refused
   (testing "given the API server refusing → refused"
     (is (cluster/refused? (fx/refusal "AlreadyExists")))
-    (is (cluster/refused? (fx/refusal "Forbidden"))))
+    (is (cluster/refused? (fx/refusal "Forbidden")))
+    (is (cluster/refused? fx/policy-refusal) "an admission policy's refusal"))
   (testing "given a lost answer, success or not-found → not refused"
     (is (not (cluster/refused? lost)))
     (is (not (cluster/refused? (fx/result 0 ""))))
     (is (not (cluster/refused? fx/not-found)))))
+
+(deftest ^{:stratum 1} test-a-create-that-never-started-failed
+  (testing "given a create refused before kubectl started → failed, nothing was sent"
+    (is (= :outcome/failed (cluster/created-outcome fx/unsent))))
+  (testing "given a create whose answer was lost → uncertain"
+    (is (= :outcome/uncertain (cluster/created-outcome lost)))))
 
 (deftest ^{:stratum 1} test-a-pod-is-ready-only-on-its-ready-condition
   (let [pod-state #(cluster/pod-state (fx/scripted (atom []) [[["get" "pod"] %]]) fx/namespace-name fx/pod)
@@ -101,4 +134,8 @@
     (testing "given Ready true → ready"
       (is (true? (:pod/ready? (pod-state (fx/result 0 ready))))))
     (testing "given a pod that cannot be read → not ready"
-      (is (false? (:pod/ready? (pod-state fx/unreachable)))))))
+      (is (false? (:pod/ready? (pod-state fx/unreachable)))))
+    (testing "given container statuses → each container's readiness by name; none for an unread pod"
+      (is (= {"workload" true "db" false}
+             (:pod/containers (pod-state (fx/result 0 (fx/pod-json "shared-kernel" nil "False" {"workload" true "db" false}))))))
+      (is (= {} (:pod/containers (pod-state fx/unreachable)))))))

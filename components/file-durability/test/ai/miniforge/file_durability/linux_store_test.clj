@@ -11,6 +11,8 @@
 
 (defn- ^{:stratum 0} observe-root [] (store/observe (fs/path "/workspace")))
 
+(defn- ^{:stratum 0} observe-cwd [] (store/observe (fs/path ".")))
+
 (deftest ^{:stratum 0} test-overmounted-ancestor-cannot-attest-a-hidden-xfs-device
   (let [fixture (fixtures/overmounted-ancestor false)
         observe! (partial store/observe (fs/path "/mnt/store/run"))]
@@ -22,6 +24,12 @@
     (is (nil? (fixtures/with-kernel fixture observe!)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-relative-retained-cwd-matches-the-supported-linux-mount
+  (let [fixture (fixtures/retained-cwd)
+        observed (fixtures/with-kernel fixture observe-cwd)]
+    (is (= :linux-block-posix (:storage/backend observed)))
+    (is (= (fs/path "/") (:mount/target observed)))))
 
 (deftest ^{:stratum 1} test-device-identity-change-after-the-mount-snapshot-refuses
   (let [fixture (assoc (fixtures/kernel fixtures/ahci true) :fixture/device-number 41)]

@@ -3,16 +3,49 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.interface
   "API surface class 1: trusted-process filesystem primitives using caller-owned Files.
-   Writes return the input File; resolution returns Paths and probes return acknowledgements or profiles.
+   Writes return Files, resolution returns Paths, qualification returns owned handles.
    Failures return anomalies and must propagate; native defaults are not protection proof.
    Stores own path authorization, publication atomicity, and record identity.
    Complete writes force file contents; publication needs a subsequent confirm!."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.core :as core]
+            [ai.miniforge.file-durability.record-call-spec :as record-call]
             [ai.miniforge.file-durability.spec :as spec]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} RecordOperationBudget
+  "Closed byte, optional startup, operation and cleanup bounds for operate-record!."
+  record-call/Budget)
+
+(defn ^{:stratum 0} operate-record!
+  "Perform one fixed opaque record operation through a live qualified root.
+   Supply explicit byte, operation-time and cleanup-time bounds. Optional
+   :record/startup-timeout-ms separately bounds launch through verified readiness;
+   otherwise startup consumes the operation budget. Returns a closed
+   record reply (including busy/refused), or an anomaly. Protocol failure or timeout
+   never proves that no write happened; do not blindly retry uncertain effects.
+   The host owns the root lifetime and must not release it during an operation."
+  [root request budget]
+  (if (m/validate record-call/Arguments [root request budget])
+    (core/operate-record! root request budget)
+    (boundary/invalid-input :record-operation)))
+
+(def ^{:stratum 0} LaunchStopFlag
+  "One host-owned boolean ref per run. Once stopped, never reset it for a new attempt."
+  record-call/LaunchStopFlag)
+
+(defn ^{:stratum 0} with-current-record!
+  "Queue a guarded read with the host's shared per-run stop ref. The trusted
+   prepare! checks current authority and returns a zero-argument synchronous
+   handoff or an anomaly. Never wait for a provider response in this turn.
+   Call outside transactions and agent actions. Keep the root live until cleanup;
+   an uncertain result does not establish non-submission."
+  [root id budget stopped? prepare!]
+  (if (m/validate record-call/GuardArguments [root id budget stopped? prepare!])
+    (core/with-current-record! root id budget stopped? prepare!)
+    (boundary/invalid-input :guard-record)))
 
 (defn ^{:stratum 0} prepare-protected-directory!
   "Return a resolved Path or anomaly. New POSIX directories are 0700; refuse
@@ -46,6 +79,39 @@
   (if (m/validate spec/DirectoryFile root)
     (core/verify-publication! root)
     (boundary/invalid-input :verify-publication)))
+
+(defn ^{:stratum 0} qualify-local-root!
+  "Return an opaque, process-local root or an anomaly. Call from trusted host
+   configuration with the other installed runtime and its absolute classpath.
+   Caller supplies finite pin, lock and probe limits and must release the handle after use.
+   The proof runs in a child process bound to the pinned directory's identity.
+   The host must separately establish persistence of the configured store."
+  [root profile peer limits]
+  (if (m/validate spec/QualificationArguments [root profile peer limits])
+    (core/qualify-local-root! root profile peer limits)
+    (boundary/invalid-input :qualify-local-root)))
+
+(defn ^{:stratum 0} release-qualified-root!
+  "Close the native inode pin idempotently; return :qualified-root-released or anomaly.
+   Released handles cannot resolve. The host must not release a handle still in use."
+  [root]
+  (if (m/validate spec/QualifiedRoot root)
+    (core/release-qualified-root! root)
+    (boundary/invalid-input :release-qualified-root)))
+
+(defn ^{:stratum 0} resolve-qualified-root
+  "Return the unchanged protected root as a Path, or an anomaly."
+  [root]
+  (if (m/validate spec/QualifiedRoot root)
+    (core/resolve-qualified-root root)
+    (boundary/invalid-input :resolve-qualified-root)))
+
+(defn ^{:stratum 0} file-protection
+  "Return boolean or anomaly: existing regular file, trusted owner, no non-owner writes; no-follow POSIX attributes."
+  [file]
+  (if (m/validate spec/DirectoryFile file)
+    (core/file-protection file)
+    (boundary/invalid-input :file-protection)))
 
 (defn ^{:stratum 0} write-new-text!
   "Create and force a new UTF-8 file without replacing existing files or links."

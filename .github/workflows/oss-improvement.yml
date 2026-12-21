@@ -2,6 +2,19 @@ name: OSS improvement
 
 on:
   workflow_dispatch:
+    inputs:
+      fresh_after_id:
+        description: Start a new attempt on main after an expired unpublished worker failure
+        required: false
+        type: string
+      retry_id:
+        description: Replay an unpublished failed attempt after a runtime repair
+        required: false
+        type: string
+      proposal_sha:
+        description: Optional signed branch tip on the retry baseline for the worker to inspect
+        required: false
+        type: string
   schedule:
     - cron: '43 * * * *'
 
@@ -29,6 +42,13 @@ jobs:
     env:
       OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Require a specific retry for proposal evidence
+        if: inputs.proposal_sha != ''
+        env:
+          PROPOSAL: ${{ inputs.proposal_sha }}
+          RETRY: ${{ inputs.retry_id }}
+          FRESH: ${{ inputs.fresh_after_id }}
+        run: '[[ "$PROPOSAL" =~ ^[0-9a-f]{40}$ && "$RETRY" =~ [^[:space:]] && -z "$FRESH" ]]'
       - uses: actions/checkout@v4
         with:
           path: source
@@ -63,9 +83,13 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          OSS_FRESH_AFTER_ID: ${{ inputs.fresh_after_id }}
+          OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
           bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
-          --request "$GITHUB_WORKSPACE/request.json"
+          --request "$GITHUB_WORKSPACE/request.json" --retry-id "$OSS_RETRY_ID"
+          --fresh-after-id "$OSS_FRESH_AFTER_ID"
       - uses: actions/upload-artifact@v4
         if: steps.turn.outputs.worker_required == 'true'
         with:
@@ -93,12 +117,14 @@ jobs:
         with:
           name: catalog-request
           path: request
-      - name: Configure normal factory commits without catalog access
+      - name: Configure disposable signing for worker commits without catalog access
         working-directory: source
-        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source"
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --worker
       - name: Prepare a reviewed commit with read-only repository access
         working-directory: source
         env:
+          OSS_RETRY_ID: ${{ inputs.retry_id }}
+          OSS_RETRY_PROPOSAL: ${{ inputs.proposal_sha }}
           MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
           MINIFORGE_LLM_BACKEND: opencode
           MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
@@ -107,6 +133,9 @@ jobs:
         run: >-
           bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source"
           --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
+      - name: Verify the worker signature without model credentials
+        working-directory: source
+        run: bb catalog:verify-worker "$GITHUB_WORKSPACE/implementation/result.json"
       - uses: actions/upload-artifact@v4
         if: always() && !cancelled()
         with:
@@ -168,6 +197,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog publish --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -277,6 +307,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog complete --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -285,9 +316,16 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: state/site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Check the persisted implementation outcome
+        working-directory: source
+        env:
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+          CYCLE_STATUS: ${{ needs.cycle.outputs.status }}
+        run: bb catalog:check-outcome "$GITHUB_WORKSPACE/state" "$ATTEMPT_ID" "$CYCLE_STATUS"

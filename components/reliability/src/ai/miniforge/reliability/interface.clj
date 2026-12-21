@@ -96,34 +96,36 @@
   schema/DependencyHealth)
 
 ;; SLI computation (pure)
+;; A computor's optional last argument now-ms (epoch milliseconds) is where its
+;; window ends; it defaults to the current time.
 (def ^{:stratum 0} compute-workflow-success-rate
-  "SLI-1. (workflow-metrics window) -> double in [0.0, 1.0]: fraction of
-   terminal workflows that completed or escalated. Returns 0.0 when no
-   terminal workflows fall in the window. Pure."
+  "SLI-1. (workflow-metrics window [now-ms]) -> double in [0.0, 1.0]:
+   fraction of terminal workflows that completed or escalated. Returns 0.0
+   when no terminal workflows fall in the window. Pure."
   sli/compute-workflow-success-rate)
 
 (def ^{:stratum 0} compute-phase-latency
-  "SLI-2. (phase-metrics window) -> map {:p50 :p95 :p99} of phase duration-ms
-   percentiles (doubles). Percentiles are 0.0 when no durations fall in the
-   window. Pure."
+  "SLI-2. (phase-metrics window [now-ms]) -> map {:p50 :p95 :p99} of phase
+   duration-ms percentiles (doubles). Percentiles are 0.0 when no durations
+   fall in the window. Pure."
   sli/compute-phase-latency)
 
 (def ^{:stratum 0} compute-inner-loop-convergence
-  "SLI-3. (phase-metrics window) -> double in [0.0, 1.0]: fraction of inner
-   loops (entries carrying :iterations) that converged (:success?). Returns
-   0.0 when no loops fall in the window. Pure."
+  "SLI-3. (phase-metrics window [now-ms]) -> double in [0.0, 1.0]: fraction
+   of inner loops (entries carrying :iterations) that converged (:success?).
+   Returns 0.0 when no loops fall in the window. Pure."
   sli/compute-inner-loop-convergence)
 
 (def ^{:stratum 0} compute-gate-pass-rate
-  "SLI-4. (gate-metrics window) -> double in [0.0, 1.0]: fraction of gate
-   evaluations that :passed?. Returns 0.0 when no gate events fall in the
-   window. Pure."
+  "SLI-4. (gate-metrics window [now-ms]) -> double in [0.0, 1.0]: fraction
+   of gate evaluations that :passed?. Returns 0.0 when no gate events fall in
+   the window. Pure."
   sli/compute-gate-pass-rate)
 
 (def ^{:stratum 0} compute-tool-success-rate
-  "SLI-5. (tool-metrics window) -> double in [0.0, 1.0]: fraction of tool
-   invocations that report :success?. Returns 0.0 when no invocations fall in
-   the window. Pure."
+  "SLI-5. (tool-metrics window [now-ms]) -> double in [0.0, 1.0]: fraction
+   of tool invocations that report :success?. Returns 0.0 when no
+   invocations fall in the window. Pure."
   sli/compute-tool-success-rate)
 
 (def ^{:stratum 0} compute-failure-distribution
@@ -136,22 +138,25 @@
   sli/compute-failure-distribution)
 
 (def ^{:stratum 0} compute-unknown-failure-rate
-  "SLI-6 (scalar). (failure-events window) -> double in [0.0, 1.0]: the
-   :failure.class/unknown fraction from the distribution, or 0.0 if absent. A
-   high rate signals insufficient failure instrumentation. Pure."
+  "SLI-6 (scalar). (failure-events window [now-ms]) -> double in [0.0, 1.0]:
+   the :failure.class/unknown fraction from the distribution, or 0.0 if
+   absent. A high rate signals insufficient failure instrumentation. Pure."
   sli/compute-unknown-failure-rate)
 
 (def ^{:stratum 0} compute-context-staleness-rate
-  "SLI-7. (context-metrics window) -> double in [0.0, 1.0]: fraction of
-   context packs flagged :stale?. Returns 0.0 when no records fall in the
-   window. Pure."
+  "SLI-7. (context-metrics window [now-ms]) -> double in [0.0, 1.0]:
+   fraction of context packs flagged :stale?. Returns 0.0 when no records
+   fall in the window. Pure."
   sli/compute-context-staleness-rate)
 
 (def ^{:stratum 0} compute-all-slis
-  "(metrics window) -> vector of seven SliResult maps (one per SLI), each
-   {:sli/name :sli/value :sli/window}. metrics is a map of per-source metric
-   vectors (:workflow-metrics :phase-metrics :gate-metrics :tool-metrics
-   :failure-events :context-metrics); missing sources default to empty. Pure."
+  "(metrics window [now-ms]) -> vector of SliResult maps {:sli/name
+   :sli/value :sli/window}, one for each SLI that has at least one
+   observation in the window, so at most seven. An SLI with none is left out
+   rather than read as 0.0. Every SLI's window ends at the same now-ms.
+   metrics is a map of per-source metric vectors (:workflow-metrics
+   :phase-metrics :gate-metrics :tool-metrics :failure-events
+   :context-metrics); missing sources count as empty. Pure."
   sli/compute-all-slis)
 
 ;; SLO checking (pure)

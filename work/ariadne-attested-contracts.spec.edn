@@ -4,8 +4,12 @@
 ;;
 ;; Normative refs: docs/architecture/rfc-ariadne-adoption.md (adoption
 ;; step 3, "contracts attested"; T3 contradiction 2, "entity contract is
-;; convention"); Ariadne §13.6 (registry discipline: versioned,
-;; content-addressed, attested).
+;; convention"); Ariadne (docs/architecture/ariadne/tenancy-ownership-access.md,
+;; tag ariadne/v1.6.1) §13.6 (registry) as the RFC's contradiction table
+;; row 2 reads it ("versioned, content-addressed, attested contracts are
+;; the §13.6 registry discipline"), and §13.4 (the label plane is
+;; writable only by the runtime); docs/architecture/diagrams/t3-delta.svg
+;; (contradiction register #2).
 
 {:spec/title "Ariadne step 3e: content-addressed, attested contracts"
 

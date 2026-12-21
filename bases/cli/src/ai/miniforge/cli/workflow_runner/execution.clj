@@ -27,6 +27,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
+   [ai.miniforge.llm.interface :as llm]
    [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -73,16 +74,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} execute-with-events [{:keys [run-pipeline workflow workflow-input context artifact-store
-                                                 event-stream workflow-id sandbox-cleanup opts]}]
+                                                 event-stream workflow-id sandbox-cleanup opts
+                                                 usage-ledger]}]
   (let [completed? (atom false)]
     (try+
       (if-let [sandbox-error (:sandbox-error context)]
-        (let [result (sandbox-failure-result sandbox-error)]
+        ;; Workflow selection may already have called the LLM.
+        (let [result (cond-> (sandbox-failure-result sandbox-error)
+                       usage-ledger (assoc :execution/llm-usage (llm/usage-totals usage-ledger)))]
           (lifecycle/publish-completion-event event-stream workflow-id result)
           (reset! completed? true)
           (display/print-result result opts)
           result)
-        (let [result (execute-workflow-pipeline run-pipeline workflow workflow-input context artifact-store event-stream)]
+        ;; The ledger counts helper calls too; phase metrics hold only the agents'.
+        (let [result (cond-> (execute-workflow-pipeline run-pipeline workflow workflow-input context artifact-store event-stream)
+                       usage-ledger (assoc :execution/llm-usage (llm/usage-totals usage-ledger)))]
           (lifecycle/publish-completion-event event-stream workflow-id result)
           (reset! completed? true)
           (display/print-result result opts)

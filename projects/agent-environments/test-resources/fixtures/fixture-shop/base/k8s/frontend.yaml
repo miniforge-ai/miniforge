@@ -1,0 +1,138 @@
+# Static page on nginx; /api/ goes to the api Service.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-site
+  labels:
+    app: frontend
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <title>Fixture Shop</title>
+    <script type="module" src="/orders.js"></script>
+    </head>
+    <body>
+    <main>
+    <h1>Fixture Shop</h1>
+    <table>
+    <thead>
+    <tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Total (cents)</th><th scope="col">Status</th></tr>
+    </thead>
+    <tbody id="orders"></tbody>
+    </table>
+    </main>
+    </body>
+    </html>
+  orders.js: |
+    const columns = ['id', 'customer', 'total_cents', 'status'];
+
+    function orderRow(order) {
+      const row = document.createElement('tr');
+      for (const column of columns) {
+        const cell = document.createElement('td');
+        cell.textContent = String(order[column]);
+        row.append(cell);
+      }
+      return row;
+    }
+
+    const response = await fetch('/api/orders?order=id');
+    const orders = await response.json();
+    document.getElementById('orders').append(...orders.map(orderRow));
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-nginx
+  labels:
+    app: frontend
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+      location /api/ {
+        proxy_pass http://api:3000/;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  labels:
+    app: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine3.24@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          volumeMounts:
+            - name: site
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+            - name: nginx
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: site
+          configMap:
+            name: frontend-site
+        - name: nginx
+          configMap:
+            name: frontend-nginx
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  labels:
+    app: frontend
+spec:
+  type: ClusterIP
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

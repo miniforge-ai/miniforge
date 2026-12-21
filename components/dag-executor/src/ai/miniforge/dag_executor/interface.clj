@@ -71,11 +71,11 @@
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
 (defmacro ^{:stratum 0} when-let-ok
-  "Sequentially bind each symbol to its expression's value. If any
-   expression returns a non-ok DAG result (i.e. `(not (ok? value))`),
-   short-circuit and return that value as the form's value. If every
-   binding produces an ok result, evaluate `body` with all bindings
-   in scope and return its value.
+  "Sequentially bind each symbol, or destructuring form, to its
+   expression's value. If any expression returns a non-ok DAG result
+   (i.e. `(not (ok? value))`), short-circuit and return that value as the
+   form's value. If every binding produces an ok result, evaluate `body`
+   with all bindings in scope and return its value.
 
    Replaces nested `(if-not (dag/ok? r) r (let [next-r ...] ...))`
    chains with a flat binding vector — see the per-codebase rule:
@@ -104,11 +104,14 @@
     (throw (IllegalArgumentException. "when-let-ok requires an even number of binding forms")))
   (let [pairs (partition 2 bindings)]
     (reduce
-     (fn [acc [sym expr]]
-       `(let [~sym ~expr]
-          (if (ai.miniforge.dag-executor.result/ok? ~sym)
-            ~acc
-            ~sym)))
+     (fn [acc [binding expr]]
+       ;; Checked under a name of its own: a destructuring form read back as
+       ;; an expression is a new map, not the result.
+       `(let [value# ~expr]
+          (if (ai.miniforge.dag-executor.result/ok? value#)
+            (let [~binding value#]
+              ~acc)
+            value#)))
      `(do ~@body)
      (reverse pairs))))
 
@@ -494,6 +497,17 @@
    See executor-execute! for full documentation."
   executor/execute!)
 
+(def ^{:stratum 0} exec-argv
+  "The host argv that runs a command in an environment as execute! does,
+   for a caller that runs the process itself. See
+   `protocols.executor/exec-argv`."
+  executor/exec-argv)
+
+(def ^{:stratum 0} copy-to!
+  "Copy a host file into an environment: [executor environment-id
+   local-path remote-path] -> result with {:copied-bytes long}."
+  executor/copy-to!)
+
 (def ^{:stratum 0} persist-workspace!
   "Persist workspace state from an execution environment."
   executor/persist-workspace!)
@@ -612,9 +626,11 @@
   branch-registry/lookup-branch)
 
 (def ^{:stratum 0} resolve-base-branch
-  "Decide a downstream task's scratch base: the dep's branch when there's
-   exactly one registered, the default branch on zero deps or unregistered
-   single dep, or an `:anomalies/dag-non-forest` map on multi-dep tasks."
+  "Decide a root or single-parent task's scratch base: the dep's branch when
+   there's exactly one registered, the default branch on zero deps or an
+   unregistered single dep. Throws IllegalArgumentException on a multi-dep
+   task, which forks off `merge-parent-branches!`'s merge; check
+   [[multi-parent?]] first."
   branch-registry/resolve-base-branch)
 
 (def ^{:stratum 0} resolve-pr-base-branch
@@ -624,32 +640,13 @@
    multi-dep tasks. Distinct from resolve-base-branch (local worktree fork)."
   branch-registry/resolve-pr-base-branch)
 
-(def ^{:stratum 0} resolve-base-branch-error?
-  "True when `resolve-base-branch` returned an anomaly map rather than a
-   branch string. Lets callers branch on the result without coupling to
-   the anomaly shape."
-  branch-registry/resolve-error?)
-
-(def ^{:stratum 0} validate-dag-forest
-  "Plan-time validator: nil when every task has ≤1 dependency,
-   `:anomalies/dag-non-forest` map otherwise.
-
-   v1 uses this as a hard plan-time gate (the orchestrator's
-   `execute-plan-as-dag` rejects non-forest plans up front). v2
-   (per I-DAG-MULTI-PARENT-MERGE.md) drops the gate — multi-parent
-   DAGs become the normal path. The drop happens in Stage 1B
-   alongside the orchestrator wiring that consumes the new
-   multi-parent helpers; in Stage 1A this validator still gates,
-   so v1 behavior is preserved.
-
-   After 1B this becomes an informational helper for plan-quality
-   reporting."
-  branch-registry/validate-forest)
-
-(def ^{:stratum 0} dag-forest?
-  "Predicate form of `validate-dag-forest`. See [[validate-dag-forest]]
-   for the Stage 1A vs 1B status."
-  branch-registry/forest?)
+(def ^{:stratum 0} dag-fan-in-tasks
+  "Plan-shape report over plan task maps (`:task/id`, `:task/dependencies`):
+   every task declaring more than one dependency, as
+   `{:task/id :dep-count :dependencies}` in plan order; empty for a forest.
+   Informational, for plan-quality reporting — a multi-parent task runs
+   from a merge of its parents' branches, so nothing is rejected."
+  branch-registry/fan-in-tasks)
 
 ;; Multi-parent base resolution primitives (v2)
 ;; Pure-data inputs to the orchestrator's git-using `merge-parent-branches!`.

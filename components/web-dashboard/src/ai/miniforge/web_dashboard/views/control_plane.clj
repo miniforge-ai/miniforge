@@ -26,7 +26,6 @@
    Layer 2: Full page view"
   (:require
    [hiccup2.core :refer [html]]
-   [clojure.string :as str]
    [ai.miniforge.web-dashboard.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -59,6 +58,14 @@
    :medium   "priority-medium"
    :low      "priority-low"})
 
+(def ^{:stratum 0} ^:private priority->label-key
+  "Catalog key for each decision priority's badge label, in sentence case
+   (UI-013)."
+  {:critical :cp/priority-critical
+   :high     :cp/priority-high
+   :medium   :cp/priority-medium
+   :low      :cp/priority-low})
+
 (def ^{:stratum 0} ^:private status->sort-order
   "Sort priority for agent statuses (lower = first)."
   {:blocked     0
@@ -80,9 +87,11 @@
 
 ;; Summary bar
 (defn ^{:stratum 0} summary-bar
-  "Top-level stats bar."
+  "Top-level stats bar. The attention and decision counts take their
+   status color only while above zero, so an empty queue is not an alert."
   [stats]
-  (let [{:keys [total-agents by-status pending-decisions]} stats]
+  (let [{:keys [total-agents by-status pending-decisions]} stats
+        attention (+ (get by-status :blocked 0) (get by-status :unreachable 0))]
     [:div.cp-summary-bar
      [:div.cp-stat
       [:span.cp-stat-value (str total-agents)]
@@ -90,11 +99,10 @@
      [:div.cp-stat
       [:span.cp-stat-value (str (get by-status :running 0))]
       [:span.cp-stat-label (messages/t :cp/stat-running)]]
-     [:div.cp-stat.stat-attention
-      [:span.cp-stat-value (str (+ (get by-status :blocked 0)
-                                    (get by-status :unreachable 0)))]
+     [:div.cp-stat {:class (when (pos? attention) "stat-attention")}
+      [:span.cp-stat-value (str attention)]
       [:span.cp-stat-label (messages/t :cp/stat-attention)]]
-     [:div.cp-stat.stat-decisions
+     [:div.cp-stat {:class (when (pos? pending-decisions) "stat-decisions")}
       [:span.cp-stat-value (str pending-decisions)]
       [:span.cp-stat-label (messages/t :cp/stat-decisions)]]]))
 
@@ -109,6 +117,14 @@
 
 (defn- ^{:stratum 1} priority-class [priority]
   (get priority->css priority "priority-medium"))
+
+(defn- ^{:stratum 1} priority-label
+  "Badge label for `priority`. Priorities are open by convention, so one
+   the catalog does not name shows its own name."
+  [priority]
+  (if-let [label-key (priority->label-key priority)]
+    (messages/t label-key)
+    (name priority)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -163,7 +179,7 @@
                             :data-decision-id decision-id}
      [:div.cp-decision-header
       [:span.cp-priority-badge {:class (priority-class (:decision/priority decision))}
-       (str/upper-case (name (:decision/priority decision)))]
+       (priority-label (:decision/priority decision))]
       [:span.cp-decision-type (name (or (:decision/type decision) :choice))]
       [:span.cp-decision-time (relative-time (:decision/created-at decision))]]
      [:div.cp-decision-summary (:decision/summary decision)]
@@ -197,7 +213,6 @@
   (html
    (if (empty? agents)
      [:div.cp-empty-state
-      [:div.empty-icon "\uD83E\uDD16"]
       [:h3 (messages/t :cp/no-agents-heading)]
       [:p (messages/t :cp/no-agents-body)]
       [:div.cp-register-hint
