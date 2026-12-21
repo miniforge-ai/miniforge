@@ -60,11 +60,13 @@
 
 (defn- ^{:stratum 1} outcomes
   "What `need`'s fixture found of `adapter`, one result per check. Every
-   check fails when the adapter does not open."
+   check fails when the adapter does not open, as when it fails an
+   assertion, which is not an Exception."
   [{:need/keys [run checks]} {:adapter/keys [open settings]} directory]
   (try
     (run (open settings directory))
-    (catch Exception e (failed-checks checks e))))
+    (catch Exception e (failed-checks checks e))
+    (catch AssertionError e (failed-checks checks e))))
 
 (defn- ^{:stratum 1} criterion-result
   "The criterion result for `found`, one of `need`'s fixture results of

@@ -110,11 +110,11 @@
     (is (not (str/includes? (str report out) owner/secret)))))
 
 (deftest ^{:stratum 2} an-adapter-that-does-not-open-fails-its-checks-test
-  (let [{:keys [report rows] :as result} (run-text (target {:key-custody [`owner/unopened nil]}))]
-    (is (= [:status/fail] (keys (statuses result "key-custody"))))
-    (is (= {:thrown "clojure.lang.ExceptionInfo"}
-           (get-in rows [:key-custody/sign-verify-roundtrip :criterion/observed :check/detail])))
-    (is (not (str/includes? (str report) owner/secret)))))
+  (doseq [[adapter thrown] [[`owner/unopened "clojure.lang.ExceptionInfo"] [`owner/unasserted "java.lang.AssertionError"]]]
+    (let [{:keys [report rows] :as result} (run-text (target {:key-custody [adapter nil]}))]
+      (is (= [:status/fail] (keys (statuses result "key-custody"))) adapter)
+      (is (= {:thrown thrown} (get-in rows [:key-custody/sign-verify-roundtrip :criterion/observed :check/detail])))
+      (is (not (str/includes? (str report) owner/secret))))))
 
 (deftest ^{:stratum 2} a-target-file-that-cannot-be-used-runs-nothing-test
   (doseq [[text told] [["{" "could not be read"]
