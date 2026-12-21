@@ -46,7 +46,13 @@
     (refused! marker {} {})
     (refused! {} marker {})
     (refused! {} {} marker)
-    (refused! {} {} {:manifest marker :resume-phase-results {}})
+    (doseq [history [{:manifest marker} {:checkpoint-manifest marker}
+                     {:resume-workspace marker} {:workspace-checkpoint marker}
+                     {:resume-phase-results {:build marker}}]
+            opts [history {:resume-machine-snapshot {:execution/mode :local :execution/opts history}
+                           :resume-phase-results {}}]]
+      (refused! {} {} opts)
+      (is (= :unauthorized (:anomaly/type (runner/build-initial-context {} {} opts)))))
     (doseq [snapshot [marker {:execution/opts marker} {:execution/input marker}]]
       (let [opts {:resume-machine-snapshot (assoc snapshot :execution/mode :local)
                   :resume-phase-results {}}]
