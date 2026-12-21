@@ -57,26 +57,43 @@
    :publish/target-revision target-revision
    :publish/payload-hash    payload-hash})
 
-(defn- ^{:stratum 0} payload-hash
+(defn- ^{:stratum 0} unordered-key?
+  "Whether some map in `payload` has a key that is or holds a map or a set.
+   content-hash leaves map keys as they are, and such a key prints its
+   entries in the order they were added, so two equal values can print two
+   texts."
+  [payload]
+  (let [unordered? (fn [k] (some #(or (map? %) (set? %)) (tree-seq coll? seq k)))]
+    (boolean (some #(some unordered? (keys %)) (filter map? (tree-seq coll? seq payload))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} payload-hash
   "The SHA-256 of `payload`, or an anomaly when it holds a value that EDN
-   cannot. Such a value prints as another text in each process, or as the
-   text of another value. Plain try: this component has no slingshot
-   dependency (rule 211)."
+   cannot, or a map key that holds a map or a set. Such a value prints as
+   another text in each process, or as the text of another value. Plain
+   try: this component has no slingshot dependency (rule 211)."
   [target payload]
   (let [unhashable (fn [error]
                      (anomaly/anomaly :invalid-input
                                       (msg/t :operation/payload-unhashable {:target target :error error})
                                       {:operation/target target}))]
     (try
-      (if (text/reads-back? payload (content-hash/canonical-edn payload))
+      (cond
+        (unordered-key? payload)
+        (unhashable (msg/t :operation/payload-key-unordered))
+
+        (text/reads-back? payload (content-hash/canonical-edn payload))
         (content-hash/content-hash payload)
+
+        :else
         (unhashable (msg/t :operation/payload-not-edn)))
       (catch RuntimeException e
         (unhashable (ex-message e))))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} operation
+(defn ^{:stratum 2} operation
   "The write of `payload` that `identity` names: {:tenant-id :run-id
    :stage-id :target :target-revision}. `:target-revision` is the revision
    the target must still have, or nil. A write that goes on with an earlier

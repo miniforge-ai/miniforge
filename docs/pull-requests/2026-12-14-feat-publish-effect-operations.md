@@ -41,7 +41,9 @@ write was applied. Both need a name for it that does not depend on the process t
    get both.
 2. A payload must read back from its EDN text as itself. An object prints as another text in each process, so a later
    process could not compare its hash. The symbol `nil` prints as the text of another value, and the two would share one
-   hash. Instants are allowed: the hash covers their nanoseconds.
+   hash. Instants are allowed: the hash covers their nanoseconds. A payload is also refused when one of its maps has a
+   key that is or holds a map or a set: content-hash leaves map keys as they are, so such a key prints its entries in
+   the order they were added, and two equal payloads could get two hashes.
 3. An authority is a map of two functions. Another one can ask an organization's own system, and `deliver!` will not
    know the difference.
 4. The local authority allows every write that a run plans. What it adds is a record of each, and a way to revoke one
@@ -56,7 +58,8 @@ write was applied. Both need a name for it that does not depend on the process t
 1. The key is the same for another payload, and differs for another tenant, run, stage, target or revision.
 2. A write is refused when an id or the key is not a UUID. It is also refused when its target or revision is blank or
    holds half of a surrogate pair, which UTF-8 encodes as a question mark.
-3. So is a payload that does not read back as itself, such as a symbol that prints as `nil`.
+3. So is a payload that does not read back as itself, such as a symbol that prints as `nil`, and one with a map key
+   that holds a map or a set.
 4. The local authority's grant covers the write it was asked for and not one to another target. The commit of an effect
    accepts it with its decision.
 5. A request without a target gets no grant.
