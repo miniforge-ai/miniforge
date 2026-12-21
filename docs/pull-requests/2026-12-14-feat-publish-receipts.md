@@ -51,7 +51,8 @@ records as failed still gave a completed run. Counts also cannot say which recor
 
 ## Testing Plan
 
-1. `receipt-test`: accepted answers, each kind of problem, and answers with no receipts at all.
+1. `receipt-test`: accepted answers, each kind of problem, and answers with no receipts at all. Something other than a
+   list under `:publish/receipts` is malformed, even with no records.
 2. `delivery-test`, through the runner's interface:
    1. One receipt of each status gives one delivery of each state, in the records' order, and the stage and run fail.
    2. A missing receipt, bare counts, an anomaly and an exception each leave every delivery unknown, with no retry
@@ -60,6 +61,7 @@ records as failed still gave a completed run. Counts also cannot say which recor
    4. A sink that refuses an empty batch fails the stage.
    5. A publish stage whose spawn function throws keeps its deliveries, with no retry suggested.
 3. The sinks' own tests check that they acknowledge the ids they were given.
+4. `stage-inputs-test` checks that its runs complete, so its sink must answer with receipts.
 
 ## Deployment Plan
 

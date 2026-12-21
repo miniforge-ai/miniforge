@@ -44,12 +44,33 @@
       (swap! published conj (:publish/record-ids opts))
       (conn/acknowledge-all (:publish/record-ids opts)))))
 
+(defn- ^{:stratum 0} source
+  "A source whose extract gives `records`."
+  [records]
+  (reify
+    conn/Connector
+    (connect [_ _config _auth] (conn/connect-result :source))
+    (close [_ _handle] (conn/close-result))
+    conn/SourceConnector
+    (discover [_ _handle _opts] (conn/discover-result []))
+    (extract [_ _handle _schema-name _opts] (conn/extract-result records nil false))
+    (checkpoint [_ _handle _connector-id _cursor-state] (conn/checkpoint-result nil))))
+
 (defn- ^{:stratum 0} stage [family config]
   {:stage/id            (random-uuid)
    :stage/name          (name family)
    :stage/family        family
    :stage/connector-ref :conn/sink
    :stage/config        config})
+
+(defn- ^{:stratum 0} wired
+  "`stage-def` run after the stage `after`, reading the dataset `input` and
+   writing the dataset `output`. Nil means none."
+  [stage-def after input output]
+  (assoc stage-def
+         :stage/dependencies    (if after [(:stage/id after)] [])
+         :stage/input-datasets  (if input [input] [])
+         :stage/output-datasets (if output [output] [])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -64,7 +85,43 @@
                                         {:datasets {"upstream" records} :records records})]
     [result @published]))
 
+(defn- ^{:stratum 1} run-pipeline
+  "Run ingest → validate → publish on the `records` a source gives, in a
+   pipeline that declares `record-id`. Returns [pipeline-run published-ids]."
+  [record-id records]
+  (let [published         (atom [])
+        [extracted valid] [(random-uuid) (random-uuid)]
+        ingest            (wired (assoc (stage :ingest {}) :stage/connector-ref :conn/source) nil nil extracted)
+        validate          (wired (dissoc (stage :validate {:stage/quality-pack quality-pack}) :stage/connector-ref)
+                                 ingest extracted valid)
+        result            (runner/execute-pipeline
+                           {:pipeline/id              (random-uuid)
+                            :pipeline/name            "Named records"
+                            :pipeline/version         "1.0.0"
+                            :pipeline/mode            :full-refresh
+                            :pipeline/record-id       record-id
+                            :pipeline/stages          [ingest validate (wired (stage :publish {}) validate valid nil)]
+                            :pipeline/input-datasets  []
+                            :pipeline/output-datasets []}
+                           {:conn/source (source records) :conn/sink (sink published)}
+                           {})]
+    [(:pipeline-run result) @published]))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-pipeline-hands-its-record-id-to-its-stages
+  (testing "ingest → validate → publish under :id → the rejection and the sink use the records' own ids"
+    (let [[run published] (run-pipeline :id [{:id "a" :ok? true} {:id "b" :ok? false} {:id "c" :ok? true}])
+          [_ validate publish] (:pipeline-run/stage-runs run)]
+      (is (= :completed (:pipeline-run/status run)))
+      (is (= [{:record/id "b" :rule/ids [:must-be-ok]}] (:quality/rejections validate)))
+      (is (= [["a" "c"]] published))
+      (is (= ["a" "c"] (map :record/id (:publish/deliveries publish))))))
+  (testing "an ingested record without its id → the ingest stage fails and nothing is published"
+    (let [[run published] (run-pipeline :id [{:id "a" :ok? true} {:ok? true}])]
+      (is (= :failed (:pipeline-run/status run)))
+      (is (= :record-identity (:error-kind (first (:pipeline-run/stage-runs run)))))
+      (is (= [] published)))))
 
 (deftest ^{:stratum 2} test-records-are-named-by-the-declared-fields
   (doseq [[description record-id expected]
@@ -117,3 +174,6 @@
   (testing "two records with one id → allowed, since a later stage may merge them"
     (let [[result _] (run-stage :normalize {:stage/pass-through? true} :id [{:id "a"} {:id "a"}])]
       (is (= :completed (:status result))))))
+
+(comment
+  (run-pipeline :id [{:id "a" :ok? true}]))
