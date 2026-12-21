@@ -20,6 +20,7 @@
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
             [babashka.process :as process]
+            [catalog-signing :as signing]
             [cheshire.core :as json]
             [clojure.string :as str]
             [malli.core :as m]
@@ -44,12 +45,54 @@
 (defn ^{:stratum 0} staged? [directory]
   (seq (str/trim (:out (process/shell {:dir directory :out :string} "git" "diff" "--cached" "--name-only")))))
 
+(defn ^{:stratum 0} successful-turn? [attempts id status]
+  (let [matches (filter #(= id (:id %)) attempts)
+        record (first matches)]
+    (cond
+      (str/blank? id) (contains? #{"no_candidate" "daily_budget"} status)
+      (not= 1 (count matches)) false
+      (= "tabled" (:status record)) (contains? #{"factory_reported_already_satisfied" "baseline_already_satisfied"}
+                                              (:reason record))
+      (= "adopted" (:status record)) (and (true? (:experiment_passed record)) (not (str/blank? (:merge_commit record))))
+      (= "pr_open" (:status record)) (true? (:experiment_passed record))
+      :else false)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-outcome! [args]
+  (let [[state id status] args
+        policy (config/load "bases/cli/resources/config/cli/catalog.edn")
+        path (fs/path state (get-in policy [:paths :ledger]))
+        attempts (when (fs/exists? path) (:attempts (json/parse-string (slurp (str path)) true)))]
+    (when-not (successful-turn? attempts id status)
+      (throw (ex-info (str :catalog/unsuccessful-turn) {:attempt-id id :cycle-status status})))))
 
 (defn ^{:stratum 1} configure-repository! [directory name email]
   (command! directory "git" "config" "user.name" name)
-  (command! directory "git" "config" "user.email" email)
-  (command! directory "git" "config" "commit.gpgsign" "false"))
+  (command! directory "git" "config" "user.email" email))
+
+(defn ^{:stratum 1} worker-signing! [source temp environment]
+  (let [key (str (fs/path temp "catalog-worker"))
+        socket (str key ".sock")
+        public (str key ".pub")
+        allowed (str key ".allowed")]
+    (process/shell {:out :string} "ssh-agent" "-a" socket "-t" "3600" "-s")
+    (try
+      (command! source "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-f" key)
+      (process/shell {:extra-env {"SSH_AUTH_SOCK" socket}} "ssh-add" key)
+      (finally (fs/delete-if-exists key)))
+    (spit allowed (str "factory@miniforge.ai " (slurp public)))
+    (doseq [[setting value] [["gpg.format" "ssh"] ["gpg.ssh.allowedSignersFile" allowed]
+                             ["user.signingkey" public] ["commit.gpgsign" "true"]]]
+      (command! source "git" "config" "--local" setting value))
+    (spit environment (str "SSH_AUTH_SOCK=" socket "\n") :append true)))
+
+(defn ^{:stratum 1} verify-worker! [[result]]
+  (let [record (json/parse-string (slurp result) true)]
+    (checked [:enum "prepared" "failed" "tabled"] (:status record))
+    (when (= "prepared" (:status record))
+      (command! "." "git" "verify-commit" "--"
+                (checked [:re #"[a-f0-9]{40}"] (get-in record [:prepared :commit-sha]))))))
 
 (defn ^{:stratum 1} setup-factory! []
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
@@ -60,7 +103,23 @@
                    "opencode" "models" "--refresh")
     (command! "." "bb" "setup:hooks")))
 
-(defn ^{:stratum 1} publish! [args]
+(defn ^{:stratum 1} push-staged! [root branch message]
+  (when (staged? root)
+    (signing/sign! root ["state" message] (System/getenv))
+    (command! root "git" "push" "origin" (str "HEAD:" branch))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} discovery! [[root outcome run]]
+  (checked [:= signing/state-branch] (current-branch root))
+  (command! "." "gh" "auth" "setup-git")
+  (when (fs/directory? (fs/path root "cache")) (command! root "git" "add" "--" "cache"))
+  (when (= "success" outcome)
+    (command! root "git" "add" "--" "site")
+    (when (fs/directory? (fs/path root "history")) (command! root "git" "add" "--" "history")))
+  (push-staged! root signing/state-branch (str "Refresh catalog state for run " run)))
+
+(defn ^{:stratum 2} publish! [args]
   (let [opts (cli/parse-opts args)
         root (str (fs/absolutize (:state opts)))
         policy (checked PublicationConfig (config/load "bases/cli/resources/config/cli/catalog.edn"))
@@ -68,14 +127,12 @@
     (checked [:= branch] (current-branch root))
     (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
     (command! root "git" "add" "--" "site")
-    (when (staged? root)
-      (command! root "git" "commit" "-m" "Publish implementation outcomes")
-      (command! root "git" "push" "origin" (str "HEAD:" branch)))))
-
-;------------------------------------------------------------------------------ Layer 2
+    (push-staged! root branch "Publish implementation outcomes")))
 
 (defn ^{:stratum 2} configure! [args]
   (let [opts (cli/parse-opts args)]
     (configure-repository! (:source opts) "Miniforge improvement factory" "factory@miniforge.ai")
+    (when (:worker opts)
+      (worker-signing! (:source opts) (System/getenv "RUNNER_TEMP") (System/getenv "GITHUB_ENV")))
     (when (:state opts) (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai"))
     (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))))

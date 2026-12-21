@@ -22,12 +22,16 @@
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} admitted? [run]
   (= :admitted (get-in run [:run/dimensions :execution :state])))
+
+(defn- ^{:stratum 0} running? [run]
+  (= :running (get-in run [:run/dimensions :execution :state])))
 
 (defn- ^{:stratum 0} outcome [run-id result]
   {:recovery/run-id run-id :recovery/result result})
@@ -43,6 +47,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} recovery-claim! [svc scope run-id attempt authorize!]
+  (or (write/require-ready svc)
+      (write/commit! svc
+                     #(anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) run-id)]
+                        (let [run (:job-store/run stored)]
+                          (and (= scope (:job-store/scope stored)) (= run-id (:run/id run))
+                               (= attempt (:run/attempt run)) (running? run)
+                               (true? (injected/called :recovery-authorizer authorize! (authority-context stored)))))))))
+
 (defn- ^{:stratum 1} recover-one!
   [svc matches-scope? authorize! id]
   (outcome id
@@ -56,7 +69,7 @@
                  :else
                  (anomaly/let-ok [allowed (injected/called :recovery-authorizer authorize! (authority-context stored))]
                    (if (true? allowed)
-                     (execution/enqueue! svc run request)
+                     (or (write/require-ready svc) (execution/enqueue! svc run request))
                      :unconfirmed-authorization)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -75,6 +88,24 @@
    needed to reconfirm and enqueue an already admitted run."
   [svc scope run-id authorize!]
   (recover-one! svc (partial = scope) authorize! run-id))
+
+(defn ^{:stratum 2} running-run!
+  "Queue an exact, authorized running attempt for a recovery-capable runner."
+  [svc scope run-id authorize!]
+  (outcome run-id
+           (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) run-id)]
+             (let [{:job-store/keys [run request]} stored]
+               (cond
+                 (not (and (= run-id (:run/id run)) (= scope (:job-store/scope stored))))
+                 (refusal/refusal :fault :anomalies.job-service/recovery-scope-mismatch {})
+                 (not (running? run)) :not-running
+                 (nil? request) :missing-request
+                 (not (true? (injected/called :recovery-authorizer authorize! (authority-context stored))))
+                 :unconfirmed-authorization
+                 :else
+                 (or (write/require-ready svc)
+                     (execution/recover! svc run request
+                                         #(recovery-claim! svc scope run-id (:run/attempt run) authorize!))))))))
 
 (comment
   (admitted! {} [] nil))

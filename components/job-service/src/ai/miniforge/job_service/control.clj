@@ -23,6 +23,7 @@
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.provider-control-kinds :as provider-kinds]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as service]
    [ai.miniforge.job-service.write :as write]
@@ -67,14 +68,14 @@
              :event/control-id control-id :event/kind kind :event/control-intent intent}
       (:decision payload) (assoc :event/decision (:decision payload))
       (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1)
-      (and (:read-control-proof! svc) (:apply-provider-control! svc)
+      (and (contains? (provider-kinds/configured svc) kind)
            (or (= :approval-decision kind)
                (and (#{:input :cancel} kind)
                     (= :running (get-in run [:run/dimensions :execution :state])))))
       (assoc :event/provider-control? true))))
 
 (defn- ^{:stratum 0} require-input-attempt [svc run kind]
-  (when (and (= :input kind) (:read-control-proof! svc) (:apply-provider-control! svc)
+  (when (and (= :input kind) (contains? (provider-kinds/configured svc) kind)
              (not= :running (get-in run [:run/dimensions :execution :state])))
     (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
 
@@ -113,14 +114,16 @@
     (status (:job-store/run stored) control-id)))
 
 (defn- ^{:stratum 1} record! [svc acting run intent]
-  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)]
-    (anomaly/let-ok [_ (write/require-ready svc)
+  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)
+        ready! (if (and (= :cancel kind) (= :admitted (get-in run [:run/dimensions :execution :state])))
+                 write/require-store-ready write/require-ready)]
+    (anomaly/let-ok [_ (ready! svc)
                      _ (require-input-attempt svc run kind)
                      at (injected/now svc)
                      queued (queued-event svc run intent at)
                      _ (write-refusal (job-run/transition run queued))
                      _ (confirm-target svc acting run request)
-                     _ (write/require-ready svc)
+                     _ (ready! svc)
                      saved (write-refusal
                             (write/commit! svc #(injected/called :store store/append-event! (:store svc)
                                                                (:run/id run) (:job-revision expected) queued)))]

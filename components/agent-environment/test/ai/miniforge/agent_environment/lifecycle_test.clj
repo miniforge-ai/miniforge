@@ -62,6 +62,18 @@
     (is (= [:outcome/applied :outcome/duplicate] (fx/outcomes w :environment/acquire)))
     (is (= 1 (count (live w))))))
 
+(deftest ^{:stratum 1} test-workload-identity-stays-with-the-original-provision
+  (let [uid (str (random-uuid))
+        options {:fake/workload-uid uid}
+        w (world options)
+        request (fx/request w (:a w))
+        first-env (fx/acquire w (:a w) request)]
+    (is (= uid (:environment/workload-uid first-env)))
+    (is (= first-env (fx/acquire w (:a w) request)))
+    (let [recovered (acquire (world (assoc options :fake/omit-uid? true)))]
+      (is (some? (:environment/uid recovered)))
+      (is (not (contains? recovered :environment/workload-uid))))))
+
 (deftest ^{:stratum 1} test-conflicting-request-is-refused-and-leaves-the-environment
   (let [w (world)
         req (fx/request w (:a w))
