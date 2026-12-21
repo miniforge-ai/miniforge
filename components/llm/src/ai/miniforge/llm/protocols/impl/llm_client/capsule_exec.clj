@@ -68,8 +68,9 @@
 
 (defn ^{:stratum 0} stream-deadline-ms
   "The stream's most total time: its progress monitor's, else the default,
-   also for a nil or non-positive :max-total-ms, since the capsule's
-   supervisor ends the CLI at it even if the host never does."
+   also for a nil or non-positive :max-total-ms, which
+   `capsule-stream-exec-fn` then sets on the monitor, so the host stops the
+   stream when the capsule's supervisor ends the CLI."
   [progress-monitor]
   (let [ms (some-> progress-monitor deref :max-total-ms)]
     (if (pos-int? ms) ms (stream-exec/default-max-total-ms))))
@@ -87,17 +88,21 @@
 (defn ^{:stratum 1} copy-prompt!
   "Copy `stdin` to `path` in the capsule through a host file only this user
    can read, removed afterwards. nil when it was copied (or there is no
-   path), else the failed exec result."
+   path), else the failed exec result, also when the host file cannot be
+   made or written (a full temporary directory)."
   [{:keys [executor env-id copy-to!]} stdin path]
   (when path
-    (let [local (Files/createTempFile "miniforge-prompt-" ".txt" (make-array FileAttribute 0))]
-      (try+
-        (spit (.toFile local) stdin)
-        (let [copied (copy-to! executor env-id (str local) path)]
-          (when-not (:ok? copied)
-            (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
-        (finally
-          (Files/deleteIfExists local))))))
+    (try+
+      (let [local (Files/createTempFile "miniforge-prompt-" ".txt" (make-array FileAttribute 0))]
+        (try+
+          (spit (.toFile local) stdin)
+          (let [copied (copy-to! executor env-id (str local) path)]
+            (when-not (:ok? copied)
+              (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
+          (finally
+            (Files/deleteIfExists local))))
+      (catch java.io.IOException e
+        (failure :capsule/prompt-copy-failed {:reason (str e)})))))
 
 (defn ^{:stratum 1} env-refusal
   "The failed result for a call whose opts carry `env` entries, or nil. An
@@ -145,25 +150,30 @@
    `stream-exec/stream-exec-fn` (progress monitor, timeouts, process-tree
    kill) as the runtime's exec process, with no host working directory: the
    in-capsule supervisor stops the CLI when its held stdin closes and at
-   `stream-deadline-ms`. The `:stdin` goes in as a prompt file. Marked as
+   `stream-deadline-ms`. The `:stdin` goes in as a prompt file. The host's
+   network-drop monitor does not run (no `:backend-key`): it probes the
+   provider from the host's network, not the capsule's. Marked as
    `capsule-exec-fn` is."
   [{:keys [executor env-id workdir exec-argv] :as capsule}]
   (with-meta
    (fn capsule-stream
      ([cmd on-line] (capsule-stream cmd on-line {}))
      ([cmd on-line {:keys [env stdin progress-monitor] :as opts}]
-      (let [path (prompt-path stdin)
-            argv (when-not (seq env)
-                   (exec-argv executor env-id (capsule-command workdir path cmd)
-                              {:timeout-ms (stream-deadline-ms progress-monitor)}))]
+      (let [path     (prompt-path stdin)
+            deadline (stream-deadline-ms progress-monitor)
+            argv     (when-not (seq env)
+                       (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline}))]
         (or (env-refusal env)
             (when-not (:ok? argv)
               (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
             (copy-prompt! capsule stdin path)
             (let [argv (get-in argv [:data :argv])]
+              ;; Only a missing or non-positive limit changes; the start
+              ;; time and progress stay.
+              (some-> progress-monitor (swap! assoc :max-total-ms deadline))
               (stream-exec/stream-exec-fn argv on-line
                                           (-> opts
-                                              (dissoc :workdir :stdin :env)
+                                              (dissoc :workdir :stdin :env :backend-key :network-monitor-opts)
                                               (assoc :runtime-exec (first argv)))))))))
    capsule-meta))
 

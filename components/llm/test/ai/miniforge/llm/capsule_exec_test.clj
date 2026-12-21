@@ -7,6 +7,7 @@
    its stdin and prints it; the others run `true`."
   (:require
    [ai.miniforge.llm.messages :as msg]
+   [ai.miniforge.llm.network-monitor :as nnm]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
@@ -174,7 +175,8 @@
           (is (= (into {} (System/getenv)) @env) "the runtime CLI gets the environment execute! has, KUBECONFIG included")
           (is (= "the prompt" text))
           (is (= ["sh" "-c" sut/run-in-workdir-reading "sh" "/workspace" remote "claude" "-p"] cmd))
-          (is (= {:timeout-ms 1234567} opts) "the capsule deadline is the stream's own")))))
+          (is (= {:timeout-ms 1234567} opts) "the capsule deadline is the stream's own")
+          (is (= 1234567 (:max-total-ms @monitor)) "and the host keeps it")))))
   (doseq [[label opts err copies] [["no exec argv from the executor" [:argv-result {:ok? false :error {:message "no pod"}}]
                                     (msg/t :capsule/exec-argv-failed {:reason "no pod"}) 0]
                                    ["a failed prompt copy" [:copy-result {:ok? false :error {:message "disk full"}}]
@@ -197,6 +199,41 @@
          ["claude" "-p"] identity opts)
         (is (= {:timeout-ms (stream-exec/default-max-total-ms)} (nth (first (calls-of calls :exec-argv)) 4))
             (pr-str (keys opts)))))))
+
+(deftest ^{:stratum 1} test-a-stream-with-no-deadline-starts-and-ends-on-the-host
+  (testing "given a monitor with a nil, zero or negative :max-total-ms → the stream runs to its end, the monitor gets the default"
+    (doseq [ms [nil 0 -1]]
+      (let [monitor (doto (pm/create-progress-monitor {:max-total-ms ms}) (swap! update :started-at - 5000))
+            started (:started-at @monitor)
+            lines   (atom [])
+            result  ((sut/capsule-stream-exec-fn (capsule (atom []) :argv-result {:ok? true :data {:argv ["sh" "-c" "printf 'ok\\n'"]}}))
+                     ["claude" "-p"] #(swap! lines conj %) {:progress-monitor monitor})]
+        (is (= [0 ["ok"]] [(:exit result) @lines]) (pr-str ms))
+        (is (= [(stream-exec/default-max-total-ms) started] ((juxt :max-total-ms :started-at) @monitor)) (pr-str ms))))))
+
+(deftest ^{:stratum 1} test-a-capsule-stream-starts-no-host-network-monitor
+  (let [monitors (atom 0)
+        opts     {:backend-key :anthropic :network-monitor-opts {:probe-fn (constantly false)}}]
+    (with-redefs [nnm/start-network-monitor! (fn [_] (swap! monitors inc) (fn []))]
+      (testing "given a host stream with a :backend-key → the monitor starts"
+        (stream-exec/stream-exec-fn ["sh" "-c" "true"] identity opts)
+        (is (= 1 @monitors)))
+      (testing "given a capsule stream with the same opts → it does not"
+        (is (zero? (:exit ((sut/capsule-stream-exec-fn (capsule (atom []) :argv-result {:ok? true :data {:argv ["sh" "-c" "true"]}}))
+                           ["claude" "-p"] identity opts))))
+        (is (= 1 @monitors))))))
+
+(deftest ^{:stratum 1} test-a-host-staging-failure-is-a-failed-result
+  (testing "given a prompt the host cannot write → the cataloged failure, nothing run in the capsule or on the host"
+    (let [stdin  (reify Object (toString [_] (throw (java.io.IOException. "disk full"))))
+          err    (msg/t :capsule/prompt-copy-failed {:reason "java.io.IOException: disk full"})
+          calls  (atom [])
+          starts (atom 0)]
+      (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
+        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p"] {:stdin stdin}))))
+        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] identity {:stdin stdin})))))
+      (is (= [] (calls-of calls :execute!) (calls-of calls :copy-to!)))
+      (is (zero? @starts)))))
 
 (deftest ^{:stratum 1} test-only-the-named-runtime-binary-keeps-this-process-environment
   (testing "given :runtime-exec → only a command that runs that binary keeps this process's environment and its stdin"

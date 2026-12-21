@@ -33,7 +33,8 @@ stop when the host process is stopped.
 2. Both functions wrap the CLI in `sh -c` that changes to the capsule workdir first. With a prompt on stdin,
    the prompt is copied into the capsule as `/tmp/miniforge-prompt-<uuid>.txt` (the host copy is owner-only
    and removed after the copy), and the wrapper opens it as the CLI's stdin and removes it, or removes it
-   when the workdir is missing and the CLI does not run. Before this, the
+   when the workdir is missing and the CLI does not run. A host copy that cannot be made or written (a full
+   temporary directory) is a failed result, `:capsule/prompt-copy-failed`, as a failed copy is. Before this, the
    buffered capsule function dropped `:stdin`, so a Codex call (prompt on stdin) got no prompt; and the
    Kubernetes executor ignores `:workdir`, so a buffered call there ran in the pod's default directory.
 3. `capsule-stream-exec-fn` gets the argv from `exec-argv` with the stream's own total deadline (the progress
@@ -41,6 +42,12 @@ stop when the host process is stopped.
    the capsule deadline is never unbounded) and runs it through `stream-exec-fn` with `:runtime-exec` set to
    the argv's first element, the runtime binary the executor resolved, and no host working directory (the
    call's `:workdir` is a capsule path).
+   1. The monitor's `:max-total-ms` is set to that deadline, so the host stops the stream when the capsule's
+      supervisor ends the CLI. Only a missing or non-positive limit changes; the start time and progress stay.
+      Before this, a nil limit threw in the host's timeout check and a negative one stopped the stream at once.
+   2. `:backend-key` and `:network-monitor-opts` are not passed on, so the host's network-drop monitor does
+      not run for a capsule stream. It probes the provider through the host's network and proxy, which need
+      not be the capsule's, and could stop a stream that is working.
 4. `stream-exec-fn` takes `:runtime-exec`, the runtime binary. Only a command whose first element is that
    binary is treated as the runtime's exec process; any other command gets the agent environment and its
    stdin as before, whatever the option says, so the option cannot hand an agent CLI the host's environment
@@ -89,6 +96,13 @@ stop when the host process is stopped.
 5. The wrapper removes the prompt file from the capsule's `/tmp` once `sh` runs it. If the call fails
    before that, because `execute!` fails or the stream's exec process does not start, the file stays in the
    capsule's `/tmp` until the capsule is released. It holds the prompt the agent would have read.
+6. Kubernetes `copy-to!` runs `kubectl cp` with no deadline (`run-kubectl`), so a stalled copy of the prompt
+   blocks the call before its deadline starts. OCI bounds the copy (`default-copy-timeout-ms`). The Kubernetes
+   capsule PR gives the Kubernetes copy a deadline that stops `kubectl`.
+7. A capsule stream that loses its network is stopped by the stream's idle and total limits, not by the
+   network-drop monitor, so it is not reported as a network drop.
+8. In the capsule the prompt file has the mode `cat >` gives it (0644 under umask 022). Every process in the
+   capsule runs as the one capsule user, which is the agent's own, so no other user reads it there.
 
 ## Testing Plan
 
@@ -110,7 +124,8 @@ stop when the host process is stopped.
    A stream call with no monitor, or a nil or zero one, passes that default to `exec-argv`.
 5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
    argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
-   the wrapped command and the monitor's deadline. The started process prints a line, then reads one from its
+   the wrapped command and the monitor's deadline, and the monitor keeps it. The started process prints a line, then
+   reads one from its
    stdin; the test writes that line when the first arrives, so the second line shows the stdin was not closed
    before then. The test replaces `subprocess/write-process-stdin!` with a counter, so a writer that closed the
    stdin itself would be caught by the nothing-written check, not by the second line.
@@ -123,6 +138,13 @@ stop when the host process is stopped.
 9. With `completion/default-exec-timeout-ms` redefined, a capsule call's `execute!` and the host
    `default-exec-fn` both use the redefined limit; the limit is the client defaults'
    `[:exec :default-timeout-ms]`, a positive integer.
+10. A stream whose monitor has a nil, zero or negative `:max-total-ms` starts on the host and runs to its end
+    (`sh` printing a line); the monitor then has the default limit and its start time.
+11. With `network-monitor/start-network-monitor!` replaced by a counter, a host stream with `:backend-key`
+    starts the monitor and a capsule stream with the same options does not.
+12. A prompt the host cannot write (its `toString` throws an `IOException`) is the catalog failure for both
+    functions, and nothing is copied or run. A failure to make the host file goes through the same catch; no
+    test makes `Files/createTempFile` fail, since it reads the JVM's temporary directory once.
 
 ### Updated tests
 
@@ -151,6 +173,9 @@ The namespaces that do not load use Java classes babashka lacks: `agent-process-
 `network-health-test` and `checkpoint-usage-test`. Mutants 1 to 20 were not run again after the merge.
 The commit after the merge adds three test cases and mutants 21 to 23, under babashka: `capsule-exec-test`
 (9 tests, 72 assertions, 0 failures) and the llm brick (30 of 33 namespaces load; 265 tests, 1617 assertions,
+0 failures).
+The commit for Copilot's third round adds three tests and mutants 24 to 27, under babashka: `capsule-exec-test`
+(12 tests, 86 assertions, 0 failures) and the llm brick (30 of 33 namespaces load; 268 tests, 1630 assertions,
 0 failures).
 
 Each mutant below replaced one function, or one form in a source file, for a run of
@@ -181,6 +206,11 @@ the new tests, and each made them fail:
 21. `stream-deadline-ms` falling back to a `600000` literal, not the stream's own setting.
 22. `capsule-exec-fn` accepting any number as an exit code, `0.0` included.
 23. `stream-deadline-ms` passing a negative deadline through.
+24. `copy-prompt!` without its `IOException` catch.
+25. `capsule-stream-exec-fn` not setting the monitor's limit.
+26. `capsule-stream-exec-fn` resetting the monitor's start time when it sets the limit.
+27. `capsule-stream-exec-fn` passing `:backend-key` on.
+28. `capsule-stream-exec-fn` setting the default limit on every monitor, a positive one included.
 
 ## Deployment Plan
 
