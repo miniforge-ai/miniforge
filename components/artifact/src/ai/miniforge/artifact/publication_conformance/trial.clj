@@ -1,0 +1,80 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.artifact.publication-conformance.trial
+  "What the publication storage checks store, and how they judge a
+   storage's answers. No detail holds a record or an anomaly."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
+   [ai.miniforge.artifact.publication-codec :as codec]
+   [ai.miniforge.conformance.interface :as conformance])
+  (:import
+   [java.util Arrays]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} refused
+  "What `:write-as-other!` returns when the target refused the write."
+  :access/refused)
+
+(def ^{:stratum 0} creators
+  "How many callers race to store a record under one id."
+  8)
+
+(def ^{:stratum 0} race-timeout-ms
+  "How long the callers of the race may take together."
+  60000)
+
+(defn ^{:stratum 0} record
+  "Record `n`: each byte value once, from `n` on."
+  ^bytes [n]
+  (byte-array (map #(unchecked-byte (+ n %)) (range 256))))
+
+(defn ^{:stratum 0} largest-record
+  "A record of the most bytes miniforge stores."
+  ^bytes []
+  (let [bytes (byte-array codec/maximum-bytes)]
+    (Arrays/fill bytes (byte 1))
+    bytes))
+
+(defn ^{:stratum 0} same?
+  "Whether `x` is a byte array with the bytes of `record`."
+  [^bytes record x]
+  (and (bytes? x) (Arrays/equals record ^bytes x)))
+
+(defn ^{:stratum 0} outcome
+  "What `answer` was: `:created`, `:exists`, `:nothing`, `:bytes`, `:ids`,
+   `:anomaly`, or `:other`."
+  [answer]
+  (cond
+    (nil? answer) :nothing
+    (anomaly/anomaly? answer) :anomaly
+    (bytes? answer) :bytes
+    (vector? answer) :ids
+    :else (get #{:created :exists} answer :other)))
+
+(defn ^{:stratum 0} times-listed
+  "How often `storage` lists each of `ids`, or nil when it lists nothing."
+  [storage ids]
+  (let [listed (storage/record-ids storage)]
+    (when (vector? listed)
+      (mapv #(get (frequencies listed) % 0) ids))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} race
+  "Every creator stores a record of its own under `id` at once, over each
+   of `storages` in turn. `[record outcome]` for each, nil for one that did
+   not answer in time."
+  [storages id]
+  (conformance/at-once
+   (map (fn [n storage]
+          (let [mine (record n)]
+            (fn [] [mine (outcome (storage/create-record! storage id mine))])))
+        (range creators)
+        (cycle storages))
+   race-timeout-ms))
+
+(comment
+  (outcome :created))
