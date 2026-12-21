@@ -19,11 +19,9 @@
  ;; without its :paths line, which failed every later verify; the other
  ;; was cut after ten context_read calls before any write. Implement
  ;; turns write many files and re-read context between writes, so they
- ;; get 30 minutes. Stagnation and activity spacing stay at the framework
- ;; defaults — the stream keepalive covers legitimate model silence.
+ ;; get 30 minutes. Activity spacing stays at the framework default.
  :prompt/progress-monitor
- {:stagnation-threshold-ms     120000
-  :max-total-ms                1800000
+ {:max-total-ms                1800000
   :min-activity-interval-ms    5000}
 
  :prompt/system
@@ -217,8 +215,7 @@ are what they review — what you say in chat is just narration."
  ;; The recovery turn only re-issues writes, so it keeps the framework's
  ;; 10-minute ceiling rather than the main turn's 30.
  :prompt/submission-retry-monitor
- {:stagnation-threshold-ms     120000
-  :max-total-ms                600000
+ {:max-total-ms                600000
   :min-activity-interval-ms    5000}
 
  :prompt/submission-retry-template

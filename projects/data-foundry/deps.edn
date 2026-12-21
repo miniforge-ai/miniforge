@@ -16,6 +16,7 @@
         ai.miniforge/pipeline-runner           {:local/root "../../components/pipeline-runner"}
         ai.miniforge/pipeline-config           {:local/root "../../components/pipeline-config"}
         ai.miniforge/pipeline-plan             {:local/root "../../components/pipeline-plan"}
+        ai.miniforge/pipeline-run-store        {:local/root "../../components/pipeline-run-store"}
         ai.miniforge/pipeline                  {:local/root "../../components/pipeline"}
         ai.miniforge/connector                 {:local/root "../../components/connector"}
         ai.miniforge/connector-auth            {:local/root "../../components/connector-auth"}
@@ -46,6 +47,7 @@
         ai.miniforge/effect-transaction        {:local/root "../../components/effect-transaction"}
         ai.miniforge/execution-grant           {:local/root "../../components/execution-grant"}
         ai.miniforge/runtime-signing           {:local/root "../../components/runtime-signing"}
+        ai.miniforge/workflow-identity           {:local/root "../../components/workflow-identity"}
         ai.miniforge/kubernetes-target         {:local/root "../../components/kubernetes-target"}
         ai.miniforge/failure-classifier        {:local/root "../../components/failure-classifier"}
         ai.miniforge/file-durability           {:local/root "../../components/file-durability"}
@@ -70,4 +72,6 @@
                       ai.miniforge/metric-registry {:local/root "../../components/metric-registry"}
                       ai.miniforge/pipeline-pack   {:local/root "../../components/pipeline-pack"}
                       ai.miniforge/qualification   {:local/root "../../components/qualification"}}}
+  ;; Tests too slow for a brick, run by `bb test:integration`.
+  :integration {:extra-paths ["test"]}
   :uberjar {:main ai.miniforge.etl.main}}}

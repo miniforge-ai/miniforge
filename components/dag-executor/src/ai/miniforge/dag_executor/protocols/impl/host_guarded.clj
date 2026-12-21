@@ -61,6 +61,9 @@
   (execute! [_this environment-id command opts]
     (proto/execute! delegate environment-id command opts))
 
+  (exec-argv [_this environment-id command opts]
+    (proto/exec-argv delegate environment-id command opts))
+
   (copy-to! [_this environment-id local-path remote-path]
     (proto/copy-to! delegate environment-id local-path remote-path))
 

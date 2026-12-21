@@ -88,8 +88,16 @@
    (see `completion/with-client-config`), also gets
    `-c sandbox_workspace_write.network_access=true`: commands the agent
    runs inside that sandbox may then reach the network. Without it
-   Codex's default applies, and those commands have no network."
-  [{:keys [prompt model system prompt-via network-access?]
+   Codex's default applies, and those commands have no network.
+
+   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
+   `-c model_reasoning_effort=<level>`, which bounds how long the model
+   reasons before it answers.
+
+   The system prompt goes in `developer_instructions`, which Codex sends
+   as a developer message after its own instructions. Codex exits at once
+   on a `-c` setting it does not know."
+  [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin}}]
   (let [stdin? (= prompt-via :stdin)]
     (cond-> ["exec"
@@ -100,7 +108,8 @@
       true   (into ["-c" "approval_policy=never"])
       (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
       model  (into ["-m" model])
-      system (into ["-c" (str "system_prompt=" (json/generate-string system))])
+      effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
+      system (into ["-c" (str "developer_instructions=" (json/generate-string system))])
       stdin? (conj "-")
       (not stdin?) (conj prompt))))
 
@@ -112,14 +121,16 @@
      -p / --print  non-interactive run with tool access
      --force       required for the agent to write files in print mode;
                    this is the autonomous-execution switch (analogous to
-                   codex `approval_policy=never`)
+                   codex `approval_policy=never`): the CLI approves every
+                   tool call that no `deny` rule blocks
 
-   Tool restriction is enforced out-of-band via the default-deny
-   .cursor/cli.json permissions allowlist written by the agent session
-   (see artifact-session/write-cursor-permissions!), not via CLI flags —
-   so we do not pass --approve-mcps (which would blanket-approve every MCP
-   server). Cursor exposes no system-prompt flag, so `system` is prepended
-   to the user prompt."
+   Tool restriction is enforced out-of-band by the `deny` rules in the
+   .cursor/cli.json the agent session writes (see
+   artifact-session/write-cursor-permissions!), not via CLI flags. Under
+   --force the file's `allow` list narrows nothing. We do not pass
+   --approve-mcps (which would blanket-approve every MCP server). Cursor
+   exposes no system-prompt flag, so `system` is prepended to the user
+   prompt."
   [{:keys [prompt system model]}]
   (let [prompt (if system (str system "\n\n" prompt) prompt)]
     (cond-> ["-p" "--force"]
@@ -201,7 +212,7 @@
    configured `:command` (one can expand shell expressions and name its own
    agent), or resume a session with `:session`, `:continue?` or `:fork?` (a
    session's saved permission rules apply after the agent's)."
-  [{:keys [prompt model files format] :as request}]
+  [{:keys [prompt model files format prompt-via] :as request}]
   (when-let [refused (seq (filter #(get request %) [:attach :command :session :continue? :fork?]))]
     (response/throw-anomaly! :anomalies/incorrect
                              "An OpenCode call cannot attach, run a configured command, or resume a session"
@@ -210,7 +221,7 @@
     model       (into ["--model" model])
     (seq files) (into (mapcat (fn [file] ["--file" file]) files))
     format      (into ["--format" format])
-    true        (conj prompt)))
+    (= :argv prompt-via) (conj prompt)))
 
 (defn ^{:stratum 1} opencode-env
   "Environment entries for an OpenCode call: OPENCODE_PURE=1,
@@ -278,10 +289,16 @@
    whatever tools the operator's own settings would allow it. A call
    with hook settings and no `:isolated?` gets `claude-session-args`
    instead; when it also names `:tools`, it gets only those built-in
-   tools."
+   tools.
+
+   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
+   `--effort`, which bounds how long the model thinks before it answers.
+   Without it the CLI's default applies, and a model can spend its whole
+   output budget thinking: on a policy-judge prompt `claude-sonnet-4-6`
+   wrote no answer in 22 minutes (dogfood run 5, 2026-12-11)."
   [{:keys [prompt system system-prompt-file max-tokens streaming? mcp-config
            mcp-allowed-tools disallowed-tools supervision budget-usd max-turns
-           model resume prompt-via isolated? tools]
+           model effort resume prompt-via isolated? tools]
     :or   {prompt-via :argv}}]
   (let [budget (or budget-usd
                    (when max-tokens (default-claude-cli-budget-usd)))
@@ -324,5 +341,6 @@
       budget                       (into ["--max-budget-usd" (str budget)])
       max-turns                    (into ["--max-turns" (str max-turns)])
       model                        (into ["--model" model])
+      effort                       (into ["--effort" (name effort)])
       resume                       (into ["--resume" resume])
       (not stdin?)                 (conj prompt))))

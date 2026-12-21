@@ -29,7 +29,7 @@
    4. :already-satisfied and error/failure results pass through untouched."
   (:require
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.phase-software-factory.plan :as plan]
+   [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,7 +43,7 @@
   (testing "Zero-task success is converted to a failure, not a silent DAG skip"
     (let [empty-plan {:plan/id (random-uuid) :plan/name "empty" :plan/tasks []}
           input  (response/success empty-plan {:tokens 100})
-          result (#'plan/validate-dag-readiness input)]
+          result (#'plan-agent/validate-dag-readiness input)]
       (is (= :error (:status result))
           "zero-task plan must fail with :error, not silently trigger :no-tasks DAG skip")
       (is (= :anomalies.dag/no-tasks
@@ -62,7 +62,7 @@
                                   :task/type        :implement
                                   :task/dependencies [ghost-id]}]}
           input  (response/success bad-plan {:tokens 100})
-          result (#'plan/validate-dag-readiness input)]
+          result (#'plan-agent/validate-dag-readiness input)]
       (is (= :error (:status result))
           "unknown dep refs must fail — not silently become orphan tasks at runtime")
       (is (= :anomalies.dag/unknown-deps
@@ -76,21 +76,21 @@
     (let [already-sat (assoc (response/success {:plan/id    (random-uuid)
                                                 :plan/tasks []} {:tokens 50})
                              :status :already-satisfied)
-          result (#'plan/validate-dag-readiness already-sat)]
+          result (#'plan-agent/validate-dag-readiness already-sat)]
       (is (= :already-satisfied (:status result))
           ":already-satisfied must not be touched — empty tasks is correct for that path"))))
 
 (deftest ^{:stratum 0} error-result-passes-through-test
   (testing "Error results pass through validate-dag-readiness without modification"
     (let [error-result {:status :error :error {:message "LLM failed"}}
-          result (#'plan/validate-dag-readiness error-result)]
+          result (#'plan-agent/validate-dag-readiness error-result)]
       (is (= :error (:status result))
           "error results must pass through — phase FSM handles them via extract-status"))))
 
 (deftest ^{:stratum 0} failure-result-passes-through-test
   (testing "Non-success results (e.g. :failed) pass through validate-dag-readiness unchanged"
     (let [failure-result {:status :failed :error {:message "timeout"}}
-          result (#'plan/validate-dag-readiness failure-result)]
+          result (#'plan-agent/validate-dag-readiness failure-result)]
       (is (= :failed (:status result))
           "non-success results must pass through — phase FSM handles them via extract-status"))))
 
@@ -114,7 +114,7 @@
 (deftest ^{:stratum 2} valid-plan-passes-through-test
   (testing "Valid success result with non-empty tasks passes through unchanged"
     (let [input  (response/success valid-plan-output {:tokens 100})
-          result (#'plan/validate-dag-readiness input)]
+          result (#'plan-agent/validate-dag-readiness input)]
       (is (= :success (:status result))
           "valid plan must keep :success status")
       (is (= valid-plan-output (:output result))
@@ -123,6 +123,6 @@
 (deftest ^{:stratum 2} valid-deps-pass-through-test
   (testing "Tasks with dependencies pointing to known task IDs pass through"
     (let [input  (response/success valid-plan-output {:tokens 100})
-          result (#'plan/validate-dag-readiness input)]
+          result (#'plan-agent/validate-dag-readiness input)]
       (is (= :success (:status result))
           "known dep refs (task-b depends on task-a) must not trigger validation error"))))

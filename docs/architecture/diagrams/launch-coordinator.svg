@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 846" width="1440" height="846" role="img" aria-labelledby="title desc">
+  <!-- Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0. -->
+  <title id="title">Who holds the key?</title>
+  <desc id="desc">One agent queues local requests. The sending process keeps the run lock through the final read and handoff. A separate stop path competes for that same lock and verifies containment.</desc>
+  <defs>
+    <style>
+      text{font-family:Helvetica,Arial,sans-serif;fill:#19334c;font-size:19px}
+      .headline{font-size:35px;font-weight:700;fill:white;letter-spacing:-.6px}
+      .sub{font-size:19px;fill:#e0efff}.k{font-size:15px;font-weight:700;letter-spacing:1.7px;fill:#215c90}
+      .h{font-size:23px;font-weight:bold}.s{font-size:17px}.b{font-weight:bold}
+      .blue{fill:#245e96}.red{fill:#9d362e}.green{fill:#155f4c}.violet{fill:#684785}.muted{fill:#476078}
+      .box{stroke-width:2;stroke-dasharray:2 6;stroke-linecap:round}
+      .flow{stroke-width:2.8;fill:none;stroke-linejoin:round;stroke-linecap:round}
+    </style>
+    <marker id="a0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#2668a3"/></marker>
+    <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#b1483c"/></marker>
+    <marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#23775f"/></marker>
+    <marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#775493"/></marker>
+  </defs>
+  <rect width="1440" height="846" fill="white"/>
+  <rect width="1440" height="116" fill="#1e5f96"/>
+  <text x="46" y="51" class="headline">Who holds the key?</text>
+  <text x="47" y="88" class="sub">The queue decides whose turn comes next. The current run record decides whether that turn may start.</text>
+  <text x="1394" y="49" text-anchor="end" class="k" style="fill:#deefff">MINIFORGE  /  PROPOSAL  01 / 02</text>
+  <text x="46" y="161" class="k">LAUNCH   /   ONE COORDINATOR PER PROCESS</text>
+  <rect x="671" y="181" width="456" height="371" rx="16" fill="#f7f3fb" stroke="#9976b8" class="box"/>
+  <text x="694" y="211" class="k violet">WHOLE-FILE LOCK   /   ONE RUN</text>
+  <rect x="46" y="232" width="235" height="164" rx="12" class="box" fill="#e7f1fe" stroke="#6698cc"/>
+  <text x="66" y="269" class="h blue">Ticket</text>
+  <text x="66" y="303"><tspan x="66" dy="0">Exact request</tspan><tspan x="66" dy="27">Attempt + deadline</tspan><tspan x="66" dy="27">One reply promise</tspan></text>
+  <rect x="329" y="232" width="294" height="164" rx="12" class="box" fill="#e7f1fe" stroke="#6698cc"/>
+  <text x="349" y="269" class="h blue">Clojure agent</text>
+  <text x="349" y="303"><tspan x="349" dy="0">One local turn at a time</tspan><tspan x="349" dy="27">Drop expired tickets</tspan><tspan x="349" dy="27">Prepare the reader</tspan></text>
+  <rect x="691" y="232" width="416" height="164" rx="12" class="box" fill="#f1ebfa" stroke="#9674b4"/>
+  <text x="711" y="269" class="h violet">Sending process</text>
+  <text x="711" y="303"><tspan x="711" dy="0">1   Read under the verified lock</tspan><tspan x="711" dy="27">2   Check live authority and claim</tspan><tspan x="711" dy="27">3   Start one request, then unlock</tspan></text>
+  <rect x="1174" y="232" width="220" height="164" rx="12" class="box" fill="#def3ea" stroke="#4d967d"/>
+  <text x="1194" y="269" class="h green">Provider</text>
+  <text x="1194" y="303"><tspan x="1194" dy="0">May finish later</tspan><tspan x="1194" dy="27">Handle the reply</tspan><tspan x="1194" dy="27">outside the lock</tspan></text>
+  <path class="flow" stroke="#2668a3" marker-end="url(#a0)" d="M282 312H321"/>
+  <path class="flow" stroke="#2668a3" marker-end="url(#a0)" d="M624 312H683"/>
+  <path class="flow" stroke="#23775f" marker-end="url(#a2)" d="M1109 312H1166"/>
+  <text x="46" y="453" class="h">Why one local line?</text>
+  <text x="46" y="487">Two filenames can point to the same file. Closing a second</text>
+  <text x="46" y="515">handle could release the first lock. Only the agent opens it.</text>
+  <path class="flow" stroke="#775493" marker-end="url(#a3)" d="M899 397V427"/>
+  <rect x="691" y="435" width="416" height="96" rx="10" fill="white" stroke="#9674b4" class="box"/>
+  <text x="711" y="469" class="h violet">Pinned worker</text>
+  <text x="711" y="501">Read only. Check the original file.</text>
+  <text x="1174" y="454" class="k green">HANDOFF LIMIT</text>
+  <text x="1174" y="485">No response wait.</text>
+  <text x="1174" y="512">No automatic retry.</text>
+  <path stroke="#d1deea" d="M46 576H1394"/>
+  <text x="46" y="614" class="k red">FULL STOP   /   NEVER QUEUED BEHIND LAUNCHES</text>
+  <rect x="46" y="637" width="374" height="139" rx="12" class="box" fill="#ffebe5" stroke="#ca6659"/>
+  <text x="66" y="674" class="h red">Authorized control plane</text>
+  <text x="66" y="708"><tspan x="66" dy="0">Close local admission now.</tspan><tspan x="66" dy="27">Withdraw unclaimed work.</tspan></text>
+  <rect x="484" y="637" width="431" height="139" rx="12" class="box" fill="#f1ebfa" stroke="#9674b4"/>
+  <text x="504" y="674" class="h violet">Independent writer</text>
+  <text x="504" y="708"><tspan x="504" dy="0">Use the same lock to record STOP.</tspan><tspan x="504" dy="27">Busy does not mean stopped.</tspan></text>
+  <rect x="979" y="637" width="415" height="139" rx="12" class="box" fill="#def3ea" stroke="#4d967d"/>
+  <text x="999" y="674" class="h green">Verified containment</text>
+  <text x="999" y="708"><tspan x="999" dy="0">Isolate and stop this run’s workload.</tspan><tspan x="999" dy="27">Report any unconfirmed result.</tspan></text>
+  <path class="flow" stroke="#b1483c" marker-end="url(#a1)" d="M422 705H476"/>
+  <path class="flow" stroke="#b1483c" marker-end="url(#a1)" d="M917 705H971"/>
+  <path class="flow" stroke="#775493" marker-end="url(#a3)" d="M843 635V560"/>
+  <text x="863" y="606" class="s violet">Same file, different process</text>
+  <text x="46" y="819" class="s muted">Dotted boxes show the target design. If storage fails, keep the local stop and attempt authorized containment. Do not report durable success.</text>
+</svg>

@@ -75,6 +75,11 @@
   [envelope]
   (set (map :reason/code (:envelope/reasons envelope))))
 
+(def ^{:stratum 0} ^:private nothing-to-test-run
+  "`run-tests!`'s result for the repo's `bb test` when no project changed
+   since the stable tag, parsed by the runner's own parser."
+  (verify/parse-test-output "✓ No changed or affected projects since stable\n" 0))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private oom-killed-run
@@ -144,3 +149,17 @@
     (let [error (tests-pass-error (entered-verify (verify-ctx) timed-out-run))]
       (is (= :verify-error (:type error)))
       (is (= timed-out-message (:message error))))))
+
+(deftest ^{:stratum 2} an-already-done-claim-needs-a-test-that-ran-test
+  (testing "given an already-done claim and a runner that ran nothing →
+            denied as untested"
+    (let [ctx   (assoc-in (verify-ctx) [:execution/phase-results :implement :result :status]
+                          :already-implemented)
+          error (tests-pass-error (entered-verify ctx nothing-to-test-run))]
+      (is (= :claim-untested (:type error)))))
+  (testing "given an already-done claim and tests that passed → :tests-pass allows it"
+    (let [ctx (assoc-in (verify-ctx) [:execution/phase-results :implement :result :status]
+                        :already-implemented)]
+      (is (nil? (tests-pass-error (entered-verify ctx passing-run))))))
+  (testing "given no claim and a runner that ran nothing → :tests-pass allows it"
+    (is (nil? (tests-pass-error (entered-verify (verify-ctx) nothing-to-test-run))))))

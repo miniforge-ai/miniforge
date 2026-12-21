@@ -26,6 +26,8 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.ledger :as ledger]
+   [ai.miniforge.agent-environment.ledger-faults :as faults]
+   [ai.miniforge.agent-environment.lifecycle.revocation :as revocation]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]])
@@ -62,6 +64,10 @@
 (defn- ^{:stratum 0} live [w] (fake/live-namespaces (:controller/provider (:c w))))
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+(defn- ^{:stratum 0} observe-stop! [stop! during-stop! observed provider target]
+  (reset! observed (during-stop!))
+  (stop! provider target))
 
 (defn- ^{:stratum 0} withdrawal [world]
   ((juxt :receipt/outcome :receipt/steps) (last @(:receipts world))))
@@ -257,6 +263,7 @@
         acquired (env/acquire! (:c w) (:a w) grant request)]
     (swap! (:grants w) update (:grant/id grant) grant/revoke :revocation/operator)
     (assoc w :provider (:controller/provider (:c w))
+           :grant-id (:grant/id grant)
            :room (:environment/namespace acquired) :lease (:environment/lease acquired))))
 
 (deftest ^{:stratum 1} test-judge-withdraws-the-key-on-its-next-grant-check
@@ -276,6 +283,40 @@
       (is (fake/key-revoked? provider room)))
     (is (= :outcome/applied (:call/outcome (env/release! c (:a w) lease))))))
 
+(deftest ^{:stratum 1} test-a-withdrawn-keys-receipt-says-the-ledger-did-not-record-the-calls-end
+  (testing "given a revocation between a judge's attempts, and a ledger down from then on → refused, with both steps"
+    (let [faults (atom {:reads? true})
+          fail-check (constantly {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
+          provider (env/fake-provider {:fake/capabilities offering :fake/exec-fn fail-check})
+          w (fx/world provider :isolation/shared-kernel (faults/flaky (env/memory-ledger) faults))
+          grant (key-grant w)
+          revoke (fn [_]
+                   (swap! (:grants w) update (:grant/id grant) grant/revoke :revocation/operator)
+                   (swap! faults assoc :writes 0)
+                   true)
+          lease (:environment/lease (env/acquire! (:c w) (:a w) grant (keyed w)))]
+      (is (= :anomalies.agent-environment/grant-inactive
+             (reason (env/judge! (assoc (:c w) :controller/sleep! revoke) (:a w) lease (pending-check) nil))))
+      (is (= (update confirmed 1 conj {:step/name :step/call-end-recorded :step/outcome :outcome/uncertain})
+             (withdrawal w))))))
+
+(deftest ^{:stratum 1} test-proactive-enforcement-requires-the-exact-confirmed-revocation
+  (let [{:keys [c a grants] :as w} (world offering)
+        provider (:controller/provider c)
+        granted (key-grant w)
+        id (:grant/id granted)
+        {:environment/keys [namespace lease]} (env/acquire! c a granted (keyed w))]
+    (is (= :anomalies.agent-environment/grant-not-revoked
+           (reason (revocation/enforce! c a id lease))))
+    (swap! grants update id grant/revoke :revocation/operator)
+    (is (= :anomalies.agent-environment/stale-lease
+           (reason (revocation/enforce! c a id (update lease :lease/generation inc)))))
+    (swap! grants dissoc id)
+    (is (= :anomalies.agent-environment/grant-absent
+           (reason (revocation/enforce! c a id lease))))
+    (is (false? (fake/key-revoked? provider namespace)))
+    (is (= :outcome/applied (:call/outcome (env/release! c a lease))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-revocation-withdraws-only-the-authorized-leases-key
@@ -291,6 +332,47 @@
           (is (= key? (fake/key-revoked? provider room))))
         (is (empty? (fake/commands provider room)))
         (is (= :outcome/applied (:call/outcome (env/release! c a lease))))))))
+
+(deftest ^{:stratum 2} test-confirmed-revocation-stops-work-without-a-later-workload-call
+  (doseq [key? [true false]]
+    (let [{:keys [c a b grant-id lease provider room] :as w} (revoked-world key?)]
+      (is (= :anomalies.agent-environment/forged-tenant
+             (reason (revocation/enforce! c b grant-id lease))))
+      (is (false? (fake/key-revoked? provider room)))
+      (dotimes [_ 2]
+        (is (= :outcome/applied (:call/outcome (revocation/enforce! c a grant-id lease)))))
+      (let [receipt (last @(:receipts w))]
+        (is (= :environment/cancel (:receipt/operation receipt)))
+        (is (= :revocation/operator (:receipt/reason receipt)))
+        (is (= (cond-> #{:step/workload-stopped} key? (conj :step/namespace-key-withdrawn))
+               (into #{} (map :step/name) (:receipt/steps receipt)))))
+      (is (= key? (fake/key-revoked? provider room)))
+      (is (empty? (fake/commands provider room)))
+      (is (= :anomalies.agent-environment/environment-cancelled
+             (reason (env/exec! c a lease fx/probe-command))))
+      (is (= :outcome/applied (:call/outcome (env/release! c a lease)))))))
+
+(deftest ^{:stratum 2} test-revocation-fences-the-lease-before-provider-stop
+  (let [{:keys [c a grant-id lease provider room]} (revoked-world true)
+        observed (atom nil)
+        exec! (partial env/exec! c a lease fx/probe-command)
+        stop! (partial observe-stop! protocol/cancel! exec! observed)]
+    (with-redefs [protocol/cancel! stop!]
+      (is (= :outcome/applied (:call/outcome (revocation/enforce! c a grant-id lease)))))
+    (is (= :anomalies.agent-environment/environment-cancelled (reason @observed)))
+    (is (empty? (fake/commands provider room)))))
+
+(deftest ^{:stratum 2} test-unconfirmed-withdrawal-does-not-skip-stop-or-claim-success
+  (let [{:keys [c a grant-id lease provider room] :as w} (revoked-world true)]
+    (with-redefs [protocol/revoke-key! (constantly :outcome/uncertain)]
+      (is (= :outcome/uncertain (:call/outcome (revocation/enforce! c a grant-id lease)))))
+    (let [[outcome steps] (withdrawal w)]
+      (is (= :outcome/uncertain outcome))
+      (is (= {:step/namespace-key-withdrawn :outcome/uncertain :step/workload-stopped :outcome/applied}
+             (into {} (map (juxt :step/name :step/outcome)) steps))))
+    (is (false? (fake/key-revoked? provider room)))
+    (is (= :outcome/applied (:call/outcome (revocation/enforce! c a grant-id lease))))
+    (is (fake/key-revoked? provider room))))
 
 (deftest ^{:stratum 2} test-an-interrupted-withdrawal-still-records-the-refusal
   (let [{:keys [c a lease provider]} (revoked-world true)

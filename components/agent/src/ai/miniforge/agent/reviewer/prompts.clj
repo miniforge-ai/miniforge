@@ -40,6 +40,7 @@
    system prompt lives in `resources/prompts/reviewer.edn`; this namespace
    only orchestrates loading + per-call template substitution."
   (:require [ai.miniforge.agent.gate-findings :as gate-findings]
+            [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.prompts :as prompts]
             [ai.miniforge.agent.reviewer.scope :as scope]
             [clojure.string :as str]))
@@ -68,12 +69,20 @@
   [artifact]
   (cond
     ;; CodeArtifact with :code/files
-    (:code/files artifact)
+    (seq (:code/files artifact))
     (str/join "\n\n"
               (map (fn [{:keys [path content action]}]
                      (str "### " path " (" (name (or action :unknown)) ")\n"
                           "```\n" content "\n```"))
                    (:code/files artifact)))
+
+    ;; A CodeArtifact that changed no files, usually because the
+    ;; implementer reports the work already done: the review checks the
+    ;; task against the repository instead.
+    (and (map? artifact) (contains? artifact :code/files))
+    (msg/t :reviewer.prompt/no-changed-files
+           {:summary (or (not-empty (str (:code/summary artifact)))
+                         (msg/t :reviewer.prompt/no-summary))})
 
     ;; Plain string
     (string? artifact)
@@ -117,7 +126,7 @@
    fallback is never reached on the shed branch — it just keeps the
    formatter total over every artifact shape)."
   [artifact]
-  (if (:code/files artifact)
+  (if (seq (:code/files artifact))
     (str "_File bodies omitted to fit the context window — fetch any on "
          "demand with `context_read`:_\n"
          (str/join "\n"

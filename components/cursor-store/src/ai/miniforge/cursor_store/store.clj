@@ -36,16 +36,15 @@
    Entries missing stage-name or schema-name are dropped with a warning.
 
    The key has to survive between runs, which rules out both of the
-   identifiers a cursor entry carries alongside them.
-   `:stage/id` is regenerated per run. So is `:stage/connector-ref`:
-   `pipeline-config`'s `instantiate-connectors` mints a fresh
-   `UUID/randomUUID` per connector and the resolver substitutes it for
-   the pack's symbolic `:conn/…` keyword, so a resolved stage's
-   connector-ref is a different value on every run and a file keyed by
-   it would never match on reload. `:stage/name` comes verbatim from
-   the pipeline EDN — the same string an env config uses to key its
-   per-stage overrides, so the pack format already depends on it being
-   stable and unique within a pipeline."
+   identifiers a cursor entry carries alongside them: each depends on
+   something other than the pipeline. `:stage/id` derives from the
+   request key the run was admitted under, so the same pipeline run
+   under another key has other ids. `:stage/connector-ref` derives from
+   the symbolic `:conn/…` ref, so stages that share a connector share
+   it. `:stage/name` comes verbatim from the pipeline EDN — the same
+   string an env config uses to key its per-stage overrides, so the pack
+   format already depends on it being stable and unique within a
+   pipeline."
   [logger cursor-map]
   (reduce-kv
    (fn [acc _id entry]

@@ -43,16 +43,18 @@
    :model/destination :openai/responses :model/policy-revision "fixture-r1"
    :model/max-input-chars 100000})
 
-(defn- ^{:stratum 0} post [value]
-  {:request-method :post :uri "/v1/responses"
-   :headers {"authorization" "Bearer fixture-token" "content-type" "application/json"}
-   :body (ByteArrayInputStream. (.getBytes ^String (if (string? value) value (json/encode value))
-                                         StandardCharsets/UTF_8))})
+(defn ^{:stratum 0} post
+  ([value] (post "fixture-token" value))
+  ([token value]
+   {:request-method :post :uri "/v1/responses"
+    :headers {"authorization" (str "Bearer " token) "content-type" "application/json"}
+    :body (ByteArrayInputStream. (.getBytes ^String (if (string? value) value (json/encode value))
+                                          StandardCharsets/UTF_8))}))
 
-(defn- ^{:stratum 0} with-store [f]
+(defn ^{:stratum 0} with-store [f]
   (let [dir (.toFile (Files/createTempDirectory "worker-model-http" (make-array FileAttribute 0)))]
     (try
-      (f (str dir))
+      (f (.getCanonicalPath dir))
       (finally (doseq [entry (reverse (file-seq dir))] (io/delete-file entry))))))
 
 (defn ^{:stratum 0} answer [id]

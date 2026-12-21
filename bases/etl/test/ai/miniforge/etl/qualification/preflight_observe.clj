@@ -18,6 +18,7 @@
 (ns ai.miniforge.etl.qualification.preflight-observe
   "Runs every preflight gate fixture and gathers what the criteria judge."
   (:require
+   [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
    [ai.miniforge.etl.qualification.preflight-runs :as runs]))
 
@@ -39,7 +40,7 @@
     :unlisted-packs [path] :docs text} for the workspace at `root`."
   [root]
   (let [runner (runner-runs)
-        etl    (runs/with-temp-dir etl-runs-in)
+        etl    (files/with-temp-dir etl-runs-in)
         packs  (pack-validations root)]
     {:runner         runner
      :etl            etl
