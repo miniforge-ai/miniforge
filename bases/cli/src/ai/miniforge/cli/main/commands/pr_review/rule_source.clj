@@ -71,19 +71,20 @@
 
 (defn ^{:stratum 0} fold
   "`path` as a case-insensitive filesystem, such as macOS's default,
-   compares names: lower case, then upper and lower case again, so that a
-   letter whose lower case is not ASCII folds too (macOS opens
-   `ſtandards`, with a long s, as `standards`), then composed (NFC), as
-   macOS compares a decomposed name. Lower case comes first so that `fold`
-   depends only on the path's lower case: two paths equal in lower case
-   (`STRAẞE` and `straße`) fold alike. Case is folded in no locale's
-   rules: in Turkish, `I` folds to a dotless `ı`. Folding more than the
-   filesystem does only refuses more."
+   compares names: decomposed (NFD), then lower case, then upper and lower
+   case again, so that a letter whose lower case is not ASCII folds too
+   (macOS opens `ſtandards`, with a long s, as `standards`). Decomposing
+   comes first because macOS opens a name in any canonically equivalent
+   spelling, composed or not, with its marks in any order, and case can
+   split such spellings (`ᾴ` and `α` + U+0345 + U+0301: U+0345's upper
+   case is a letter). Lower case comes before upper so that two
+   paths equal in lower case (`STRAẞE` and `straße`) fold alike. Case is
+   folded in no locale's rules: in Turkish, `I` folds to a dotless `ı`.
+   Folding more than the filesystem does only refuses more."
   [^String path]
-  (let [lower #(.toLowerCase ^String % java.util.Locale/ROOT)]
-    (java.text.Normalizer/normalize
-     (lower (.toUpperCase ^String (lower path) java.util.Locale/ROOT))
-     java.text.Normalizer$Form/NFC)))
+  (let [lower #(.toLowerCase ^String % java.util.Locale/ROOT)
+        nfd   (java.text.Normalizer/normalize path java.text.Normalizer$Form/NFD)]
+    (lower (.toUpperCase ^String (lower nfd) java.util.Locale/ROOT))))
 
 (defn ^{:stratum 0} changed-files
   "The paths the PR's own commits change, `git diff --name-only

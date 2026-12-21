@@ -27,18 +27,23 @@ shows it can.
 
 ## Changes in Detail
 
-1. New `fold`: lower case, then upper case, then lower case again, all with `Locale/ROOT`, then NFC. The upper and lower
-   pass folds what APFS folds and `toLowerCase` does not: `ſ` to `s`, `ß` to `ss`, the ligature `ﬁ` to `fi`. Lower case
-   comes first so that `fold` depends only on a path's lower case: `STRAẞE` (a capital sharp s, which upper case leaves
-   as it is) and `straße` both fold to `strasse`. NFC makes a decomposed `é` equal the composed one, as macOS compares
-   names.
+1. New `fold`: decomposed (NFD), then lower case, then upper case, then lower case again, all with `Locale/ROOT`. The
+   upper and lower pass folds what APFS folds and `toLowerCase` does not: `ſ` to `s`, `ß` to `ss`, the ligature
+   `ﬁ` to `fi`. Lower case comes before upper so that `STRAẞE` (a capital sharp s, which upper case leaves as it is) and
+   `straße` both fold to `strasse`. NFD comes first because macOS opens a name in any canonically equivalent spelling,
+   with its combining marks in any order, and case can split such spellings: `ᾴ` and `α` + U+0345 + U+0301 have the same
+   NFC, but U+0345's upper case is the letter `Ι`, which the acute after it then attaches to. Decomposed first, both
+   spellings are the same string before any case is changed, and a decomposed `é` is the composed one.
 2. `touches?` compares `fold`ed paths in place of lowercased ones. Where `fold` folds more than APFS, it only refuses
    more: a dotless `ı` folds to `i`, which APFS keeps apart.
 
 ## Behavior Changes
 
 1. A PR that changes a path folding to a rule path under these rules is refused. Every path refused before is still
-   refused: `fold` is a function of a path's `toLowerCase`, so two paths equal in lower case fold alike.
+   refused: two paths equal in lower case fold alike. This was checked, not derived: every Unicode code point folds as
+   its lower case does, every pair of code points that lower case joins `fold` joins too, and 300,000 random strings of
+   cased letters, combining marks (U+0345 among them), Greek sigma and `/` fold as their lower case, NFC and NFD do.
+   The scripts are not in the repository; they ran under babashka 1.12.217 on Java's Unicode tables.
 
 ## Known Limits
 
@@ -53,12 +58,15 @@ shows it can.
 
 ## Testing Plan
 
-1. `rule-source-test` under babashka: 16 tests, 86 assertions, 0 failures. New cases: a long s in a directory, a
-   Kelvin sign (U+212A) in a file name, a decomposed `é`, a sharp s, a capital sharp s (U+1E9E) against `straße`, and
-   the ligature `ﬁ`, each touching its rule path; and a PR on a real repository that adds `ruleſ/a.mdc` under
-   `--standards rules`, refused.
+1. `rule-source-test` under babashka: 16 tests, 88 assertions, 0 failures. New cases: a long s in a directory, a
+   Kelvin sign (U+212A) in a file name, a decomposed `é`, a sharp s, a capital sharp s (U+1E9E) against `straße`, the
+   ligature `ﬁ`, and `ᾴ` against `α` + U+0345 + U+0301 each way round, each touching its rule path; and a PR on a real
+   repository that adds `ruleſ/a.mdc` under `--standards rules`, refused.
 2. Mutants of `fold`, each failing `a-changed-path-touches-the-rule-path-test`: lower case only (the old code), no
-   first lower case (upper then lower, which fails the capital sharp s), and no NFC.
+   first lower case (upper then lower, which fails the capital sharp s), and no NFD (3 failures: the two Greek cases and
+   the decomposed `é`).
+   An earlier version composed (NFC) at the end; with NFD first, removing that NFC failed no test and changed no
+   result in the checks under Behavior Changes, so it is gone.
 3. On this Mac's APFS volume, a file under each of these opens the same file: `standards` and `ſtandards`, `strasse`
    and `straße` and `STRAẞE`, `fix` and `ﬁx`. `fix` and `fıx` (dotless) are different directories.
 4. clj-kondo reports nothing on the changed files.
