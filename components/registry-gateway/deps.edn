@@ -1,0 +1,7 @@
+{:paths ["src" "resources"]
+ :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/registry-admission {:local/root "../registry-admission"}
+        ai.miniforge/registry-scope {:local/root "../registry-scope"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {}}}}

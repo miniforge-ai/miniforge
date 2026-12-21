@@ -69,6 +69,8 @@
                        "components/conformance/src"
                        "components/registry-admission/src"
                        "components/registry-admission/resources"
+                       "components/registry-gateway/src"
+                       "components/registry-gateway/resources"
                        "components/registry-scope/src"
                        "components/registry-scope/resources"
                        "components/ledger-store/src"
