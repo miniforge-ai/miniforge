@@ -52,9 +52,14 @@ it pushes. This needs a code fix in its own pull request.
 ### Added to `readme.md`
 
 1. What each phase checks, the limits that stop a run, and what happens after
-   the pull request opens.
+   the pull request opens. A rate limit ends the run unless it hits a task in
+   the task DAG, which waits, moves to another allowed backend or checkpoints
+   (`runner-phase-step/execute-phase`, `execution-dag/dag-skip-reason`,
+   `dag-rate-limit`).
 2. Known limits, including that a governed run refuses to start an agent CLI
-   (miniforge-ai/miniforge#2847) and so cannot complete yet.
+   (miniforge-ai/miniforge#2847) and so cannot complete yet. Only Claude Code
+   and OpenCode hold file tools to the task's worktree; Cursor's permission file
+   sets no path limit (`cursor-permission-deny`, `cursor-permission-role-deny`).
 
 ### Linked docs that repeated the same claims
 
@@ -63,7 +68,8 @@ it pushes. This needs a code fix in its own pull request.
    (`verify/leave-verify`, `state-transitions/failure-transition`). The redirect
    limits are the ones miniforge-ai/miniforge#3055 set for every phase. A plan
    that reports the spec already satisfied no longer skips to done
-   (miniforge-ai/miniforge#2826).
+   (miniforge-ai/miniforge#2826). Rate limits are listed apart from other
+   provider errors, as in the README.
 2. `docs/demo.md`: one line about evidence bundles.
 3. `docs/quickstart.md`: governed mode cannot complete a run yet.
 
