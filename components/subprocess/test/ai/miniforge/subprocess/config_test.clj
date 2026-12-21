@@ -40,8 +40,10 @@
       (is (= sut/default-ownership-margin-ms (:subprocess/ownership-margin-ms (load-with {})))))
     (testing "given a margin of 1000 ms, the least that covers Linux's start-time error → that margin"
       (is (= 1000 (:subprocess/ownership-margin-ms (load-with {:subprocess/ownership-margin-ms 1000})))))
-    (testing "given a margin below 1000 ms, or one that is not an integer → throws at load"
-      (doseq [bad [999 0 "2s"]]
+    (testing "given a margin of 5000 ms, the most that keeps a pid from being reused within it → that margin"
+      (is (= 5000 (:subprocess/ownership-margin-ms (load-with {:subprocess/ownership-margin-ms 5000})))))
+    (testing "given a margin below 1000 ms or above 5000 ms, or one that is not an integer → throws at load"
+      (doseq [bad [999 0 5001 "2s"]]
         (is (thrown? clojure.lang.ExceptionInfo (load-with {:subprocess/ownership-margin-ms bad}))
             (pr-str bad))))
     (testing "given a file without the listing timeout → the default; given one → that timeout"
@@ -70,3 +72,8 @@
       (is (thrown? clojure.lang.ExceptionInfo
                    (load-with {:subprocess/max-captured-bytes bad}))
           (pr-str bad)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests 'ai.miniforge.subprocess.config-test)
+  :leave-this-here)

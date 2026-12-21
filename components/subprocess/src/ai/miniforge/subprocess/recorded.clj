@@ -24,7 +24,7 @@
    [ai.miniforge.subprocess.handles :as handles])
   (:import
    (java.lang ProcessHandle)
-   (java.time Duration Instant)))
+   (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,12 +49,13 @@
 
 (defn ^{:stratum 0} same-start?
   "Whether `recorded` and `now`, two start times read for one pid, are of
-   one process. On Linux the JDK reads a start time as the boot time in
-   whole seconds plus a tick count, and a corrected clock moves that boot
-   time, so two JVMs may read times that differ a little. A pid is not given
-   away again as fast as that."
-  [^Instant recorded ^Instant now]
-  (<= (.toMillis (.abs (Duration/between recorded now))) config/ownership-margin-ms))
+   one process. Each is an Instant or a Date, as EDN reads `#inst`. On
+   Linux the JDK reads a start time as the boot time in whole seconds plus
+   a tick count, and a corrected clock moves that boot time, so two JVMs
+   may read times that differ a little. A pid is not given away again as
+   fast as that."
+  [recorded now]
+  (<= (abs (- (inst-ms recorded) (inst-ms now))) config/ownership-margin-ms))
 
 (defn ^{:stratum 0} refusal
   "Why the process that was recorded as `pid` and `start` may not be looked

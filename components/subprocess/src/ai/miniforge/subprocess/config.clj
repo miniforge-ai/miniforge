@@ -57,10 +57,13 @@
   "The margin is a whole number of milliseconds, at least 1000: a start
    time the JDK reads on Linux can be off by up to about a second, so a
    smaller margin would let a process started after the exit read as
-   started before it. The listing timeout is a positive whole number of
+   started before it. It is at most 5000: `recorded/stop-recorded!` takes a
+   process whose start time is within the margin of the recorded one as
+   that process, and a larger margin leaves more time for its pid to be
+   given to another. The listing timeout is a positive whole number of
    milliseconds."
   [:map
-   [:subprocess/ownership-margin-ms [:int {:min 1000}]]
+   [:subprocess/ownership-margin-ms [:int {:min 1000 :max 5000}]]
    [:subprocess/listing-timeout-ms [:int {:min 1}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -91,8 +94,10 @@
 
 (def ^{:stratum 2} ownership-margin-ms
   "How long before an exited leader's :exited a group member must have
-   started to show the group is the leader's (`termination/stop-group!`):
-   on Linux a start time read by the JDK can be off by up to about 1 s."
+   started to show the group is the leader's (`termination/stop-group!`),
+   and how far apart two start times read for one pid may be to be of one
+   process (`recorded/same-start?`): on Linux a start time read by the JDK
+   can be off by up to about 1 s."
   (get (load-termination-config) :subprocess/ownership-margin-ms))
 
 (def ^{:stratum 2} listing-timeout-ms

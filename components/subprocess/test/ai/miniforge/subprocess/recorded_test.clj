@@ -24,13 +24,16 @@
    [ai.miniforge.subprocess.interface :as sut]
    [ai.miniforge.subprocess.recorded :as recorded]
    [ai.miniforge.subprocess.termination :as termination]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.lang ProcessHandle)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)
-   (java.time Instant)))
+   (java.time Instant)
+   (java.util Date)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,6 +58,14 @@
       (finally
         (clean-up! (handles [child (.pid process)]))))))
 
+(deftest ^{:stratum 0} test-start-times-read-back-as-dates-compare-as-instants
+  (let [start (Instant/now)
+        date  #(Date/from (.plusMillis start (long %)))]
+    (is (= [true true false]
+           [(recorded/same-start? (date 0) start)
+            (recorded/same-start? start (date sut/ownership-margin-ms))
+            (recorded/same-start? (date (inc sut/ownership-margin-ms)) start)]))))
+
 (deftest ^{:stratum 0} test-who-is-never-looked-for
   (let [now (Instant/now)]
     (is (= [:not-a-child :not-a-child :not-a-child :not-a-child :own-process :start-unknown nil]
@@ -70,11 +81,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} ending-first
+  "`stop-tree!` that lets `process` end by itself first, as a slow stop would:
+   a released command runs to its end, a held one ends at the end of its stdin."
+  [stop-tree!]
+  (fn [^Process process grace-ms]
+    (let [interrupted (Thread/interrupted)]
+      (.close (.getOutputStream process))
+      (.waitFor process ample-timeout-ms TimeUnit/MILLISECONDS)
+      (when interrupted (.interrupt (Thread/currentThread)))
+      (stop-tree! process grace-ms))))
+
 (defn- ^{:stratum 1} run-in
-  "Run a shell script that leaves the file `ran` in `dir`."
-  [dir record!]
-  (sut/run-bounded ["sh" "-c" "echo \"$1\"; touch ran" "script" "two words"]
-                   {:dir dir :timeout-ms ample-timeout-ms :grace-ms grace-ms :record! record!}))
+  "Run a shell script that leaves the file `ran` in `dir`, within `timeout-ms`
+   (default: ample)."
+  ([dir record!] (run-in dir record! ample-timeout-ms))
+  ([dir record! timeout-ms]
+   (sut/run-bounded ["sh" "-c" "echo \"$1\"; touch ran" "script" "two words"]
+                    {:dir dir :timeout-ms timeout-ms :grace-ms grace-ms :record! record!})))
 
 (deftest ^{:stratum 1} test-a-recorded-process-is-stopped-with-what-it-started
   (with-tree
@@ -96,6 +120,14 @@
       (testing "but a start time that a corrected clock moved a little is still its own"
         (is (= {:stopped? true} (sut/stop-recorded! (update recorded :start #(.plusMillis ^Instant % 1500)) grace-ms)))
         (is (not (alive? recorded)))))))
+
+(deftest ^{:stratum 1} test-a-record-read-back-from-edn-still-stops-its-process
+  (with-tree
+    (fn [recorded child]
+      (let [read-back (edn/read-string (pr-str (update recorded :start #(Date/from ^Instant %))))]
+        (is (instance? Date (:start read-back)))
+        (is (= {:stopped? true} (sut/stop-recorded! read-back grace-ms)))
+        (is (= [false false] (mapv alive? [recorded {:pid child}])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -124,4 +156,26 @@
     (testing "also when the record throws"
       (is (thrown-with-msg? Exception #"disk full" (run-in dir (refuse! #(throw (ex-info "disk full" {}))))))
       (is (not (alive? @process))))
+    (testing "and a stop that leaves the held shell running says so"
+      (let [stop-tree! termination/stop-tree!]
+        (with-redefs [termination/stop-tree! (fn [process grace-ms] (stop-tree! process grace-ms) false)]
+          (is (= {:outcome :not-recorded :left-running? true} (run-in dir (constantly false)))))))
     (is (not (.exists (io/file dir "ran"))))))
+
+(deftest ^{:stratum 2} test-a-command-recorded-too-late-never-runs
+  (let [dir (temp-dir)]
+    (with-redefs [termination/stop-tree! (ending-first termination/stop-tree!)]
+      (testing "after its deadline"
+        (is (= {:outcome :timed-out :out "" :err ""} (run-in dir (fn [_] (Thread/sleep 2) true) 1))))
+      (testing "or once the calling thread was interrupted, which stays so"
+        ;; Read before any `is`: reporting a result clears the interrupt.
+        (let [ended        (run-in dir (fn [_] (.interrupt (Thread/currentThread)) true))
+              interrupted? (Thread/interrupted)]
+          (is (= {:outcome :interrupted :out "" :err ""} ended))
+          (is interrupted?))))
+    (is (not (.exists (io/file dir "ran"))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests 'ai.miniforge.subprocess.recorded-test)
+  :leave-this-here)

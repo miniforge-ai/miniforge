@@ -36,8 +36,10 @@
 
 (def ^{:stratum 0} ownership-margin-ms
   "How long before an exited leader's :exited a member of its group must
-   have started for `stop-group!` to treat the group as the leader's:
-   :subprocess/ownership-margin-ms in config/subprocess/termination.edn."
+   have started for `stop-group!` to treat the group as the leader's, and
+   how far apart two start times of one pid may be for `stop-recorded!`:
+   :subprocess/ownership-margin-ms in config/subprocess/termination.edn,
+   1000 to 5000 ms."
   config/ownership-margin-ms)
 
 (def ^{:stratum 0} output-limit-exit-code
@@ -143,6 +145,7 @@
 (defn ^{:stratum 0} stop-recorded!
   "Stop the process that `recorded`, {:pid :start}, names, as `:record!` of
    `run-bounded` was given it, perhaps in another JVM that has died since.
+   :start is an Instant, or a Date as EDN reads it back.
    Each process it started that is still its descendant is stopped with it,
    as `stop-tree!` does with `grace-ms`. Returns {:stopped? true} when none
    of them is alive, also when that process had ended before or its pid is
@@ -171,7 +174,12 @@
    never when it returned anything else (`{:outcome :not-recorded}`), when it
    threw, or when this JVM died meanwhile. Until then a shell, /bin/sh,
    holds the command and then becomes it, so one that is not there exits
-   127."
+   127. `:record!` runs on the calling thread, and `:timeout-ms` does not
+   cut it short. When it returned true only after the deadline, or once
+   the calling thread was interrupted, the command does not run either:
+   the outcome is `:timed-out` or `:interrupted`, with empty :out and :err.
+   When the command did not run, `:left-running? true` says that the stop
+   of the held shell did not end it."
   [argv opts]
   (run/run-bounded argv opts))
 
