@@ -27,6 +27,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} shell-pattern
+  "A pattern for errors matching `regex`, whose workaround is the shell
+   `command`, marked to be applied without asking."
+  [regex command]
+  {:id :asks-to-run
+   :regex regex
+   :workaround {:type :shell-command
+                :command command
+                :description "Make a file"
+                :auto-apply true
+                :requires-sudo false}})
+
 ;;------------------------------------------------------------------------------ Tests
 (deftest ^{:stratum 0} test-match-error-to-workaround
   (testing "Match error message to workaround pattern"
@@ -86,35 +98,6 @@
       (is (string? (:message result)))
       (is (string? (:suggestion result))))))
 
-(deftest ^{:stratum 0} test-shell-command-is-suggested-not-run
-  (testing "Every bundled shell command is handed to the operator"
-    (let [patterns (filter #(= :shell-command (get-in % [:workaround :type])) detector/workaround-patterns)]
-      (is (seq patterns))
-      (doseq [{:keys [id workaround] :as pattern} patterns]
-        (testing id
-          (is (= {:success? false
-                  :applied? false
-                  :message (:description workaround)
-                  :suggestion (:command workaround)}
-                 (detector/apply-workaround pattern)))))))
-  (testing "Nothing runs, even when the pattern asks to be applied"
-    (fs/with-temp-dir [dir {}]
-      (let [made (fs/path dir "made")
-            command (str "touch " made)]
-        (with-redefs [detector/workaround-patterns
-                      [{:id :asks-to-run
-                        :regex "ask"
-                        :workaround {:type :shell-command
-                                     :command command
-                                     :description "Make a file"
-                                     :auto-apply true
-                                     :requires-sudo false}}]]
-          (is (= command (:suggestion (detector/detect-and-apply-workaround "ask")))))
-        (is (not (fs/exists? made)))
-        (is (= [{:success-count 0 :failure-count 0}]
-               (map #(select-keys % [:success-count :failure-count]) (registry/get-all-workarounds)))
-            "a suggestion counts as neither")))))
-
 (deftest ^{:stratum 0} test-detect-and-apply-full-flow
   (testing "Full detect and apply flow"
     ;; Create a mock pattern that will match
@@ -144,3 +127,27 @@
       (is (false? (:applied? result)))
       (is (false? (:success? result)))
       (is (re-find #"Unknown workaround type" (:message result))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-shell-command-is-suggested-not-run
+  (testing "Every bundled shell command is handed to the operator"
+    (let [patterns (filter #(= :shell-command (get-in % [:workaround :type])) detector/workaround-patterns)]
+      (is (seq patterns))
+      (doseq [{:keys [id workaround] :as pattern} patterns]
+        (testing id
+          (is (= {:success? false
+                  :applied? false
+                  :message (:description workaround)
+                  :suggestion (:command workaround)}
+                 (detector/apply-workaround pattern)))))))
+  (testing "Nothing runs, even when the pattern asks to be applied"
+    (fs/with-temp-dir [dir {}]
+      (let [made (fs/path dir "made")
+            command (str "touch " made)]
+        (with-redefs [detector/workaround-patterns [(shell-pattern "ask" command)]]
+          (is (= command (:suggestion (detector/detect-and-apply-workaround "ask")))))
+        (is (not (fs/exists? made)))
+        (is (= [{:success-count 0 :failure-count 0}]
+               (map #(select-keys % [:success-count :failure-count]) (registry/get-all-workarounds)))
+            "a suggestion counts as neither")))))
