@@ -55,7 +55,7 @@ Send exactly one `Idempotency-Key` header (case-sensitive value of 1–128 ASCII
 or hyphens) and a UTF-8 `application/json` object. Reject duplicate keys, nulls, unknown fields and
 incorrect types. Use the reference, UUID and integer formats in the N3 Sandbox registry. Require
 `version` (literal `"1.0"`) and `arguments` (closed object) on every request. The route selects the action.
-Resolve the target from the project or plan in the arguments, or the environment in the path.
+Resolve the target from the project or plan in the arguments, or the operation or environment in the path.
 Never accept caller, tenant authority or grants from this body.
 
 For environment verbs (the actions route only) also require `expectedRevision` (integer) and,
@@ -74,7 +74,7 @@ The following entries specify all argument fields for the initial profile. Every
 | `write-file` | Yes | `path` (nonblank workspace-relative string), `content` (standard padded Base64 string) |
 | `preview` | Yes | `lifetimeSeconds` (positive integer bounded by lease and policy), for the endpoint in the plan |
 | `revoke-preview` | No | `previewId` (reference to an issued preview for this environment) |
-| `cancel` | No | `operationId` (UUID of an operation on this environment) |
+| `/operations/{id}/cancel` | No | `operationRevision` (integer from the target operation snapshot) |
 | `destroy` | No | `confirm` (literal `true`) |
 
 For example, creating from a plan sends the following body with a fresh key.
@@ -91,6 +91,21 @@ lease or revision has advanced. It cannot repeat an effect.
 Reject an unsupported version or verb before effects. Use 400 for malformed requests. Matching intent compares
 typed fields including the original revision and fence, independent of JSON object order. Confirmation never
 substitutes for authorization. Test equal intent across clients and conflicting retries on changed inputs.
+
+### Cancellation
+
+Cancel by operation UUID even before allocation. No environment ID, environment revision or workload lease
+is required. Require fresh control authorization on the stored operation and its scope at commit. Serialize
+the revision check and durable cancellation against dispatch and completion. Reject a stale revision or a
+terminal target with 409 after authorized retry lookup. The snapshot supplies `operationRevision`, a monotonic
+integer incremented on each state change. Bind idempotency to the target UUID and supplied revision.
+Reject cancellation of cancellation, withdrawal, fencing or cleanup with 409.
+Return the cancellation operation reference on acceptance. Never treat acceptance as proof of containment.
+
+If cancellation wins before dispatch, prevent allocation. If dispatch wins, prevent further work and reconcile
+possible effects, including late allocation. Fence any newly allocated target and track independent cleanup
+under N16 §5. Never delete an existing environment merely because a command was cancelled. Keep uncertainty
+visible until independently resolved. Test both orders, a lost reply, restart, revoked control and a foreign UUID.
 
 ### Operation replay
 
