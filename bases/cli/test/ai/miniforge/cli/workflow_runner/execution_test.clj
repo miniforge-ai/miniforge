@@ -30,6 +30,7 @@
    call closes it, so every exit path — completion, sandbox failure,
    throw — must release it here."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.display :as display]
@@ -42,7 +43,7 @@
    [ai.miniforge.workflow.interface :as workflow]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +54,17 @@
 (def ^{:stratum 0} ^:private stalled-socket-message
   "Message of the exception the fixture pipeline throws."
   "Socket stalled")
+
+(def ^{:stratum 0} ^:private interrupted-message
+  "Message of the interruption the fixture pipeline throws when its run
+   is cancelled."
+  "sleep interrupted")
+
+(def ^{:stratum 0} ^:private owner-busy-message
+  "Message of the fixture run-owner conflict. It names no concurrency
+   pattern the classifier matches on, so only the anomaly's type can
+   classify it."
+  "Run is already owned by pid 4242")
 
 (defn- ^{:stratum 0} run-sandbox-failure
   "Drive `execute-with-events` down the sandbox-failure branch against a
@@ -74,14 +86,15 @@
       {:result @result :events @captured :out out})))
 
 (defn- ^{:stratum 0} run-throwing-pipeline
-  "Drive `execute-with-events` with a pipeline that throws THROWABLE,
-   against a real event stream. Returns the events it published."
-  [throwable]
+  "Drive `execute-with-events` with a pipeline that throws THROWN, a
+   Throwable or a `throw+` value, against a real event stream. Returns
+   the events it published."
+  [thrown]
   (let [stream (es/create-event-stream {:sinks []})
         captured (atom [])]
     (es/subscribe! stream :execution-test (fn [event] (swap! captured conj event)))
     (try+
-      (sut/execute-with-events {:run-pipeline (fn [& _] (throw throwable))
+      (sut/execute-with-events {:run-pipeline (fn [& _] (throw+ thrown))
                                 :context {}
                                 :event-stream stream
                                 :workflow-id (random-uuid)
@@ -180,6 +193,20 @@
       (is (nil? more) "one terminal event")
       (is (= :workflow/failed (:event/type event)))
       (is (= :failure.class/timeout (:failure/class event))))))
+
+(deftest ^{:stratum 1} an-interrupted-run-publishes-no-failure-class-test
+  (testing "an interruption is a cancellation: its failed event carries no class"
+    (let [[event & more] (run-throwing-pipeline (InterruptedException. interrupted-message))]
+      (is (nil? more) "one terminal event")
+      (is (= :workflow/failed (:event/type event)))
+      (is (not (contains? event :failure/class))))))
+
+(deftest ^{:stratum 1} a-thrown-anomaly-is-classified-by-its-type-test
+  (testing "a run-owner conflict thrown with throw+ is classified by its anomaly type"
+    (let [[event & more] (run-throwing-pipeline
+                          (anomaly/anomaly :conflict owner-busy-message {}))]
+      (is (nil? more) "one terminal event")
+      (is (= :failure.class/concurrency (:failure/class event))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

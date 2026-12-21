@@ -35,12 +35,21 @@ metrics store.
   class too. Completed and cancelled events are unchanged.
 - `publish-failure-event!` takes the class as a new last argument, and a
   nil class publishes no `:failure/class` key. Both callers are in
-  `execute-with-events`: a pipeline throw passes
-  `failure-classifier/classify-exception` of the thrown value, and the
-  cancellation path passes nil, since N3 §3.21 says consumers that count
-  failures must not count cancellations. That path still publishes
-  `:workflow/failed` rather than `:workflow/cancelled`, as before; this
-  change does not touch which event it publishes.
+  `execute-with-events`, and both pass nil for a cancellation, since N3
+  §3.21 says consumers that count failures must not count cancellations:
+  - A pipeline throw passes `thrown-failure-class` of what was thrown.
+    It is nil when the Throwable or a cause in its chain is an
+    `InterruptedException`: the workflow runner's crash boundary rethrows
+    an interruption rather than recording a failure, so a cancelled run
+    reaches this catch. Otherwise a thrown anomaly's type, subtype and
+    category decide first, as they do for the runner's own failed event,
+    then the exception's class and message. A run-owner lock conflict is
+    thrown with `throw+` outside the runner's boundary; its `:conflict`
+    type classifies it as `:failure.class/concurrency`, which the
+    Throwable wrapper's class and message alone would not.
+  - The cancellation path in `finally` passes nil. That path still
+    publishes `:workflow/failed` rather than `:workflow/cancelled`, as
+    before; this change does not touch which event it publishes.
 - No event or event field is added: `:failure/class` is an existing
   optional field of `:workflow/failed`. Every project that has the CLI base
   already includes `failure-classifier` and `workflow`.
@@ -50,9 +59,11 @@ metrics store.
 - `runner-failure-event-test`: `failure-class` equals the class `data`
   reports, for a timeout exception and for an empty context.
 - `execution-test`: a pipeline that throws `SocketTimeoutException`
-  publishes one `:workflow/failed` with `:failure.class/timeout`; a sandbox
-  setup failure's failed event carries the class `workflow/failure-class`
-  gives its result.
+  publishes one `:workflow/failed` with `:failure.class/timeout`; one that
+  throws `InterruptedException` publishes one with no `:failure/class`
+  key; one that throws a `:conflict` anomaly with `throw+` publishes one
+  with `:failure.class/concurrency`; a sandbox setup failure's failed
+  event carries the class `workflow/failure-class` gives its result.
 - `cancelled-result-test`: `publish-failure-event!` with a nil class
   publishes a failed event with no `:failure/class` key.
 - The execution test's stub of `publish-failure-event!` takes the new

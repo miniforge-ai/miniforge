@@ -66,6 +66,23 @@
      :execution/errors [{:type :sandbox-setup-failed
                          :message (or (:message error) (str error))}]}))
 
+(defn- ^{:stratum 0} thrown-failure-class
+  "The canonical failure class (N1 §5.3.3) of a run that threw THROWN,
+   carried by THROWABLE. Nil when THROWABLE or a cause in its chain is an
+   `InterruptedException`: the run was cancelled, and N3 §3.21 says
+   consumers that count failures must not count a cancellation. Otherwise
+   a thrown anomaly's type, subtype and category decide first, as they do
+   for the workflow runner's own failed event, then the exception's class
+   and message."
+  [thrown throwable]
+  (when-not (some #(instance? InterruptedException %)
+                  (take-while some? (iterate ex-cause throwable)))
+    (failure-classifier/classify
+     (cond-> {:exception/class (str (type throwable))
+              :error/message (ex-message throwable)}
+       (map? thrown) (merge (select-keys thrown [:anomaly/type :anomaly/subtype :anomaly/category]))
+       (:anomaly/message thrown) (assoc :error/message (:anomaly/message thrown))))))
+
 (defn ^{:stratum 0} execute-workflow-pipeline [run-pipeline workflow input callbacks artifact-store event-stream]
   (-> callbacks
       (cond-> artifact-store (assoc :artifact-store artifact-store))
@@ -94,12 +111,12 @@
           (reset! completed? true)
           (display/print-result result opts)
           result))
-      (catch Object _
+      (catch Object thrown
         (let [e (:throwable &throw-context)]
           (when-not @completed?
             (lifecycle/publish-failure-event! event-stream workflow-id :interrupted
                                               (messages/t :workflow-runner/stopped {:error (ex-message e)})
-                                              (failure-classifier/classify-exception e))
+                                              (thrown-failure-class thrown e))
             (reset! completed? true))
           (throw+)))
       (finally
