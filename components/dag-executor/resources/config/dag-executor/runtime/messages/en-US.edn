@@ -15,6 +15,7 @@
   :kubernetes/invalid-setting "Invalid Kubernetes executor setting: {key}."
   :kubernetes/job-creation-unconfirmed "Kubernetes did not confirm creation of the exact Job. Reconcile its identity before retrying."
   :kubernetes/pod-owner-unconfirmed "Kubernetes did not confirm that the observed Pod belongs to the created Job. Reconcile its identity before retrying."
+  :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
 
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"

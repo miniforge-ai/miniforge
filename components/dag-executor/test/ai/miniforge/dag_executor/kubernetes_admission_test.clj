@@ -41,10 +41,21 @@
 (defn- ^{:stratum 0} cached [runtime]
   @(:pod-cache (:fixture/executor runtime)))
 
-(defn- ^{:stratum 0} changed-owner [change state until arguments]
-  (if (pods/structured-query? arguments)
-    (pods/reply (change @state))
-    (pods/read-pod! state until arguments)))
+(def ^{:stratum 0 :private true} refused-observations
+  {:pod-owner-unconfirmed [[["metadata" "ownerReferences" 0 "uid"] "replacement-job"]
+                           [["metadata" "namespace"] "another-namespace"]
+                           [["metadata" "uid"] ::missing]]
+   :pod-token-unconfirmed [[["spec" "automountServiceAccountToken"] ::missing]
+                           [["spec" "automountServiceAccountToken"] nil]
+                           [["spec" "automountServiceAccountToken"] true]
+                           [["spec" "automountServiceAccountToken"] "false"]
+                           [["spec" "volumes"] [(pods/token-volume)]]
+                           [["spec" "volumes"] [{"projected" {"sources" nil}}]]]})
+
+(defn- ^{:stratum 0} altered [pod [path value]]
+  (if (= ::missing value)
+    (update-in pod (pop path) dissoc (peek path))
+    (assoc-in pod path value)))
 
 (defn- ^{:stratum 0} failed-readiness [state until arguments]
   (let [status? (and (= "pod" (nth arguments 2 nil))
@@ -66,6 +77,11 @@
   false)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} changed-pod [change state until arguments]
+  (if (pods/structured-query? arguments)
+    (pods/reply (altered @state change))
+    (pods/read-pod! state until arguments)))
 
 (defn- ^{:stratum 1} cancel-after-owned-read! [seen clock until]
   (if @seen (interrupt-clock!) (clock until)))
@@ -102,12 +118,11 @@
     (is (= (:pod-name metadata) (get (cached runtime) environment-id)))))
 
 (deftest ^{:stratum 2} test-failed-pod-proof-never-caches-or-deletes-by-job-name
-  (doseq [change [#(assoc-in % ["metadata" "ownerReferences" 0 "uid"] "replacement-job")
-                  #(assoc-in % ["metadata" "namespace"] "another-namespace")
-                  #(update % "metadata" dissoc "uid")]
+  (doseq [[reason changes] refused-observations
+          change changes
           :let [runtime (runtime)
-                acquired (acquire! runtime (partial changed-owner change))]]
-    (is (= :pod-owner-unconfirmed (get-in acquired [:error :code])))
+                acquired (acquire! runtime (partial changed-pod change))]]
+    (is (= reason (get-in acquired [:error :code])))
     (is (empty? (cached runtime)))
     (is (= ["create"] @(:fixture/commands runtime)))
     (is (= 3 (count @(:fixture/queries runtime))))))
