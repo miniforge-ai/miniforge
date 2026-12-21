@@ -204,11 +204,19 @@
 
 (deftest ^{:stratum 2} test-the-refusal-checks-pass-for-the-providers-account
   (when kind-cluster
-    (testing "given the provider's access installed → every refusal check passes"
-      (let [results (kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
-                                                   {:other-class other-class})]
-        (is (= 10 (count results)))
-        (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))))
+    (let [checked #(kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
+                                                  {:other-class other-class :other-principals {"another" %}})
+          stranger (fn [run-settings args stdin]
+                     (admin run-settings (into ["--as=system:serviceaccount:default:stranger"] args) stdin))]
+      (testing "given the provider's access installed, and an account granted nothing → every refusal check passes"
+        (let [results (checked stranger)]
+          (is (= 11 (count results)))
+          (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))
+      (testing "given the administrator as the other principal → all is admitted, so no request is refused for its form"
+        (let [{:check/keys [outcome detail]} (peek (vec (checked admin)))]
+          (is (= :check/failed outcome))
+          (is (< 100 (count (:wrong-answers detail))))
+          (is (= #{:answer/admitted} (set (vals (:wrong-answers detail))))))))))
 
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for

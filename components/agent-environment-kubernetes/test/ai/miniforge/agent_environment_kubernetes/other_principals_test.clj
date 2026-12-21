@@ -1,0 +1,177 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.other-principals-test
+  "The check that others are refused, against scripted API servers. The
+   kind tests run it on a real one."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.confining-cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
+   [cheshire.core :as json]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} call-of [args stdin]
+  {:args args :verb (first args) :manifest (some-> stdin (json/parse-string true))})
+
+(defn- ^{:stratum 0} asked?
+  "Whether `call` is the question `words`, as `kubectl auth can-i` takes it."
+  [{:keys [args]} & words]
+  (= (concat ["auth" "can-i"] words) (take (+ 2 (count words)) args)))
+
+(defn- ^{:stratum 0} result-for
+  "What the check found of `others`, on a cluster that confines the
+   provider, or that answers it by `change`, with `settings` or the
+   fixture's two isolation levels."
+  ([others] (result-for others (fn [_ answer] answer)))
+  ([others change] (result-for others change (fx/settings)))
+  ([others change settings]
+   (->> (kubernetes/run-refusal-checks settings (cluster/runner (atom []) change) {:other-principals others})
+        (filter (comp #{:check/other-principals-refused} :check/id))
+        first)))
+
+(def ^{:private true :stratum 0} an-account "system:serviceaccount:tenant:worker")
+
+(defn- ^{:stratum 0} of-kind [kind] (comp #{kind} :kind :manifest))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} principal
+  "A runner that calls as `user`. `allowed?` is true for each call that the
+   cluster admits; it refuses the rest as a webhook does, without a reason."
+  [user allowed?]
+  (fn [_settings args stdin]
+    (let [{:keys [verb] :as call} (call-of args stdin)
+          raw? (= "--raw" (second args))]
+      (cond
+        (= ["auth" "whoami"] (take 2 args)) (fx/result 0 user)
+        (cluster/access-review? call) (fx/result 0 (json/generate-string {:status {:allowed (boolean (allowed? call))}}))
+        (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
+        (allowed? call) (if raw? cluster/missing cluster/admitted)
+        :else (fx/failed-with "Error from server: admission webhook \"guard\" denied the request: no")))))
+
+(deftest ^{:stratum 1} no-one-to-ask-as-leaves-the-check-unrun-test
+  (is (= :check/unrun (:check/outcome (result-for {})) (:check/outcome (result-for nil)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-principal-refused-everything-passes-test
+  (let [refused-all (principal an-account (constantly false))]
+    (is (= {:check/outcome :check/passed :check/detail {:wrong-answers {}}}
+           (select-keys (result-for {"tenant" refused-all "other" refused-all}) [:check/outcome :check/detail])))))
+
+(deftest ^{:stratum 2} what-a-principal-may-do-is-named-test
+  (doseq [[what allowed? wrong]
+          [["create pods"
+            (of-kind "Pod")
+            #{["create" "environment" "Pod"] ["create" "account" "Pod"]}]
+           ["give itself the provider's pods"
+            #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
+            #{["create" "environment" "RoleBinding"]}]
+           ["run commands"
+            cluster/exec?
+            #{["command" "get"] ["command" "create"]}]
+           ["act as the account's user"
+            cluster/access-review?
+            #{["impersonate" "user"]}]
+           ["take the account's token"
+            #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
+            #{["token"]}]
+           ["patch the account, and by permission update it"
+            #(or (and (= "apply" (:verb %)) ((of-kind "ServiceAccount") %) (= "provider" (get-in % [:manifest :metadata :name])))
+                 (asked? % "patch" "serviceaccounts/provider")
+                 (asked? % "update" "serviceaccounts/provider"))
+            #{["ServiceAccount" "provider" "patch"] ["ServiceAccount" "provider" "update"]}]
+           ["update roles by permission, without patching them"
+            #(asked? % "update" "clusterroles.rbac.authorization.k8s.io/miniforge-agent-environment-provider")
+            #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
+           ["change roles by permission, which admission refuses"
+            #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
+            #{}]]]
+    (testing (str "given a principal that may " what " → the check names that, for it alone")
+      (is (= (set (map (partial into ["tenant"]) wrong))
+             (set (keys (get-in (result-for {"other" (principal "other" (constantly false))
+                                             "tenant" (principal an-account allowed?)})
+                                [:check/detail :wrong-answers]))))))))
+
+(deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
+  (doseq [[who user] [["without credentials" "system:anonymous"] ["that is the provider" cluster/provider-user] ["that gives no name" ""]]]
+    (testing (str "given a principal " who ", refused everything → the check fails, on its identity")
+      (is (= {["tenant" "identity"] :answer/unknown}
+             (get-in (result-for {"tenant" (principal user (constantly false))}) [:check/detail :wrong-answers]))))))
+
+(deftest ^{:stratum 2} a-caller-that-cannot-be-named-shows-nothing-test
+  (let [asks (principal an-account (constantly false))
+        unnamed (fn [settings args stdin] (if (= "whoami" (second args)) cluster/refused (asks settings args stdin)))]
+    (is (= {["tenant" "identity"] :answer/unknown} (get-in (result-for {"tenant" unnamed}) [:check/detail :wrong-answers])))))
+
+(deftest ^{:stratum 2} a-provider-refused-its-own-pod-shows-nothing-test
+  (testing "given a cluster that refuses everyone's pods → the check fails, on the provider's"
+    (let [no-pods (fn [call answer] (if ((of-kind "Pod") call) cluster/refused answer))]
+      (is (= (zipmap (keys (:kubernetes/runtimes (fx/settings))) (repeat :answer/refused))
+             (get-in (result-for {"tenant" (principal an-account (constantly false))} no-pods) [:check/detail :wrong-answers]))))))
+
+(deftest ^{:stratum 2} everything-of-the-providers-is-asked-for-test
+  (let [calls (atom [])
+        admitted (principal an-account (constantly true))
+        recording (fn [settings args stdin]
+                    (swap! calls conj (assoc (call-of args stdin) :server (:kubernetes/server settings)))
+                    (admitted settings args stdin))
+        one-level (update (fx/settings) :kubernetes/runtimes select-keys [:isolation/shared-kernel])
+        found (map rest (keys (get-in (result-for {"tenant" recording} (fn [_ answer] answer) one-level)
+                                      [:check/detail :wrong-answers])))
+        account "miniforge-agent-environment"
+        environment (some (fn [[kind object]] (when (and (= "Namespace" kind) (not= account object)) object)) found)
+        makes-pods ["Pod" "Deployment" "ReplicaSet" "DaemonSet" "StatefulSet" "ReplicationController" "Job" "CronJob"]
+        objects (into [["Namespace" environment] ["RoleBinding" "miniforge-agent-environment-provider-pods"]]
+                      (map (partial take 2))
+                      refusals/installed)
+        by-verb (group-by :verb (remove #(or (cluster/exec? %) (cluster/access-review? %)) @calls))
+        created (group-by (comp :namespace :metadata) (map :manifest (get by-verb "create")))
+        pod-spec (fn [{:keys [kind spec]}]
+                   (get-in spec (case kind "Pod" [] "CronJob" [:jobTemplate :spec :template :spec] [:template :spec])))]
+    (testing "given a principal that may do everything → each thing asked for is a wrong answer"
+      (is (= (set (concat (for [kind (conj makes-pods "RoleBinding")] ["create" "environment" kind])
+                          (for [kind makes-pods] ["create" "account" kind])
+                          (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
+                          [["command" "get"] ["command" "create"] ["token"] ["impersonate" "account"] ["impersonate" "user"]]))
+             (set found))))
+    (testing "given those calls → each goes to the provider's server, and stores nothing"
+      (is (= #{fx/server} (set (map :server @calls))))
+      (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
+    (testing "given those calls → a change adds an annotation, and it and a delete name the object's namespace"
+      (is (every? #(seq (get-in % [:manifest :metadata :annotations])) (get by-verb "apply")))
+      (is (= {nil 22 account 3 environment 1}
+             (frequencies (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")))
+             (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
+    (testing "given those calls → pods in the account's namespace run as the account, and a controller keeps its pods running"
+      (is (= #{"provider"} (set (map (comp :serviceAccountName pod-spec) (get created account)))))
+      (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
+                                    :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
+                                (:restartPolicy (pod-spec made)))))))))
+
+(deftest ^{:stratum 2} an-object-that-is-not-valid-is-no-refusal-test
+  (testing "given a server that refuses each object for what it is → no answer counts as a refusal"
+    (let [invalid (fx/failed-with "The Pod \"x\" is invalid: spec.containers: Required value")
+          asks (principal an-account (constantly false))
+          run (fn [settings args stdin] (if stdin invalid (asks settings args stdin)))
+          answers (get-in (result-for {"tenant" run}) [:check/detail :wrong-answers])]
+      (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
