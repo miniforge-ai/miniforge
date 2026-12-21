@@ -21,12 +21,27 @@
    verify summary, knowledge context, behavior addendum and Codex landings.
    Split out of `review` (rule 210 layer budget)."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.agent.interface :as agent]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} unscoped-input-refusal
+  "An `:invalid-input` anomaly when INPUT, a run's input, declares no review
+   scope; nil when it declares one. `build-review-task` takes the review's
+   scope from the intent's `:scope` and a DAG task's `:files-in-scope`, and
+   the reviewer refuses a task with neither, so a run without one would
+   spend every phase before review and then fail there. The review
+   interceptor declares this as its `:refuse-input`, which the runner
+   checks when it admits a fresh run."
+  [input]
+  (when-not (agent/declared-review-scope {:task/intent (:intent input)
+                                          :task/files-in-scope (:files-in-scope input)})
+    (anomaly/anomaly :invalid-input (messages/t :review/scope-missing) {:phase :review})))
 
 (defn- ^{:stratum 0} rehydrate-from-paths
   "Reconstitute `:code/files` for an outer-artifact that was persisted as
