@@ -105,6 +105,11 @@
   (anomaly/anomaly :fault (msg/t :execute/return-failed {:repo repo-path :ref (get start 1 "HEAD")})
                    {:file "." :reason :return-failed :start start}))
 
+(defn ^{:stratum 0} return-failed?
+  "True when `refusal` is the one `return-refusal` makes."
+  [refusal]
+  (= :return-failed (get-in refusal [:anomaly/data :reason])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Per-rule fix, commit, and PR

@@ -19,6 +19,7 @@
   "`bb release` tags a commit \"Stable\" without running tests, so it
    must refuse unless that commit's ci.yml push run on main passed."
   (:require
+   [clj-yaml.core :as yaml]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [release-gate :as sut]))
@@ -47,6 +48,23 @@
     (is (= :red (sut/ci-verdict [{:id 1 :status "completed" :conclusion "cancelled"}]))))
   (testing "no run at all is missing"
     (is (= :missing (sut/ci-verdict [])))))
+
+(deftest ^{:stratum 0} windows-preview-cannot-stall-publication
+  (let [jobs (:jobs (yaml/parse-string (slurp ".github/workflows/release.yml")))
+        windows (:build-windows jobs)
+        setup (some #(when (= "windows-tools" (:id %)) %) (:steps windows))]
+    (testing "bound a stalled download and the entire preview, including post steps"
+      (is (<= 1 (get windows :timeout-minutes 0) 15))
+      (is (<= 1 (get setup :timeout-minutes 0) 5))
+      (is (true? (:continue-on-error windows))))
+    (testing "install both pinned tools without the setup action's cache uploads"
+      (is (not-any? #(str/starts-with? (get % :uses "") "DeLaGuardo/setup-clojure@")
+                    (:steps windows)))
+      (doseq [pin ["babashka" "deps-clj"]]
+        (is (str/includes? (get setup :run "") pin))))
+    (testing "publication tolerates missing Windows artifacts, Scoop requires the upload"
+      (is (= "always() && needs.build.result == 'success'" (get-in jobs [:release :if])))
+      (is (str/includes? (get-in jobs [:scoop :if]) "needs.build-windows.outputs.built == 'true'")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -22,12 +22,16 @@
     (when (or (nil? bytes) (<= 1 (alength ^bytes bytes) limit-bytes))
       (assoc request :record/bytes bytes))))
 
+(def ^{:stratum 0 :private true} WorkerRequest
+  [:or spec/Request
+   [:map {:closed true} [:record/id spec/RecordId] [:record/operation [:= :snapshot]]]])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} decode [bytes limit-bytes]
   (let [request (-> bytes wire/utf8-text wire/decode)]
     (when (and (<= (alength ^bytes bytes) (byte-limit limit-bytes))
-               (m/validate spec/Request request))
+               (m/validate WorkerRequest request))
       (with-content request limit-bytes))))
 
 (comment (read-limit "1024"))

@@ -24,9 +24,11 @@
    2. A queued run calls its launch's `claim!` before any work, and runs the
       workflow only when the claim holds: it answers a value that is not
       nil, false or an anomaly, and does not throw.
-   3. A claimed run calls `finish!` once, with how it ended: `:completed`,
-      `:failed` or `:cancelled`. A workflow that does not load, or that
-      throws, ended `:failed`.
+   3. A claimed run calls `finish!` once on a terminal execution, with how it
+      ended: `:completed`, `:failed` or `:cancelled`. A workflow that
+      does not load, or that throws, ends `:failed` for the ordinary runner.
+      A recovery-capable driver may retain an uncertain running attempt for
+      another recovery pass.
    4. The workflow runs under the launch's run id, with the launch's inputs.
    5. `shutdown!` refuses new launches, drops the queued ones unclaimed,
       waits a bounded time for the rest, and names both sets. It interrupts
@@ -50,3 +52,13 @@
 (defprotocol ^{:stratum 0} ResourceLimits
   (resource-limits? [runner]
     "Return true when launches with explicit resource limits will enforce them."))
+
+(defprotocol ^{:stratum 0} WriteReadiness
+  (write-ready? [runner]
+    "Confirm the runner's required write stores are available."))
+
+(defprotocol ^{:stratum 0} RunningRecovery
+  (recover! [runner launch]
+    "Queue recovery of an exact running attempt, if supported. The same
+     queue and run-ID exclusion as start! apply. A pending recovery does
+     not publish a terminal outcome."))

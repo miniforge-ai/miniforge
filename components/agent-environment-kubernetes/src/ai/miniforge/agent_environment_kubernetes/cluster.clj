@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -46,7 +47,7 @@
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
 
 (defn ^{:stratum 0} ready? [pod]
-  (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
+  (and (not (objects/deleting? pod)) (objects/condition? pod "Ready")))
 
 (defn ^{:stratum 0} containers-ready
   "Each container's readiness by name from a pod's status; a container
@@ -120,10 +121,13 @@
 (defn- ^{:stratum 0} identity-of
   "What a namespace's `metadata` records; all nil for no metadata."
   [metadata]
-  {:namespace/uid (:uid metadata)
-   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
-   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
-   :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
+  (cond-> {:namespace/uid (:uid metadata)
+           :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
+           :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
+           :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])}
+    (get-in metadata [:annotations :miniforge.ai/placement-id])
+    (assoc :namespace/placement-id (get-in metadata [:annotations :miniforge.ai/placement-id]))
+    (:deletionTimestamp metadata) (assoc :namespace/terminating? true)))
 
 (defn- ^{:stratum 0} metadata-by-name
   "Each listed object's metadata by name; a one-name read prints no List."
@@ -158,6 +162,11 @@
    unconfirmed wait is not a refusal."
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
+
+(defn ^{:stratum 1} not-found?
+  "The API server answered that there is no such object."
+  [result]
+  (answered-with? "(NotFound)" result))
 
 (defn ^{:stratum 1} endpoint
   "The API server URL and optional TLS hostname named by the context, or a
@@ -248,12 +257,14 @@
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
-  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
-   :pod/containers {name bool}}` for `pod`; a pod that cannot be read is
-   not ready and lists no containers."
+  "Read readiness, placement and metadata together so the worker policy
+   check uses the same pod. An unreadable pod is never ready."
   [run namespace pod]
   (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
-    {:pod/ready? (ready? pod)
+    {:pod/uid (get-in pod [:metadata :uid])
+     :pod/metadata (:metadata pod)
+     :pod/host-network? (get-in pod [:spec :hostNetwork])
+     :pod/ready? (ready? pod)
      :pod/containers (containers-ready pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])
      :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

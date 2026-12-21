@@ -152,10 +152,14 @@
                   :reconcile-control! (fn [& _] (reset! called true))
                   :report! #(deliver report %)}
         opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
-                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused)))]
+                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused))
+                 (assoc :runner-factory (fn [settings]
+                                          (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                                     :write-ready? (constantly false)} settings))))]
     (with-redefs [listener/start! (capture-listener captured stopped-listener)]
       (let [{:keys [stop!]} (composition/start! opts)]
         (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
                                          [:recovery/result :anomaly/data :job-service/error])))
           (is (= [nil nil] (deref reread wait-ms nil)))
@@ -352,7 +356,49 @@
           (is (= ["next" [first-id second-id]] (deref progress wait-ms nil)))
           (finally (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-recovery-dispatches-controls-while-runner-is-unavailable
+  (let [captured (promise)
+        stopped (promise)
+        called (promise)
+        control-id (random-uuid)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 1000
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id control-id}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [_ _ _ id] (deliver called id) :verified)}
+        factory (fn [settings] (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                           :write-ready? (constantly false)} settings))]
+    (with-redefs [listener/start! (capture-listener captured stopped)]
+      (let [running (composition/start! (ports (constantly true) (constantly nil) (constantly :completed)
+                                               {:recovery recovery :runner-factory factory}))]
+        (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
+          (is (= control-id (deref called wait-ms nil)))
+          (finally ((:stop! running))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-compose-an-opt-in-runner
+  (let [captured (promise)
+        stopped-listener (promise)
+        ran (promise)
+        factory-calls (atom 0)
+        factory (fn [settings]
+                  (swap! factory-calls inc)
+                  (runner/in-process-runner {:load-workflow identity
+                                             :run-workflow! (fn [_ id _] (deliver ran id) :completed)}
+                                            settings))
+        options (ports (constantly true) (constantly nil)
+                       (fn [& _] (throw (AssertionError. "default runner selected")))
+                       {:runner-factory factory})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! options)]
+        (try
+          (let [id (submit (deref captured wait-ms nil) "opt-in")]
+            (is (= id (deref ran wait-ms nil)))
+            (is (= 1 @factory-calls)))
+          (finally (stop!)))))))
 
 (deftest ^{:stratum 2} test-shutdown-fences-a-claim-with-a-pending-readiness-probe
   (let [captured (promise)
@@ -494,6 +540,39 @@
           (finally
             (deliver release true)
             (when stop! (stop!))))))))
+
+(deftest ^{:stratum 2} test-supervisor-retries-running-candidates-without-claiming-a-new-attempt
+  (let [captured (promise)
+        stopped-listener (promise)
+        candidate (atom nil)
+        entered (promise)
+        recovered (promise)
+        attempts (atom [])
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [_ _] {:candidates (if-let [row @candidate] [row] []) :next-cursor nil})
+                  :authorize! (constantly true)}
+        opts (-> (ports (constantly true) (constantly nil)
+                        (fn [_ id _] (deliver entered id) :pending) {:recovery recovery})
+                 (assoc-in [:runner-ports :recover-workflow!]
+                           (fn [_ id inputs _ attempt]
+                             (let [seen (swap! attempts conj [id inputs attempt])]
+                               (if (= 1 (count seen)) :pending
+                                 (do (deliver recovered true) :completed))))))
+        storage (store/ledger-backed-store (:ledger opts))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [running (composition/start! opts)
+            stop! (:stop! running)
+            svc (deref captured wait-ms nil)]
+        (try
+          (let [id (submit svc "running-recovery")]
+            (is (= id (deref entered wait-ms nil)))
+            (reset! candidate {:scope (:job-store/scope (store/read-run storage id)) :run-id id :running? true})
+            (is (true? (deref recovered wait-ms false)))
+            (is (empty? (get-in (stop!) [:runner/shutdown :job-runner/unfinished])))
+            (is (= [[id {"task" "running-recovery"} 1] [id {"task" "running-recovery"} 1]] @attempts))
+            (is (= :completed (get-in (store/read-run storage id) [:job-store/run :run/dimensions :execution :state])))
+            (is (= 1 (get-in (store/read-run storage id) [:job-store/run :run/attempt]))))
+          (finally (when stop! (stop!))))))))
 
 (comment
   (test-shutdown-fences-a-claim-with-a-pending-readiness-probe))
