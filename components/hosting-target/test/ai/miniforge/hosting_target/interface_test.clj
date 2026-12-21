@@ -60,9 +60,11 @@
                             "deleted-newest-entries-detected"}}
            (runs/statuses result "audit-sink")))
     (is (= :owner/target (get-in rows [:key-custody/key-export-refused :criterion/observed :adapter/owner])))
-    (testing "its adapter got the settings, and a directory that is gone"
-      (let [[got directory] @owner/calls]
-        (is (= [settings false] [got (fs/exists? directory)]))))))
+    (testing "each adapter got its settings, and an empty directory of its own that is gone"
+      (let [{:keys [key-custody audit-sink]} @owner/calls]
+        (is (= [[settings true] [nil true]] (map (juxt :settings :empty?) [key-custody audit-sink])))
+        (is (not= (:directory key-custody) (:directory audit-sink)))
+        (is (not-any? (comp fs/exists? :directory) [key-custody audit-sink]))))))
 
 (deftest ^{:stratum 2} the-report-is-tied-to-the-target-file-test
   (let [texts (map #(target {:key-custody [`owner/key-custody {:key-name %}]}) ["one" "another"])

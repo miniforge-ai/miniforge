@@ -8,9 +8,16 @@
    [ai.miniforge.hosting-target.local :as local]
    [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.needs :as needs]
-   [ai.miniforge.hosting-target.target :as target]))
+   [ai.miniforge.hosting-target.target :as target]
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} own-directory
+  "A new empty directory under `directory` for `need`'s adapter, removed
+   with it when the run ends, so adapters cannot touch each other's files."
+  [directory need]
+  (fs/create-temp-dir {:dir directory :prefix (str (name (:need/id need)) "-")}))
 
 (def ^{:stratum 0} statuses
   "A criterion's status and reason, by the fixture's outcome."
@@ -59,12 +66,12 @@
     {:gate/id id :gate/title title :gate/issue 2734 :gate/criteria criteria}))
 
 (defn- ^{:stratum 1} outcomes
-  "What `need`'s fixture found of `adapter`, one result per check. Every
-   check fails when the adapter does not open, as when it fails an
-   assertion, which is not an Exception."
-  [{:need/keys [run checks]} {:adapter/keys [open settings]} directory]
+  "What `need`'s fixture found of `adapter`, opened in a directory of its
+   own, one result per check. Every check fails when the adapter does not
+   open, as when it fails an assertion, which is not an Exception."
+  [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
   (try
-    (run (open settings directory))
+    (run (open settings (own-directory directory need)))
     (catch Exception e (failed-checks checks e))
     (catch AssertionError e (failed-checks checks e))))
 
@@ -80,7 +87,7 @@
 
 (defn ^{:stratum 2} results
   "One criterion result for each of `need`'s checks, run on its adapter in
-   `adapters`, which keep their files under `directory`."
+   `adapters`, which keeps its files under `directory`."
   [adapters directory need]
   (let [adapter (get adapters (:need/id need))]
     (cond

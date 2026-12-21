@@ -273,7 +273,7 @@ Where miniforge sends the events it must keep outside its own process.
    local adapters.
 2. A target file is EDN. For each need it names the function that opens the
    target's adapter, and the settings that function takes. The function also
-   gets an empty directory that lasts for the run. It returns the options
+   gets an empty directory of its own that lasts for the run. It returns the options
    the need's fixture takes, such as `:make-target`. Settings say where a
    secret is kept, never the secret. The report holds only their hash.
 3. An owner's adapters must be on the classpath. An owner who keeps them in

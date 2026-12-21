@@ -3,8 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.hosting-target.local
   "Miniforge's own local adapters, as a target file names them. Each
-   function takes the adapter's settings and an empty directory that lasts
-   for the run, and returns the options its need's fixture takes."
+   function takes the adapter's settings and an empty directory of its own
+   that lasts for the run, and returns the options its need's fixture takes."
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
    [babashka.fs :as fs]))

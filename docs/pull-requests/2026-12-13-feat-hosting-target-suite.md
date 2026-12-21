@@ -29,7 +29,8 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
    1. `needs.clj`: the contract's needs, with each need's fixture and the checks it
       reports.
    2. `target.clj`: reads a target file and loads the adapters it names.
-   3. `suite.clj`: the gate, one criterion per check, and the run.
+   3. `suite.clj`: the gate, one criterion per check, and the run. Each need's adapter
+      opens in an empty directory of its own.
    4. `local.clj`: miniforge's local adapters. The key file for now.
 2. `bb-qualify`: a gate's registry entry can name arguments in `:args`. The launcher
    passes them on, and refuses too few or too many with the gate's usage. A gate without
@@ -53,12 +54,15 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
    from the target file.
 4. **`requiring-resolve` loads the adapters.** They are the owner's code, which miniforge
    cannot require. An adapter that cannot be loaded is refused before anything runs.
+5. **Each need's adapter gets a directory of its own.** The contract promises an empty
+   one, and adapters that shared one could see or overwrite each other's files.
 
 ## Testing Plan
 
-1. `hosting-target`: 6 tests. They cover an owner's adapters, a target that lets a key be
-   exported, and adapters that throw or fail an assertion when opened. They also cover
-   target files that cannot be used. A canary secret appears in no report.
+1. `hosting-target`: 6 tests. They cover an owner's adapters, each in an empty directory of its
+   own, a target that lets a key be exported, and adapters that throw or fail an assertion when opened. They also cover
+   target files that cannot be used. A canary secret appears in no report. Giving every
+   need the same directory again fails the owner test.
 2. The `qualification` project: the local target's run. It syncs real key files to disk,
    which takes over 100 ms, so it is a project test, not a component test (rule 310). A
    `development/test` test pins that `bb test:integration` finds it.
