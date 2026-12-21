@@ -147,9 +147,9 @@
 
 (defn- ^{:stratum 0} missing-session-files-fn!
   []
-  (throw (ex-info (msg/t :artifact-session/session-files-fn-missing)
-                  {:missing :execution/write-session-files-fn
-                   :component :agent/artifact-session})))
+  (throw+ {:missing :execution/write-session-files-fn
+           :component :agent/artifact-session}
+          (msg/t :artifact-session/session-files-fn-missing)))
 
 (defn- ^{:stratum 0} in-checkout?
   "True when `dir` is relative (the CLI resolves it in the checkout), or is
@@ -509,9 +509,9 @@
                      (in-checkout? config-dir (:workdir session)) (msg/t :artifact-session/session-files-in-checkout {:dir config-dir}))]
     (when refusal
       (cleanup-capsule-session! session)
-      (throw (ex-info (msg/t :artifact-session/session-files-failed {:reason refusal})
-                      {:component :agent/artifact-session
-                       :error     (:error written)})))
+      (throw+ {:component :agent/artifact-session
+               :error     (:error written)}
+              (msg/t :artifact-session/session-files-failed {:reason refusal})))
     (assoc session
            :config-dir config-dir
            :mcp-config-path (str config-dir "/mcp-config.json")

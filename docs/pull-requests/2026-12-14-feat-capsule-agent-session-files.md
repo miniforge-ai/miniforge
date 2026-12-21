@@ -33,6 +33,9 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
       elements once both are normalized), or a relative one, which the CLI would resolve against the
       checkout: the same key, with `:artifact-session/session-files-in-checkout` as the reason.
    4. The writer throws: its exception.
+
+   The session's own refusals are thrown with `throw+` (rule 211): `ex-message` is the catalog message and
+   `ex-data` the data map (`:component`, and `:missing` or the writer's `:error`).
 4. `cleanup-capsule-session!` removes the writable directory, then the session files. The second step runs
    when the first throws an exception or is interrupted, not when it throws a JVM Error, which propagates at
    once. An interrupt during either is set again on the thread afterwards.
@@ -81,9 +84,10 @@ call and answer as the executors do):
    the writer returned; the context server is `bb miniforge context-server --artifact-dir <dir>` with
    `<dir>` under `/tmp/miniforge-artifacts-`; nothing writes either file through the shell; both are
    removed afterwards.
-2. No writer: refused before the body, with the catalog message, and the session removed. A writer that
+2. No writer: refused before the body, with the catalog message and data map, and the session removed. A writer that
    fails (also with a directory), answers ok with no directory, or answers with a directory in the checkout
-   (`/workspace/.cfg`, `/workspace`, `cfg`, `/./workspace//x`): refused with its reason, only the removal ran, and that
+   (`/workspace/.cfg`, `/workspace`, `cfg`, `/./workspace//x`): refused with its reason and the writer's `:error` in
+   `ex-data`, only the removal ran, and that
    session's directory removed. A writer that
    throws: its exception, and the session removed.
 3. On a real git checkout with a host stand-in for the capsule, `git add -A` after the session wrote its
@@ -105,11 +109,11 @@ the files from the writer.
 
 These ran under babashka on the head after merging main (`3f74ffcc2`); CI runs the brick suite on the JVM.
 
-1. agent brick suite: 74 of 74 namespaces, 721 tests, 3714 assertions passed, 0 failures, 1 error:
+1. agent brick suite: 74 of 74 namespaces, 721 tests, 3722 assertions passed, 0 failures, 1 error:
    `invoke-catch-rethrows-errors`, which constructs a `StackOverflowError` by reflection; babashka's
    native image has no reflection entry for it. This PR does not change that test or the code it covers.
 2. The cli `capsule-mcp-command-test`: 2 tests, 5 assertions, 0 failures.
-3. 16 mutants, each run against the tests that cover it, all killed:
+3. 18 mutants, each run against the tests that cover it, all killed:
    1. A failed write that still starts the CLI.
    2. A missing writer replaced by one that reports success.
    3. A failed write that leaves the session in place.
@@ -126,6 +130,14 @@ These ran under babashka on the head after merging main (`3f74ffcc2`); CI runs t
    14. A relative directory accepted.
    15. The checkout compared as text (`/./workspace//x` accepted).
    16. The Bash pattern only for the absolute path.
+   17. The missing-writer refusal thrown without `:missing`.
+   18. The failed-write refusal thrown without the writer's `:error`.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 601 of 600 reportable lines. The last lines are merge-gate fixes: the two new throws moved
+to `throw+` (rule 211), with two `ex-data` assertions that check their payloads. Moving those assertions to another PR
+would leave this PR's throws untested.
 
 ## Deployment Plan
 

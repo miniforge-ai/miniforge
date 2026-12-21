@@ -103,6 +103,7 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e e))]
       (is (= (messages/t :artifact-session/session-files-fn-missing) (ex-message e)))
+      (is (= {:missing :execution/write-session-files-fn :component :agent/artifact-session} (ex-data e)))
       (is (false? @ran))
       (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))))
   (doseq [[written reason] (concat [[{:ok? false :error {:code :pod-not-found :message "no pod"}} "no pod"]
@@ -120,6 +121,7 @@
                        (catch clojure.lang.ExceptionInfo e e))
             [[op session-id]] @calls]
         (is (= (messages/t :artifact-session/session-files-failed {:reason reason}) (ex-message e)))
+        (is (= {:component :agent/artifact-session :error (:error written)} (ex-data e)))
         (is (false? @ran))
         (is (= [:remove 1] [op (count @calls)]) "only the removal ran")
         (is (some #{(str "rm -rf '/tmp/miniforge-artifacts-" session-id "'")} @log) "of this session"))))
