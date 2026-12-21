@@ -4,6 +4,7 @@
 (ns ai.miniforge.event-stream.commit-model
   "Commit-time sequence state; callers supply the authoritative scope key."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.event-stream.full-stop-link :as stop]
             [ai.miniforge.messages.interface :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,6 +35,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} linked?
+  "A full-stop outcome must follow its exact request in the same workflow journal."
+  [state scope event]
+  (or (not (stop/outcome? event))
+      (stop/matches? scope event (recorded state (:event/parent-id event)))))
+
 (defn ^{:stratum 1} failure [type code event]
   (anomaly/anomaly type (t code) {:event/id (:event/id event)}))
 
@@ -49,6 +56,7 @@
     (cond
       (and record same-scope? same-content?) (:event record)
       record (failure :conflict :commit/identity-conflict draft)
+      (not (linked? state scope draft)) (failure :conflict :commit/unlinked-outcome draft)
       (> sequence-number Long/MAX_VALUE) (failure :exhausted :commit/sequence-exhausted draft)
       :else (assoc draft :event/sequence-number sequence-number))))
 

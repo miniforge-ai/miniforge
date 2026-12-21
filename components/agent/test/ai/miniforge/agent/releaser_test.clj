@@ -15,13 +15,16 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.releaser-test
   "Tests for the Releaser agent."
   (:require
+   [cheshire.core :as json]
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :as test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
+   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.releaser :as releaser]
@@ -30,9 +33,9 @@
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Test fixtures
 
-(def valid-release-artifact
+;; Test fixtures
+(def ^{:stratum 0} valid-release-artifact
   {:release/id (random-uuid)
    :release/branch-name "feature/add-user-auth"
    :release/commit-message "feat: add user authentication\n\nImplements login flow."
@@ -40,14 +43,14 @@
    :release/pr-description "## Summary\nAdds auth.\n\n## Changes\n- Added login"
    :release/files-summary "1 file created"})
 
-(def minimal-release-artifact
+(def ^{:stratum 0} minimal-release-artifact
   {:release/id (random-uuid)
    :release/branch-name "feature/update"
    :release/commit-message "chore: update"
    :release/pr-title "chore: update"
    :release/pr-description "## Summary\nUpdates."})
 
-(def code-artifact-input
+(def ^{:stratum 0} code-artifact-input
   {:code-artifact {:code/id (random-uuid)
                    :code/files [{:path "src/auth/login.clj"
                                  :content "(ns auth.login)"
@@ -58,10 +61,8 @@
                    :code/summary "Added authentication module"}
    :task-description "Implement user authentication"})
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Agent creation tests
-
-(deftest create-releaser-test
+(deftest ^{:stratum 0} create-releaser-test
   (testing "creates releaser with default config"
     (let [agent (releaser/create-releaser)]
       (is (some? agent))
@@ -79,10 +80,34 @@
           agent (releaser/create-releaser {:logger logger})]
       (is (some? (:logger agent))))))
 
-;------------------------------------------------------------------------------ Layer 2
-;; Invoke tests
+(deftest ^{:stratum 0} releaser-cursor-session-denies-shell-test
+  (testing "Cursor runs with --force, so only deny rules restrict it: the releaser's session file denies Shell(*) and keeps Write(**)"
+    (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "releaser-cursor-" (random-uuid)))]
+      (try
+        (.mkdirs tmp)
+        (shell/sh "git" "init" "-q" (str tmp)
+                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
+        (let [session (artifact-session/write-mcp-config!
+                       (assoc (artifact-session/create-session! {:workdir (str tmp)}) :role :releaser))]
+          (try
+            (let [chat-opts (atom nil)]
+              (with-redefs [llm/chat (fn [_client _prompt opts] (reset! chat-opts opts) {:success true :content ""})]
+                (#'releaser/invoke-releaser-session session {:type :fake} "prompt" "system" {} {} nil))
+              (is (= ["Bash"] (:disallowed-tools @chat-opts)) "the LLM call gets the same disallowed tools"))
+            (let [perms (get (json/parse-string (slurp (io/file tmp ".cursor" "cli.json"))) "permissions")]
+              (is (= (conj (set (concat (cli-config/cursor-managed-deny) (cli-config/cursor-git-dir-deny (str tmp))))
+                           "Shell(*)")
+                     (set (get perms "deny"))))
+              (is (contains? (set (get perms "allow")) "Write(**)")))
+            (finally
+              (artifact-session/cleanup-session! session))))
+        (finally
+          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
-(deftest releaser-invoke-test
+;------------------------------------------------------------------------------ Layer 1
+
+;; Invoke tests
+(deftest ^{:stratum 1} releaser-invoke-test
   (testing "fails explicitly without LLM backend (no silent fallback)"
     (let [agent (releaser/create-releaser)
           result (core/invoke agent {} code-artifact-input)]
@@ -116,7 +141,7 @@
           (is (= "feature/already-ready"
                  (get-in result [:output :release/branch-name]))))))))
 
-(deftest releaser-system-prompt-includes-behavior-addendum-test
+(deftest ^{:stratum 1} releaser-system-prompt-includes-behavior-addendum-test
   ;; Pins the wiring that lets the releaser agent see the standards
   ;; rules `phase/load-and-filter-behaviors` produces for the :release
   ;; phase. Without this, conventional-commit / branch-naming /
@@ -162,7 +187,7 @@
           (is (str/includes? system-prompt "Test release rule body.")
               "rule body text must reach the LLM verbatim"))))))
 
-(deftest releaser-system-prompt-empty-when-no-addendum-test
+(deftest ^{:stratum 1} releaser-system-prompt-empty-when-no-addendum-test
   (testing "absent :task/behavior-addendum is treated as empty — no nil concat"
     (let [captured (atom nil)
           fake-llm-client {:type :fake}
@@ -197,10 +222,8 @@
               ":system must always be a string (default \"\" when no addendum)")
           (is (pos? (count system-prompt))))))))
 
-;------------------------------------------------------------------------------ Layer 3
 ;; Validation tests
-
-(deftest validate-release-artifact-test
+(deftest ^{:stratum 1} validate-release-artifact-test
   (testing "valid artifact passes validation"
     (let [result (releaser/validate-release-artifact valid-release-artifact)]
       (is (:valid? result))
@@ -227,10 +250,8 @@
       ;; Schema validation catches this at the :max 70 constraint
       (is (not (:valid? result))))))
 
-;------------------------------------------------------------------------------ Layer 4
 ;; Utility tests
-
-(deftest release-summary-test
+(deftest ^{:stratum 1} release-summary-test
   (testing "returns release summary"
     (let [summary (releaser/release-summary valid-release-artifact)]
       (is (uuid? (:id summary)))
@@ -238,10 +259,8 @@
       (is (string? (:pr-title summary)))
       (is (string? (:files-summary summary))))))
 
-;------------------------------------------------------------------------------ Layer 5
 ;; Repair tests
-
-(deftest releaser-repair-test
+(deftest ^{:stratum 1} releaser-repair-test
   (testing "repairs branch name with spaces"
     (let [agent (releaser/create-releaser)
           bad-artifact (assoc valid-release-artifact
@@ -265,10 +284,8 @@
       (is (response/success? result))
       (is (uuid? (get-in result [:output :release/id]))))))
 
-;------------------------------------------------------------------------------ Layer 6
 ;; Full cycle tests
-
-(deftest releaser-cycle-test
+(deftest ^{:stratum 1} releaser-cycle-test
   (testing "full invoke-validate cycle fails without LLM (no silent fallback)"
     (let [agent (releaser/create-releaser)
           result (core/cycle-agent agent {} code-artifact-input)]

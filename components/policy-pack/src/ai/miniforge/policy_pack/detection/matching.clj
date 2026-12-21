@@ -104,19 +104,21 @@
   (when-let [pat (ensure-pattern pattern)]
     (let [lines (str/split-lines content)
           context-lines (or context-lines 2)]
+      ;; The column is where the regex matched, read from the matcher.
+      ;; Searching the line for the matched text would find its first
+      ;; occurrence, which a pattern with a boundary or lookaround can skip.
       (->> lines
            (map-indexed vector)
            (keep (fn [[idx line]]
-                   (when-let [match (re-find pat line)]
-                     (let [match-str (if (string? match) match (first match))
-                           start (max 0 (- idx context-lines))
-                           end (min (count lines) (+ idx context-lines 1))
-                           context-vec (subvec (vec lines) start end)]
-                       {:match match-str
-                        :line (inc idx)  ; 1-indexed
-                        :column (when-let [idx (str/index-of line match-str)]
-                                  (inc idx))
-                        :context (str/join "\n" context-vec)}))))
+                   (let [matcher (re-matcher pat line)]
+                     (when (.find matcher)
+                       (let [start (max 0 (- idx context-lines))
+                             end (min (count lines) (+ idx context-lines 1))
+                             context-vec (subvec (vec lines) start end)]
+                         {:match (.group matcher)
+                          :line (inc idx)  ; 1-indexed
+                          :column (inc (.start matcher))
+                          :context (str/join "\n" context-vec)})))))
            vec))))
 
 ;; Content scan detection

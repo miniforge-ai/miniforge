@@ -41,6 +41,7 @@ spec:
     spec:
       # Don't restart on failure - let scheduler handle it
       restartPolicy: Never
+      automountServiceAccountToken: false
       # Terminate quickly on deletion
       terminationGracePeriodSeconds: 10
       containers:

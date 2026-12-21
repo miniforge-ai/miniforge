@@ -40,5 +40,7 @@
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {ai.miniforge/workflow-software-factory
                                {:local/root "../workflow-software-factory"}
+                               ai.miniforge/workflow-deployment
+                               {:local/root "../workflow-deployment"}
                                ai.miniforge/workflow-financial-etl
                                {:local/root "../workflow-financial-etl"}}}}}

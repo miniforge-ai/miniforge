@@ -33,17 +33,19 @@
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
+                                              "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
-                                              "redaction" "registry-scope" "response" "subprocess" "tenancy"]
+                                              "redaction" "registry-admission" "registry-scope"
+                                              "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"
-                           :necessary ["anomaly" "caller-identity" "content-hash" "file-durability" "fsm" "job-contract"
+                           :necessary ["anomaly" "caller-identity" "conformance" "content-hash" "file-durability" "fsm" "job-contract"
                                        "job-run" "job-runner" "job-service" "job-service-http" "job-store" "ledger-store"
                                        "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
@@ -54,7 +56,7 @@
                                          "runtime-signing"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -74,7 +76,7 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]
+                                          "workflow-compliance-scanner" "workflow-identity"]
                               ;; cli's tests assume the full product: workflow-runner's
                               ;; context-test requires phase-software-factory, which this
                               ;; project does not contain, and home-agreement-test expects

@@ -26,6 +26,9 @@
       (identity/value device-number inode-number))
     (catch NumberFormatException _ nil)))
 
+(defn ^{:stratum 0} encode [{:storage/keys [device-number inode]}]
+  (.getBytes (str device-number " " inode "\n") StandardCharsets/US_ASCII))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} decode [text]

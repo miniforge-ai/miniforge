@@ -8,6 +8,8 @@
 ;; `qualification/exit-code`.
 {:pipeline/preflight {:ns      ai.miniforge.etl.qualification.preflight
                       :aliases [:dev :test]}
+ :pipeline/admitted-plan {:ns      ai.miniforge.etl.qualification.admitted-plan
+                          :aliases [:dev :test]}
 
  ;; The target file names an adapter for each need. An owner's target file
  ;; can be anywhere; its adapters must be on the classpath.

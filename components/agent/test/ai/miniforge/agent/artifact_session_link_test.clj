@@ -33,6 +33,7 @@
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.curator.evidence :as evidence]
    [ai.miniforge.agent.implementer.session :as impl-session]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.planner.session :as planner-session]
    [ai.miniforge.agent.releaser :as releaser]
    [ai.miniforge.agent.reviewer :as reviewer]
@@ -43,6 +44,7 @@
    [ai.miniforge.llm.interface :as llm]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -63,6 +65,15 @@
   "A new temp directory, as a string."
   [prefix]
   (str (fs/create-temp-dir {:prefix prefix})))
+
+(defn- ^{:stratum 0} repo-dir
+  "A new temp directory holding a git repository, as a string. Cursor's
+   check refuses a config root that git cannot place in a repository."
+  [prefix]
+  (let [dir (str (fs/create-temp-dir {:prefix prefix}))]
+    (assert (zero? (:exit (shell/sh "git" "init" "-q" dir :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))))
+            "git init failed")
+    dir))
 
 (defn- ^{:stratum 0} link!
   "Make `from` a symbolic link to `to`."
@@ -154,13 +165,13 @@
 
 (deftest ^{:stratum 1} session-keeps-cli-json-in-memory-test
   (testing "a session over an existing cli.json, with a role's rewrite: no copy in the worktree, and the bytes come back"
-    (let [wt (temp-dir "link-wt-")
+    (let [wt (repo-dir "link-wt-")
           cursor (str (fs/path wt ".cursor"))
           original "{\"permissions\": {\"allow\": [\"Shell(git)\"]}}\n"]
       (fs/create-dirs cursor)
       (spit (str (fs/path cursor "cli.json")) original)
       (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
-        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (some? (session/write-cursor-permissions-for-session! s [:Write])) "the role's rewrite is written")
         (is (= #{"cli.json" "mcp.json"} (set (.list (io/file cursor)))))
         (session/cleanup-session! s))
       (is (= original (slurp (str (fs/path cursor "cli.json")))))
@@ -216,7 +227,7 @@
       (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-without-its-allowlist-test
-  (let [wt (temp-dir "link-wt-")
+  (let [wt (repo-dir "link-wt-")
         perms (str (cli-config/cursor-permissions-file wt))
         out (str (fs/path (temp-dir "link-out-") "cli.json"))
         s (session/create-session! {:workdir wt})
@@ -230,14 +241,28 @@
     (link! perms out)
     (testing "cli.json linked outside: Cursor is refused, another backend is not, and the outside file is not written"
       (let [refusal (session/cursor-allowlist-refusal s cursor opts)]
-        (is (= :linked (refusal-reason refusal)))
+        (is (= [:linked :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])]))
         (is (= perms (get-in refusal [:anomaly :anomaly/data :path])) "names the linked file"))
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) opts)))
-      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor opts)) "a capsule writes none")
       (is (= "{}\n" (slurp out))))))
 
+(deftest ^{:stratum 1} cursor-is-refused-in-a-capsule-test
+  (testing "given a capsule session → Cursor is refused as unenforced, with the catalog's message; another backend is not"
+    (let [s (session/create-capsule-session! ::executor "env-1" "/workspace"
+                                             (constantly {:data {:stdout "" :exit-code 0}}))
+          refusal (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {:workdir "/workspace"})
+          message (get-in refusal [:error :message])]
+      (is (= :capsule-unenforced (refusal-reason refusal)))
+      (is (= [:unsupported (msg/t :artifact-session/cursor-allowlist-capsule-unenforced)]
+             [(get-in refusal [:anomaly :anomaly/type]) message]))
+      ;; A key missing from the catalog translates to its own name.
+      (is (not= (name :artifact-session/cursor-allowlist-capsule-unenforced) message) "the catalog holds the message")
+      (is (= :capsule-unenforced (refusal-reason (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {})))
+          "with no host workdir, the capsule reason still comes first")
+      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) {:workdir "/workspace"}))))))
+
 (deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
-  (let [wt (temp-dir "launch-wt-")
+  (let [wt (repo-dir "launch-wt-")
         other (temp-dir "launch-other-")
         via (str (fs/path (temp-dir "launch-via-") "wt"))
         s (session/create-session! {:workdir wt})
@@ -245,7 +270,7 @@
     (link! via wt)
     (testing "Cursor starting outside the config root is refused; the same directory through a link is not"
       (let [refusal (session/cursor-allowlist-refusal s cursor {:workdir other})]
-        (is (= :elsewhere (refusal-reason refusal)))
+        (is (= [:elsewhere :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])]))
         (is (= (str (cli-config/cursor-permissions-file (str (fs/canonicalize other))))
                (get-in refusal [:anomaly :anomaly/data :path]))
             "names the file Cursor would read")
@@ -254,7 +279,8 @@
         (is (str/includes? (get-in refusal [:error :message]) (str (fs/canonicalize wt)))
             "and where the allowlist is"))
       (let [refusal (session/cursor-allowlist-refusal s cursor {})]
-        (is (= :no-workdir (refusal-reason refusal)) "no :workdir is refused")
+        (is (= [:no-workdir :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])])
+            "no :workdir is refused")
         (is (str/includes? (get-in refusal [:error :message]) (str "confirm that is " (fs/canonicalize wt) ","))
             "the message names the session's config root"))
       (is (nil? (session/cursor-allowlist-refusal s cursor {:workdir via})))
@@ -267,6 +293,8 @@
           (is (nil? (session/cursor-allowlist-refusal at-cwd cursor {:workdir cwd})) "the same directory, passed"))))
     (testing "no session or no config root: Cursor is refused, nothing is written, and Claude is not refused"
       (is (= :missing (refusal-reason (session/cursor-allowlist-refusal nil cursor {:workdir wt}))))
+      (is (= :conflict (get-in (session/cursor-allowlist-refusal nil cursor {:workdir wt}) [:anomaly :anomaly/type]))
+          "a host refusal keeps its anomaly type")
       (is (nil? (session/write-cursor-permissions-for-session! {:mcp-allowed-tools []} [:Write])))
       (is (= :missing (refusal-reason (session/cursor-allowlist-refusal {:mcp-allowed-tools []} cursor {}))))
       (is (nil? (session/cursor-allowlist-refusal nil (llm/create-client {:backend :claude}) {}))))))
@@ -315,7 +343,7 @@
       (with-redefs [llm/chat call! llm/chat-stream call!]
         (is (= :missing (refusal-reason (#'reviewer/invoke-enumeration-retry-session cursor "p" nil "s" nil))))
         (is (zero? @calls) "split retry")
-        (is (nil? (llm-response/recover-review-enumeration cursor {} nil "p" "prior")))
+        (is (nil? (:parsed-content (llm-response/recover-review-enumeration cursor {} nil "p" "prior"))))
         (is (zero? @calls) "single retry")
         (is (nil? (#'evidence/try-llm-chat cursor "s" "p")))
         (is (zero? @calls) "curator")))))

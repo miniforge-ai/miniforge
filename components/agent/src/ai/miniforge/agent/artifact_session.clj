@@ -98,7 +98,10 @@
                                          (catch Exception _ nil))]
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
-                                snap))})))
+                                snap))
+      ;; The role files already in an explicit worktree, by their bytes,
+      ;; so `cleanup-session!` puts them back as they were.
+      :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -201,9 +204,10 @@
    Scans all 5 phase roles (:plan :implement :verify :review :release)
    regardless of the current phase, before and after the session, and
    parses only the role files whose content the session wrote or changed.
-   `.miniforge/` is gitignored, so an earlier session's role file (an
-   earlier round's, or an earlier phase's) is still on disk; it is left
-   out.
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's); it is left out. On the host,
+   `cleanup-session!` then puts the role files back as they were before
+   the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -319,10 +323,12 @@
   (or (:workdir opts) (System/getProperty "user.dir")))
 
 (def ^{:stratum 0} ^:private cursor-refusal-messages
-  {:missing   :artifact-session/cursor-allowlist-missing
-   :linked    :artifact-session/cursor-allowlist-linked
-   :elsewhere :artifact-session/cursor-allowlist-elsewhere
-   :no-workdir :artifact-session/cursor-allowlist-no-workdir})
+  {:capsule-unenforced :artifact-session/cursor-allowlist-capsule-unenforced
+   :missing            :artifact-session/cursor-allowlist-missing
+   :linked             :artifact-session/cursor-allowlist-linked
+   :no-workdir         :artifact-session/cursor-allowlist-no-workdir
+   :elsewhere          :artifact-session/cursor-allowlist-elsewhere
+   :git-dirs           :artifact-session/cursor-allowlist-git-dirs})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -465,19 +471,28 @@
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
-   `disallowed-tools` applied (e.g. a reviewer that must not Write).
+   `disallowed-tools` applied (e.g. a reviewer that must not Write), the
+   MCP denies of the session's `:role` (every MCP tool for a session with
+   no role) and the managed denies (`write-cursor-permissions!`).
 
    No-op for capsule sessions — Cursor configs are host-only — and for a
    session with no config root, which would otherwise write into the JVM's
-   working directory. Returns the path, or nil when skipped."
+   working directory. Also no-op when git cannot say where the config
+   root's git dir and common dir are (`cli-config/cursor-git-dir-deny`):
+   a file that denies only `.git` would leave them writable. The rules
+   are computed once and passed to the write, so the file holds the dirs
+   git named for this check. Returns the path, or nil when skipped."
   [session disallowed-tools]
   (when-not (or (:capsule? session)
                 (nil? (:config-root session))
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
-    (write-cursor-permissions! (:config-root session)
-                               (:mcp-allowed-tools session)
-                               disallowed-tools)))
+    (when-let [git-deny (cli-config/cursor-git-dir-deny (:config-root session))]
+      (write-cursor-permissions! (:config-root session)
+                                 (:role session)
+                                 (:mcp-allowed-tools session)
+                                 disallowed-tools
+                                 git-deny))))
 
 (defn ^{:stratum 1} write-mcp-config!
   "Write session config files for all supported CLI backends.
@@ -487,8 +502,8 @@
    - <session-dir>/claude-settings.json — Claude CLI hooks (passed via --settings)
    - .codex/config.toml — Codex MCP server config (cleaned up after session)
    - .cursor/mcp.json — Cursor MCP server config (cleaned up after session)
-   - .cursor/cli.json — Cursor default-deny permission allowlist
-     (cleaned up after session)
+   - .cursor/cli.json — Cursor permission rules: the role's allows and its
+     deny rules (cleaned up after session)
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
@@ -522,7 +537,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
@@ -549,6 +564,9 @@
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session bytes from :mcp-config-restore, whatever the session
    left there (or deletes it if miniforge created it).
+   Unless the config root moved (below), puts an explicit worktree's
+   `.miniforge/<role>.edn` files back as they were before the session
+   (`readers/restore-role-files!`), after `run-session` has read them.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
    it, would follow the link out of the worktree. The session directory,
@@ -565,7 +583,10 @@
    - session - Session map from create-session!"
   [session]
   (let [files  (:mcp-cleanup-files session)
-        moved? (and (seq files) (config-root-moved? session))]
+        roles  (:pre-session-role-bytes session)
+        moved? (and (or (seq files) roles) (config-root-moved? session))]
+    (when-not moved?
+      (some->> roles (readers/restore-role-files! (:workdir session))))
     ;; Clean up injected MCP entries from project-scoped config files
     (doseq [path files
             :when (not (or moved? (linked-config? (:config-root session) path)))]
@@ -662,28 +683,36 @@
    there: with no session or config root (a call outside an artifact
    session), when the file has a link on its path, when `opts` carry no
    `:workdir`, or when they start Cursor outside the session's config
-   root, as with a session that has no explicit worktree. With no
+   root, as with a session that has no explicit worktree, or when git
+   cannot say where the config root's git dir and common dir are, so the
+   file could not deny writes to them (`:git-dirs`). With no
    `:workdir` the CLI inherits the JVM's working directory, which the
    check cannot resolve by path: `user.dir` names where the JVM started,
-   and that directory may have been moved and replaced since. A capsule
-   session is not checked: Cursor configs are host-only."
+   and that directory may have been moved and replaced since. In a capsule
+   session it is always refused (`:capsule-unenforced`), before the host
+   checks: no allowlist is written in the capsule."
   [session llm-client opts]
   (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
         dir       (str (fs/canonicalize (launch-dir opts)))
         root      (some-> (:config-root session) fs/canonicalize str)
         reason    (cond
-                    (or (:capsule? session) (not= :cursor (llm/client-backend llm-client))) nil
+                    (not= :cursor (llm/client-backend llm-client)) nil
+                    (:capsule? session) :capsule-unenforced
                     (nil? root)      :missing
-                    (nil? installed) :linked
+                    (and (nil? installed)
+                         (linked-config? (:config-root session)
+                                         (cli-config/cursor-permissions-file (:config-root session)))) :linked
                     (nil? (:workdir opts)) :no-workdir
-                    (not= dir root)  :elsewhere)]
+                    (not= dir root)  :elsewhere
+                    (nil? installed) :git-dirs)]
     (when reason
       (let [path    (str (cli-config/cursor-permissions-file
                           (if (= :linked reason) (:config-root session) dir)))
             message (msg/t (cursor-refusal-messages reason) {:path path :root root :cwd dir})]
         {:success false
          :error   {:type "cursor-allowlist-refused" :message message}
-         :anomaly (anomaly/anomaly :conflict message {:path path :reason reason})}))))
+         :anomaly (anomaly/anomaly (if (= :capsule-unenforced reason) :unsupported :conflict)
+                                   message {:path path :reason reason})}))))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.

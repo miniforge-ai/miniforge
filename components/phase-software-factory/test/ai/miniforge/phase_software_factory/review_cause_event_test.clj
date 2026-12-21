@@ -20,7 +20,8 @@
 
    Covers two surfaces:
      1. build-review-cause (pure helper, tested via #') — cause map shape per verdict
-     2. leave-review integration — :review/cause rides on emit-phase-completed! payload"
+     2. leave-review integration — :review/cause lands in the returned ctx's
+        :phase map, beside :phase/termination-reason"
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.phase.interface :as phase]
@@ -134,48 +135,44 @@
           "absent cause-map → :blocking-defect default"))))
 
 ;; ---------------------------------------------------------------------------
-;; Layer 1 — integration tests via emit-phase-completed! capture
-(deftest ^{:stratum 1} exhausted-verdict-emits-review-cause-in-phase-completed
-  (testing "exhausted: :review/cause appears in emit-phase-completed! payload"
-    (let [captured (atom nil)
-          ctx      (make-leave-review-ctx :rejected 4 4 {})]
-      (with-redefs [phase/emit-phase-completed!
-                    (fn [_ctx _phase-kw payload]
-                      (reset! captured payload))]
-        (run-leave-review ctx)
-        (is (some? (:review/cause @captured))
-            "exhausted verdict must include :review/cause")
-        (is (= :exhausted
-               (get-in @captured [:review/cause :review/verdict])))
-        (is (= :blocking-defect
-               (get-in @captured [:review/cause :cause/type])))
-        (is (= 1
-               (get-in @captured [:review/cause :review/total-cycles]))
-            "first review cycle → total-cycles = 1")))))
+;; Layer 1 — integration tests via leave-review's returned phase map
+(deftest ^{:stratum 1} exhausted-verdict-records-review-cause-in-phase-map
+  (testing "given an exhausted review → :review/cause and the termination reason in the phase map"
+    (let [phase-map (:phase (run-leave-review (make-leave-review-ctx :rejected 4 4 {})))]
+      (is (= :exhausted
+             (get-in phase-map [:review/cause :review/verdict])))
+      (is (= :blocking-defect
+             (get-in phase-map [:review/cause :cause/type])))
+      (is (= 1
+             (get-in phase-map [:review/cause :review/total-cycles]))
+          "first review cycle → total-cycles = 1")
+      (is (= :normal (:phase/termination-reason phase-map))))))
 
-(deftest ^{:stratum 1} approved-verdict-does-not-emit-review-cause
-  (testing "approved: :review/cause is absent from emit-phase-completed! payload"
-    (let [captured (atom nil)
-          ctx      (make-leave-review-ctx :approved 1 4 {})]
-      (with-redefs [phase/emit-phase-completed!
-                    (fn [_ctx _phase-kw payload]
-                      (reset! captured payload))]
-        (run-leave-review ctx)
-        (is (nil? (:review/cause @captured))
-            "approved verdict must not include :review/cause")))))
+(deftest ^{:stratum 1} approved-verdict-records-no-review-cause
+  (testing "given an approved review → no :review/cause in the phase map"
+    (let [phase-map (:phase (run-leave-review (make-leave-review-ctx :approved 1 4 {})))]
+      (is (not (contains? phase-map :review/cause))
+          "approved verdict must not record :review/cause")
+      (is (= :normal (:phase/termination-reason phase-map))))))
 
-(deftest ^{:stratum 1} repair-requested-does-not-emit-review-cause
-  (testing "repair-requested (within budget): :review/cause is absent from payload"
-    (let [captured (atom nil)
-          ctx      (make-leave-review-ctx
-                    :rejected 1 4
-                    {:review/issues [{:severity :blocking :description "Use defn not def"}]})]
-      (with-redefs [phase/emit-phase-completed!
+(deftest ^{:stratum 1} repair-requested-records-no-review-cause
+  (testing "given a rejection within budget → no :review/cause in the phase map"
+    (let [ctx       (make-leave-review-ctx
+                     :rejected 1 4
+                     {:review/issues [{:severity :blocking :description "Use defn not def"}]})
+          phase-map (:phase (run-leave-review ctx))]
+      (is (not (contains? phase-map :review/cause))
+          "repair-requested is not a terminal verdict; no :review/cause"))))
+
+(deftest ^{:stratum 1} milestone-payload-keeps-review-cause
+  (testing "given an exhausted review → the milestone payload is a failure carrying the cause"
+    (let [captured (atom nil)]
+      (with-redefs [phase/emit-phase-milestone!
                     (fn [_ctx _phase-kw payload]
                       (reset! captured payload))]
-        (run-leave-review ctx)
-        (is (nil? (:review/cause @captured))
-            "repair-requested is not a terminal verdict; no :review/cause")))))
+        (run-leave-review (make-leave-review-ctx :rejected 4 4 {})))
+      (is (not= :success (:outcome @captured)))
+      (is (= :exhausted (get-in @captured [:review/cause :review/verdict]))))))
 
 (use-fixtures :each
   (fn [f]
