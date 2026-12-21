@@ -280,7 +280,7 @@
       ;; Explicit sandbox + approval-policy config replaces the deprecated
       ;; --full-auto alias.
       (is (some #(= "--ignore-user-config" %) args))
-      (is (some #(= "--sandbox=workspace-write" %) args))
+      (is (some #(= "--sandbox=read-only" %) args) "the call was granted nothing")
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args))
       (is (some #(= "--skip-git-repo-check" %) args))
       (is (= "fix bug" (last args))))))
@@ -324,9 +324,12 @@
       (is (some #(= "gpt-4o" %) args)))))
 
 (deftest ^{:stratum 1} codex-args-system-test
-  (testing "system prompt adds -c flag with JSON-encoded value"
-    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be helpful"})]
-      (is (some #(str/starts-with? % "system_prompt=") args)))))
+  (testing "the system prompt goes in the setting Codex reads it from, quoted as TOML takes it"
+    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be \"helpful\"\nand brief"})]
+      (is (some #{["-c" "developer_instructions=\"be \\\"helpful\\\"\\nand brief\""]} (partition 2 1 args)))
+      (is (not-any? #(str/starts-with? % "system_prompt") args))))
+  (testing "a call without one sends no developer instructions"
+    (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
 
 ;; ============================================================================
 ;; cursor-args

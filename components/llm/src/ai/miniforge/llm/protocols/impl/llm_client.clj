@@ -82,6 +82,10 @@
   "Alias of `cli-args/claude-mcp-allowlist-string`."
   cli-args/claude-mcp-allowlist-string)
 
+(def ^{:stratum 0} codex-abilities
+  "Alias of `cli-args/codex-abilities`."
+  cli-args/codex-abilities)
+
 (def ^{:stratum 0} codex-args
   "Alias of `cli-args/codex-args`."
   cli-args/codex-args)
