@@ -129,12 +129,6 @@
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
 
-  ;; DAG sub-worktree sync into the parent worktree
-  :dag.sync/git-failed
-  "Could not list a DAG sub-worktree's changes: git {args} exited {exit}"
-  :dag.sync/apply-failed
-  "Could not apply a DAG sub-worktree's changes to the parent worktree"
-
   ;; Configurable workflow execution
   :configurable/missing-phase-handler
   "No phase handler registered for {handler-key}"
