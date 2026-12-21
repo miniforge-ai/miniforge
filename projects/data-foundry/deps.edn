@@ -18,6 +18,7 @@
         ai.miniforge/pipeline-plan             {:local/root "../../components/pipeline-plan"}
         ai.miniforge/pipeline-run-store        {:local/root "../../components/pipeline-run-store"}
         ai.miniforge/publish-effect            {:local/root "../../components/publish-effect"}
+        ai.miniforge/ledger-store              {:local/root "../../components/ledger-store"}
         ai.miniforge/pipeline                  {:local/root "../../components/pipeline"}
         ai.miniforge/connector                 {:local/root "../../components/connector"}
         ai.miniforge/connector-auth            {:local/root "../../components/connector-auth"}
