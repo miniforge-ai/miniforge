@@ -133,6 +133,9 @@
    without scheduling of its own. Where an isolation level has no class
    but its own to try, `:check/runtime-class-refused` is unrun without it.
    Without a configured isolation level, every check is unrun.
+   `:other-principals` maps a name to a runner that calls as a principal
+   the target's owner does not trust. `:check/other-principals-refused`
+   asks as each of them, and is unrun without one.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`,
    `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`
@@ -143,4 +146,5 @@
        (let [endpoint (cluster/endpoint (partial runner settings))]
          (if (anomaly/anomaly? endpoint)
            endpoint
-           (refusal-checks/run-checks settings (partial runner (merge settings endpoint)) opts))))))
+           (let [as #(partial % (merge settings endpoint))]
+             (refusal-checks/run-checks settings (as runner) (update opts :other-principals update-vals as))))))))

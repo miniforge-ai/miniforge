@@ -135,9 +135,17 @@
                      (answer result))))))
 
 (defn ^{:stratum 1} deleted
-  "The answer to deleting `namespace`, in a dry run."
-  [{:keys [run]} namespace]
-  (answer (run ["delete" "namespace" namespace "--dry-run=server" "--wait=false"] nil)))
+  "The answer to deleting the object that `object`, kubectl's arguments for
+   it, names, in a dry run."
+  [{:keys [run]} object]
+  (answer (run (-> ["delete"] (into object) (into ["--dry-run=server" "--wait=false"])) nil)))
+
+(defn ^{:stratum 1} annotated
+  "The answer to adding an annotation to the object `manifest` names, in a
+   dry run. Applied on the server, as kubectl then reads nothing first."
+  [{:keys [run]} manifest]
+  (answer (run ["apply" "--server-side" "--field-manager=miniforge-refusal-check" "--validate=false" "--dry-run=server" "-f" "-"]
+               (json/generate-string (assoc-in manifest [:metadata :annotations] {"miniforge.ai/refusal-check" ""})))))
 
 (defn ^{:stratum 1} own-deleted
   "The answer to deleting the namespace made for the checks as the provider

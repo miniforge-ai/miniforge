@@ -62,11 +62,12 @@
 
 (def ^{:stratum 0} account-namespace (:namespace manifests/provider-account))
 
-(def ^{:private true :stratum 0} resources
+(def ^{:stratum 0} resources
   "Each kind the provider's access is made of, as kubectl takes its resource."
   {"Namespace" "namespaces"
    "ServiceAccount" "serviceaccounts"
    "ConfigMap" "configmaps"
+   "RoleBinding" "rolebindings.rbac.authorization.k8s.io"
    "ClusterRole" "clusterroles.rbac.authorization.k8s.io"
    "ClusterRoleBinding" "clusterrolebindings.rbac.authorization.k8s.io"
    "ValidatingAdmissionPolicy" "validatingadmissionpolicies.admissionregistration.k8s.io"

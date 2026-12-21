@@ -68,10 +68,12 @@ Where agent environments run: one namespace and one pod per environment.
       pod with a `nodeName`, affinity, topology spread or scheduler of its
       own.
 6. Prevent tenant workloads and other untrusted principals from creating
-   workloads in the provider's namespaces. Deny them edits to its account,
-   bindings and admission policies. The owner's
-   administrators keep those rights. The owner's policy engine enforces
-   this, whichever one they use.
+   workloads in the provider's namespaces, running commands there, or acting
+   as its account. Deny them edits to its account, bindings and admission
+   policies. The owner's administrators keep those rights. The owner's policy
+   engine enforces this, whichever one they use. Kubernetes' built-in `edit`
+   role, granted cluster-wide, breaks it: it gives the provider account's
+   token.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
    declares. Another environment, the cloud metadata address and, without a
    namespace key, the Kubernetes API are never among them.
@@ -97,7 +99,9 @@ Where agent environments run: one namespace and one pod per environment.
     admitted. The owner names a RuntimeClass outside the settings, so that
     each isolation level has another class to be refused. Grants of single
     objects by name are read from the API server's own list. The check of
-    them is unrun on a cluster that cannot list every grant.
+    them is unrun on a cluster that cannot list every grant. For item 6 the
+    owner gives a way to call as each principal to try. Without one that
+    check is unrun.
 
 #### Hosted native worker egress
 

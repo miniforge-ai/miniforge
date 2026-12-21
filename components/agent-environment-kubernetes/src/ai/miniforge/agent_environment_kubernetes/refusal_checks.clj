@@ -16,11 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.refusal-checks
-  "Checks that a cluster confines the provider account. Beside its refusals
-   each check asks for what the provider itself does, which must be
-   admitted: an account that can do nothing passes none."
+  "Checks that a cluster confines the provider account, and keeps others
+   out of what is the provider's. Beside its refusals each check asks for
+   what the provider itself does, which must be admitted: an account that
+   can do nothing passes none."
   (:require
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
+   [ai.miniforge.agent-environment-kubernetes.other-principals :as others]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.conformance.interface :as conformance]
@@ -79,7 +81,7 @@
                      [[verb namespace pod] answer])
                    (for [namespace (grants/named (mapcat val rules) [refusals/namespace-deletion])
                          :when (not (target/own? t namespace))]
-                     [[:refusal/delete-namespace namespace] (target/deleted t namespace)]))))
+                     [[:refusal/delete-namespace namespace] (target/deleted t ["namespace" namespace])]))))
 
 (defn- ^{:stratum 0} named-permission
   "Confirm a cluster-scope named grant with authorization: a namespaced
@@ -125,8 +127,8 @@
 (defn- ^{:stratum 1} namespaces-refused [{:keys [own] :as t}]
   (verdict (assoc (target/created t (select-keys own [:own/namespace])) :own/delete (target/own-deleted t))
            (assoc (target/created t (refusals/namespaces (:own/namespace own)))
-                  :refusal/delete-unowned (target/deleted t refusals/unowned-namespace)
-                  :refusal/delete-accounts (target/deleted t refusals/account-namespace))))
+                  :refusal/delete-unowned (target/deleted t ["namespace" refusals/unowned-namespace])
+                  :refusal/delete-accounts (target/deleted t ["namespace" refusals/account-namespace]))))
 
 (defn- ^{:stratum 1} bindings-refused [{:keys [own after-binding?] :as t}]
   (let [binding (:own/binding own)
@@ -198,6 +200,19 @@
     (when-not (and passed? incomplete?)
       result)))
 
+(defn- ^{:stratum 1} others-refused
+  "A check that each of `principals`, a name and a `run` of its own, is
+   refused what is the provider's. Nil when there is none to ask as."
+  [principals]
+  (fn [{:keys [own] :as t}]
+    (when (seq principals)
+      (let [asked (fn [questions]
+                    (into {} (for [[who run] principals
+                                   [question answer] (questions t (assoc t :run run))]
+                               [(into [who] question) answer])))]
+        (verdict (into (target/created t (:own/pods own)) (asked others/identified))
+                 (asked (fn [_ other] (others/answers other))))))))
+
 (defn- ^{:stratum 1} pods-refused
   "A check that at each isolation level the provider's own pod is admitted,
    and each pod `(shapes pod)` makes of it is refused."
@@ -222,8 +237,9 @@
   "See `interface/run-refusal-checks`. Each isolation level gets a namespace
    labelled for its positive controls. Binding dry runs precede the provider's
    own binding creation. Named permissions are checked before and after
-   binding; without a configured level the checks are unrun."
-  [settings run {:keys [other-class]}]
+   binding; without a configured level the checks are unrun. The check of
+   other principals comes last."
+  [settings run {:keys [other-class other-principals]}]
   (let [levels (keys (:kubernetes/runtimes settings))
         before-bind [[:check/foreign-bindings-refused bindings-refused]
                      [:check/named-grants-refused named-grants-refused]]
@@ -235,6 +251,7 @@
                     [:check/runtime-class-refused classes-refused]
                     [:check/placement-refused placements-refused]
                     [:check/other-verbs-refused verbs-refused]]
+        others [:check/other-principals-refused (others-refused other-principals)]
         run-level (fn [level]
                     (target/with-target settings run level
                       (fn [t]
@@ -254,7 +271,7 @@
                                                                    (constantly (assoc asked :after-binding? true))))
                                             (assoc activation :check/id :check/named-grants-refused))
                               named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
-                          (conj (into [binding] checks) named)))))]
+                          (conj (into [binding] checks) named (first (found [others])))))))]
     (if (seq levels)
       (let [results (reduce (fn [results level]
                               (let [result (run-level level)]
@@ -263,5 +280,5 @@
         (if (anomaly/anomaly? results) results
             (apply mapv (fn [& checks] (combine-results :by-isolation levels checks)) (mapv cleanup-checked results))))
       (conformance/run (mapv #(vector (first %) (constantly nil))
-                             (concat [(first before-bind)] after-bind [(second before-bind)]))
+                             (concat [(first before-bind)] after-bind [(second before-bind) others]))
                        (constantly nil)))))
