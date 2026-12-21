@@ -101,9 +101,9 @@ Clojure code only. The lint check runs the linters you declare in
 5. An agent that goes silent, or runs past its role's time limit, is stopped.
    Timeouts and other provider errors get a limited number of retries before
    the run fails.
-6. A rate limit ends the run at once. In a plan with several tasks, the task
-   waits and runs again or moves to another allowed backend, or the run pauses
-   with a checkpoint to resume later.
+6. A rate limit ends the run at once, unless it hits a task the plan handed to
+   the task graph. That task waits and runs again or moves to another allowed
+   backend, or the run pauses with a checkpoint to resume later.
 
 ### After the Pull Request Opens
 
