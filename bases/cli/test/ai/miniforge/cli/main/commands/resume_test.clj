@@ -383,6 +383,26 @@
           (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
     (is (empty? @effects))))
 
+(deftest ^{:stratum 1} resume-checks-spec-drift-under-the-reconstructed-root
+  (let [id (random-uuid)
+        expected {:checkpoint/root "/recorded"}
+        manifest {:workflow/spec-path "edited" :workflow/spec-hash "old"}
+        reads (atom [])
+        pins (atom [])]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/recorded")
+                  checkpoints/load-checkpoint-data
+                  (fn [_ opts]
+                    (is (= expected opts))
+                    {:machine-snapshot {:execution/id id :execution/mode :local} :manifest manifest})
+                  es/read-workflow-events-by-id (constantly [])
+                  workflow/read-checkpoint-manifest
+                  (fn [_ opts] (swap! reads conj opts) manifest)
+                  workflow/spec-drift (fn [value] (assoc value :spec/expected-hash "old" :spec/actual-hash "new"))
+                  workflow/pin-checkpoint! (fn [_ opts] (swap! pins conj opts))]
+      (is (= :anomalies/conflict (attempt-host-resume id {:quiet true :pin true})))
+      (is (= [expected] @pins @reads)))))
+
 (deftest ^{:stratum 1} partial-event-history-blocks-a-local-default-checkpoint
   (let [effects (atom [])
         id (random-uuid)

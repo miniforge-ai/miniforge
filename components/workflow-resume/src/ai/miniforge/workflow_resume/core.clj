@@ -409,5 +409,6 @@
            :dag-pause-reason (:pause-reason dag-pause-info)
            :machine-snapshot machine-snapshot
            :resume/requires-controller? controller?
+           :resume/checkpoint-root (when (string? root) root)
            :checkpoint-manifest (:manifest checkpoint-data)
            :checkpoint-read-failures read-failures})))))

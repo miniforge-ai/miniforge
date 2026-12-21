@@ -279,7 +279,9 @@
    spec hash cannot be checked. Return the recorded spec fields for the
    resumed run's checkpoints, or nil."
   [workflow-id recorded force?]
-  (let [manifest (workflow/read-checkpoint-manifest (str workflow-id))
+  (let [manifest (if-let [root (:resume/checkpoint-root recorded)]
+                   (workflow/read-checkpoint-manifest (str workflow-id) {:checkpoint/root root})
+                   (workflow/read-checkpoint-manifest (str workflow-id)))
         readable (when (and (map? manifest) (not (anomaly/anomaly? manifest))) manifest)
         drift (some-> readable workflow/spec-drift)
         params (when drift
@@ -490,7 +492,8 @@
         ;; root its checkpoint lives in. Nothing to pin is reported, and the
         ;; resume goes on.
         _ (when (:pin opts)
-            (let [root (workflow/run-checkpoint-root (str workflow-id) events-dir)
+            (let [root (or (:resume/checkpoint-root recorded)
+                           (workflow/run-checkpoint-root (str workflow-id) events-dir))
                   ;; A root that cannot be looked up is a failed pin.
                   pinned (cond
                            (anomaly/anomaly? root) root
