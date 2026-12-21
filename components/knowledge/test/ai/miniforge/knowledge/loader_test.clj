@@ -19,6 +19,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.knowledge.loader :as sut]
    [ai.miniforge.knowledge.store :as store])
   (:import
@@ -136,5 +137,35 @@
         (let [{:keys [result]} (load-docs-from dir)]
           (is (= 1 (:loaded result)))
           (is (= ["AGENTS.md"] (:files result))))
+        (finally
+          (delete-tree dir))))))
+
+(deftest ^{:stratum 1} load-rules-from-directory-stores-each-rule-test
+  (testing "given a rule with frontmatter in a subdirectory and one without → each is stored, tagged and named by its path"
+    (let [dir (temp-project-root {"foundations/stratified-design.mdc" "---\ndescription: Strata\ndewey: \"010\"\n---\nBody text."
+                                  "index.mdc" "No frontmatter."
+                                  "notes.md" "Not a rule."})]
+      (try
+        (let [knowledge-store (store/create-store)
+              result (knowledge/load-rules-from-directory knowledge-store (str dir))
+              fields [:zettel/uid :zettel/title :zettel/dewey :zettel/tags :zettel/content :zettel/type]]
+          (is (= {:loaded 2 :failed 0} (select-keys result [:loaded :failed])))
+          (is (= [{:zettel/uid "index" :zettel/title "Index" :zettel/dewey nil :zettel/tags [:index]
+                   :zettel/content "No frontmatter." :zettel/type :rule}
+                  {:zettel/uid "stratified-design" :zettel/title "Strata" :zettel/dewey "010"
+                   :zettel/tags [:foundations :stratified-design] :zettel/content "Body text." :zettel/type :rule}]
+                 (map #(select-keys % fields) (sort-by :zettel/uid (:zettels result)))))
+          (is (= #{"index.mdc" "foundations/stratified-design.mdc"}
+                 (set (map (comp :origin :zettel/source) (:zettels result)))))
+          (is (= "Strata" (:zettel/title (knowledge/get-zettel knowledge-store "stratified-design")))))
+        (finally
+          (delete-tree dir))))))
+
+(deftest ^{:stratum 1} load-rules-from-a-missing-directory-test
+  (testing "given a directory that is not there → nothing is loaded and nothing fails"
+    (let [dir (temp-project-root {})]
+      (try
+        (is (= {:loaded 0 :failed 0 :zettels []}
+               (knowledge/load-rules-from-directory (store/create-store) (str (io/file dir "none")))))
         (finally
           (delete-tree dir))))))

@@ -35,7 +35,10 @@ Domain: `knowledge`.
 
 1. `loader_test.clj`: two tests now redefine `load-project-docs` where they redefined
    `load-docs`. The rest are unchanged.
-2. All of the knowledge component's tests.
+2. Two new tests load rules through `load-rules-from-directory`, which no test
+   called before. They check each stored rule's name, title, dewey, tags, body and
+   origin, and that a missing directory loads nothing.
+3. All of the knowledge component's tests.
 
 ## Deployment Plan
 
