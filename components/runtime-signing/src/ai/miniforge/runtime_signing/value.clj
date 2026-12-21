@@ -31,11 +31,20 @@
 
 (defn- ^{:stratum 0} claim
   "`signature` as a claim `verify` takes. A string is a signature stored
-   before signatures named their key: a claim on the key in use now."
+   before signatures named their key. It becomes a claim on the key in use
+   now, or the anomaly `key-id` gave."
   [custody signature]
   (if (string? signature)
-    {:signature/key-id (protocol/key-id custody) :signature/value signature}
+    (let [id (protocol/key-id custody)]
+      (if (anomaly/anomaly? id) id {:signature/key-id id :signature/value signature}))
     signature))
+
+(defn- ^{:stratum 0} verified
+  "What `verify` says of `claimed` over `signed-bytes`, or the anomaly
+   `claim` gave. Passing that anomaly on as a key id would let the custody
+   reject the claim, and an outage would read as a forged signature."
+  [custody signed-bytes claimed]
+  (if (anomaly/anomaly? claimed) claimed (protocol/verify custody signed-bytes claimed)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,9 +69,8 @@
 (defn ^{:stratum 2} check
   [custody value signature]
   (let [signed-bytes (payload value)
-        verified (when-not (anomaly/anomaly? signed-bytes)
-                   (protocol/verify custody signed-bytes (claim custody signature)))]
-    (if (anomaly/anomaly? verified) verified (true? verified))))
+        answer (when-not (anomaly/anomaly? signed-bytes) (verified custody signed-bytes (claim custody signature)))]
+    (if (anomaly/anomaly? answer) answer (true? answer))))
 
 (comment
   (sign nil {:a (Object.)}))

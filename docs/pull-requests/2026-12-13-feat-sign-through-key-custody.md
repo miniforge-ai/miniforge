@@ -58,6 +58,8 @@ the first already includes the second.
    proposals stay valid. The easier option was to refuse them. The grant
    store checks the schema on read, so old grants would have become
    unreadable, and a merge waiting for approval would have failed.
+   When the custody cannot say which key is in use now, checking such a
+   signature returns that outage. It is not read as a rejection.
 2. The signed bytes and the code over them have not changed. Only the
    stored form has.
 3. `bind` now reports a record it cannot encode even when the key cannot
@@ -71,6 +73,8 @@ the first already includes the second.
 1. `runtime-signing`: a fixed signature, computed with Python, verifies as
    bare text for its own value and key only. A custody that accepts
    anything still yields no signature for a value that cannot be encoded.
+   For a signature stored in the old form, a custody that cannot give its
+   key id returns its outage. It does so even when it would refuse the claim.
 2. `execution-grant`:
    1. A grant signed by a stand-in for a key service, whose signature is
       not hex, is valid, stored, read back and verified.
@@ -83,7 +87,7 @@ the first already includes the second.
       refuses it. So does a record signed under another key.
 4. A custody whose key file cannot be made stands in for a key outage. A
    proposal is not saved, and a commit returns the outage and can be retried.
-5. Fourteen deliberate changes to the moved code were each caught by a
+5. Fifteen deliberate changes to the moved code were each caught by a
    test.
 
 ## Deployment Plan
