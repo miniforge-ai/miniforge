@@ -29,12 +29,13 @@
          (string? id) (not (str/blank? id))
          (= id (get observation "containerID" id)))))
 
+(defn- ^{:stratum 0} container-id [row]
+  (get-in row ["state" "terminated" "containerID"]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} distinct-exits? [status]
-  (let [all (mapcat #(get status (second %)) groups)]
-    (= (count all) (count (names all))
-       (count (set (map #(get-in % ["state" "terminated" "containerID"]) all))))))
+(defn- ^{:stratum 1} observations [status]
+  (mapcat #(get status (second %)) groups))
 
 (defn- ^{:stratum 1} accounted? [spec status [declarations observations]]
   (let [expected (get spec declarations [])
@@ -46,13 +47,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} confirmed? [pod required-name]
+(defn ^{:stratum 2} confirmed-ids [pod required-name]
   (let [spec (get pod "spec")
         status (get pod "status")]
-    (and (contains? terminal-phases (get status "phase"))
-         (= "Never" (get spec "restartPolicy"))
-         (every? (partial accounted? spec status) groups)
-         (distinct-exits? status)
-         (boolean (some #(= required-name (get % "name")) (get spec "containers"))))))
+    (when (and (contains? terminal-phases (get status "phase"))
+               (= "Never" (get spec "restartPolicy"))
+               (every? (partial accounted? spec status) groups)
+               (some #(= required-name (get % "name")) (get spec "containers")))
+      (let [rows (observations status)
+            ids (mapv container-id rows)]
+        (when (= (count rows) (count (names rows)) (count (set ids)))
+          ids)))))
 
 (comment ::not-proof-of-ownership-or-job-quiescence)

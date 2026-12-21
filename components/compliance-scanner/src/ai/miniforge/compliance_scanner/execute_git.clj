@@ -22,7 +22,7 @@
 
    Layer 0: Git command runner + branch-slug helper
    Layer 1: Branch setup (reset to origin/main, create rule branch) and the
-            return to where the run started"
+            clean-tree check, and the return to where the run started"
   (:require [clojure.java.shell :as shell]
             [clojure.string     :as str]))
 
@@ -62,6 +62,14 @@
   [repo-path branch]
   (git! repo-path "branch" "-D" branch)  ;; safe to fail if absent
   (git! repo-path "checkout" "-b" branch "origin/main"))
+
+(defn ^{:stratum 1} clean-tree?
+  "True when `git status` runs in repo-path and shows no change to a
+   tracked file. Untracked files are left out: the compliance plan phase
+   writes its delta report and work spec into the repo before execute."
+  [repo-path]
+  (let [{:keys [exit out]} (git! repo-path "status" "--porcelain" "--untracked-files=no")]
+    (and (= 0 exit) (str/blank? out))))
 
 (defn ^{:stratum 1} start-ref
   "Where HEAD is in repo-path: `[:branch name]`, the local branch's own

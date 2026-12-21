@@ -54,7 +54,7 @@
 
 (def ^{:stratum 0} resume-opts
   "Options that restore a run from a machine snapshot instead of starting it."
-  {:resume-machine-snapshot {:execution/id (random-uuid)}
+  {:resume-machine-snapshot {:execution/mode :governed :execution/id (random-uuid)}
    :resume-phase-results {}
    :resume-reset-terminal? true})
 

@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly       {:local/root "../anomaly"}
+        ai.miniforge/ledger-store  {:local/root "../ledger-store"}
         ai.miniforge/messages      {:local/root "../messages"}
         ai.miniforge/pipeline-plan {:local/root "../pipeline-plan"}
         metosin/malli              {:mvn/version "0.16.4"}}
