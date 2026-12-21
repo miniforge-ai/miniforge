@@ -66,7 +66,9 @@ Application: a test fixture in the `artifact` component.
    3. Racing callers that never answer, and keep what a read waits for,
       fail the race check within its deadline. The other checks still run.
    4. 24 broken storages each fail the checks that cover their fault, and
-      no others.
+      no others. The one that replaces a record quietly does so only when
+      a record was there. A caller that lost the race then writes last, so
+      the race check fails on every run.
 2. Removing the guard before the race's read-back fails test 1.3: the
    check waits on the lock.
 3. An earlier version of this branch had seven checks. Then, 50 deliberate

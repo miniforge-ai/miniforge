@@ -159,10 +159,11 @@
   (storage/create-record! s id record))
 
 (defn ^{:stratum 1} replace-quietly
-  "A `create` that answers as `create-in`, then replaces the record anyway."
+  "A `create` that answers as `create-in`, and replaces the record anyway
+   when one was there. In a race, a caller that lost then writes last."
   [records id record]
   (let [answer (create-in records id record)]
-    (replace-in records id record)
+    (when (= :exists answer) (replace-in records id record))
     answer))
 
 (defn ^{:stratum 1} claims-created
