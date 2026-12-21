@@ -7,7 +7,8 @@
   (:require
    [ai.miniforge.hosting-target.local :as local]
    [ai.miniforge.hosting-target.messages :as msg]
-   [ai.miniforge.hosting-target.needs :as needs]))
+   [ai.miniforge.hosting-target.needs :as needs]
+   [ai.miniforge.hosting-target.target :as target]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -17,61 +18,70 @@
    :check/failed {:criterion/status :status/fail :criterion/reason (msg/t :result/failed)}
    :check/unrun {:criterion/status :status/unrun :criterion/reason (msg/t :result/unrun)}})
 
-(defn ^{:stratum 0} gate
-  "The gate that qualifies `target`, named for it."
-  [target]
-  (let [target-name (name (get-in target [:target/config :target/id]))]
-    {:gate/id (keyword "hosting-target" target-name)
-     :gate/title (msg/t :gate/title {:target target-name})
-     :gate/issue 2734
-     :gate/criteria (vec (for [need needs/needs
-                               check (:need/checks need)]
-                           {:criterion/id (needs/criterion-id need check)
-                            :criterion/description (msg/t (keyword "need" (name (:need/id need))))}))}))
+(defn- ^{:stratum 0} criterion
+  "The gate's criterion for one of `need`'s checks."
+  [need check]
+  (let [id (needs/criterion-id need check)
+        description (msg/t (keyword "need" (name (:need/id need))))]
+    {:criterion/id id :criterion/description description}))
 
-(defn- ^{:stratum 0} outcomes
-  "What `need`'s fixture found of `adapter`, one result per check. Every
-   check fails when the adapter does not open."
-  [{:need/keys [run checks]} {:adapter/keys [open settings]} directory]
-  (try
-    (run (open settings directory))
-    (catch Exception e
-      (for [check checks]
-        {:check/id check :check/outcome :check/failed :check/detail {:thrown (.getName (class e))}}))))
+(defn- ^{:stratum 0} failed-checks
+  "A failed result for each of `checks`: opening the adapter threw `thrown`."
+  [checks thrown]
+  (let [detail {:thrown (target/class-name thrown)}]
+    (for [check checks]
+      {:check/id check :check/outcome :check/failed :check/detail detail})))
 
 (defn- ^{:stratum 0} observed
   "What the report records beside a check: the adapter, whose it is, and
    what the check saw."
   [{adapter :adapter/name} detail]
-  {:adapter/name adapter
-   :adapter/owner (if (= local/adapters-namespace (namespace adapter)) :owner/miniforge :owner/target)
-   :check/detail detail})
+  (let [owner (if (= local/adapters-namespace (namespace adapter)) :owner/miniforge :owner/target)]
+    {:adapter/name adapter :adapter/owner owner :check/detail detail}))
+
+(defn- ^{:stratum 0} unrun
+  "An unrun result for each of `need`'s checks, for `reason`."
+  [need reason]
+  (let [why (msg/t reason)]
+    (for [check (:need/checks need)
+          :let [id (needs/criterion-id need check)]]
+      {:criterion/id id :criterion/status :status/unrun :criterion/reason why})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} results
-  "One criterion result for each of `need`'s checks."
-  [adapters directory need]
-  (let [adapter (get adapters (:need/id need))
-        unrun (fn [reason]
-                (for [check (:need/checks need)]
-                  {:criterion/id (needs/criterion-id need check)
-                   :criterion/status :status/unrun
-                   :criterion/reason (msg/t reason)}))]
-    (cond
-      (nil? (:need/run need)) (unrun :result/no-fixture)
-      (nil? adapter) (unrun :result/no-adapter)
-      :else (for [{:check/keys [id outcome detail]} (outcomes need adapter directory)]
-              (assoc (get statuses outcome)
-                     :criterion/id (needs/criterion-id need id)
-                     :criterion/observed (observed adapter detail))))))
+(defn ^{:stratum 1} gate
+  "The gate that qualifies `target`, named for it."
+  [target]
+  (let [target-name (name (get-in target [:target/config :target/id]))
+        id (keyword "hosting-target" target-name)
+        title (msg/t :gate/title {:target target-name})
+        criteria (vec (for [need needs/needs check (:need/checks need)] (criterion need check)))]
+    {:gate/id id :gate/title title :gate/issue 2734 :gate/criteria criteria}))
+
+(defn- ^{:stratum 1} outcomes
+  "What `need`'s fixture found of `adapter`, one result per check. Every
+   check fails when the adapter does not open."
+  [{:need/keys [run checks]} {:adapter/keys [open settings]} directory]
+  (try
+    (run (open settings directory))
+    (catch Exception e (failed-checks checks e))))
+
+(defn- ^{:stratum 1} criterion-result
+  "The criterion result for `found`, one of `need`'s fixture results of
+   `adapter`."
+  [need adapter {:check/keys [id outcome detail]}]
+  (let [criterion-id (needs/criterion-id need id)
+        seen (observed adapter detail)]
+    (assoc (get statuses outcome) :criterion/id criterion-id :criterion/observed seen)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} scenario
-  "Run every need's fixture against `target`: the gate's scenario output.
-   Adapters keep their files under `directory`."
-  [{:target/keys [config adapters]} directory]
-  {:scenario/fixtures (mapv #(select-keys % [:need/id :need/checks]) needs/needs)
-   :scenario/config config
-   :scenario/results (into [] (mapcat (partial results adapters directory)) needs/needs)})
+(defn ^{:stratum 2} results
+  "One criterion result for each of `need`'s checks, run on its adapter in
+   `adapters`, which keep their files under `directory`."
+  [adapters directory need]
+  (let [adapter (get adapters (:need/id need))]
+    (cond
+      (nil? (:need/run need)) (unrun need :result/no-fixture)
+      (nil? adapter) (unrun need :result/no-adapter)
+      :else (map (partial criterion-result need adapter) (outcomes need adapter directory)))))

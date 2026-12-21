@@ -28,7 +28,12 @@
   [message params]
   (anomaly/anomaly :invalid-input (msg/t message params) params))
 
-(defn- ^{:stratum 0} class-name
+(defn- ^{:stratum 0} described
+  "Malli's `problems`, as text a person can read."
+  [problems]
+  (pr-str (me/humanize problems)))
+
+(defn ^{:stratum 0} class-name
   "The name of `thrown`'s class. Its text can quote a secret."
   [thrown]
   (.getName (class thrown)))
@@ -39,9 +44,10 @@
   "The target in `file`, or an anomaly."
   [file]
   (try
-    (let [target (edn/read-string (slurp file))]
-      (if-let [problems (m/explain Target target)]
-        (refused :target/invalid {:file file :problems (pr-str (me/humanize problems))})
+    (let [target (edn/read-string (slurp file))
+          problems (m/explain Target target)]
+      (if problems
+        (refused :target/invalid {:file file :problems (described problems)})
         target))
     (catch Exception e
       (refused :target/unreadable {:file file :type (class-name e)}))))
