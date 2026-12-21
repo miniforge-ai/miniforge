@@ -103,10 +103,17 @@
     env-config))
 
 (defn ^{:stratum 1} create-dir!
-  "Create the session host directory `dir`, readable by the capsule user."
+  "The session directory `dir`, made when missing, readable by the capsule
+   user. Its parent, the container's session host directory, is never made:
+   when release has removed it, this throws NoSuchFileException and the
+   write fails. Making it again would keep the container's name claimed
+   (`claim-dir!`) until the JVM exits."
   [dir]
-  (set-mode! (Files/createDirectories (.toPath (io/file dir)) (make-array FileAttribute 0))
-             "rwxr-xr-x"))
+  (let [path (.toPath (io/file dir))]
+    (set-mode! (if (Files/isDirectory path no-follow)
+                 path
+                 (Files/createDirectory path (make-array FileAttribute 0)))
+               "rwxr-xr-x")))
 
 (defn ^{:stratum 1} claim-dir!
   "Create a container's session host directory `dir`, readable by the

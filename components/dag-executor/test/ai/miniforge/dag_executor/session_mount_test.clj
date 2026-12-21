@@ -15,9 +15,11 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as sut]
+   [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
@@ -51,10 +53,32 @@
       (is (empty? (get-in r [:data :security/review])))
       (is (= (:mounts config) (get-in r [:data :launch-plan :mounts]))))))
 
+(deftest ^{:stratum 0} test-the-session-mount-reaches-the-run-argv-read-only
+  (let [mount {:host-path "/h/miniforge-task-1" :container-path capsule-paths/session-mount :read-only? true}
+        rw    {:host-path "/h/w" :container-path "/w" :read-only? false}
+        ro    ["-v" (str "/h/miniforge-task-1:" capsule-paths/session-mount ":ro")]]
+    (testing "given a trusted plan → each mount's own flag; given an untrusted one → read-only forced"
+      (is (= ro (vec (oci-ctr/build-mount-args {:trust-level :trusted :mounts [mount]}))))
+      (is (= ["-v" "/h/w:/w"] (vec (oci-ctr/build-mount-args {:trust-level :trusted :mounts [rw]}))))
+      (is (= ["-v" "/h/w:/w:ro"] (vec (oci-ctr/build-mount-args {:trust-level :untrusted :mounts [rw]})))))
+    (testing "given a plan with the session mount → the run argv carries it read-only"
+      (let [argv (atom nil)]
+        (with-redefs [oci-run/run-runtime-process (fn [_ args & _] (reset! argv (vec args)) {:exit 0 :out "id\n" :err ""})]
+          (oci-ctr/create-container (descriptor/make-descriptor {:runtime-kind :podman}) "miniforge-task-1" "img"
+                                    "/workspace" nil nil nil :execution-plan {:trust-level :trusted :mounts [mount]}))
+        (is (some #{ro} (partition 2 1 @argv)))))))
+
 (deftest ^{:stratum 0} test-host-executors-have-no-session-mount
-  (testing "given a worktree executor → unsupported"
-    (is (= :unsupported (get-in (proto/write-session-files! (worktree/create-worktree-executor {:base-path "/nonexistent"})
-                                                            "e" "s-1" {}) [:error :code]))))
+  (testing "given a worktree executor → unsupported, for both"
+    (let [wt (worktree/create-worktree-executor {:base-path "/nonexistent"})]
+      (is (= [:unsupported :unsupported]
+             [(get-in (proto/write-session-files! wt "e" "s-1" {}) [:error :code])
+              (get-in (proto/remove-session-files! wt "e" "s-1") [:error :code])]))))
+  (testing "given an unavailable executor → its selection error, for both"
+    (let [u (unavailable/->UnavailableExecutor {:code :no-runtime :message "none"})]
+      (is (= [:no-runtime :no-runtime]
+             [(get-in (proto/write-session-files! u "e" "s-1" {"a.json" "{}"}) [:error :code])
+              (get-in (proto/remove-session-files! u "e" "s-1") [:error :code])]))))
   (testing "given a Kubernetes executor → unsupported"
     (let [k (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
       (swap! (:pod-cache k) assoc "job-1" "pod-1")
@@ -108,6 +132,14 @@
       (sut/remove-files! root "miniforge-task-1" "s-1")
       (is (not (.exists (io/file host-dir "s-1"))))
       (is (.exists (io/file host-dir))))
+    (testing "given the container's directory removed between the check and the write → the write fails, nothing made"
+      (let [executor (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman}) :session-root (delay root))
+            released (sut/host-dir root "miniforge-task-2")]
+        (sut/claim-dir! released)
+        (with-redefs [sut/mounted-dir (fn [r n] (let [d (sut/host-dir r n)] (sut/delete-tree! d) d))]
+          (is (= :session-files-failed
+                 (get-in (proto/write-session-files! executor "miniforge-task-2" "s-1" {"a.json" "{}"}) [:error :code]))))
+        (is (not (.exists (io/file released))))))
     (sut/delete-tree! root))
   (testing "given a new root → readable by all, though a temp directory starts owner-only"
     (let [root (sut/root!)]
@@ -157,12 +189,16 @@
             (is (= :bootstrap-failed (get-in (acquire!) [:error :code])))
             (is (= 1 (count @removed)))
             (is (empty? (.list (io/file root))))))
-        (testing "given a started capsule → its directory, removed on release"
+        (testing "given two started capsules → each its directory, and release removes only its own"
           (with-redefs [oci-git/bootstrap-workspace! (constantly (result/ok {}))]
-            (let [env-id (get-in (acquire!) [:data :environment-id])]
-              (is (.isDirectory (io/file root env-id)))
+            (let [env-id (get-in (acquire!) [:data :environment-id])
+                  other  (get-in (acquire!) [:data :environment-id])]
+              (is (every? #(.isDirectory (io/file root %)) [env-id other]))
               (proto/release-environment! executor env-id)
-              (is (not (.exists (io/file root env-id)))))))))
+              (is (not (.exists (io/file root env-id))))
+              (is (.isDirectory (io/file root other)))
+              (proto/release-environment! executor other)
+              (is (not (.exists (io/file root other)))))))))
     (sut/delete-tree! root)))
 
 (deftest ^{:stratum 1} test-delete-tree-does-not-follow-links

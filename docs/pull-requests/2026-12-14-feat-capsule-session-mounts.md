@@ -54,6 +54,9 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 5. `HOME=/home/agent` on a tmpfs, next to the existing `/tmp` tmpfs. `-e` wins over the `--env-file` that
    carries env-config's env (checked with Podman 5.8.2), so a caller's HOME does not replace it.
 6. `container-name-for` names the container in one place.
+7. A write makes only the session's own directory, never the container's. Once release has removed the
+   container's directory, the write fails and makes nothing: making it again would keep the container's
+   name claimed until the JVM exits.
 
 ### Catalog
 
@@ -90,6 +93,10 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    same capsule loads next to the session files. The governed client wiring PR must start each call with a
    HOME no earlier call could write, or the image contract must put the policy where user config cannot
    override it.
+6. The Podman test checks, in the capsule, that removed session files are gone right after the host
+   deletes them. That relies on Podman machine's virtiofs showing the delete at once, as it did in the runs
+   here; the test reads the listing and the file, not the directory entry, which virtiofs keeps cached. A
+   slower cache would fail that check.
 
 ## Testing Plan
 
@@ -102,15 +109,20 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
       container without a directory refused, an existing container directory not claimed again, modes
       0755/0755/0644, a session id or file name that is not plain refused for writes and removals (`..`
       included, with nothing removed), an owner-only session directory made readable by all again, removal
-      keeps the container's directory, a new root readable by all. New directories and files get those
+      keeps the container's directory, a write after the container's directory is removed fails and makes
+      nothing, a new root readable by all. New directories and files get those
       modes from the usual umask (022) too; the root and the owner-only directory show that the code sets
       them.
    3. Acquire with the runtime calls stubbed: the gate checks the read-only session mount and the container
       is launched with it; an existing container directory is refused before create, and its files kept; a
       create that fails or throws and a bootstrap that fails leave no directory (the bootstrap failure also
-      removes the container); a started capsule has its directory, and release removes it.
+      removes the container); two started capsules each have their directory, and releasing one removes
+      only its own.
    4. `delete-tree!` removes a link, not what it points to.
-   5. Worktree and Kubernetes are unsupported; host-guarded passes both calls to its delegate.
+   5. Worktree and Kubernetes are unsupported, and an unavailable executor returns its selection error,
+      for writes and removals; host-guarded passes both calls to its delegate.
+   6. `build-mount-args`: a trusted plan follows each mount's flag, an untrusted one forces `:ro`; a
+      `create-container` argv for a plan with the session mount carries it as `-v <dir>:/run/miniforge-session:ro`.
 2. `projects/miniforge/integration/.../capsule-session-mount-test`: a real Podman capsule from the OCI
    executor, with the minimal task image (`docker.io/miniforge/task-runner:latest`), acquired `:trusted`
    so the mount is read-only by its own flag (an `:untrusted` capsule gets every mount read-only). The task user reads a
@@ -126,15 +138,17 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 
 ### Counts and mutants
 
-These ran under babashka, since the shared JVM slots were busy; CI runs the brick suite on the JVM.
+These ran under babashka on the head after merging main (`f16ac2d7d`); CI runs the brick suite on the JVM.
 The run first reloads `oci-cli.acquisition` with `(Boolean/valueOf (Thread/interrupted))` unboxed: babashka
 resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it does not.
 
-1. dag-executor brick suite: 595 tests, 2730 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 53 of 53 namespaces, 598 tests, 2779 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which also errors under babashka on
    main and passes on the JVM.
-2. The session-mount unit tests and the Podman test, alone: 6 tests, 59 assertions, 0 failures.
-3. 19 mutants, each run against the tests that cover it, all killed:
+2. The session-mount unit tests alone: 6 tests, 51 assertions, 0 failures. The Podman test passed (1 test) on
+   `6fb85c693`, before the merge with main and the last round of review fixes; Podman's VM is down now, so it
+   has not run since.
+3. 26 mutants, each run against the tests that cover it, all killed:
    1. The session mount read-write.
    2. No session mount.
    3. The session directory left off the gate allowlist (`with-session-mount`).
@@ -154,6 +168,13 @@ resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it 
    17. `create-dir!` not setting the mode.
    18. Session ids not checked (`invalid-names`).
    19. Host-guarded removal sent to the delegate's write.
+   20. `create-dir!` making the container's directory again (`createDirectories`).
+   21. `build-mount-args` ignoring `:read-only?`.
+   22. `create-container` dropping the mount arguments.
+   23. An unavailable executor's write answering ok.
+   24. An unavailable executor's removal answering ok.
+   25. A worktree executor's removal answering ok.
+   26. Release removing every container's directory under the root.
 
 ## Deployment Plan
 
