@@ -156,16 +156,16 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
 
 ### Results
 
-All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 204 tests, 894
-assertions, 0 failures, 0 errors.
+All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
+and `scan-execute-test`, and the semantic analyzer's `judge-test`: 220 tests, 979 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 17 tests,
-107 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 18 tests,
+115 assertions, all passing). Each was killed:
 
-1. D1, tracked changes filtered with the plan outputs: 8 failures.
-2. D2, untracked files not counted: 8 failures.
+1. D1, tracked changes filtered with the plan outputs: 7 failures.
+2. D2, untracked files not counted: 7 failures, 1 error.
 3. D3, plan outputs not left out: 5 failures.
 4. D4, the rule's commit takes the whole index: 3 failures.
 5. C1, a failed commit taken as done: 19 failures.
@@ -181,7 +181,7 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 15. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
 16. L1, the add reads names as patterns: 1 failure.
 17. L2, the commit reads names as patterns: 2 failures.
-18. L3, the add reads a name as an option: 3 failures.
+18. L3, the add reads a name as an option: 2 failures.
 19. L4, the commit reads a name as an option: 2 failures, 1 error.
 
 ## Deployment Plan
