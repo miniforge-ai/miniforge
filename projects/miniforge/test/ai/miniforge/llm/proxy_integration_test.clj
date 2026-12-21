@@ -15,24 +15,46 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.llm.proxy-tls-integration-test
-  "The probe's connection to an `https://` proxy, whose certificate must be
-   trusted and name it. keytool makes the certificate, which takes too long
-   for the component's own tests."
+(ns ai.miniforge.llm.proxy-integration-test
+  "The probe's connections to proxies, where they take longer than the
+   component's own tests may: TLS, which the JVM sets up on first use, and
+   http-kit's first request. An `https://` proxy's certificate must be
+   trusted and name it; keytool makes the one these tests use."
   (:require
    [ai.miniforge.llm.network-health :as sut]
+   [ai.miniforge.llm.proxy-connect :as proxy-connect]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]])
   (:import
-   (java.io BufferedReader File IOException)
-   (java.net InetAddress)
+   (java.io BufferedReader File InputStream IOException)
+   (java.net InetAddress ServerSocket)
    (java.security KeyStore)
-   (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory)))
+   (javax.net.ssl KeyManagerFactory SSLContext SSLException TrustManagerFactory)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private probe-url "https://api.anthropic.com/")
+
+(def ^{:stratum 0} ^:private http-probe-url
+  "A plain-http probe endpoint (the :ollama backend's)."
+  "http://localhost:11434/api/version")
+
+(def ^{:stratum 0} ^:private tunnel-target-url
+  "A CONNECT target as `proxy-request-opts` gives it: the port named."
+  "https://api.anthropic.com:443/")
+
+(def ^{:stratum 0} ^:private tls-handshake-record
+  "The first byte a TLS client sends."
+  22)
+
+(def ^{:stratum 0} ^:private tunnel-opened
+  "A proxy's answer to a CONNECT it carries out."
+  "HTTP/1.1 200 Connection established\r\n\r\n")
+
+(def ^{:stratum 0} ^:private plain-ok
+  "A bodiless answer that tells the client to close the connection."
+  "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 
 (def ^{:stratum 0} ^:private certified-name
   "The only name in the proxy's certificate."
@@ -40,18 +62,32 @@
 
 (def ^{:stratum 0} ^:private store-password "Of a key store that a test makes and deletes." "test-store")
 
-(defn- ^{:stratum 0} open-tunnel!
-  "Answer the one CONNECT that `server` accepts; nil when the client ends
-   the handshake."
-  [server]
+(defn- ^{:stratum 0} request-head
+  "The request line and headers read from `in`."
+  [^InputStream in]
+  (let [lines ^BufferedReader (io/reader in)]
+    (vec (take-while seq (repeatedly #(.readLine lines))))))
+
+(defn- ^{:stratum 0} first-byte [^InputStream in] (.read in))
+
+(defn- ^{:stratum 0} answer-once!
+  "Accept one connection on `server`, take what `read-request` reads from
+   it, send `reply` and return what was read; nil when the client goes
+   away first, as it does when it ends a TLS handshake."
+  [^ServerSocket server read-request ^String reply]
   (try
-    (with-open [socket (.accept ^java.net.ServerSocket server)]
-      (let [in ^BufferedReader (io/reader (.getInputStream socket))]
-        (dorun (take-while seq (repeatedly #(.readLine in)))))
-      (doto (.getOutputStream socket)
-        (.write (.getBytes "HTTP/1.1 200 Connection established\r\n\r\n"))
-        (.flush)))
+    (with-open [socket (.accept server)]
+      (let [request (read-request (.getInputStream socket))]
+        (doto (.getOutputStream socket)
+          (.write (.getBytes reply))
+          (.flush))
+        request))
     (catch IOException _ nil)))
+
+(defn- ^{:stratum 0} loopback-server
+  "A plain server on a free port of 127.0.0.1."
+  ^ServerSocket []
+  (ServerSocket. 0 1 (InetAddress/getByName "127.0.0.1")))
 
 (defn- ^{:stratum 0} trusting
   "Call `f` while `context` is what a TLS client uses by default."
@@ -90,7 +126,7 @@
    asked for under the name `host`."
   [^SSLContext context host]
   (with-open [server (.createServerSocket (.getServerSocketFactory context) 0 1 (InetAddress/getByName host))]
-    (let [served (future (open-tunnel! server))
+    (let [served (future (answer-once! server request-head tunnel-opened))
           verdict (sut/probe-network probe-url {:env {"HTTPS_PROXY" (str "https://" host ":" (.getLocalPort server))}})]
       (deref served sut/default-probe-timeout-ms nil)
       verdict)))
@@ -110,3 +146,20 @@
         (testing "given a trusted certificate for another name → the probe cannot tell"
           (is (= :probe-untrusted (trusting context #(probe-through context "127.0.0.1"))))))
       (finally (io/delete-file file true)))))
+
+(deftest ^{:stratum 2} an-http-probe-asks-the-proxy-for-its-url-test
+  (with-open [server (loopback-server)]
+    (let [served (future (answer-once! server request-head plain-ok))
+          verdict (sut/probe-network http-probe-url {:env {"HTTP_PROXY" (str "http://127.0.0.1:" (.getLocalPort server))}})]
+      (is (= :healthy verdict))
+      (is (= (str "HEAD " http-probe-url " HTTP/1.1") (first (deref served sut/default-probe-timeout-ms nil)))
+          "the proxy is asked for the URL itself, with no tunnel"))))
+
+(deftest ^{:stratum 2} an-https-proxy-is-asked-over-tls-test
+  (with-open [server (loopback-server)]
+    (let [served (future (answer-once! server first-byte plain-ok))
+          response @(proxy-connect/request {:url tunnel-target-url
+                                            :proxy-url (str "HTTPS://127.0.0.1:" (.getLocalPort server))
+                                            :timeout sut/default-probe-timeout-ms})]
+      (is (= tls-handshake-record (deref served sut/default-probe-timeout-ms nil)) "nothing is sent in the clear")
+      (is (instance? SSLException (:error response)) "an answer that is not TLS is refused"))))

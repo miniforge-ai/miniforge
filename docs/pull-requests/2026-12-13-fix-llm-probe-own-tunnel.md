@@ -61,19 +61,23 @@ not HTTP has no status, which counts as unreachable, as before.
 ## Testing Plan
 
 1. `proxy_connect_test.clj`, over local sockets: the request a proxy is sent,
-   how its answer is read, one that never ends, the deadline, a proxy that
-   cannot be reached, and
-   that an `https://` proxy is sent nothing in the clear.
-2. `network_probe_proxy_test.clj` passes on http-kit 2.8.0 and 2.9.0. It also
-   checks that a plain http probe still needs no tunnel.
+   how its answer is read, one that never ends, the deadline, and a proxy that
+   cannot be reached.
+2. `network_probe_proxy_test.clj` passes on http-kit 2.8.0 and 2.9.0.
 3. 24 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not, as it only keeps reading from a proxy that has
    closed.
-4. `proxy_tls_integration_test.clj`, against a local TLS proxy: a trusted
-   certificate gives its answer. An untrusted certificate, or one for another
-   name, is a TLS trust failure. The monitor already treats that as "cannot
-   tell", not as a lost network. It is an integration test, in
-   `projects/miniforge`, as keytool takes too long for a component's tests.
+4. `proxy_integration_test.clj`, in `projects/miniforge`, against local
+   proxies:
+   1. Through a TLS proxy, a trusted certificate gives its answer.
+      An untrusted certificate, or one for another name, is a TLS trust
+      failure. The monitor already treats that as "cannot tell", not as a
+      lost network.
+   2. An `https://` proxy is sent nothing in the clear.
+   3. A plain http probe asks the proxy for its URL, with no tunnel.
+
+   These take longer than the 100 ms a component's test may: keytool, TLS
+   set up on first use, and http-kit's first request.
 
 ## Deployment Plan
 

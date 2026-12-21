@@ -24,7 +24,6 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
-   (java.io InputStream)
    (java.net InetAddress ServerSocket Socket)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,10 +39,6 @@
 (def ^{:stratum 0} ^:private long-timeout-ms
   "A deadline no passing test reaches."
   5000)
-
-(def ^{:stratum 0} ^:private tls-handshake-record
-  "The first byte a TLS client sends."
-  22)
 
 (defn- ^{:stratum 0} head-lines
   "The request line and headers sent on `socket`."
@@ -156,14 +151,3 @@
       (is (= {:response {:status nil} :served :client-gone}
              (ask (flooding opening more) {:url plain-url :timeout long-timeout-ms}))
           "the connection is closed before the deadline"))))
-
-(deftest ^{:stratum 2} an-https-proxy-is-asked-over-tls-test
-  (let [{:keys [response served]} (ask (fn [^Socket socket]
-                                         (let [in ^InputStream (.getInputStream socket)
-                                               opening (.read in)]
-                                           (send-text socket "HTTP/1.1 200 OK\r\n\r\n")
-                                           opening))
-                                       {:url #(str "HTTPS://127.0.0.1:" %) :timeout long-timeout-ms})]
-    (is (= tls-handshake-record served) "nothing is sent in the clear")
-    (is (str/includes? (str (class (:error response))) "javax.net.ssl")
-        "an answer that is not TLS is refused")))

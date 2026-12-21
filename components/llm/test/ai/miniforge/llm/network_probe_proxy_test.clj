@@ -317,15 +317,6 @@
                @seen)
             "one connection per probe, each a CONNECT to api.anthropic.com:443")))))
 
-(deftest ^{:stratum 2} http-probe-through-local-proxy-test
-  (testing "an http probe asks the proxy for the URL itself, with no tunnel"
-    (with-open [server (loopback-server)]
-      (let [seen (atom [])
-            env {"HTTP_PROXY" (str "http://127.0.0.1:" (.getLocalPort server))}]
-        (serve-connects! server seen (connect-reply "200 OK"))
-        (is (= :healthy (nh/probe-network local-http-probe-url {:env env})))
-        (is (= [[1 (str "HEAD " local-http-probe-url " HTTP/1.1")]] @seen))))))
-
 (deftest ^{:stratum 2} probe-through-proxy-that-cannot-reach-provider-test
   (testing "a CONNECT answered 502/503/504 is a failed probe"
     (doseq [status-line failed-connect-status-lines]
