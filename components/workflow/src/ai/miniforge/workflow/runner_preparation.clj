@@ -10,6 +10,7 @@
             [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.fsm :as workflow-fsm]
+            [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-environment :as env]))
@@ -178,7 +179,8 @@
 (defn ^{:stratum 2} build-initial-context
   "Build the initial execution context from workflow, input, and opts.
 
-   Returns the assembled execution context on success, or an
+   Returns an `:unauthorized` anomaly for controller-only or inconsistent history,
+   the assembled execution context on success, or an
    `:invalid-input` anomaly when `:governed` mode is requested but no
    capsule executor + `:environment-id` were supplied in `opts` (governed
    mode forbids worktree fallback, N11 §7.4), or when `:require-operator?`
@@ -188,7 +190,8 @@
    The supplied run-pipeline port is stored unchanged for nested execution;
    context preparation has no dependency on the runner namespace."
   [workflow input opts run-pipeline]
-  (or (governed-capsule-missing-anomaly opts)
+  (or (host-restore/refusal workflow input opts :context)
+      (governed-capsule-missing-anomaly opts)
       (unowned-run-anomaly opts)
       (assemble-initial-context workflow input (with-governed-client opts) run-pipeline)))
 
