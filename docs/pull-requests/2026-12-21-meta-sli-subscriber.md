@@ -1,0 +1,70 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(agent): apply a run's SLI entries to the metrics store
+
+## Overview
+
+Second of four changes for `work/rn-04-sli-slo-engine.spec.edn`: feeding the
+reliability engine's metrics store from each spec-driven run's event stream.
+The first change added the pure translation, `sli-feed/process-event`. This
+one adds `ai.miniforge.agent.meta.sli-subscriber`, which registers a
+subscriber on a run's event stream and appends each event's entries to the
+meta loop's `:metrics-store` atom. Nothing calls `subscribe-to-run!` until
+the CLI wiring lands; the order follows `pr-layering` (lowest stratum first,
+wiring last).
+
+## Changes in detail
+
+`subscribe-to-run!` takes the event stream, the metrics-store atom and a
+subscriber id, and returns the id; `es/unsubscribe!` with that id stops it.
+
+- Each subscription keeps its own reducer state in a private atom holding
+  `[state entries]`. One `swap!` steps that state with `process-event` and
+  yields the event's entries. A stream without the publication journal
+  delivers on each publisher's thread, so two DAG tasks publishing at once
+  run the callback at once; a read of the state followed by a separate write
+  would let both events step from the same state, and two first evaluations
+  of one gate would each count as the first.
+- The entries are appended to the store under their `:entry-type` with one
+  `swap!` per event. Existing keys and their vectors are kept, so the meta
+  loop's empty store shape survives.
+- Every event goes to `process-event`; it already gives no entry for an
+  event it does not translate, so the subscriber has no filter of its own
+  that could drift from the reducer's event list.
+- The store is not pruned. The reliability engine filters by window
+  (`:1h`, `:7d`, `:30d`) when it computes the SLIs, and the store's other
+  writers do not prune it either.
+
+## Testing plan
+
+`sli-subscriber-test`, on a real in-memory event stream: terminal workflow
+events land under `:workflow-metrics` and `:failure-events` with the event's
+timestamp; the phase from `:workflow/phase-started` and a gate's first
+attempt carry across events in one subscription; entries append to the
+store's existing vectors and a cancellation leaves the store unchanged; the
+returned id is the one `es/unsubscribe!` takes, and nothing lands after it.
+
+The concurrent-delivery test publishes two copies of one gate's first
+evaluation from two threads, with `process-event` redefined so the first
+two steps each wait for the other. Exactly one `:gate-metrics` entry must
+land.
+
+Each of these changes fails a test: reading the state and writing it back
+in two steps (the concurrent-delivery test gets two entries); stepping every
+event from the initial state (the carried-phase test and the
+concurrent-delivery test); replacing the store's vector instead of
+appending to it (the workflow-outcome test).
+
+## Deployment plan
+
+No runtime change: nothing calls the new namespace yet.
+
+## Related work
+
+The spec `work/rn-04-sli-slo-engine.spec.edn`; the previous change added
+`sli-feed`. The next change adds the failure class to the CLI's terminal
+`:workflow/failed` event.
