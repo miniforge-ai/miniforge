@@ -49,10 +49,12 @@
   ([executed backend exec-key]
    (let [execute! (fn [_executor _env-id cmd _opts]
                     (swap! executed conj cmd)
-                    {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
+                    {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
      (llm/governed-client
       (llm/create-client {:backend backend
-                          exec-key (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")})))))
+                          exec-key (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                                                         :executor ::executor :env-id "env-1"
+                                                         :workdir "/workspace"})})))))
 
 (deftest ^{:stratum 0} test-an-http-backend-is-not-refused
   (testing "given a governed HTTP backend client → no refusal: it starts no process"
@@ -134,11 +136,13 @@
       (let [executed (atom [])
             execute! (fn [_executor _env-id cmd _opts]
                        (swap! executed conj cmd)
-                       {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
+                       {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
             client (llm/create-client {:backend :claude
-                                       :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")})
+                                       :exec-fn (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                                                                      :executor ::executor :env-id "env-1"
+                                                                      :workdir "/workspace"})})
             {:keys [response starts]} (run-recorded client :complete)]
-        (is (= ["ok" "claude" []] [(:content response) (ffirst @executed) starts]))))))
+        (is (= ["ok" "claude" []] [(:content response) (some #{"claude"} (first @executed)) starts]))))))
 
 (deftest ^{:stratum 2} test-a-capsule-exec-function-runs-a-governed-call
   (testing "given a governed client whose exec function runs in the capsule → the capsule runs the call"
@@ -146,13 +150,13 @@
           {:keys [response starts]} (run-recorded (capsule-client executed :claude) :complete)]
       (is (true? (:success response)))
       (is (= "ok" (:content response)))
-      (is (= "claude" (ffirst @executed)))
+      (is (some #{"claude"} (first @executed)))
       (is (empty? starts))))
   (testing "given such a cursor client streaming → the capsule runs it: cursor does not stream"
     (let [executed (atom [])
           {:keys [response starts]} (run-recorded (capsule-client executed :cursor) :stream)]
       (is (not (refused? response)))
-      (is (= "agent" (ffirst @executed)))
+      (is (some #{"agent"} (first @executed)))
       (is (empty? starts)))))
 
 (deftest ^{:stratum 2} test-a-refused-call-adds-nothing-to-the-usage-ledger
