@@ -109,3 +109,9 @@
 
 (deftest ^{:stratum 1} added-lines-follows-hunk-headers-test
   (is (= [[3 "x"] [4 "+y"] [9 "z"]] (git-change/added-lines diff-text))))
+
+(deftest ^{:stratum 1} cut-spans-mark-where-a-diff-removes-more-than-it-writes-test
+  (is (= [[8 9]] (git-change/cut-spans diff-text))
+      "the deletion cuts between lines 8 and 9; the addition and the one-for-one change cut nothing")
+  (is (= [[3 3] [4 4]] (git-change/cut-spans "@@ -3,3 +3,2 @@\n-a\n-b\n-c\n+d\n+e\n"))
+      "three lines rewritten as two cut at each line written"))

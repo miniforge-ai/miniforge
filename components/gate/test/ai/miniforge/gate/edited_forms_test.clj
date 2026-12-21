@@ -63,6 +63,10 @@
   "Form a on line 2, form b on lines 3-5."
   "(ns demo.core)\n(def a 1)\n(defn b\n  []\n  2)\n")
 
+(def ^{:stratum 0} ^:private no-cuts
+  "The cuts of a change that removes no more lines than it writes back."
+  [])
+
 (def ^{:stratum 0} ^:private record
   "A record whose head is on line 2, its protocol on line 3 and its methods
    on lines 4-5 and 6-7."
@@ -198,20 +202,39 @@
 
 (deftest ^{:stratum 1} written-lines-are-the-lines-a-change-wrote-test
   (let [b-edited (str/replace two-forms "  2)" "  3)")
-        tmp-base (str/replace two-forms "  2)" "  ;; tmp\n  2)")
-        both     (juxt written-lines/written-lines edited-forms/edited-lines)]
+        tmp-base (str/replace two-forms "  2)" "  ;; tmp\n  2)")]
     (testing "given a line written inside a form → that line alone, where edited-lines takes the form"
-      (is (= [#{5} #{3 4 5}] (both path b-edited two-forms #{5}))))
+      (is (= #{5} (written-lines/written-lines path b-edited two-forms #{5} no-cuts)))
+      (is (= #{3 4 5} (edited-forms/edited-lines path b-edited two-forms #{5}))))
     (testing "given a form the change only deleted a line from → the whole form, as edited-lines"
-      (is (= [#{3 4 5} #{3 4 5}] (both path two-forms tmp-base #{}))))
+      (is (= #{3 4 5} (written-lines/written-lines path two-forms tmp-base #{} [[4 5]])))
+      (is (= #{3 4 5} (edited-forms/edited-lines path two-forms tmp-base #{}))))
     (testing "given one form written in and another only deleted from → the written line and the other form"
       (is (= #{2 3 4 5} (written-lines/written-lines path (str/replace two-forms "(def a 1)" "(def a 2)")
-                                                     tmp-base #{2}))))
+                                                     tmp-base #{2} [[4 5]]))))
+    (testing "given a form the change cut a line from and wrote a line in → the whole form"
+      (is (= #{3 4 5} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
+                                                   tmp-base #{3} [[4 5]])))
+      (is (= #{3} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
+                                               tmp-base #{3} no-cuts))
+          "without the cut, only the written line"))
+    (testing "given a form removed from between two others → neither of them whole"
+      (is (= #{5} (written-lines/written-lines path b-edited (str/replace two-forms "(defn b" "(def gone 0)\n(defn b")
+                                               #{5} [[2 3]]))
+          "b, written in on line 5, starts on the line below the cut"))
+    (testing "given a written unit sharing a line with a unit edited without one → the shared line counts"
+      (is (= #{1 2 3 4} (written-lines/written-lines data-path (str/replace catalog ":demo/messages" ":demo/notes")
+                                                     catalog #{1} no-cuts))
+          "renaming the key above :a edits every entry under it")
+      (is (= #{2 3 4} (written-lines/written-lines path "(ns demo.core)\n(def aa\n  1) (defn b []\n  2)\n"
+                                                   "(ns demo.core)\n(def a\n  1) (defn b []\n  ;; tmp\n  2)\n"
+                                                   #{2} [[3 4]]))
+          "b, cut from, starts on the last line of a, which the change wrote in"))
     (testing "given EDN data, or a file not read as forms → the written lines"
-      (is (= #{3} (written-lines/written-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3})))
-      (is (= #{2} (written-lines/written-lines "README.md" "a\nb\n" "a\n" #{2}))))
+      (is (= #{3} (written-lines/written-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3} no-cuts)))
+      (is (= #{2} (written-lines/written-lines "README.md" "a\nb\n" "a\n" #{2} no-cuts))))
     (testing "given content that cannot be read → an anomaly"
-      (is (anomaly/anomaly? (written-lines/written-lines path (str two-forms "(defn c\n") two-forms #{6}))))))
+      (is (anomaly/anomaly? (written-lines/written-lines path (str two-forms "(defn c\n") two-forms #{6} no-cuts))))))
 
 (deftest ^{:stratum 1} a-form-whose-prefix-was-removed-is-edited-test
   (is (= #{3 4 5} (edited-forms/edited-lines path two-forms

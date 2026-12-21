@@ -28,19 +28,23 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private scopes
-  "Each value the setting may take: the lines of a changed file it counts as
-   edited, and the message a finding outside them is demoted with.
-   :edited-lines is the lines the change wrote and any form it only deleted
-   lines from; :edited-forms is every top-level form the change edits."
-  {:edited-lines {:edited-fn written-lines/written-lines :message :policy-pack/outside-written-lines}
-   :edited-forms {:edited-fn edited-forms/edited-lines :message :policy-pack/outside-change}})
+(defn- ^{:stratum 0} forms-edited
+  "`edited-forms/edited-lines` as an :edited-fn. It ignores CUTS: a form
+   the change cut lines from is edited, so it counts whole already."
+  [path content base added _cuts]
+  (edited-forms/edited-lines path content base added))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private Setting
-  "The :policy-judge governance config: its finding scope is one of `scopes`."
-  [:map [:policy-judge/finding-scope (into [:enum] (keys scopes))]])
+(def ^{:stratum 1} ^:private scopes
+  "Each value the setting may take: the lines of a changed file it counts as
+   edited, by an :edited-fn taking the path, content, base content, added
+   lines and cuts (see `git-change/cut-spans`), and the message a finding
+   outside them is demoted with. :edited-lines is the lines the change
+   wrote and any form it cut lines from; :edited-forms is every top-level
+   form the change edits."
+  {:edited-lines {:edited-fn written-lines/written-lines :message :policy-pack/outside-written-lines}
+   :edited-forms {:edited-fn forms-edited :message :policy-pack/outside-change}})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -50,8 +54,9 @@
    value when it names none, so a mistyped setting fails the gate instead of
    scoping findings some other way."
   [governance]
-  (let [value (:policy-judge/finding-scope governance)]
-    (if (schema/valid? Setting governance)
+  (let [value   (:policy-judge/finding-scope governance)
+        setting [:map [:policy-judge/finding-scope (into [:enum] (keys scopes))]]]
+    (if (schema/valid? setting governance)
       (get scopes value)
       (anomaly/anomaly :invalid-input
                        (msg/t :policy-pack/unknown-finding-scope {:value (pr-str value)})

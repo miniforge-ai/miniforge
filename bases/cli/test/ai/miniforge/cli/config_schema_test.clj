@@ -55,6 +55,8 @@
    [:governance :risk]                   "config/governance.clj, [:governance config-key]"
    [:governance :tiers]                  "config/governance.clj, [:governance config-key]"
    [:governance :knowledge-safety]       "config/governance.clj, [:governance config-key]"
+   [:governance :policy-judge :policy-judge/finding-scope]
+   "gate/policy_pack/evaluation.clj, load-governance-config :policy-judge"
    [:observability :fleet :url]          "event-stream and logging fleet sinks, from opts"
    [:observability :fleet :api-key]      "event-stream and logging fleet sinks, from opts"
    [:observability :fleet :batch-size]   "event-stream and logging fleet sinks, from opts"

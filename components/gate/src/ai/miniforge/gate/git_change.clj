@@ -101,6 +101,26 @@
       (and n (str/starts-with? line " ")) (recur more (inc n) acc)
       :else (recur more n acc))))
 
+(def ^{:stratum 0} ^:private hunk-header
+  "A unified diff hunk header: how many lines the hunk removes, the
+   new-version line it starts at and how many lines it adds. A count left
+   out is 1."
+  #"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+(defn- ^{:stratum 0} hunk-cut-spans
+  "The [start end] new-version spans a hunk cuts lines from, given the
+   MATCH of its header: none when it adds as many lines as it removes, the
+   two lines either side of it when it only removes (git numbers such a
+   hunk by the line before it), else each line it adds."
+  [[_ removed start added]]
+  (let [removed (if removed (parse-long removed) 1)
+        start   (parse-long start)
+        added   (if added (parse-long added) 1)]
+    (cond
+      (<= removed added) []
+      (zero? added)      [[start (inc start)]]
+      :else              (mapv #(vector % %) (range start (+ start added))))))
+
 (defn ^{:stratum 0} scratch-dir
   "A fresh temp directory named from PREFIX that only its owner can enter,
    created with that mode in one step: the base and artifact copies
@@ -119,6 +139,15 @@
           (some-> (get-in ctx [:execution/environment-metadata :base-sha]) vector)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cut-spans
+  "[start end] new-version spans where a zero-context unified diff removes
+   more lines than it writes back (see `hunk-cut-spans`), in diff order."
+  [diff]
+  (into []
+        (comp (keep (partial re-find hunk-header))
+              (mapcat hunk-cut-spans))
+        (str/split-lines (str diff))))
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range

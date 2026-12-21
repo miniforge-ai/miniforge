@@ -161,9 +161,9 @@ The standards pack now holds 63 rules. The four new ones are `ui-restraint` (060
    `:audit`. 26 rules are always-inject.
 6. **Gate demotion.** The gate blocks on a judge finding only inside what a change edits (`gate.policy-pack.scope`).
    The governance setting `[:policy-judge :policy-judge/finding-scope]` decides how far that reaches.
-   `:edited-lines`, the default since 2026-12-20, is the lines the change wrote and any form it only deleted lines
-   from. `:edited-forms` is every top-level form the change edits. A mistyped value fails the gate. A finding the
-   judge grades minor does not block (`gate.policy-pack.demotion`).
+   `:edited-lines`, the default since 2026-12-20, is the lines the change wrote and every form in which it removed
+   more lines than it wrote back. `:edited-forms` is every top-level form the change edits. A mistyped value fails
+   the gate. A finding the judge grades minor does not block (`gate.policy-pack.demotion`).
 7. **D10, new.** The semantic judge matches globs with `java.nio` PathMatcher, whose `**/*` needs a directory. A
    rule with no file globs, such as 003–009 and 050, is never judged on a root-level file like `deps.edn`. The
    gate still reports the rule `:passed`, as in D9.
