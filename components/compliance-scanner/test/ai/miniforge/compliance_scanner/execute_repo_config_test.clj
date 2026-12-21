@@ -31,7 +31,8 @@
 
    The same repository pins that `execute!` refuses a tree holding an
    untracked file it would write, a file its plan names or one at the PR
-   doc path: the rule's commit would take that file over.
+   doc path: the rule's commit would take that file over. Nor does its
+   checkout of origin/main overwrite a file the branch ignores.
 
    It also pins where `execute!` leaves the repo: on the branch, or the
    detached commit, it started on, so `scan --execute` can run the linter
@@ -325,6 +326,31 @@
            (is (= [:doc-exists] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
            (is (empty? (:prs result)))
            (is (= "kept" (slurp (File. repo doc))))
+           (is (= original-content (slurp (File. repo target-file))))))))))
+
+(deftest ^{:stratum 2} test-execute-keeps-an-ignored-file-origin-main-tracks
+  (call-with-sandbox
+   (fn [{:keys [env repo]}]
+     (let [doc    (pr-doc/pr-doc-filename "210" "Sample rule")
+           commit #(git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" %)]
+       (.mkdirs (.getParentFile (File. repo doc)))
+       (spit (File. repo doc) "main's")
+       (git! env repo "add" doc)
+       (commit "doc")
+       (git! env repo "push" "--quiet" "origin" "main")
+       (git! env repo "switch" "--quiet" "-c" "work")
+       (git! env repo "rm" "--quiet" "--cached" doc)
+       (spit (File. repo ".gitignore") "docs/pull-requests/\n")
+       (git! env repo "add" ".gitignore")
+       (commit "untrack docs")
+       (spit (File. repo doc) "kept")
+       (let [result (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                      (scanner/execute! (scanner/plan [(sample-violation)] repo) repo))]
+         (testing "given a file the branch ignores at a path origin/main tracks → it is kept; the run is refused"
+           (is (= [:reset-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
+           (is (empty? (:prs result)))
+           (is (= "kept" (slurp (File. repo doc))))
+           (is (= "work\n" (:out (git! env repo "rev-parse" "--abbrev-ref" "HEAD"))))
            (is (= original-content (slurp (File. repo target-file))))))))))
 
 (deftest ^{:stratum 2} test-execute-returns-to-where-it-started
