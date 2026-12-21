@@ -25,6 +25,7 @@
    the session, the push and origin's tip of the PR branch are
    stubbed."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
@@ -54,18 +55,22 @@
 
 (defn- ^{:stratum 0} run-fix!
   "One review fix for branch fix/x through the fix loop in `dir`, with
-   fix/x and its tip on origin at HEAD and HEAD left where it is. The
-   session runs `(session)`, which returns the fix artifact; the push only
-   sets `pushed`. `context` (default {}) is the fix loop's context, and
+   fix/x and its tip on origin at HEAD and HEAD left where it is. fix/x is
+   moved to HEAD only when it is not checked out, where git refuses to
+   move it. Origin's tip is HEAD as read here, once. The session runs
+   `(session)`, which returns the fix artifact; the push only sets
+   `pushed`. `context` (default {}) is the fix loop's context, and
    `attempts` (default 1) its attempt limit. Returns its result."
   [dir session pushed & [context attempts]]
-  (git! dir "branch" "-f" "fix/x")
-  (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
-                fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
-                release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
-    (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
-                      {:type :review-changes} (fn [& _]) (or context {})
-                      :worktree-path dir :max-attempts (or attempts 1))))
+  (when-not (= "fix/x" (git! dir "branch" "--show-current"))
+    (git! dir "branch" "-f" "fix/x"))
+  (let [tip (git! dir "rev-parse" "HEAD")]
+    (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
+                  fix-head/remote-tip (fn [_ _] {:sha tip})
+                  release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
+      (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                        {:type :review-changes} (fn [& _]) (or context {})
+                        :worktree-path dir :max-attempts (or attempts 1)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -411,4 +416,58 @@
                        (run-fix! dir (constantly {:code/files [{:path "src/a.clj" :content "(ns b)\n" :action :modify}]})
                                  (atom false)))))
         (is (= "" (git! dir "status" "--porcelain")))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-commit-a-failed-attempt-left-is-not-built-on-test
+  (testing "with the PR branch checked out, the commit step commits and then fails once: the next attempt finds HEAD past the pinned tip, stops as :fix-head-moved naming that commit, starts no second session and pushes nothing"
+    (let [dir        (doto (repo! {"src/a.clj" "(ns a)\n"}) (git! "checkout" "-q" "-b" "fix/x"))
+          pushed     (atom false)
+          sessions   (atom 0)
+          left       (atom nil)
+          commit-fix fix/commit-fix]
+      (try
+        ;; Only the first commit step fails, after it commits; a later one
+        ;; is the real commit, so a second session would be committed and
+        ;; pushed.
+        (let [result (with-redefs [fix/commit-fix (fn [worktree-path & more]
+                                                    (if @left
+                                                      (apply commit-fix worktree-path more)
+                                                      (do (reset! left (commit! worktree-path {"src/a.clj" "(ns b)\n"}))
+                                                          (dag/err :index-update-failed "the index was not updated after the commit"))))]
+                       (run-fix! dir #(let [n (swap! sessions inc)]
+                                        {:code/files [{:path "src/a.clj" :content (if (= 1 n) "(ns b)\n" "(ns c)\n")
+                                                       :action :modify}]})
+                                 pushed {} 2))]
+          (is (= 1 @sessions) "no session starts on the commit the first attempt left")
+          (is (= :fix-head-moved (:reason result)))
+          (is (= [@left] (:commits result)))
+          (is (= @left (git! dir "rev-parse" "fix/x")) "the commit is left on the PR branch for the operator")
+          (is (false? @pushed)))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-pr-branch-ahead-of-head-is-refused-test
+  (testing "HEAD detached at origin's tip and the local PR branch one unread commit ahead: no session runs, the loop stops as :fix-head-moved naming that commit, and nothing is pushed"
+    (let [dir      (repo! {"src/a.clj" "(ns a)\n"})
+          tip      (git! dir "rev-parse" "HEAD")
+          _        (git! dir "checkout" "-q" "-b" "fix/x")
+          unread   (commit! dir {"settings.txt" fake-credential})
+          _        (git! dir "checkout" "-q" "--detach" tip)
+          pushed   (atom false)
+          sessions (atom 0)]
+      (try
+        (let [result (with-redefs [fix/generate-fix (fn [& _]
+                                                      (swap! sessions inc)
+                                                      {:success true :metrics {}
+                                                       :artifact {:code/files [{:path "notes.txt" :content "notes\n" :action :create}]}})
+                                   fix-head/remote-tip (fn [_ _] {:sha tip})
+                                   release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
+                       (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                                         {:type :review-changes} (fn [& _]) {}
+                                         :worktree-path dir :max-attempts 1))]
+          (is (= tip (git! dir "rev-parse" "HEAD")) "HEAD stays at origin's tip")
+          (is (zero? @sessions))
+          (is (= :fix-head-moved (:reason result)))
+          (is (= [unread] (:commits result)))
+          (is (= unread (git! dir "rev-parse" "fix/x")))
+          (is (false? @pushed)))
         (finally (fs/delete-tree dir))))))
