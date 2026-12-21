@@ -181,11 +181,16 @@
     (doseq [[was now] [[":id 1" ":id 3"] ["1.0" ""] [":seen #mf/instant" ":seen #inst"]]]
       (is (not= text (.replace text was now)))
       (spit file (.replace text was now))
-      (is (= [:unavailable :result/not-as-recorded] (reason (read! state)))))
+      (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
+      (is (= {:file (.getPath (.getParentFile (.getParentFile file))) :newest-revision 1}
+             (select-keys (:anomaly/data (read! state)) [:file :newest-revision]))))
     (spit file (subs text 0 40))
     (is (= [:unavailable :result/unreadable] (reason (read! state))))
     (io/delete-file file)
-    (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
+    (testing "also when its sole record is gone"
+      (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
+      (is (= {:file (.getPath (.getParentFile (.getParentFile file)))}
+             (select-keys (:anomaly/data (read! state)) [:file :newest-revision]))))
     (run-store/release-run! owned)))
 
 (deftest ^{:stratum 2} test-a-refusal-names-the-record-that-does-not-fit

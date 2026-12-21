@@ -80,7 +80,9 @@
 (defn ^{:stratum 2} stored
   "The result of the last attempt at stage `stage-id`, or nil when `state`
    records none. An anomaly when it cannot be read, or is not the one that
-   `state` recorded."
+   `state` recorded. That one names the directory of the execution's
+   results as its :file, and the newest record of the attempt that is
+   there, if any, as its :newest-revision."
   [dir state stage-id]
   (let [{:attempt/keys [number result-hash]} (peek (get-in state [:run/stages stage-id :stage/attempts]))
         about {:stage stage-id :attempt number}]
@@ -91,7 +93,9 @@
         (let [found (first (filter #(= result-hash (:history/hash %)) records))]
           (if found
             (:ledger/entry found)
-            (refusal :unavailable :result/not-as-recorded about)))))))
+            (refusal :unavailable :result/not-as-recorded
+                     (cond-> (assoc about :file (.getPath (execution-directory dir state)))
+                       (seq records) (assoc :newest-revision (:ledger/revision (peek records)))))))))))
 
 (comment
   (stored (io/file "/tmp/results") {:run/stages {}} (random-uuid)))

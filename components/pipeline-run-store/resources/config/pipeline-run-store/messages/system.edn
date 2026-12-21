@@ -49,7 +49,7 @@
   "What attempt {attempt} of stage {stage} produced does not read back from EDN as it was, so it cannot be stored."
 
   :result/not-as-recorded
-  "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded."
+  "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded. Directory: {file}"
 
   :store/not-a-plan
   "A run is claimed with its admitted plan, and this is not one."

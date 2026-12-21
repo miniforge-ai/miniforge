@@ -20,9 +20,11 @@
    file that cannot be read or written does. Claims from another process
    are the durability gate's."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.pipeline-run-store.interface :as run-store]
+   [ai.miniforge.pipeline-run-store.refusal :refer [explained]]
    [ai.miniforge.pipeline-run-store.run-fixtures
     :refer [admitted child-of-extract finish later stage-id start]]
    [ai.miniforge.pipeline-run-store.store-fixtures
@@ -93,6 +95,17 @@
             claim [run-store/start-run! run-store/resume-run!]]
       (is (= [:invalid-input :store/not-a-plan] (reason (claim (store) (assoc wanted :plan plan))))))
     (is (= before (files)))))
+
+(deftest ^{:stratum 0} test-a-refusal-keeps-a-write-the-ledger-could-not-undo
+  (let [undo    {:ledger/key [run-id] :ledger/detail :ledger/undo-failed}
+        written (anomaly/anomaly :unavailable "The write failed."
+                                 {:ledger/key [run-id] :ledger/detail :ledger/write-failed :ledger/undo undo})
+        refused (explained :result/not-written {:stage "Extract" :attempt 1} written)]
+    (is (= [:unavailable undo [run-id]]
+           [(:anomaly/type refused) (get-in refused [:anomaly/data :undo]) (get-in refused [:anomaly/data :file])]))
+    (is (not (contains? (:anomaly/data (explained :result/not-written {:stage "Extract" :attempt 1}
+                                                  (update written :anomaly/data dissoc :ledger/undo)))
+                        :undo)))))
 
 (deftest ^{:stratum 0} test-a-record-that-lost-its-state-is-kept
   (let [runs (ledger-store/file-ledger (io/file *dir* ".runs" "runs"))]

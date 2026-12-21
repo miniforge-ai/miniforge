@@ -34,6 +34,9 @@ Fourth part of #2424. The pipeline runner is the store's first user, and these a
    anomaly. For a result they also have the revision of the record that is missing or does not fit.
 5. The ledger gave only the revision for such a record, and only the key for a state file that holds another run. It
    now gives the path too.
+6. A refusal keeps what the ledger said of a write that it could not undo, under `:undo`: a later read may return
+   that write. A result that is missing, or is not the one its run recorded, is refused with the directory of the
+   execution's results and the newest record of the attempt that is still there.
 
 ## Testing Plan
 
@@ -45,6 +48,8 @@ Fourth part of #2424. The pipeline runner is the store's first user, and these a
    the revision of the one that does not fit.
 4. `store-test`: an untouched run is replaced and a started one is not. A cut state file is refused with its path and
    the reader's message.
+5. `store-test`: a refused write whose undo failed keeps the ledger's account of it. `result-test`: a changed or deleted
+   last record, and a deleted sole one, are refused with the directory and, when there is one, the newest revision.
 
 ## Deployment Plan
 
