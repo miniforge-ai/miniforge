@@ -1,0 +1,123 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(workflow): the phases after a DAG check the tasks' combined work
+
+## Overview
+
+When the plan splits a spec into a DAG, each task commits its work on its own
+branch. The phases after the DAG (verify, then review and release when they
+run) check the run's checkout, which held none of that work: verify tested the
+unchanged checkout and could pass a run whose combined output was broken.
+
+This change makes a finished DAG build one combined change and land it in the
+run's checkout before the next phase:
+
+- When the DAG succeeds, the branches of its leaf tasks (completed tasks no
+  other task depends on) are merged into one commit, with the merge a task
+  with several dependencies already gets.
+- `apply-dag-success` applies that commit's changes to the run's checkout,
+  uncommitted, all or nothing.
+- A merge or landing failure fails the run. A leaf with no branch in this run
+  (it finished in an earlier attempt of a resumed run) leaves its work out,
+  and a run that otherwise passes completes with warnings.
+
+## Motivation
+
+A `:simple` DAG run could report success while its final verify ran the test
+suite on the checkout it started from. The tasks' own verify phases each
+checked one task's branch, so nothing checked the tasks' work together.
+
+The old path meant to cover this, `execution-dag-sync`, never ran.
+`dag-task-execution` put each sub-workflow's worktree path on its result, but
+`workflow-result->dag-result` keeps only the task's id, description, status,
+artifacts, metrics, pull request and branch, so `dag-finalize` never saw any
+`:worktree-paths`. Had it run, it copied only uncommitted files, while each
+task commits its work.
+
+## Changes in detail
+
+- New `dag-combined-output` namespace:
+  - `leaf-task-ids`: completed tasks that no task in the plan depends on, in a
+    stable order. Each leaf's branch already holds its dependencies' work.
+  - `combine!`: merges the leaves' branches through
+    `dag-merge/merge-parent-branches!` under a synthetic task id
+    (`dag-combined-output`), so it gets the single-parent fast path, parent
+    collapse and conflict handling a fan-in task gets. Returns a `:ready` map
+    with the merge's branch and commit, `:unavailable` with the leaves the
+    run's branch registry lacks, the merge's anomaly, or nil when no task
+    completed.
+  - `land!`: diffs the combined commit against its merge base with the
+    checkout's HEAD, checks the patch with `git apply --check`, then applies
+    it. Binary changes, new files and deletions are carried. When the check
+    fails, the checkout is left as it was.
+  - `with-combined-output` and `land-combined!`, the two entry points below.
+- `dag-loop/execute-dag-loop`: a finished DAG's result carries
+  `:combined-output`.
+- `execution-dag/apply-dag-success`: lands `:combined-output` in
+  `:execution/worktree-path`. A merge or landing anomaly fails the run with an
+  `:execution/errors` entry and a response-chain failure
+  (`:anomalies.workflow/dag-combined-output-failed`). The DAG's artifacts,
+  spend and task pull requests are kept, as before. An unavailable output adds
+  a `:dag-combined-output-unavailable` entry and sets
+  `:execution/completed-with-warnings?`. That entry cannot become a later
+  phase's failure: each phase selects its failure from the errors recorded
+  after it started.
+- Removed: `execution-dag-sync`, its message keys, its tests in
+  `runner-extended-test`, and the `:worktree-path` / `:worktree-paths` carry
+  in `dag-task-execution` and `dag-finalize`.
+- New message keys: `:dag/combined-no-base`, `:dag/combined-does-not-apply`,
+  `:dag/combined-landing-failed`, `:dag/combined-unavailable`.
+- `docs/user-guide/phases.md`: the landing step and its two failure modes.
+
+### Behavior changes to note
+
+- After a DAG, the run's checkout holds the tasks' combined changes,
+  uncommitted, for the rest of the run and after it ends. A canonical run whose
+  tasks opened pull requests still skips its own review and release; those
+  pull requests are unchanged.
+- With more than one leaf, the combined merge leaves a namespaced ref for
+  `dag-combined-output` in the host repo, as each fan-in task's merge does. A
+  single leaf's branch is used as it is.
+- A checkout with its own uncommitted edits that clash with the tasks' changes
+  now fails the run instead of being checked without the tasks' work.
+
+## Testing plan
+
+- `dag-combined-output-test`, with real git in a temp repo that is both the
+  host repo and the run's checkout:
+  - leaves are the completed tasks nothing depends on; unknown ids are left
+    out
+  - a failed DAG, or one with no completed task, gets no combined output
+  - three task branches (one built on another) merge and land: a leaf's own
+    change, a dependency's change through its dependent, a new file and a
+    deletion; nothing is committed
+  - changes that clash with a local edit leave the checkout as it was
+  - a leaf with no registered branch makes the output unavailable and is named
+  - `apply-dag-success` lands the output before the next phase; a landing that
+    does not apply fails the run and keeps its spend and artifacts; an
+    unavailable output completes with warnings
+- `dag-delivered-run-test`: a landing failure in a run whose tasks opened pull
+  requests keeps those pull requests.
+- The workflow component's full test suite passes.
+
+## Deployment plan
+
+No migration. A run resumed from a checkpoint finds no branch for the tasks
+that finished before it, so it completes with warnings instead of checking a
+partial tree as if it were whole.
+
+## Related work
+
+Follows the change that makes a canonical run treat its tasks' pull requests as
+its delivery. Next: `:simple` gets a review phase after verify.
+
+## Checklist
+
+- [x] No commented-out tests
+- [x] New behavior has tests
+- [x] Docs updated (`docs/user-guide/phases.md`)
+- [x] Focused PR

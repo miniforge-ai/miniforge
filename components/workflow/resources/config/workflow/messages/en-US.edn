@@ -128,6 +128,10 @@
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
+  :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
+  :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
+  :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 
   ;; DAG sub-worktree sync into the parent worktree
   :dag.sync/git-failed

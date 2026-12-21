@@ -1,0 +1,141 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-combined-output
+  "What a finished DAG built, as one change to the run's checkout.
+
+   `combine!` merges the branches of the plan's leaf tasks (completed tasks
+   no other task depends on; each one's branch already holds its
+   dependencies' work) into one commit, with the merge a task with several
+   dependencies gets (`dag-merge`). `land!` applies that commit's changes
+   to the run's checkout, all or nothing, so the phases after the DAG check
+   what the tasks built together."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.messages :as messages]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} combined-task-id
+  "The task id the leaves' merge runs under. It names the merge's ref, so
+   it is a plain string."
+  "dag-combined-output")
+
+(defn ^{:stratum 0} leaf-task-ids
+  "TASKS-MAP's tasks in COMPLETED-IDS that no task in it depends on, in a
+   stable order."
+  [tasks-map completed-ids]
+  (let [depended-on (into #{} (mapcat :task/deps) (vals tasks-map))]
+    (->> completed-ids
+         (filter #(contains? tasks-map %))
+         (remove depended-on)
+         (sort-by str)
+         vec)))
+
+(defn ^{:stratum 0} git-failure
+  "The anomaly for a git step of `land!` that exited non-zero."
+  [type message-key params result]
+  (anomaly/anomaly type
+                   (messages/t message-key (assoc params :error (str/trim (str (:err result)))))
+                   {:git/exit (:exit result) :git/stderr (:err result)}))
+
+(defn ^{:stratum 0} changed-paths
+  "The paths `git diff --name-only` printed in OUT."
+  [out]
+  (vec (remove str/blank? (str/split-lines (str out)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} combine!
+  "The combined output of a DAG whose tasks in COMPLETED-IDS finished:
+
+   - `{:combined/status :ready :branch :commit-sha :combined/leaves}` once
+     the leaves' branches merge
+   - `{:combined/status :unavailable :combined/missing ids}` when a leaf has
+     no branch in CONTEXT's registry (it finished in an earlier attempt)
+   - the merge's anomaly when the branches do not merge
+   - nil when no task completed"
+  [context tasks-map completed-ids]
+  (let [leaves   (leaf-task-ids tasks-map completed-ids)
+        registry (some-> (:dag/branch-registry context) deref)
+        missing  (vec (remove #(dag/lookup-branch registry %) leaves))]
+    (cond
+      (empty? leaves) nil
+      (seq missing)   {:combined/status :unavailable :combined/missing missing}
+      :else
+      (let [merged (dag-merge/merge-parent-branches!
+                    context {:task/id combined-task-id :task/deps leaves})]
+        (if (dag/ok? merged)
+          (assoc (select-keys (:data merged) [:branch :commit-sha])
+                 :combined/status :ready
+                 :combined/leaves leaves)
+          merged)))))
+
+(defn ^{:stratum 1} land!
+  "Apply the changes COMBINED's commit made since its common ancestor with
+   WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
+   changes do not apply, the checkout is left as it was. Returns
+   `{:combined/files paths}` or an anomaly."
+  [worktree combined]
+  (let [sha  (:commit-sha combined)
+        base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
+    (if-not (zero? (:exit base))
+      (git-failure :conflict :dag/combined-no-base {:sha sha} base)
+      (let [from  (str/trim (:out base))
+            paths (merge-git/run-git worktree "diff" "--name-only" from sha)
+            patch (merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
+                                     "--src-prefix=a/" "--dst-prefix=b/" from sha :out-enc :bytes)]
+        (cond
+          (not (zero? (:exit paths))) (git-failure :fault :dag/combined-landing-failed {} paths)
+          (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
+          (empty? (changed-paths (:out paths))) {:combined/files []}
+          :else
+          (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
+            (if-not (zero? (:exit check))
+              (git-failure :conflict :dag/combined-does-not-apply {} check)
+              (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
+                (if (zero? (:exit applied))
+                  {:combined/files (changed-paths (:out paths))}
+                  (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} with-combined-output
+  "RESULT, a finished DAG's result, with its tasks' combined output under
+   :combined-output when the DAG succeeded and some task completed."
+  [result context tasks-map completed-ids]
+  (if-let [combined (and (:success? result) (combine! context tasks-map completed-ids))]
+    (assoc result :combined-output combined)
+    result))
+
+(defn ^{:stratum 2} land-combined!
+  "Land COMBINED, a DAG result's :combined-output, in WORKTREE. Returns nil
+   when there is nothing to land, `{:combined/files paths}` once landed,
+   COMBINED itself when it is :unavailable, or an anomaly: the merge's,
+   or the landing's."
+  [worktree combined]
+  (cond
+    (nil? combined)                                 nil
+    (anomaly/any-anomaly? combined)                 combined
+    (= :unavailable (:combined/status combined))    combined
+    :else                                           (land! worktree combined)))
+
+(comment ::dag-combined-output)
