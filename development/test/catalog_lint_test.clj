@@ -17,7 +17,6 @@
 ;; limitations under the License.
 (ns catalog-lint-test
   (:require [babashka.fs :as fs]
-            [babashka.process :as p]
             [catalog-lint :as lint]
             [clojure.test :refer [deftest is]]))
 
@@ -26,6 +25,32 @@
 (def ^{:stratum 0} command
   ["-Sdeps" (pr-str {:deps {'io.github.miniforge-ai/stratum-lint
                             {:git/sha lint/pin :deps/root "clojure"}}}) "-m" "stratum-lint.interface"])
+
+(deftest ^{:stratum 0} deadline-and-shutdown-reap-a-running-tool
+  (when (fs/executable? "/bin/sh")
+    (doseq [mode [:deadline :shutdown]]
+      (fs/with-temp-dir [root {:prefix "reap-"}]
+        (let [socket (str (fs/path root "s"))
+              record (str (fs/path root "pids"))
+              execute lint/execute!
+              fixture (fn [opts & _]
+                        (execute opts "/bin/sh" "-c"
+                                 "/bin/sleep 30 & pid=$!; echo $$ $pid > \"$1\"; wait $pid" "fixture" record))
+              client (promise)
+              request #(try (lint/connect! socket [false ["body"]]) (catch Exception _ :closed))]
+          (with-redefs [lint/execute! fixture lint/deadline-ms (if (= mode :deadline) 1500 30000)]
+            (lint/serve! socket "/tool"
+                         (fn []
+                           (deliver client (future (request)))
+                           (dotimes [_ 200] (when-not (fs/exists? record) (Thread/sleep 10)))
+                           (is (fs/exists? record))
+                           (when (= mode :deadline)
+                             (is (= :closed (deref @client 5000 :stalled)))))))
+          (is (= :closed (deref @client 2000 :stalled)))
+          (let [pids (mapv parse-long (re-seq #"\d+" (slurp record)))]
+            (is (= 2 (count pids)))
+            (doseq [pid pids]
+              (is (not (.isPresent (java.lang.ProcessHandle/of pid)))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -51,7 +76,7 @@
                          (do (spit copy "fixed") {:exit 0 :out ""})
                          {:exit 1 :out "0.clj:1:2: SL003 private details\n" :err "private"})))]
       (spit file "input")
-      (with-redefs [p/sh run-tool]
+      (with-redefs [lint/execute! run-tool]
         (lint/serve! socket "/tool"
                      (fn []
                        (is (thrown? Exception (lint/connect! socket [false []])))

@@ -22,12 +22,50 @@
             [cheshire.core :as json]
             [clojure.edn :as edn])
   (:import [java.io DataInputStream DataOutputStream]
+           [java.lang ProcessHandle]
            [java.net StandardProtocolFamily UnixDomainSocketAddress]
            [java.nio.channels Channels ServerSocketChannel SocketChannel]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} pin "ccde3a1182a3c68e6579a10bcc18506db3a5e469")
+
+(def ^{:stratum 0} deadline-ms 30000)
+
+(defn ^{:stratum 0} execute! [opts & command]
+  (let [child (apply p/process opts command)
+        ^Process proc (:proc child)]
+    (try
+      @child
+      (finally
+        ;; The caller interrupts this thread once. Stop descendants first so
+        ;; their parent can reap them, then reap the direct child ourselves.
+        (when (.isAlive proc)
+          (let [interrupted (Thread/interrupted)]
+            (try
+              (with-open [stream (.descendants proc)]
+                (let [children (vec (iterator-seq (.iterator stream)))]
+                  (doseq [^ProcessHandle handle (rseq children)] (.destroyForcibly handle))
+                  (when (seq children) (.waitFor proc 500 java.util.concurrent.TimeUnit/MILLISECONDS))
+                  (doseq [^ProcessHandle handle children :when (.isAlive handle)]
+                    (.get (.onExit handle) 1 java.util.concurrent.TimeUnit/SECONDS))))
+              (finally
+                (.destroyForcibly proc)
+                (.waitFor proc)
+                (when interrupted (.interrupt (Thread/currentThread)))))))))))
+
+(defn ^{:stratum 0} with-thread! [task run]
+  (let [thread (Thread. ^Runnable (bound-fn [] (try (task) (catch Exception _ nil))))]
+    (.start thread)
+    (try (run thread)
+         (finally
+           (.interrupt thread)
+           ;; Shutdown can coincide with the request deadline. Join through
+           ;; either interruption so cleanup finishes before the next accept.
+           (let [interrupted (volatile! (Thread/interrupted))]
+             (while (.isAlive thread)
+               (try (.join thread) (catch InterruptedException _ (vreset! interrupted true))))
+             (when @interrupted (.interrupt (Thread/currentThread))))))))
 
 (defn ^{:stratum 0} check! [ok]
   (when-not ok (throw (ex-info (str :catalog/invalid-lint-request) {}))))
@@ -61,7 +99,7 @@
       (let [names (mapv #(str % ".clj") (range (count contents)))
             files (mapv #(str (fs/path root %)) names)
             _ (run! (fn [[f body]] (spit f body :encoding "UTF-8")) (map vector files contents))
-            {:keys [exit out]} (apply p/sh {:dir root :env {"HOME" (str root)}}
+            {:keys [exit out]} (apply execute! {:dir root :env {"HOME" (str root)} :out :string :err :string}
                                       (str (fs/which "bb")) "-cp" classpath "-m" "stratum-lint.interface"
                                       (if fix? (cons "--fix" names) names))]
         (check! (#{0 1} exit))
@@ -94,16 +132,13 @@
 (defn ^{:stratum 2} serve! [path classpath run]
   (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
     (.bind listener (UnixDomainSocketAddress/of (str path)))
-    (let [server (future
-                   (while (.isOpen listener)
-                     (with-open [socket (.accept listener)]
-                       (let [reply (future (send! socket (inspect! classpath (receive! socket))))]
-                         ;; Malformed, stalled and broken requests close without a success response.
-                         (try (deref reply 30000 nil)
-                              (catch Exception _ nil)
-                              (finally (future-cancel reply)))))))]
-      (try (run)
-           (finally (future-cancel server))))))
+    (with-thread!
+      (fn []
+        (while (.isOpen listener)
+          (with-open [socket (.accept listener)]
+            (with-thread! #(send! socket (inspect! classpath (receive! socket)))
+                          (fn [^Thread thread] (.join thread (long deadline-ms)))))))
+      (fn [_] (run)))))
 
 (defn ^{:stratum 2} -main [& args]
   (System/exit (run-client! (partial connect! "/bridge/lint.sock") args)))
