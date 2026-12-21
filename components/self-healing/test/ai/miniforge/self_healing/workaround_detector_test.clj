@@ -20,7 +20,8 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.self-healing.home-test-support :as home]
    [ai.miniforge.self-healing.workaround-detector :as detector]
-   [ai.miniforge.self-healing.workaround-registry :as registry]))
+   [ai.miniforge.self-healing.workaround-registry :as registry]
+   [babashka.fs :as fs]))
 
 (use-fixtures :each home/with-temp-home)
 
@@ -84,6 +85,35 @@
       (is (false? (:success? result)))
       (is (string? (:message result)))
       (is (string? (:suggestion result))))))
+
+(deftest ^{:stratum 0} test-shell-command-is-suggested-not-run
+  (testing "Every bundled shell command is handed to the operator"
+    (let [patterns (filter #(= :shell-command (get-in % [:workaround :type])) detector/workaround-patterns)]
+      (is (seq patterns))
+      (doseq [{:keys [id workaround] :as pattern} patterns]
+        (testing id
+          (is (= {:success? false
+                  :applied? false
+                  :message (:description workaround)
+                  :suggestion (:command workaround)}
+                 (detector/apply-workaround pattern)))))))
+  (testing "Nothing runs, even when the pattern asks to be applied"
+    (fs/with-temp-dir [dir {}]
+      (let [made (fs/path dir "made")
+            command (str "touch " made)]
+        (with-redefs [detector/workaround-patterns
+                      [{:id :asks-to-run
+                        :regex "ask"
+                        :workaround {:type :shell-command
+                                     :command command
+                                     :description "Make a file"
+                                     :auto-apply true
+                                     :requires-sudo false}}]]
+          (is (= command (:suggestion (detector/detect-and-apply-workaround "ask")))))
+        (is (not (fs/exists? made)))
+        (is (= [{:success-count 0 :failure-count 0}]
+               (map #(select-keys % [:success-count :failure-count]) (registry/get-all-workarounds)))
+            "a suggestion counts as neither")))))
 
 (deftest ^{:stratum 0} test-detect-and-apply-full-flow
   (testing "Full detect and apply flow"
