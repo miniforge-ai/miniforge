@@ -49,6 +49,20 @@ references an operation, never provides an authorization decision. Disconnect do
 grant. Reattach after reauthentication and a new scoped read check. Avoid duplicate work across transport
 changes.
 
+### Inspection and reconnect
+
+Authorized list entries and operation snapshots identify a discoverable allocated target by `environmentId`
+(N3 reference). For clone this identifies the destination. Before allocation or without discovery, omit it.
+For a new intent, inspect via `GET /v1/environments/{id}` with the negotiated N3 snapshot header. After a
+fresh read check, return `environmentId` and current `revision` (monotonic integer) from one consistent read.
+Include `leaseId` and `leaseGeneration` together only for the authenticated holder of a current active lease
+with matching session and authority. Otherwise omit both. Never return bearer credentials. Disable caching.
+
+After reconnect or stale revision, reauthenticate and inspect again. For a new command copy `revision` to
+`expectedRevision` and supply both lease fields for fenced verbs. Without them refuse fenced calls.
+Retry uncertain intent with the original request and key. Never silently rebind it to a new generation.
+Test reconnect as holder, reader and revoked session, including rotation between inspection and dispatch.
+
 ### V1 mutation requests
 
 Send exactly one `Idempotency-Key` header (case-sensitive value of 1–128 ASCII letters, digits, underscores
