@@ -102,6 +102,8 @@
                                 [[:status :phase] "Running"]
                                 [[:spec :restartPolicy] "Always"]
                                 [[:status :containerStatuses 1 :state] {:running {}}]
+                                [[:status :containerStatuses 0 :state]
+                                 {:old/terminated {:exitCode 0 :containerID "containerd://stale"}}]
                                 [[:status :initContainerStatuses] []]
                                 [[:status :initContainerStatuses 0 :state] {:waiting {}}]
                                 [[:status :initContainerStatuses 0 :state :running] {}]

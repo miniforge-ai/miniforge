@@ -45,4 +45,25 @@
   (let [{:keys [host receipt live]} (fixture/scenario :vm)]
     (is (nil? (capsule/issue host receipt live)))))
 
+(deftest ^{:stratum 0} test-only-the-original-signed-pod-may-report-container-exits
+  (let [{:keys [host receipt live]} (fixture/scenario :k8s)
+        signed (capsule/issue host receipt live)
+        exit {"name" "task" "state" {"terminated" {"exitCode" 137 "containerID" "containerd://task"}}}
+        ended (-> live
+                  (assoc-in [:pod "metadata" "resourceVersion"] "29")
+                  (assoc-in [:pod "spec"] {"restartPolicy" "Never" "containers" [{"name" "task"}]})
+                  (assoc-in [:pod "status"] {"phase" "Failed" "containerStatuses" [exit]}))
+        unknown {:termination/status :unconfirmed}]
+    (is (= (assoc (select-keys signed [:capsule/id :capsule/generation :job-uid :pod-uid])
+                  :termination/status :containers-exited :pod/resource-version "29")
+           (capsule/observe-pod-exit host signed ended)))
+    (doseq [observed [live (dissoc ended :pod)
+                      (assoc-in ended [:pod "metadata" "uid"] "replacement")
+                      (assoc-in ended [:job "metadata" "uid"] "replacement")
+                      (assoc-in ended [:pod "status" "phase"] "Running")]]
+      (is (= unknown (capsule/observe-pod-exit host signed observed))))
+    (is (= unknown (capsule/observe-pod-exit host (dissoc signed :record/binding) ended)))
+    (is (= unknown (capsule/observe-pod-exit (update-in host [:attempt :authority/fence-generation] inc)
+                                             signed ended)))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-identity-test))
