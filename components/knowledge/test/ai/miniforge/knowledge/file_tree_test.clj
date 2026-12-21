@@ -87,6 +87,8 @@
     (fs/with-temp-dir [root {}]
       (write-files! root [(str (str/join (repeat deep-levels "d/")) "bottom")])
       (let [found (promise)]
-        (.start (Thread. nil #(deliver found (try (mapv fs/file-name (sut/files-under (fs/file root))) (catch Throwable t t)))
-                         "small stack" small-stack-bytes))
+        (doto (Thread. nil #(deliver found (try (mapv fs/file-name (sut/files-under (fs/file root))) (catch Throwable t t)))
+                       "small stack" small-stack-bytes)
+          (.setDaemon true)
+          (.start))
         (is (= ["bottom"] (deref found walk-timeout-ms :timed-out)))))))
