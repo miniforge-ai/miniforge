@@ -311,7 +311,6 @@
           pipeline (runner/build-pipeline workflow)
           context (ctx/create-context workflow {:task "Test"} {})
           dag-result {:artifacts []
-                      :worktree-paths []
                       :metrics {:tokens 0 :cost-usd 0.0}}
           result #_{:clj-kondo/ignore [:invalid-arity]}
                  (execution-dag/apply-dag-success context
@@ -540,7 +539,6 @@
     ;; that affects the other pipeline-running tests in this file.
     (let [context (ctx/create-context minimal-rollup-test-workflow {:task "Test"} {})
           dag-result {:artifacts []
-                      :worktree-paths []
                       :metrics dag-success-fixture-metrics}
           result #_{:clj-kondo/ignore [:invalid-arity]}
                  (execution-dag/apply-dag-success context dag-result nil
