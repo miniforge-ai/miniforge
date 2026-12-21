@@ -53,6 +53,19 @@
           interrupted? (do (session/cleanup-capsule-session! session) (Thread/interrupted))]
       (is (= [:rm "s-1"] @calls))
       (is (true? interrupted?))))
+  (testing "given a directory removal that answers an interrupt as data → the file removal runs with the flag clear, and it is set after"
+    (let [seen (atom nil)
+          _ (session/cleanup-capsule-session! {:exec! (fn [& _] (.interrupt (Thread/currentThread)) {:ok? false :error {:code :interrupted}})
+                                               :remove-session-files! (fn [& _] (reset! seen (.isInterrupted (Thread/currentThread))))
+                                               :dir "/tmp/x"})
+          interrupted? (Thread/interrupted)]
+      (is (= [false true] [@seen interrupted?]))))
+  (testing "given a directory removal that throws a JVM Error → it propagates, and the file removal does not run"
+    (let [removed (atom false)]
+      (is (thrown? LinkageError (session/cleanup-capsule-session! {:exec! (fn [& _] (throw (LinkageError. "fixture")))
+                                                                   :remove-session-files! (fn [& _] (reset! removed true))
+                                                                   :dir "/tmp/x"})))
+      (is (false? @removed))))
   (testing "given both steps working and no interrupt → none set afterwards"
     (session/cleanup-capsule-session! {:exec! (constantly {:ok? true}) :remove-session-files! (constantly {:ok? true}) :dir "/tmp/x"})
     (is (false? (Thread/interrupted)))))
@@ -96,18 +109,22 @@
         (is (some #{(str "rm -rf '" dir "'")} @log))))))
 
 (deftest ^{:stratum 2} test-the-cli-does-not-start-without-session-files
-  (testing "given no session-file writer in the context → refused before the body, the session removed"
+  (testing "given no session-file writer in the context → a terminal refusal, no body, nothing read, the session removed"
     (let [log (atom [])
           ran (atom false)
-          e   (try (session/with-session (governed-context log {}) (fn [_] (reset! ran true)))
-                   nil
-                   (catch clojure.lang.ExceptionInfo e e))]
-      (is (= (messages/t :artifact-session/session-files-fn-missing) (ex-message e)))
-      (is (= {:missing :execution/write-session-files-fn :component :agent/artifact-session} (ex-data e)))
+          {:keys [llm-result] :as r} (session/with-session (governed-context log {}) (fn [_] (reset! ran true)))]
+      (is (= [false "session-files-refused" (messages/t :artifact-session/session-files-fn-missing)]
+             [(:success llm-result) (get-in llm-result [:error :type]) (get-in llm-result [:error :message])]))
+      (is (= [:fault {:missing :execution/write-session-files-fn :component :agent/artifact-session}]
+             ((juxt :anomaly/type :anomaly/data) (:anomaly llm-result))))
+      (is (session/allowlist-refused? llm-result))
+      (is (= [nil {} :capsule] ((juxt :artifact :worktree-artifacts :session-mode) r)))
       (is (false? @ran))
-      (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))))
+      (is (= 1 (count (filter #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))) "removed once")
+      (is (not-any? #(str/starts-with? % "cat ") @log) "nothing read")))
   (doseq [[written reason] (concat [[{:ok? false :error {:code :pod-not-found :message "no pod"}} "no pod"]
                                     [{:ok? false :error {:code :pod-not-found :message "no pod"} :data {:dir "/x"}} "no pod"]
+                                    [{:ok? false :error {:message nil}} (pr-str {:ok? false :error {:message nil}})]
                                     [{:ok? true :data {}} (pr-str {:ok? true :data {}})]]
                                    (for [d ["/workspace/.cfg" "/workspace" "cfg" "/./workspace//x"]]
                                      [{:ok? true :data {:dir d}} (messages/t :artifact-session/session-files-in-checkout {:dir d})]))]
@@ -116,15 +133,18 @@
             calls (atom [])
             ran   (atom false)
             fns   (assoc (support/session-files-context calls) :execution/write-session-files-fn (constantly written))
-            e     (try (session/with-readonly-session (governed-context log fns) (fn [_] (reset! ran true)))
-                       nil
-                       (catch clojure.lang.ExceptionInfo e e))
+            r     (session/with-readonly-session (governed-context log fns) (fn [_] (reset! ran true)))
             [[op session-id]] @calls]
-        (is (= (messages/t :artifact-session/session-files-failed {:reason reason}) (ex-message e)))
-        (is (= {:component :agent/artifact-session :error (:error written)} (ex-data e)))
+        (is (= [false (messages/t :artifact-session/session-files-failed {:reason reason})]
+               [(get-in r [:llm-result :success]) (get-in r [:llm-result :error :message])]))
+        (is (= {:component :agent/artifact-session :error (:error written)} (get-in r [:llm-result :anomaly :anomaly/data])))
+        (is (= #{:llm-result :codex-answers :codex-answer-log} (set (keys r))))
         (is (false? @ran))
         (is (= [:remove 1] [op (count @calls)]) "only the removal ran")
         (is (some #{(str "rm -rf '/tmp/miniforge-artifacts-" session-id "'")} @log) "of this session"))))
+  (testing "given a writer that answers with a sibling of the checkout (/workspace2/cfg) → the body runs"
+    (let [fns (assoc (support/session-files-context (atom [])) :execution/write-session-files-fn (constantly {:ok? true :data {:dir "/workspace2/cfg"}}))]
+      (is (= :ran (:llm-result (session/with-readonly-session (governed-context (atom []) fns) (fn [_] :ran)))))))
   (testing "given a writer that throws → its exception, the session removed"
     (let [log   (atom [])
           calls (atom [])

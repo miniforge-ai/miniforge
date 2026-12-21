@@ -25,20 +25,31 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
 2. `write-capsule-mcp-config!` writes `mcp-config.json` and `claude-settings.json` with the writer, under the
    session id, and points the CLI at the directory the writer returns (`:config-dir`, `:mcp-config-path`,
    the settings path). It no longer writes them with `cat` through the executor's shell.
-3. The session refuses to start the agent CLI, and removes what it made, when:
+3. The session does not start the agent CLI, and removes what it made, when:
    1. The context has no writer: `:artifact-session/session-files-fn-missing`.
    2. The writer fails or returns no directory: `:artifact-session/session-files-failed`, with the writer's
-      reason.
+      message as the reason, or the whole result when it has no message (a nil `:message` included).
    3. The writer returns a directory in the checkout (the capsule workdir or under it, compared by path
       elements once both are normalized), or a relative one, which the CLI would resolve against the
       checkout: the same key, with `:artifact-session/session-files-in-checkout` as the reason.
-   4. The writer throws: its exception.
 
-   The session's own refusals are thrown with `throw+` (rule 211): `ex-message` is the catalog message and
-   `ex-data` the data map (`:component`, and `:missing` or the writer's `:error`).
+   None of these throws (rule 005). `write-capsule-mcp-config!` puts a failed LLM response on the session
+   as `:refusal`: `{:success false :error {:type "session-files-refused" :message m} :anomaly <:fault>}`,
+   whose anomaly data holds `:component` and `:missing` or the writer's `:error`. `with-session` and
+   `with-readonly-session` return it as `:llm-result` and do not call the body or read the session: no
+   artifact, no worktree artifacts, context reads or answers (`:codex-answer-log :absent`); `with-session`
+   also returns the pre-session snapshot and `:session-mode :capsule`. `readers/allowlist-refused?` reads
+   this refusal as terminal, as it reads the Cursor allowlist refusal, so the implementer collects no files,
+   and the reviewer (no enumeration retry) and curator treat it as a refusal. No caller runs a submission
+   retry on it: `submission-retry?` and the planner's check need usable content, and the refusal has none.
+   The planner, tester and releaser get it as a failed LLM result through `normalize-llm-result`.
+
+   A writer that throws is an unexpected failure: the session is removed and the exception propagates.
 4. `cleanup-capsule-session!` removes the writable directory, then the session files. The second step runs
    when the first throws an exception or is interrupted, not when it throws a JVM Error, which propagates at
-   once. An interrupt during either is set again on the thread afterwards.
+   once. The OCI and Kubernetes transports answer an interrupt as data and set the thread's flag again; the
+   flag is cleared after each step, so the second step's interruptible removal runs, and an interrupt during
+   either is set again on the thread afterwards.
 5. The hook's Bash deny list refuses a command naming `miniforge-artifacts-`, absolute or relative. The writable
   directory is
    outside the checkout, so the file tools already refuse it; the old `.miniforge-session/` Bash pattern kept
@@ -72,6 +83,11 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
 5. The session trusts the writer's directory once it is absolute and outside the checkout. That it is
    read-only to the agent rests on the executor's `write-session-files!` (the OCI session mount PR); these
    tests stub the writer.
+6. A writer that throws still ends the session with that exception, after removing it, rather than with a
+   refusal: no executor's writer throws on an expected failure, so a throw is a defect to surface.
+7. When the writer put the files in the checkout and the context has no `:remove-session-files!`, the
+   session is refused but the files stay in the checkout until the capsule is released, where `git add -A`
+   would stage them. The executors' writers (the OCI session mount PR) write outside the checkout.
 
 ## Testing Plan
 
@@ -84,17 +100,20 @@ call and answer as the executors do):
    the writer returned; the context server is `bb miniforge context-server --artifact-dir <dir>` with
    `<dir>` under `/tmp/miniforge-artifacts-`; nothing writes either file through the shell; both are
    removed afterwards.
-2. No writer: refused before the body, with the catalog message and data map, and the session removed. A writer that
-   fails (also with a directory), answers ok with no directory, or answers with a directory in the checkout
-   (`/workspace/.cfg`, `/workspace`, `cfg`, `/./workspace//x`): refused with its reason and the writer's `:error` in
-   `ex-data`, only the removal ran, and that
-   session's directory removed. A writer that
-   throws: its exception, and the session removed.
+2. No writer: a terminal refusal (`allowlist-refused?`) with the catalog message, a `:fault` anomaly with
+   `:missing`, empty artifacts, no body, nothing read, and the session removed once. A writer that fails
+   (also with a directory, or with a nil message), answers ok with no directory, or answers with a directory
+   in the checkout (`/workspace/.cfg`, `/workspace`, `cfg`, `/./workspace//x`): the refusal with its reason
+   and the writer's `:error` in the anomaly data, only the removal ran, that session's directory removed,
+   and `with-readonly-session` returns only its three keys. A sibling of the checkout (`/workspace2/cfg`) is
+   accepted and the body runs. A writer that throws: its exception, and the session removed.
 3. On a real git checkout with a host stand-in for the capsule, `git add -A` after the session wrote its
    files and outputs stages nothing (`git status` exits 0 with no output; no global excludes file).
 4. Cleanup whose directory removal throws still removes the session files, and an interrupt during that
-   removal is set on the thread afterwards (the test first checks that no interrupt is set). Cleanup with no
-   failure and no interrupt leaves none set.
+   removal is set on the thread afterwards (the test first checks that no interrupt is set). A directory
+   removal that sets the flag and answers with a failure: the file removal runs with the flag clear, and the
+   flag is set afterwards. A directory removal that throws a JVM Error: it propagates and the file removal
+   does not run. Cleanup with no failure and no interrupt leaves none set.
 5. `tool-policy-test`: a Bash write to `/tmp/miniforge-artifacts-s-1/artifact.edn` is denied, and one to
    `miniforge-artifacts-s-1/artifact.edn` after `cd /tmp`.
 
@@ -109,11 +128,11 @@ the files from the writer.
 
 These ran under babashka on the head after merging main (`3f74ffcc2`); CI runs the brick suite on the JVM.
 
-1. agent brick suite: 74 of 74 namespaces, 721 tests, 3722 assertions passed, 0 failures, 1 error:
+1. agent brick suite: 74 of 74 namespaces, 721 tests, 3742 assertions passed, 0 failures, 1 error:
    `invoke-catch-rethrows-errors`, which constructs a `StackOverflowError` by reflection; babashka's
    native image has no reflection entry for it. This PR does not change that test or the code it covers.
 2. The cli `capsule-mcp-command-test`: 2 tests, 5 assertions, 0 failures.
-3. 18 mutants, each run against the tests that cover it, all killed:
+3. 29 mutants, each run against the tests that cover it, all killed:
    1. A failed write that still starts the CLI.
    2. A missing writer replaced by one that reports success.
    3. A failed write that leaves the session in place.
@@ -128,16 +147,29 @@ These ran under babashka on the head after merging main (`3f74ffcc2`); CI runs t
    12. The `/tmp/miniforge-artifacts-` Bash pattern removed.
    13. Cleanup that always sets the interrupt.
    14. A relative directory accepted.
-   15. The checkout compared as text (`/./workspace//x` accepted).
+   15. The paths compared without normalizing (`/./workspace//x` accepted).
    16. The Bash pattern only for the absolute path.
-   17. The missing-writer refusal thrown without `:missing`.
-   18. The failed-write refusal thrown without the writer's `:error`.
+   17. The missing-writer refusal without `:missing` in its anomaly data.
+   18. The failed-write refusal without the writer's `:error`.
+   19. `with-session` running the body despite a refusal.
+   20. `with-readonly-session` running the body despite a refusal.
+   21. A nil writer message taken as no refusal (`get-in` with a default).
+   22. Cleanup keeping an interrupt the first step answered as data.
+   23. `allowlist-refused?` not reading the session-file refusal.
+   24. A refused session cleaned up twice.
+   25. A refused session left in place.
+   26. `with-readonly-session` returning the full `with-session` map on a refusal.
+   27. A refused session that still reads its outputs.
+   28. The checkout compared as a text prefix (`/workspace2/cfg` refused).
+   29. Cleanup that runs the file removal before rethrowing a JVM Error.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 601 of 600 reportable lines. The last lines are merge-gate fixes: the two new throws moved
-to `throw+` (rule 211), with two `ex-data` assertions that check their payloads. Moving those assertions to another PR
-would leave this PR's throws untested.
+MINIFORGE_PR_BUDGET_OVERRIDE: 666 of 600 reportable lines. The lines past 600 are merge-gate fixes: rule 005 (the
+session-file refusals are returned as a failed LLM result, not thrown, and both session runners short-circuit on them),
+rule 211, Copilot's findings (a nil writer message, an interrupt answered as data during cleanup), and two tests a fresh
+review found missing (a sibling of the checkout is accepted; a JVM Error skips the file removal). Splitting them off
+would leave this PR throwing on an expected failure or its fixes untested.
 
 ## Deployment Plan
 

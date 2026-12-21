@@ -145,11 +145,21 @@
                   {:missing :execution/execute-fn
                    :component :agent/artifact-session})))
 
-(defn- ^{:stratum 0} missing-session-files-fn!
-  []
-  (throw+ {:missing :execution/write-session-files-fn
-           :component :agent/artifact-session}
-          (msg/t :artifact-session/session-files-fn-missing)))
+(defn- ^{:stratum 0} session-files-refusal
+  "The failed LLM response a governed session returns, with catalog
+   `message`, when its session files were not written: the agent CLI never
+   started (`readers/allowlist-refused?` reads it as terminal)."
+  [message data]
+  {:success false
+   :error   {:type "session-files-refused" :message message}
+   :anomaly (anomaly/anomaly :fault message (assoc data :component :agent/artifact-session))})
+
+(defn- ^{:stratum 0} refused-session-result
+  "What `with-session` returns for a governed `session` refused before its
+   CLI started (`:refusal`): nothing is read from the session."
+  [session]
+  {:llm-result (:refusal session) :artifact nil :worktree-artifacts {} :context-misses nil :context-reads nil
+   :codex-answers nil :codex-answer-log :absent :pre-session-snapshot (:pre-session-snapshot session) :session-mode :capsule})
 
 (defn- ^{:stratum 0} in-checkout?
   "True when `dir` is relative (the CLI resolves it in the checkout), or is
@@ -182,7 +192,10 @@
                            ;; `Object`, not `Exception`: try+ matches an ex-info
                            ;; by its data map, so a class selector would let it
                            ;; escape and replace the outcome of the session.
-                           (catch Object _ nil)))]
+                           (catch Object _ nil))
+                         ;; An executor that answers an interrupt as data sets
+                         ;; the flag again; clear it so the next step runs.
+                         (when (Thread/interrupted) (vreset! new-interrupt? true)))]
     (try
       (step! #((:exec! session) (:executor session) (:environment-id session)
                                 (str "rm -rf " (file-artifacts/shell-quote (:dir session)))
@@ -484,12 +497,13 @@
    checkout. The context server and the hook run `bb miniforge`
    (`context-server` is the CLI subcommand; `mcp-context-server` is only a
    bb task name). The server's artifact dir is the session's writable
-   `:dir`. Throws, after removing the session, when the files cannot be
-   written or the writer put them in the checkout: the CLI must not run
-   without them, nor with config the agent can change."
+   `:dir`. When there is no writer, the files cannot be written, or the
+   writer put them in the checkout, the session is removed and gets a
+   `:refusal` (`session-files-refusal`) in place of its config: the CLI
+   must not run without them, nor with config the agent can change. A
+   writer that throws removes the session and the exception propagates."
   [session]
-  (let [write!     (or (:write-session-files! session)
-                       (do (cleanup-capsule-session! session) (missing-session-files-fn!)))
+  (let [write!     (:write-session-files! session)
         mcp-config (json/generate-string
                     {"mcpServers" {"context" {"command" "bb"
                                               "args"    ["miniforge" "context-server" "--artifact-dir" (:dir session)]}}}
@@ -499,27 +513,30 @@
                                           hook-cmd (cli-config/role-allowed-tools (:role session)))
                                          {:pretty true})
         ;; A writer that throws, not only one that fails, removes the session.
-        written    (try+ (write! (:executor session) (:environment-id session) (:session-id session)
-                                 {"mcp-config.json" mcp-config "claude-settings.json" settings})
-                         (catch Object _ (cleanup-capsule-session! session) (throw+)))
+        written    (when write!
+                     (try+ (write! (:executor session) (:environment-id session) (:session-id session)
+                                   {"mcp-config.json" mcp-config "claude-settings.json" settings})
+                           (catch Object _ (cleanup-capsule-session! session) (throw+))))
         config-dir (get-in written [:data :dir])
         ;; The checkout is agent-writable, so config there could be changed.
+        reason     (cond
+                     (not (and (:ok? written) config-dir)) (or (get-in written [:error :message]) (pr-str written))
+                     (in-checkout? config-dir (:workdir session)) (msg/t :artifact-session/session-files-in-checkout {:dir config-dir}))
         refusal    (cond
-                     (not (and (:ok? written) config-dir)) (get-in written [:error :message] (pr-str written))
-                     (in-checkout? config-dir (:workdir session)) (msg/t :artifact-session/session-files-in-checkout {:dir config-dir}))]
-    (when refusal
-      (cleanup-capsule-session! session)
-      (throw+ {:component :agent/artifact-session
-               :error     (:error written)}
-              (msg/t :artifact-session/session-files-failed {:reason refusal})))
-    (assoc session
-           :config-dir config-dir
-           :mcp-config-path (str config-dir "/mcp-config.json")
-           :mcp-allowed-tools mcp-tools
-           :supervision {:hook-eval-cmd hook-cmd
-                         :settings-path (str config-dir "/claude-settings.json")
-                         :opencode-permission (tool-supervisor/opencode-permission (:role session))
-                         :policy :workspace-write})))
+                     (nil? write!) (session-files-refusal (msg/t :artifact-session/session-files-fn-missing)
+                                                          {:missing :execution/write-session-files-fn})
+                     reason        (session-files-refusal (msg/t :artifact-session/session-files-failed {:reason reason})
+                                                          {:error (:error written)}))]
+    (if refusal
+      (do (cleanup-capsule-session! session) (assoc session :refusal refusal))
+      (assoc session
+             :config-dir config-dir
+             :mcp-config-path (str config-dir "/mcp-config.json")
+             :mcp-allowed-tools mcp-tools
+             :supervision {:hook-eval-cmd hook-cmd
+                           :settings-path (str config-dir "/claude-settings.json")
+                           :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                           :policy :workspace-write}))))
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
@@ -824,7 +841,7 @@
 
    Use when an agent needs cached reads (context_read/grep/glob) for
    exploration but does not write files. The hook's role comes from
-   `context` as for `with-session`."
+   `context`, and a governed refusal is returned, as for `with-session`."
   [context body-fn]
   (let [run (fn [session read-answers-fn cleanup-fn]
               (try
@@ -835,10 +852,12 @@
                    :codex-answer-log answer-log})
                 (finally (cleanup-fn session))))]
     (if (governed? context)
-      (run (-> (apply create-capsule-session! (governed-session-args context))
-               (assoc :role (:agent/role context))
-               write-capsule-mcp-config!)
-           read-capsule-codex-answers cleanup-capsule-session!)
+      (let [session (-> (apply create-capsule-session! (governed-session-args context))
+                        (assoc :role (:agent/role context))
+                        write-capsule-mcp-config!)]
+        (if (:refusal session)
+          (select-keys (refused-session-result session) [:llm-result :codex-answers :codex-answer-log])
+          (run session read-capsule-codex-answers cleanup-capsule-session!)))
       (let [workdir (:execution/worktree-path context)
             session (-> (if workdir
                           (create-session! {:workdir workdir
@@ -867,13 +886,17 @@
 
    Returns normalized map:
    {:llm-result :artifact :worktree-artifacts :context-misses :context-reads
-    :codex-answers :codex-answer-log :pre-session-snapshot :session-mode}"
+    :codex-answers :codex-answer-log :pre-session-snapshot :session-mode}
+   A governed session whose session files were not written returns its
+   refusal as `:llm-result` without calling `body-fn` or reading anything."
   [context body-fn]
     (if (governed? context)
-      (run-session (-> (apply create-capsule-session! (governed-session-args context))
-                       (assoc :role (:agent/role context))
-                       write-capsule-mcp-config!)
-                   body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)
+      (let [session (-> (apply create-capsule-session! (governed-session-args context))
+                        (assoc :role (:agent/role context))
+                        write-capsule-mcp-config!)]
+        (if (:refusal session)
+          (refused-session-result session)
+          (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)))
     (let [workdir (:execution/worktree-path context)
           session (-> (if workdir
                         (create-session! {:workdir workdir
