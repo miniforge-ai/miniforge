@@ -24,6 +24,7 @@
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.interface :as scanner]
@@ -75,8 +76,8 @@
    (let [calls (atom []) write symlink/write-in-repo!]
      (with-redefs-fn (merge {#'pr-doc/today-str          (constantly "2026-01-01")
                              #'git/clean-tree?           (constantly true)
-                             #'git/reset-to-origin-main! (fn [& _] nil)
-                             #'git/create-rule-branch!   (fn [& _] nil)
+                             #'git/reset-to-origin-main! (constantly true)
+                             #'git/create-rule-branch!   (constantly true)
                              #'git/start-ref             (fn [_] [:branch "main"])
                              #'git/return-to!            (fn [& _] true)
                              #'git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})
@@ -211,6 +212,50 @@
                              (fn [root file text] (if (= "tracked" text) (symlink/refusal file) (write root file text))))]
             (is (= [[doc :symlink] [doc :commit-failed] ["." :rollback-failed]]
                    (refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] stubs)))))))))))
+
+(deftest ^{:stratum 1} a-pr-doc-path-linked-before-its-delete-ends-the-run-test
+  (fx/with-fixture
+    (fn [{:keys [base repo outside]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [doc     "docs/pull-requests/2026-01-01-fix-210-first-rule.md"
+            relink! #(do (.renameTo (io/file repo "docs/pull-requests") (io/file base "moved"))
+                         (fx/link! repo "docs/pull-requests" outside))
+            stubs   {#'git/git! (fn [_ & args]
+                                  (when (some #{"commit"} args) (relink!))
+                                  {:exit (if (some #{"commit"} args) 1 0) :out ""})}
+            tasks   [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]]
+        (spit (io/file outside (.getName (io/file doc))) "outside")
+        (is (= [[doc :symlink] [doc :commit-failed] ["." :rollback-failed]]
+               (refused-as (:result (run-execute repo tasks stubs)))))
+        (is (= "outside" (slurp (io/file outside (.getName (io/file doc))))) "not deleted through the link")
+        (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))
+
+(deftest ^{:stratum 1} a-pr-doc-write-that-fails-part-way-is-undone-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [part {#'pr-doc/write-pr-doc! (fn [root path _]
+                                           (io/make-parents (io/file root path))
+                                           (spit (io/file root path) "part")
+                                           (anomaly/anomaly :fault "failed" {:file path :reason :io-error}))}
+            run  #(refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] part)))]
+        (is (= [[doc-path :io-error]] (run)))
+        (is (not (.exists (io/file repo doc-path))) "a doc the run created is deleted")
+        (spit (io/file repo doc-path) "tracked")
+        (is (= [[doc-path :io-error]] (run)))
+        (is (= "tracked" (slurp (io/file repo doc-path))) "a doc HEAD tracks gets its text back")
+        (is (= fx/source (slurp (io/file repo "regular.clj"))))))))
+
+(deftest ^{:stratum 1} a-checkout-git-does-not-make-patches-nothing-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [tasks [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
+            run   #(let [{:keys [result calls]} (run-execute repo tasks %)] [(refused-as result) calls])]
+        (is (= [[["." :reset-failed]] []] (run {#'git/reset-to-origin-main! (constantly false)}))
+            "a failed reset to origin/main ends the run")
+        (is (= [[["." :branch-failed] ["." :branch-failed]] []]
+               (run {#'git/create-rule-branch! (constantly false)}))
+            "a failed branch checkout refuses its rule only")))))
 
 (deftest ^{:stratum 1} a-pr-doc-path-that-cannot-be-read-is-refused-before-patching-test
   (fx/with-fixture

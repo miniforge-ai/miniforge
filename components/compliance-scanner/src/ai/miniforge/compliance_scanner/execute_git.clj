@@ -52,16 +52,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} reset-to-origin-main!
-  "Detach HEAD at origin/main, giving a clean base for the next rule branch."
+  "Detach HEAD at origin/main, giving a clean base for the next rule branch.
+   True when git checked it out. `--no-overwrite-ignore`: git otherwise
+   overwrites a file the current branch ignores, at a path origin/main
+   tracks, and `clean-tree?` does not see ignored files."
   [repo-path]
   (git! repo-path "fetch" "origin" "main" "--quiet")
-  (git! repo-path "checkout" "--detach" "origin/main"))
+  (zero? (:exit (git! repo-path "checkout" "--no-overwrite-ignore" "--detach" "origin/main"))))
 
 (defn ^{:stratum 1} create-rule-branch!
-  "Create and checkout a new branch from origin/main. Deletes if already exists."
+  "Create and checkout a new branch from origin/main. Deletes if already exists.
+   True when git checked it out. HEAD is at origin/main already
+   (`reset-to-origin-main!`), so no file changes."
   [repo-path branch]
   (git! repo-path "branch" "-D" branch)  ;; safe to fail if absent
-  (git! repo-path "checkout" "-b" branch "origin/main"))
+  (zero? (:exit (git! repo-path "checkout" "-b" branch "origin/main"))))
 
 (defn ^{:stratum 1} in-head?
   "True when HEAD in repo-path tracks `path`, a repo-relative file path."

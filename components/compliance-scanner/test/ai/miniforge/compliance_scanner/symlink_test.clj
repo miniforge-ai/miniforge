@@ -93,8 +93,8 @@
   [repo files]
   (let [calls (atom [])]
     (with-redefs [git/clean-tree?           (constantly true)
-                  git/reset-to-origin-main! (fn [& _] nil)
-                  git/create-rule-branch!   (fn [& _] nil)
+                  git/reset-to-origin-main! (constantly true)
+                  git/create-rule-branch!   (constantly true)
                   git/start-ref             (fn [_] [:branch "main"])
                   git/return-to!            (fn [& _] true)
                   git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})

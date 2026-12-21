@@ -92,15 +92,18 @@
   "Put the PR doc path back as it was before the run wrote it: `before`'s
    text, which HEAD tracks, or no file when `before` is nil, so only a doc
    this run created is deleted. Written back rather than checked out, it
-   does not depend on the index. Returns the anomaly when it is not put
-   back."
+   does not depend on the index. The delete runs only when no link lies on
+   the path (`symlink/create-refusal`): a delete follows a linked `docs` or
+   `docs/pull-requests`, which the git commands give time to put in place.
+   Returns the anomaly when it is not put back."
   [repo-path pr-doc-path before]
   (if before
     (symlink/write-in-repo! repo-path pr-doc-path before)
-    (try (io/delete-file (io/file (str repo-path) pr-doc-path)) nil
-         (catch java.io.IOException e
-           (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
-                            {:file pr-doc-path :reason :io-error})))))
+    (or (symlink/create-refusal repo-path pr-doc-path)
+        (try (java.nio.file.Files/deleteIfExists (.toPath (io/file (str repo-path) pr-doc-path))) nil
+             (catch java.io.IOException e
+               (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
+                                {:file pr-doc-path :reason :io-error}))))))
 
 (defn- ^{:stratum 0} rollback-refusal
   "The `:fault` anomaly for rule `rule-id`, a fix of which was not undone:
@@ -109,10 +112,22 @@
   (anomaly/anomaly :fault (msg/t :execute/rollback-failed {:rule rule-id})
                    {:file "." :reason :rollback-failed :rule/id rule-id}))
 
+(defn- ^{:stratum 0} checkout-refusal
+  "The `:fault` anomaly for rule `rule-id` when git did not check out
+   `ref`, as when a file the current branch ignores sits at a path `ref`
+   tracks: no file is patched. `reason` is `:reset-failed` for origin/main,
+   on which `execute!` stops, as git left the repo where it was, or
+   `:branch-failed` for the rule's branch."
+  [rule-id ref reason]
+  (anomaly/anomaly :fault (msg/t :execute/checkout-failed {:rule rule-id :ref ref})
+                   {:file "." :reason reason :rule/id rule-id :ref ref}))
+
 (defn- ^{:stratum 0} halts?
-  "True when rule outcome `outcome` holds a `rollback-refusal`."
+  "True when rule outcome `outcome` holds a `rollback-refusal`, or a
+   `checkout-refusal` for origin/main."
   [outcome]
-  (boolean (some #(= :rollback-failed (get-in % [:anomaly/data :reason])) (:files-refused outcome))))
+  (boolean (some #(#{:rollback-failed :reset-failed} (get-in % [:anomaly/data :reason]))
+                 (:files-refused outcome))))
 
 (defn- ^{:stratum 0} dirty-refusal
   "The `:conflict` anomaly for a repo with uncommitted changes or untracked
@@ -230,48 +245,57 @@
    :files-refused and no file is patched. When the write itself fails after
    patching, or git does not commit the fix (`commit-rule!`), as for a
    patched file git ignores, its anomaly joins :files-refused and each
-   patched file is restored (`restore-patched!`), and after a failed commit
-   the PR doc path too (`restore-doc!`, from `doc-before`). A file not
+   patched file is restored (`restore-patched!`), and after a failed write
+   or commit the PR doc path too (`restore-doc!`, from `doc-before`): a
+   write can fail part way, after truncating the doc. A file not
    restored is refused too, and it or an index git did not reset adds a
    `rollback-refusal` on which `execute!` stops. Either way no push or PR
    is made, so nothing is counted as fixed. A branch git did not push, or
    whose PR `gh pr create` did not open, adds its refusal and counts
-   nothing."
+   nothing. When git does not check out origin/main or the rule's branch,
+   its `checkout-refusal` is the only refusal and nothing is patched."
   [repo-path rule-id category title tasks]
-  (let [branch (git/branch-slug category title)]
-    (git/reset-to-origin-main! repo-path)
-    (git/create-rule-branch! repo-path branch)
-    (let [pr-doc-path (pr-doc/pr-doc-filename category title)
-          created     (symlink/create-refusal repo-path pr-doc-path)
-          before      (when-not created (doc-before repo-path pr-doc-path))
-          unwritable  (or created
-                          (when (anomaly/anomaly? before) before)
-                          (when (and before (not (git/in-head? repo-path pr-doc-path)))
-                            (doc-exists-refusal pr-doc-path)))
-          auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
-          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
-          written     (when (seq patched)
-                        (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
-          doc-refused (or unwritable (when (anomaly/anomaly? written) written))
-          commit      (when (string? written) (commit-rule! repo-path category title patched pr-doc-path))
-          committed?  (= :committed commit)
-          failed      (or doc-refused (when (and commit (not committed?)) (commit-refusal rule-id pr-doc-path)))
-          unrestored  (when failed
-                        (cond-> (restore-patched! repo-path patched)
-                          commit (into (keep identity) [(restore-doc! repo-path pr-doc-path before)])))
-          halted?     (or (seq unrestored) (= :index-left commit))
-          opened      (when committed?
-                        (push-and-open-pr! repo-path rule-id branch category title patched pr-doc-path))
-          refusals    (cond-> (into refused unrestored)
-                        failed                    (conj failed)
-                        halted?                   (conj (rollback-refusal rule-id))
-                        (anomaly/anomaly? opened) (conj opened))]
-      (merge {:rule/id          rule-id
-              :branch           branch
-              :violations-fixed 0
-              :files-changed    0
-              :files-refused    refusals}
-             (when-not (anomaly/anomaly? opened) opened)))))
+  (let [branch (git/branch-slug category title)
+        moved  (cond
+                 (not (git/reset-to-origin-main! repo-path))
+                 (checkout-refusal rule-id "origin/main" :reset-failed)
+
+                 (not (git/create-rule-branch! repo-path branch))
+                 (checkout-refusal rule-id branch :branch-failed))]
+    (if moved
+      {:rule/id rule-id :branch branch :violations-fixed 0 :files-changed 0 :files-refused [moved]}
+      (let [pr-doc-path (pr-doc/pr-doc-filename category title)
+            created     (symlink/create-refusal repo-path pr-doc-path)
+            before      (when-not created (doc-before repo-path pr-doc-path))
+            unwritable  (or created
+                            (when (anomaly/anomaly? before) before)
+                            (when (and before (not (git/in-head? repo-path pr-doc-path)))
+                              (doc-exists-refusal pr-doc-path)))
+            auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
+            {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
+            written     (when (seq patched)
+                          (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
+            doc-refused (or unwritable (when (anomaly/anomaly? written) written))
+            commit      (when (string? written) (commit-rule! repo-path category title patched pr-doc-path))
+            committed?  (= :committed commit)
+            failed      (or doc-refused (when (and commit (not committed?)) (commit-refusal rule-id pr-doc-path)))
+            attempted?  (or commit (anomaly/anomaly? written))
+            unrestored  (when failed
+                          (cond-> (restore-patched! repo-path patched)
+                            attempted? (into (keep identity) [(restore-doc! repo-path pr-doc-path before)])))
+            halted?     (or (seq unrestored) (= :index-left commit))
+            opened      (when committed?
+                          (push-and-open-pr! repo-path rule-id branch category title patched pr-doc-path))
+            refusals    (cond-> (into refused unrestored)
+                          failed                    (conj failed)
+                          halted?                   (conj (rollback-refusal rule-id))
+                          (anomaly/anomaly? opened) (conj opened))]
+        (merge {:rule/id          rule-id
+                :branch           branch
+                :violations-fixed 0
+                :files-changed    0
+                :files-refused    refusals}
+               (when-not (anomaly/anomaly? opened) opened))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -296,8 +320,8 @@
    whose PR doc was not written, opened none and is left out, though its
    refusals are counted. When the tree holds uncommitted changes or
    untracked files (`git/clean-tree?`), no rule is run and :files-refused
-   holds only the `dirty-refusal`. A rule whose fix was not undone ends
-   the run (`halts?`).
+   holds only the `dirty-refusal`. A rule whose fix was not undone, or for
+   which git did not check out origin/main, ends the run (`halts?`).
 
    Each rule runs on its own branch from origin/main. When the rules are
    done, the repo is switched back to the branch or commit it started on
