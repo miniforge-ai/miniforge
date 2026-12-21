@@ -18,7 +18,7 @@
 (ns ai.miniforge.llm.protocols.impl.llm-client.completion
   "Non-streaming completion: `complete-impl`, its request and response
    logging, and the exec-fn adapters (the arity wrapper, the capsule
-   router, the mocks)."
+   mark, the mocks)."
   (:require
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -27,9 +27,15 @@
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.http-backend :as http-backend]
    [ai.miniforge.llm.protocols.impl.llm-client.prompts :as prompts]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} default-exec-timeout-ms
+  "How long a buffered CLI call may run, on the host or in a task capsule."
+  []
+  (settings/client-default [:exec :default-timeout-ms]))
 
 (defn ^{:stratum 0} with-client-config
   "`request` with the client's per-call settings: the model, the Ollama
@@ -118,53 +124,9 @@
                  {:message (msg/t :backend.system/request-failed)
                   :data (:error response)}))))
 
-(defn ^{:stratum 0} capsule-exec-fn
-  "Returns an exec-fn that routes CLI commands through a task capsule executor.
-   Used in governed mode so the agent CLI runs inside the Docker/K8s container
-   instead of on the host (N11 §6.2).
-
-   Arguments:
-   - execute-fn  - function [executor env-id command opts] -> result map
-   - executor    - TaskExecutor instance
-   - env-id      - environment/container ID
-   - workdir     - workspace directory inside capsule
-
-   The returned fn takes exec opts as a second argument. A call whose
-   opts carry `:env` entries (an OpenCode call's inline config, which
-   holds its permissions and can hold the operator's provider keys) is
-   refused with an error result: the executors have no secret-safe way to
-   pass them (an `env K=V` prefix would show them in `docker exec` and
-   `kubectl exec` arguments, and the Kubernetes executor ignores an :env
-   option), and running without them would drop the call's permissions.
-   The executor has no stdin.
-
-   The returned fn carries metadata that `capsule-exec?` reads: a file
-   this process writes need not exist in the capsule's filesystem (an OCI
-   container has its own /tmp), so a caller must not hand the CLI a path
-   to one."
-  [execute-fn executor env-id workdir]
-  (with-meta
-   (fn capsule-exec
-     ([cmd] (capsule-exec cmd {}))
-     ([cmd {:keys [env]}]
-      (if (seq env)
-        {:out ""
-         :err (str "Capsule exec error: cannot carry this call's environment entries "
-                   (vec (sort (keys env))) " into the capsule")
-         :exit 1}
-        (let [result (execute-fn executor env-id cmd {:workdir workdir})]
-          (if (and (map? result) (:data result))
-            {:out (get-in result [:data :stdout] "")
-             :err (get-in result [:data :stderr] "")
-             :exit (get-in result [:data :exit-code] 0)}
-            {:out ""
-             :err (str "Capsule exec error: " result)
-             :exit 1})))))
-   {::capsule-exec? true}))
-
 (defn ^{:stratum 0} capsule-exec?
-  "True when `exec-fn` runs the CLI in a task capsule: a `capsule-exec-fn`,
-   or `normalize-exec-fn`'s wrapper of one."
+  "True when `exec-fn` runs the CLI in a task capsule: one of
+   `capsule-exec`'s functions, or `normalize-exec-fn`'s wrapper of one."
   [exec-fn]
   (true? (::capsule-exec? (meta exec-fn))))
 

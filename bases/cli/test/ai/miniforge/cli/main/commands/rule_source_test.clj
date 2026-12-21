@@ -40,6 +40,16 @@
                               ["src/a.clj" false] ["Standards/Miniforge/x.mdc" true]]]
     (is (= expected (sut/touches? "standards/miniforge" changed)) changed))
   (is (sut/touches? "" "src/a.clj") "every path touches the repo root")
+  (testing "a spelling macOS opens as the rule path touches it"
+    (doseq [[rel changed] [["standards/miniforge" "\u017Ftandards/miniforge/x.mdc"]  ; long s
+                           ["standards/k.mdc" "standards/\u212A.mdc"]                ; Kelvin sign
+                           ["r\u00E9gles" "re\u0301gles/x.mdc"]                     ; decomposed é
+                           ["strasse" "stra\u00DFe/x.mdc"]                           ; sharp s
+                           ["stra\u00DFe" "STRA\u1E9EE/x.mdc"]                      ; capital sharp s
+                           ["fix.mdc" "\uFB01x.mdc"]                                ; fi ligature
+                           ["\u1FB4" "\u03B1\u0345\u0301/x.mdc"]                   ; marks out of order,
+                           ["\u03B1\u0345\u0301" "\u1FB4/x.mdc"]]]                 ; one a letter in upper case
+      (is (sut/touches? rel changed) changed)))
   (testing "in a Turkish default locale, where I folds to a dotless i"
     (let [default (java.util.Locale/getDefault)]
       (try
@@ -63,6 +73,8 @@
             {"standards" [:link "other"]} {:standards "standards"}]
            ["a rule moved out of the standards directory" {"rules/c.mdc" fx/rule-mdc}
             {"rules/a.mdc" nil "other/a.mdc" fx/rule-mdc} {:standards "rules"}]
+           ["a rule file under a spelling macOS opens as the standards directory (a long s)" {}
+            {"rule\u017F/a.mdc" fx/loosened} {:standards "rules"}]
            ["a rule file whose name git quotes" {"rules/q\"a.mdc" fx/rule-mdc}
             {"rules/q\"a.mdc" fx/loosened} {:standards "rules"}]
            ["a bundled pack read from a file in the repo" {"packs/b.pack.edn" (pr-str {:pack/rules []})}
