@@ -139,23 +139,6 @@
   (let [last-line (+ old-start (max 0 (dec removed)))]
     (if (< last-line line) (- added removed) 0)))
 
-(defn- ^{:stratum 0} hunk-cuts
-  "The cuts a hunk makes, given the MATCH of its header: none when it adds
-   as many lines as it removes. When it only removes, one {:line n
-   :base-lines [last next]}: the new-version line after it (git numbers
-   such a hunk by the line before it) and the old-version lines either side
-   of its end, so a reader can tell a form's own lines from a whole form.
-   Else {:line n} for each line it adds."
-  [[_ old-start removed start added]]
-  (let [removed (if removed (parse-long removed) 1)
-        old-end (+ (parse-long old-start) removed)
-        start   (parse-long start)
-        added   (if added (parse-long added) 1)]
-    (cond
-      (<= removed added) []
-      (zero? added)      [{:line (inc start) :base-lines [(dec old-end) old-end]}]
-      :else              (mapv #(hash-map :line %) (range start (+ start added))))))
-
 (defn ^{:stratum 0} scratch-dir
   "A fresh temp directory named from PREFIX that only its owner can enter,
    created with that mode in one step: the base and artifact copies
@@ -188,15 +171,6 @@
    none of which removes LINE."
   [hunks line]
   (+ line (transduce (map (partial shift line)) + 0 hunks)))
-
-(defn ^{:stratum 1} cuts
-  "Where a zero-context unified diff removes more lines than it writes back
-   (see `hunk-cuts`), in diff order."
-  [diff]
-  (into []
-        (comp (keep (partial re-find hunk-header))
-              (mapcat hunk-cuts))
-        (str/split-lines (str diff))))
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range

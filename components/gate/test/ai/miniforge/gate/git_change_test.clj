@@ -125,9 +125,3 @@
         "an addition removes nothing")
     (is (= [[5] []] ((juxt git-change/removed-lines git-change/hunk-added-lines) deletion))
         "a deletion adds nothing")))
-
-(deftest ^{:stratum 1} cuts-mark-where-a-diff-removes-more-than-it-writes-test
-  (is (= [{:line 9 :base-lines [5 6]}] (git-change/cuts diff-text))
-      "the deletion of old line 5 cuts at new line 9; the addition and the one-for-one change cut nothing")
-  (is (= [{:line 3} {:line 4}] (git-change/cuts "@@ -3,3 +3,2 @@\n-a\n-b\n-c\n+d\n+e\n"))
-      "three lines rewritten as two cut at each line written"))
