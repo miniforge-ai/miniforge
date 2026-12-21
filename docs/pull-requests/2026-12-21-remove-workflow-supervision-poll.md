@@ -13,7 +13,7 @@ each supervisor whose check interval had passed; a `:halt` result failed the
 run.
 The only supervisor the code could create is the progress monitor, and that
 check has never been able to halt. This change removes the poll, the
-supervision runtime the context carried for it, and the integration tests that
+supervision runtime the context carried for it, and the project tests that
 read that runtime. Nothing requires `workflow.monitoring` afterwards; a
 follow-up deletes it with its tests.
 
@@ -53,13 +53,17 @@ reviewer keeps its time ceiling; neither depends on this poll.
 - Tests that stubbed the supervision check now stub the phase step, and calls
   drop the iteration argument. The test that a supervision halt fails the run
   is removed with the halt path.
-- `projects/miniforge/integration/.../workflow/meta_agent_test.clj` is
-  deleted. Six of its ten tests read `:execution/meta-coordinator`,
+- `projects/miniforge/integration/.../workflow/meta_agent_test.clj` loses the
+  six of its ten tests that read `:execution/meta-coordinator`,
   `:execution/streaming-activity` or `:execution/files-written` from the run
-  result. The other four check the response chain, FSM state, metrics and
-  artifacts of a completed run, which `runner_test` and other workflow tests
-  already assert. The integration README now points at `bb test:integration`
-  and lists the test that remains.
+  result, with the helpers only they used. The other four pass unchanged.
+- `projects/miniforge/e2e/.../workflow/meta_agent_e2e_test.clj` is deleted.
+  Two of its four tests read `:execution/meta-coordinator`; a third reads it
+  behind `when-let`, so its meta-agent assertions would be skipped. The
+  remaining assertions check that a real-backend run ends, under a comment that
+  meta-agent monitoring prevents hangs. CI does not run e2e tests
+  (`tasks/test_runner.clj` leaves `projects/miniforge/e2e` out), so the file
+  would only fail when run by hand.
 
 ### Behavior changes to note
 
@@ -74,7 +78,8 @@ reviewer keeps its time ceiling; neither depends on this poll.
 - The workflow component's full test suite passes.
 - `cancel-reaches-llm-test` in `projects/miniforge` passes: a stop still
   reaches an LLM call in flight through `execute-cancellable`.
-- `bb test:integration` passes without the deleted namespace.
+- `bb test:integration` passes, including the four remaining
+  `meta-agent-test` tests.
 
 ## Deployment plan
 
@@ -84,7 +89,11 @@ No migration. A resumed run builds its context without the removed keys.
 
 The next change deletes `workflow.monitoring`, its tests and its
 `:supervision/unsupported-supervisor` message; the other `:supervision/*`
-messages belong to the workflow supervision FSM, which stays. Later changes
+messages belong to the workflow supervision FSM, which stays. It also deletes
+the rest of `meta_agent_test`, whose four remaining tests assert a completed
+run's response chain, FSM state, metrics and artifacts that `runner_test` and
+`configurable_test` already cover, and points the integration README at
+`bb test:integration`. Later changes
 remove the pieces outside the workflow component that only the poll used: the
 `:workflow/meta-agents` schema entry, the `meta-loop-halt-requested` event
 constructor, and the agent component's coordinator, progress-monitor agent and
