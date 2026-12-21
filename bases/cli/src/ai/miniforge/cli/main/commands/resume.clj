@@ -72,7 +72,7 @@
    either successfully or definitively failed. Anything outside this set
    (`:running`, `:pending`, `:paused`, nil) means the runner returned
    without advancing the FSM to a terminal state, which is the silent
-   fast-fail blocker filed as work/workflow-resume-status-handling.spec.edn."
+   fast-fail blocker filed as work/done/workflow-resume-status-handling.spec.edn."
   #{:completed :completed-with-warnings :failed :aborted :cancelled})
 
 (defn- ^{:stratum 0} resume-phase
@@ -87,16 +87,27 @@
 
 (defn- ^{:stratum 0} skipped-phases
   "The phases of `pipeline` before `phase`, in pipeline order; [] when
-   `phase` is not one of them."
-  [pipeline phase]
-  (let [phases (mapv :phase pipeline)
-        index  (.indexOf ^java.util.List phases phase)]
+   `phase` is not one of them. A pipeline may name a phase twice, so the
+   entry is the one `machine-snapshot` recorded (`:execution/phase-index`)
+   when that is `phase`, else the first."
+  [machine-snapshot pipeline phase]
+  (let [phases   (mapv :phase pipeline)
+        recorded (:execution/phase-index machine-snapshot)
+        index    (if (and recorded (= phase (get phases recorded)))
+                   recorded
+                   (.indexOf ^java.util.List phases phase))]
     (if (neg? index) [] (subvec phases 0 index))))
+
+(defn- ^{:stratum 0} phase-label
+  "`phase` as a resume's messages print it, with its namespace, as the
+   run's events name it; the unknown placeholder for nil."
+  [phase]
+  (if phase (str (symbol phase)) (messages/t :cp/unknown-fallback)))
 
 (defn- ^{:stratum 0} resumed-from-state
   "The FSM state a resume continues from: the machine snapshot's state
-   keyword, else :checkpointed (no snapshot, as after a rewind: the run
-   continues from checkpointed phase results)."
+   keyword, else :checkpointed (no snapshot to continue, as after a rewind
+   or a failed run: the run continues from checkpointed phase results)."
   [machine-snapshot]
   (or (some-> machine-snapshot :execution/fsm-state fsm/current-state)
       :checkpointed))
@@ -239,17 +250,30 @@
         (flush))
       (display/print-error (messages/t :resume/failed {:error message})))))
 
+(defn- ^{:stratum 0} recorded-resume-mode!
+  "Require a local checkpoint before pinning or rewinding. The earlier
+   host check rejects governed requests, so any explicit mode left here
+   requests local execution. A flag cannot establish the original mode."
+  [recorded opts]
+  (case (get-in recorded [:machine-snapshot :execution/mode])
+    :local :local
+    :governed
+    (if (:execution-mode opts)
+      (response/throw-anomaly! :anomalies/conflict
+                               (messages/t :resume/mode-conflict)
+                               {:execution-mode :local :recorded-mode :governed})
+      (response/throw-anomaly! :anomalies/unsupported
+                               (messages/t :workflow-runner/governed-resume-unsupported)
+                               {:execution-mode :governed}))
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :resume/mode-unknown)
+                             {:resume/reason :unknown-execution-mode})))
+
 (defn- ^{:stratum 0} check-spec-drift!
-  "Check the spec file run `workflow-id` started from against the hash its
-   checkpoint manifest recorded, reading the manifest on its own so an
-   unrestorable snapshot does not skip the check. A changed or missing
-   spec refuses the resume; with --force it goes ahead after a warning.
-   When no hash can be checked (no readable manifest, or none recorded
-   for a run started from a spec or one whose snapshot was not restored),
-   a warning says so: an unknown hash is
-   not a pass, but refusing would block every run checkpointed before
-   hashes were recorded. Returns the recorded spec fields to carry into
-   the resumed run's checkpoints, or nil."
+  "Read the manifest independently of the snapshot. A changed or missing
+   spec refuses the resume unless --force requests a warning. Warn when a
+   spec hash cannot be checked. Return the recorded spec fields for the
+   resumed run's checkpoints, or nil."
   [workflow-id recorded force?]
   (let [manifest (workflow/read-checkpoint-manifest (str workflow-id))
         readable (when (and (map? manifest) (not (anomaly/anomaly? manifest))) manifest)
@@ -259,10 +283,7 @@
                   :path (:workflow/spec-path drift)
                   :expected (:spec/expected-hash drift)
                   :actual (or (:spec/actual-hash drift) (messages/t :resume/spec-unreadable))})
-        ;; Without a restored snapshot nothing shows the run was not
-        ;; started from a spec, so a missing hash is reported then too.
-        spec-run? (or (nil? (:machine-snapshot recorded))
-                      (some? (get-in recorded [:machine-snapshot :execution/input :spec/path])))]
+        spec-run? (some? (get-in recorded [:machine-snapshot :execution/input :spec/path]))]
     (cond
       (and drift force?)
       (display/print-info (messages/t :resume/spec-changed-forced params))
@@ -321,6 +342,18 @@
     (resume-anomaly/throw-resume-anomaly! result)
     result))
 
+(defn- ^{:stratum 0} refuse-nothing-left!
+  "Throw when every phase of `full-pipeline` is complete, so `remaining` is
+   empty, in a run that is not recorded as completed. An attempt would have
+   nothing to run and would fail after announcing a resume. A workflow that
+   defines no pipeline runs its legacy phases and is not refused."
+  [workflow-id full-pipeline remaining]
+  (when (and (seq full-pipeline) (empty? remaining))
+    (response/throw-anomaly! :anomalies/conflict
+                             (messages/t :resume/no-phase-left {:run-id workflow-id})
+                             {:workflow-id workflow-id
+                              :phases (mapv :phase full-pipeline)})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refuse-live-run!
@@ -362,13 +395,12 @@
 (defn- ^{:stratum 1} resume-facts
   "The `:resume-from` facts the runner publishes as the resume's
    :workflow/resumed: the state and phase it continues from and the
-   `pipeline` phases before that phase. With no phase left to run, the run
-   continues from the pipeline's last phase."
-  [machine-snapshot pipeline resumed-at]
-  (let [phase (or resumed-at (:phase (last pipeline)))]
-    {:from-state (resumed-from-state machine-snapshot)
-     :from-phase phase
-     :skipping (skipped-phases pipeline phase)}))
+   `pipeline` phases before that phase. `live-snapshot` is the snapshot the
+   run continues, nil when it starts a fresh machine."
+  [live-snapshot pipeline resumed-at]
+  {:from-state (resumed-from-state live-snapshot)
+   :from-phase resumed-at
+   :skipping (skipped-phases live-snapshot pipeline resumed-at)})
 
 (defn- ^{:stratum 1} apply-from-phase
   "Rewind to `from-phase` when one was requested. A phase the run never
@@ -382,13 +414,13 @@
       (nil? from-phase) reconstructed
       (not (recorded-phase? reconstructed from-phase))
       (response/throw-anomaly! :anomalies/incorrect
-                               (messages/t :resume/unknown-phase {:phase (name from-phase)})
+                               (messages/t :resume/unknown-phase {:phase (phase-label from-phase)})
                                {:from-phase from-phase})
       refusal
       (response/throw-anomaly! :anomalies/unsupported
                                (messages/t :resume/rewind-without-results
-                                           {:phase (name from-phase)
-                                            :phases (str/join ", " (map name (:resume/phases refusal)))})
+                                           {:phase (phase-label from-phase)
+                                            :phases (str/join ", " (map phase-label (:resume/phases refusal)))})
                                (assoc refusal :from-phase from-phase))
       :else (rewind-to-phase reconstructed
                              (wr/rewind-kept-phases reconstructed from-phase)
@@ -455,6 +487,7 @@
         _ (doseq [failure (:checkpoint-read-failures recorded)]
             (display/print-info (messages/t :resume/checkpoint-unreadable
                                             {:error (:anomaly/message failure)})))
+        mode (recorded-resume-mode! recorded opts)
         ;; `--pin`: the checkpoint GC keeps a pinned run, pinned under the
         ;; root its checkpoint lives in. Nothing to pin is reported, and the
         ;; resume goes on.
@@ -479,7 +512,7 @@
         from-phase (or (:from-phase opts) unreadable-phase)
         _ (when (and unreadable-phase (nil? (:from-phase opts)))
             (display/print-info (messages/t :resume/rewinding-to-unreadable
-                                            {:phase (name unreadable-phase)})))
+                                            {:phase (phase-label unreadable-phase)})))
         reconstructed (apply-from-phase recorded from-phase
                                         #(wr/extract-workspace-checkpoints (read-event-file workflow-id)))
         ;; Checked before a completed run is reported done: an invalid
@@ -503,7 +536,7 @@
                 (display/print-info
                   (messages/t :resume/completed-phases
                               {:phases (if (seq completed-phases)
-                                         (str/join ", " (map name completed-phases))
+                                         (str/join ", " (map phase-label completed-phases))
                                          (messages/t :resume/completed-phases-none))}))
                 (display/print-info
                   (messages/t :resume/events-found
@@ -537,12 +570,22 @@
             terminal-checkpoint? (and machine-snapshot
                                       (or (:failed? reconstructed)
                                           (when (workflow/cancelled? machine-snapshot) true)))
-            resume-workflow (if (and machine-snapshot (not terminal-checkpoint?))
+            ;; The snapshot whose machine the run continues. A new attempt
+            ;; from a terminal one starts a fresh machine on the trimmed
+            ;; pipeline, not at the state and phase that snapshot recorded.
+            live-snapshot (when-not terminal-checkpoint? machine-snapshot)
+            resume-workflow (if live-snapshot
                               workflow
                               (wr/trim-pipeline workflow completed-phases))
             _ (resume-anomaly/throw-resume-anomaly! resume-workflow)
             remaining-pipeline (:workflow/pipeline resume-workflow)
-            resumed-at (resume-phase machine-snapshot remaining-pipeline)
+            ;; Skipped phases come from the full pipeline: the trimmed one
+            ;; no longer holds them.
+            full-pipeline (:workflow/pipeline workflow)
+            _ (refuse-nothing-left! workflow-id full-pipeline remaining-pipeline)
+            facts (resume-facts live-snapshot full-pipeline
+                                (resume-phase live-snapshot remaining-pipeline))
+            start-phase (:from-phase facts)
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
@@ -551,13 +594,11 @@
                   (display/print-info
                     (messages/t :resume/new-workflow-id
                                 {:workflow-id resume-run-id})))
-                (if (seq remaining-pipeline)
+                (when (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
-                                {:phase (or (some-> resumed-at name)
-                                            (messages/t :cp/unknown-fallback))
-                                 :count (count remaining-pipeline)}))
-                  (display/print-info (messages/t :resume/all-phases-completed))))
+                                {:phase (phase-label start-phase)
+                                 :count (- (count full-pipeline) (count (:skipping facts)))}))))
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
@@ -594,6 +635,7 @@
                                      ;; The run's input on a rewind; a restored snapshot carries its own.
                                      (get reconstructed :input {})
                                      {:llm-backend llm-client
+                                      :execution-mode mode
                                       :acting (:acting reconstructed)
                                       ;; From the run as recorded: a rewind drops the snapshot.
                                       :repo-path (run-repository recorded recorded-spec)
@@ -605,11 +647,8 @@
                                       :workflow-id resume-run-id
                                       :on-run-owned publish-as-owner!
                                       ;; Published as the run's :workflow/resumed, in place of
-                                      ;; :workflow/started (N3 §3.21). Skipped phases come from the
-                                      ;; full pipeline: the trimmed one no longer holds them.
-                                      :resume-from (resume-facts machine-snapshot
-                                                                 (:workflow/pipeline workflow)
-                                                                 resumed-at)
+                                      ;; :workflow/started (N3 §3.21).
+                                      :resume-from facts
                                       :origin-id origin-id
                                       :workflow-run/correlation-id correlation-id
                                       :event-stream event-stream
@@ -634,10 +673,6 @@
                                                                        {:phase (get-in interceptor [:config :phase])}))))
                                       :on-phase-complete (fn [_ctx _interceptor _result] nil)})
                 final-status (:execution/status result)]
-            (when-not quiet
-              (display/print-info
-                (messages/t :resume/completed-status
-                            {:status final-status})))
             (when-not (terminal-status? final-status)
               ;; Non-terminal status means run-pipeline returned without
               ;; advancing the FSM to a terminal state; throw so callers
@@ -645,10 +680,19 @@
               (response/throw-anomaly!
                 :anomalies.workflow/resume-non-terminal
                 (messages/t :resume/non-terminal-status
-                            {:status final-status
-                             :workflow-id workflow-id})
+                            {:status (or final-status (messages/t :resume/status-missing))
+                             :phase (phase-label start-phase)
+                             ;; Where this attempt's events are: not the
+                             ;; resumed run's id when it is a new attempt.
+                             :run-id resume-run-id})
                 {:workflow-id workflow-id
+                 :run-id resume-run-id
+                 :phase start-phase
                  :status final-status}))
+            (when-not quiet
+              (display/print-info
+                (messages/t :resume/completed-status
+                            {:status final-status})))
             result)
           (finally
             (control/release-workflow-control! resume-run-id)))))))
