@@ -1,0 +1,86 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat: a gateway puts run-scoped credentials in front of a registry
+
+## Overview
+
+A new component, `registry-gateway`, serves pushes and pulls over HTTP in front of a
+registry that only it can reach. It implements `RegistryScope` and is the registry's local
+adapter (need 2 of the hosting-target contract). Part of #2734.
+
+## Motivation
+
+A registry on one machine or in a local cluster has no accounts for runs. Until now the
+port had only an in-memory fake, so no image could be pushed or pulled with a credential
+that covers one run.
+
+## Layer
+
+Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
+`agent-environments` project contains it. No shipped product does.
+
+## Changes in Detail
+
+1. `server.clj`: the JDK's HTTP server, one virtual thread per request. Each request goes
+   through `registry-admission`.
+2. `forward.clj`: passes an admitted request on and the answer back.
+   1. Bodies are streamed, so a layer of any size is never held in memory.
+   2. Only named headers pass, in either direction. The run's credential never reaches the
+      registry.
+   3. `Location` headers are rewritten to the gateway.
+   4. A 401 or 403 from the registry means it refused the gateway. The client gets 502, so
+      it does not take its own credential for a bad one.
+3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`.
+4. `hosting-target-contract.md`: need 2 names the adapter, and says why it is not a token
+   service.
+
+### Decisions
+
+1. **The JDK's server, not http-kit.** http-kit reads a whole request body into memory
+   before it calls the handler. Babashka does not have the JDK's server, so the component
+   is JVM-only.
+2. **A revocation on a stopped gateway is `:uncertain`.** Nothing is there to confirm that
+   the credential is refused. Stopping ends every credential, and a restart starts with
+   none.
+3. **An answer that breaks off closes the connection.** The client then gets an error. It
+   does not take part of a layer for the whole.
+
+## Testing Plan
+
+1. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
+   in front of a stub registry that takes one password.
+   1. Every conformance check of the port passes.
+   2. A 3 MB layer arrives whole. A HEAD request gets its length. The registry sees only
+      the gateway's password.
+   3. A layer sent in chunks, as image clients send them, and a manifest whose type passes
+      both ways.
+   4. An answer that breaks off, a registry that is down, a registry that takes another
+      password, an address in use, and a stopped gateway.
+
+## Deployment Plan
+
+Merge to main. Nothing starts a gateway by itself.
+
+## Known Limits
+
+1. It speaks plain HTTP. A client on another machine needs TLS in front of it.
+2. The registry must be out of the runs' reach: bound to the local machine, or behind a
+   password that only the gateway has. The gateway cannot check that.
+3. The registry must serve layers itself. One that redirects a pull to a storage service
+   does not work: the gateway passes the redirect on without the service's host.
+4. It has not been run against a real registry. The tests use a stub.
+
+## Related Issues/PRs
+
+1. #2734: the hosting-target contract and its adapters.
+2. #2961: the conformance checks it passes.
+
+## Checklist
+
+- [x] Added tests.
+- [x] Added the component to the workspace and its project.
+- [x] Updated the contract.
