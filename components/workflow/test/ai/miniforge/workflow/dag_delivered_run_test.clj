@@ -53,20 +53,30 @@
 
 (defn ^{:stratum 0} interceptor
   "The interceptor for pipeline ENTRY. Its :enter records the phase in RAN
-   and leaves the phase's status from STATUSES on it (default :completed)."
+   and leaves the phase's status from STATUSES on it (default :completed).
+   A status of :throws makes :enter throw, and its :error handler fail the
+   phase, as a phase's own handler does past its retry budget."
   [ran statuses entry]
   (let [phase (:phase entry)
         status (get statuses phase :completed)]
-    {:name phase
-     :config entry
-     :enter (fn [ctx]
-              (swap! ran conj phase)
-              (assoc ctx :phase {:name phase
-                                 :status status
-                                 :started-at 0
-                                 :result (if (= :failed status)
-                                           {:status :error :error {:message "tests failed"}}
-                                           {:status :success :output {}})}))}))
+    (cond-> {:name phase
+             :config entry
+             :enter (fn [ctx]
+                      (swap! ran conj phase)
+                      (when (= :throws status)
+                        (throw (ex-info "verify could not start" {:phase phase})))
+                      (assoc ctx :phase {:name phase
+                                         :status status
+                                         :started-at 0
+                                         :result (if (= :failed status)
+                                                   {:status :error :error {:message "tests failed"}}
+                                                   {:status :success :output {}})}))}
+      (= :throws status)
+      (assoc :error (fn [ctx ex]
+                      (assoc ctx :phase {:name phase
+                                         :status :failed
+                                         :started-at 0
+                                         :error {:message (ex-message ex) :data (ex-data ex)}}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -170,7 +180,25 @@
       (is (str/includes? (get-in delivered [:error :message]) "opened their own pull requests"))
       (is (= verify-anomaly (get-in delivered [:error :anomaly])))
       (is (= (get-in plain [:options :failure/class])
-             (get-in delivered [:options :failure/class]))))))
+             (get-in delivered [:options :failure/class])))))
+  (testing "a phase failed by an exception keeps the class its error data names"
+    (let [failed-verify {:name :verify :status :failed
+                         :result (response/error (java.net.SocketTimeoutException. "Socket stalled"))}
+          ctx (assoc-in (after-dag pr-infos) [:execution/phase-results :verify] failed-verify)
+          plain (failure-event/data ctx)
+          delivered (failure-event/data (dag/record-delivered-failure ctx :verify))]
+      (is (= :failure.class/timeout (get-in plain [:options :failure/class])))
+      (is (= :failure.class/timeout (get-in delivered [:options :failure/class])))))
+  (testing "a thrown :enter its handler failed keeps the exception as the run's cause"
+    (let [[result ran] (run-phases (after-dag pr-infos) {:verify :throws} 10)
+          thrown (first (filter #(= :phase-error (:type %)) (:execution/errors result)))
+          delivered (failure-event/data result)]
+      (is (= [:verify] ran))
+      (is (= :failed (:execution/status result)))
+      (is (= :dag-delivered-phase-failed (:type (last (:execution/errors result)))))
+      (is (some? (:anomaly thrown)))
+      (is (= (:anomaly thrown) (get-in delivered [:error :anomaly])))
+      (is (str/includes? (get-in delivered [:error :message]) "verify could not start")))))
 
 (deftest ^{:stratum 2} failed-sync-keeps-the-tasks-pull-requests-test
   (testing "a DAG whose changes cannot be copied fails the run and still reports its tasks' PRs"

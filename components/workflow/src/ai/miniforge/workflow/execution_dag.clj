@@ -118,11 +118,15 @@
    their pull requests (see `redirected-after-delivery?`): an
    :execution/errors entry and the matching response-chain failure, as every
    pipeline failure records. The entry becomes the run's selected failure, so
-   it carries the phase's own failure: its reason ends the message and its
-   cause (a gate denial, say) stays the run's cause and failure class."
+   it carries the phase's own failure, chosen as the run's failure event
+   chooses it (the attempt's execution error first): its reason ends the
+   message, and its cause (a gate denial, a thrown :enter) and error data
+   (an exception's class) keep the run's cause and failure class."
   [ctx phase]
   (let [phase-map (get-in ctx [:execution/phase-results phase] (:phase ctx))
-        {:keys [error cause]} (failure-source/select-failure ctx phase nil phase-map)
+        {:keys [error cause]} (failure-source/select-failure
+                               ctx phase (failure-source/execution-error ctx) phase-map)
+        data    (when (map? error) (:data error))
         reason  (or (when (string? error) error) (:message error) (:anomaly/message cause))
         params  {:phase (name phase) :reason reason}
         message (if reason
@@ -131,7 +135,8 @@
     (-> ctx
         (update :execution/errors (fnil conj [])
                 (cond-> {:type :dag-delivered-phase-failed :phase phase :message message}
-                  cause (assoc :anomaly cause)))
+                  cause (assoc :anomaly cause)
+                  (seq data) (assoc :data data)))
         (update :execution/response-chain response/add-failure :pipeline
                 :anomalies.workflow/dag-delivered-phase-failed
                 {:error message :phase phase}))))

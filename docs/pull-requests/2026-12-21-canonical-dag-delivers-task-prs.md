@@ -54,8 +54,11 @@ result display all read that key, so they saw no pull requests for a DAG run.
   adds an `:execution/errors` entry and a response-chain failure
   (`:anomalies.workflow/dag-delivered-phase-failed`), as other pipeline
   failures do. The entry's message ends with the failed phase's reason, and
-  the entry carries the phase's cause, so the run's failure keeps the class it
-  would have had (`failure-source/select-failure` picks the newest error).
+  the entry carries the phase's cause and error data, so the run's failure
+  keeps the cause and class it would have had. It selects that failure as the
+  run's failure event does (`failure-source/select-failure`, given the
+  attempt's execution error): a thrown `:enter` keeps its exception as the
+  cause, and an exception's class in the error's `:data` keeps its class.
   Infra retries of the same phase and cancels do not raise the
   redirect count and are unchanged.
 - `canonical-sdlc-v2.0.0.edn`: review and release carry `:skip-after-dag? true`.
@@ -88,7 +91,9 @@ namespace already exceeds the stratum-lint layer limit on main.
   - after a DAG, marked phases are skipped and recorded as skipped
   - after a DAG whose tasks opened no pull requests, a verify failure
     redirects to the run's implement, and review and release run
-  - the delivered failure keeps the phase's reason, cause and failure class
+  - the delivered failure keeps the phase's reason, cause and failure class,
+    the class an exception names in its error data, and a thrown `:enter`'s
+    exception as the run's cause
   - a DAG whose changes cannot be copied fails the run and keeps the tasks'
     pull requests
   - without a DAG, the same pipeline enters every phase
