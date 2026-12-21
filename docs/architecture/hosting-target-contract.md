@@ -101,7 +101,8 @@ Where agent environments run: one namespace and one pod per environment.
     objects by name are read from the API server's own list. The check of
     them is unrun on a cluster that cannot list every grant. For item 6 the
     owner gives a way to call as each principal to try. Without one that
-    check is unrun.
+    check is unrun. Each principal's grants of single objects are tried by
+    name too, under the same rule.
 
 #### Hosted native worker egress
 
@@ -310,6 +311,8 @@ target's actual configuration when running privately.
  :cluster/settings {:kubernetes/kubeconfig "/tmp/fixture-provider.kubeconfig"
                     :kubernetes/context "kind-fixture"}
  :cluster/other-class "alternate-runtime"
+ :cluster/other-principals {"stranger" {:kubernetes/kubeconfig "/tmp/fixture-stranger.kubeconfig"
+                                        :kubernetes/context "kind-fixture-stranger"}}
  :cluster/allowed {"mirror" {:receiver/host "192.0.2.10" :receiver/port 443}}
  :cluster/refused {"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}}
 ```
@@ -317,7 +320,9 @@ target's actual configuration when running privately.
 The settings merge over the shipped provider defaults. Supply the target's
 configured isolation levels, service templates and image as needed. The
 other RuntimeClass must be installed and outside the configured runtime
-classes. The refused receiver must answer the owner-run process before and
+classes. Each other principal is a kubeconfig and context that call as a
+principal the owner does not trust. Its calls go to the same server. The
+refused receiver must answer the owner-run process before and
 after the sandbox attempts. For a hosted target, set `:target/origin` to
 `:target/owner`. The egress deadline may be set with
 `:cluster/egress-check-answer-ms`.

@@ -29,15 +29,20 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    1. Creating a pod, or any built-in controller that makes pods, in an environment's
       namespace, and in the namespace of the provider's account under that account.
    2. Creating a role binding in an environment's namespace.
-   3. Running a command there.
+   3. Running a command there, and in the account's namespace.
    4. Taking the account's token, or impersonating it.
    5. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it.
-2. `refusal_target.clj`: a dry run of a patch, and of a delete of any object.
+   6. What the principal's own grants name single objects for, in both namespaces. Each
+      named workload is applied on the server, and a command is tried in each named pod.
+2. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
+   object.
 3. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
 4. The contract's item 6 names commands and the account itself, and warns of
    Kubernetes' own `edit` role.
+5. The cluster qualification command expects the new check, and passes on the principals
+   that the target file names in `:cluster/other-principals`.
 
 ### Decisions
 
@@ -48,26 +53,34 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 3. **Changes are dry runs.** Patching and deleting go through permission and admission,
    and store nothing. kubectl sends no updates or collection deletes, so permission is
    asked for those. Where it is given, admission's answer to the patch or the delete
-   decides.
-4. **The token is asked about, never asked for.** A successful request would hand out the
+   decides. A delete of every object of a kind is asked about the kind, as it names
+   none.
+4. **Grants of single objects are read from the API server's list.** Asked about a kind
+   as a whole, RBAC refuses what they give. When a principal's grants cannot all be
+   listed, the check is unrun, unless an answer was already wrong.
+5. **The token is asked about, never asked for.** A successful request would hand out the
    provider's token. An owner who refuses it in admission alone sees this check fail.
 
 ## Testing Plan
 
-1. Nine unit tests run the check against scripted API servers. A principal that may do
+1. Eleven unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
+   1. Grants that name the provider's pod and a Deployment are tried by those names.
+   2. Grants that cannot all be listed leave the check unrun, unless a pod was admitted.
 2. On a kind cluster (Kubernetes 1.37):
    1. An account granted nothing passes.
    2. An account with the built-in `edit` role, granted cluster-wide, fails with 32 wrong
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 35 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 43 deliberate changes to the code, one at a time, were each caught by the unit tests.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
-   have not been run since. The unit tests ran after: all 185 tests of the component
-   pass.
+   have not been run since. Nor have the review changes: by-name grants, commands in the
+   account's namespace, and collection deletes asked about the kind.
+6. Two project tests: the qualification gate names each check the real fixture returns,
+   and a target file's principal is called as itself, at the provider's server.
 
 ## Deployment Plan
 
