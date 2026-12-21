@@ -20,12 +20,15 @@
 
 (def ^{:stratum 0} Checksum [:re #"\A[0-9a-f]{64}\z"])
 
+(defn- ^{:stratum 0} fields [operation & entries]
+  (into [:map [:record/operation [:= operation]]] entries))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} RecordByteLimit [:int {:min 1 :max maximum-record-bytes}])
 
-(def ^{:stratum 1 :private true} Content
-  [:string {:min 1 :max (* 2 maximum-record-bytes)}])
+(def ^{:stratum 1 :private true} content-field
+  [:record/content [:string {:min 1 :max (* 2 maximum-record-bytes)}]])
 
 (def ^{:stratum 1 :private true} Identity
   [:map {:closed true} [:record/id RecordId]])
@@ -44,11 +47,10 @@
 
 (def ^{:stratum 2} Request
   [:multi {:dispatch :record/operation}
-   [:read (mu/merge Identity [:map [:record/operation [:= :read]]])]
-   [:reserve (mu/merge Identity [:map [:record/operation [:= :reserve]] [:record/content Content]])]
-   [:compare-and-write
-    (mu/merge Identity [:map [:record/operation [:= :compare-and-write]]
-                       [:record/expected [:or [:= :absent] Checksum]]
-                       [:record/content Content]])]])
+   [:read (mu/merge Identity (fields :read))]
+   [:reserve (mu/merge Identity (fields :reserve content-field))]
+   [:compare-and-write (mu/merge Identity (fields :compare-and-write content-field
+                                                  [:record/expected [:or [:= :absent] Checksum]]))]
+   [:compare-bound (mu/merge Identity (fields :compare-bound content-field [:record/expected Checksum]))]])
 
 (comment Request)

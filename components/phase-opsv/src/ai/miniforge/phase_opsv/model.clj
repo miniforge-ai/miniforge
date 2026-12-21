@@ -24,9 +24,9 @@
    [ai.miniforge.phase-opsv.adapter :as adapter]
    [ai.miniforge.phase-opsv.evaluation :as evaluation]
    [ai.miniforge.phase-opsv.flow :as flow]
+   [ai.miniforge.phase-opsv.plan :as planning]
    [ai.miniforge.phase-opsv.policy :as policy]
    [ai.miniforge.phase-opsv.protocol :as port]
-   [ai.miniforge.phase-opsv.risk :as risk]
    [ai.miniforge.phase-opsv.runtime-context :as context]
    [ai.miniforge.phase-opsv.verification :as verification]))
 
@@ -80,21 +80,13 @@
                        (:environment-fingerprint ramp)
                        :opsv/ramp-steps (:steps ramp)))))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} planned-output
+(defn- ^{:stratum 0} planned-output
   [ctx discovery]
-  (let [pack (:opsv/experiment-pack discovery)
-        risk-result (opsv/assess-risk
-                     (risk/factors pack
-                                   (input-value ctx :opsv/service-criticality))
-                     (input-value ctx :opsv/risk-thresholds))
-        pack-hash (opsv/experiment-pack-hash pack)]
-    (cond
-      (anomaly/anomaly? risk-result) risk-result
-      (anomaly/anomaly? pack-hash) pack-hash
-      :else (assoc discovery :opsv/risk-result risk-result
-                   :opsv/experiment-pack-hash pack-hash))))
+  (anomaly/let-ok [assessment (planning/assess (assoc (:execution/input ctx)
+                                                      :opsv/experiment-pack (:opsv/experiment-pack discovery)))]
+    (merge discovery assessment)))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} discover
   [ctx]
@@ -132,9 +124,7 @@
   (flow/continue (phase-output ctx :opsv/plan)
                  (partial executed-output ctx)))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} plan
+(defn ^{:stratum 1} plan
   [ctx]
   (flow/continue (phase-output ctx :opsv/discover)
                  (partial planned-output ctx)))

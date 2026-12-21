@@ -36,6 +36,13 @@
 >   The `:budget/redirects-spent?` branch now carries a `:redirect/mark-spent`
 >   action, and `apply-phase-transition` (`execution_transition.clj`) records
 >   the error and response-chain failure when that flag is set.
+> - **2026-12-14** — Phase 3 said every phase would use the guarded form, but
+>   the code kept a list of four phase names. A phase with any other name had
+>   no redirect limit and could not redirect to itself. The list is gone. A
+>   terminal verdict and the budget now stop only a redirect that can come
+>   back to the phase it left (`state_transitions.clj`, `can-return?`). One
+>   that cannot, such as to an undo phase that ends the run, always runs and
+>   is not counted.
 
 ## Summary
 
