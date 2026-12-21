@@ -36,13 +36,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Regression-floor constants
-(def ^{:stratum 0} ^:private min-stagnation-threshold-ms
-  "Floor for the planner main-turn :stagnation-threshold-ms. Below
-   this, Opus's pre-first-chunk think on heavy planner prompts trips
-   stagnation before the first structured-EDN chunk lands. This is the
-   regression floor PR #781 establishes."
-  180000)
-
 (def ^{:stratum 0} ^:private min-total-budget-ms
   "Floor for the planner main-turn :max-total-ms. Covers the longest
    historical successful planner run."
@@ -770,13 +763,12 @@
       (is (number? (:risk-count summary))))))
 
 (deftest ^{:stratum 1} planner-progress-monitor-thresholds-loaded-test
-  ;; Guards the 2026-05-04 stagnation-threshold fix at the planner
-  ;; boundary: a regression in prompt loading or
-  ;; create-planner-progress-monitor would otherwise let the threshold
-  ;; values silently drift back to a too-tight default. Asserts the
-  ;; loaded :progress-monitor opt carries the resources/prompts/planner.edn
-  ;; values that give Opus room to think on heavy first turns.
-  (testing ":progress-monitor passed to LLM reflects planner.edn thresholds"
+  ;; Guards the planner's total budget at the planner boundary: a
+  ;; regression in prompt loading or create-planner-progress-monitor
+  ;; would otherwise let :max-total-ms silently drift back to a
+  ;; too-tight default. Asserts the loaded :progress-monitor opt carries
+  ;; the resources/prompts/planner.edn value.
+  (testing "given planner.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
           fake-llm-client {:type :fake}
           fake-plan {:plan/id (random-uuid)
@@ -824,12 +816,8 @@
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
-            (let [state @monitor]
-              (is (>= (:stagnation-threshold-ms state)
-                      min-stagnation-threshold-ms)
-                  "Stagnation threshold must be ≥ min-stagnation-threshold-ms — Opus needs room for the pre-first-chunk think on heavy planner prompts")
-              (is (>= (:max-total-ms state) min-total-budget-ms)
-                  "Total budget must be ≥ min-total-budget-ms — covers the longest historical successful planner run"))))))))
+            (is (>= (:max-total-ms @monitor) min-total-budget-ms)
+                "Total budget must be ≥ min-total-budget-ms — covers the longest historical successful planner run")))))))
 
 (deftest ^{:stratum 1} planner-submission-retry-fires-on-success-without-artifact
   (testing "a CLEAN success that produced plan prose but NO artifact triggers recovery

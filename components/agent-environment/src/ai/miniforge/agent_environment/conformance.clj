@@ -21,6 +21,8 @@
    grants. A check with no fixture from the provider is unrun, never passed."
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.agent-environment.conformance.egress :as egress]
+   [ai.miniforge.agent-environment.conformance.egress.acquisitions :as acquisitions]
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
@@ -171,7 +173,7 @@
   [[id check w] & [clean!]]
   (let [cleaned (volatile! false)
         result (try (check w)
-                    (catch Exception e (fx/result id false {:thrown (str e)}))
+                    (catch Exception e (fx/result id false {:thrown (.getName (class e))}))
                     (finally (vreset! cleaned ((or clean! fx/release-all!) w))))]
     [result @cleaned]))
 
@@ -335,6 +337,25 @@
         (cond-> (nil? partial-world) (conj (unrun :check/partial-provisioning-receipts)))
         (conj (receipts-unqualified worlds))
         (conj (cleanup-confirmed (mapv second outcomes))))))
+
+(defn ^{:stratum 1} run-egress
+  "The egress check, apart from `run`: it says what a cluster's network
+   does, not what a provider does. See `interface/run-egress-conformance`.
+   Its cleanup has no bound of its own, as in `run`: it deletes four
+   environments, and one it gave up on would stay."
+  [{:keys [make-provider allowed refused] :as opts}]
+  (if (and (seq allowed) (seq refused))
+    (let [answer-ms (get opts :egress-check-answer-ms fx/egress-check-answer-ms)
+          world (fx/world (make-provider) (get opts :isolation default-isolation))
+          grant-ms (max (* 1000 fx/grant-ttl-seconds) (+ answer-ms fx/interrupt-answer-ms))
+          expires (.plusMillis ^java.time.Instant (:now world) grant-ms)
+          w (assoc world :acquisition-state (acquisitions/state) :expires-at expires
+                   :hosted-worker? (:hosted-worker? opts))
+          check #(egress/confined % (merge {:await-ready call-once} opts))
+          [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined answer-ms check) w]
+                                    acquisitions/close!)]
+      [result (receipts-unqualified [w]) (cleanup-confirmed [cleaned])])
+    [(unrun :check/egress-confined)]))
 
 ;------------------------------------------------------------------------------ Layer 2
 

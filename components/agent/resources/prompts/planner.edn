@@ -15,20 +15,10 @@
  ;; work/n07-opsv-agent-budgets.spec.edn.
  :prompt/max-turns 80
 
- ;; Main-turn progress monitor. The planner sees a user prompt that
- ;; embeds the spec PLUS the explore phase's existing-files section —
- ;; on real specs that's typically 100k+ tokens. Opus on a 100k-token
- ;; first turn empirically takes 90-180s to emit its first assistant
- ;; chunk; while it's thinking the Claude CLI emits one rate_limit_event
- ;; early in the stream and then nothing more until tokens come back.
- ;; The 60s stagnation threshold this used to carry fired BEFORE the
- ;; model had any chance to respond on the event-log-tool-visibility
- ;; dogfood (2026-05-04, run5: 0 tokens, 0 cost, killed at 60s).
- ;; 180s gives Opus room for its pre-first-chunk think; 600s overall
- ;; covers the longest historical successful planner run (6.6m).
+ ;; Main-turn progress monitor. 600s overall covers the longest
+ ;; historical successful planner run (6.6m).
  :prompt/progress-monitor
- {:stagnation-threshold-ms     180000
-  :max-total-ms                600000
+ {:max-total-ms                600000
   :min-activity-interval-ms    3000}
 
  ;; Headroom reserved below the model's context window when deciding whether
@@ -55,8 +45,7 @@
  ;; is one Write call.
  :prompt/submission-retry-max-turns 4
  :prompt/submission-retry-monitor
- {:stagnation-threshold-ms     30000
-  :max-total-ms                120000
+ {:max-total-ms                120000
   :min-activity-interval-ms    2000}
 
  ;; User-turn template wrapped around every spec the planner sees.

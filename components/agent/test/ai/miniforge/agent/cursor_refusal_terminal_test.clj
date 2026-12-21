@@ -95,8 +95,15 @@
         client (cursor-client calls)]
     (try
       (link-cursor-config! wt outside)
-      (run! (fn [[rel content]] (write-file! wt rel content)) files)
-      (check (core/invoke (make-agent client) {:llm-backend client :execution/worktree-path wt} input)
+      ;; `files` are written once the session has started, so they read as
+      ;; written (`readers/session-written-roles`): only the refusal keeps
+      ;; them unread.
+      (check (let [refusal-for session/cursor-allowlist-refusal]
+               (with-redefs [session/cursor-allowlist-refusal
+                             (fn [& args]
+                               (run! (fn [[rel content]] (write-file! wt rel content)) files)
+                               (apply refusal-for args))]
+                 (core/invoke (make-agent client) {:llm-backend client :execution/worktree-path wt} input)))
              wt
              @calls)
       (finally

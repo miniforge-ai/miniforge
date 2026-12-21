@@ -128,7 +128,9 @@
    - --author <login> filter PRs by author. Required.
    - --standards <path> standards dir (default `standards/miniforge`);
                      a named path that is not a directory exits 1
-                     before any PR is listed
+                     before any PR is listed, and so, with no --pack,
+                     does one, the default included, that holds a link
+                     or defines no rule
    - --pack <name|path> standards pack to apply; one that cannot be
                      found, or is not a pack, exits 1 before any PR
                      is listed
@@ -137,7 +139,8 @@
   [opts]
   (let [base-repo (get opts :repo (str (fs/cwd)))
         author    (get opts :author)
-        refusal   (or (options/standards-refusal opts) (options/pack-refusal opts))]
+        refusal   (or (options/standards-refusal opts) (options/pack-refusal opts)
+                      (pr-review/no-pack-standards-refusal opts))]
     (cond
       (not (fs/exists? base-repo))
       (display/print-error

@@ -245,8 +245,8 @@
    that finds an error shows it rather than swapping in nothing."
   [layout train]
   (if (:error train)
-    (layout (messages/t :status/error) [:div.train-detail [:div.error (:error train)]])
-    (layout (messages/t :fleet/train-detail-title {:name (:train/name train)})
+    (layout :fleet (messages/t :status/error) [:div.train-detail [:div.error (:error train)]])
+    (layout :fleet (messages/t :fleet/train-detail-title {:name (:train/name train)})
      [:div.train-detail {:hx-get     (str "/train/" (:train/id train))
                          :hx-trigger "refresh from:body"
                          :hx-select  ".train-detail"
@@ -308,7 +308,7 @@
 (defn ^{:stratum 2} fleet-view
   "Fleet management view showing all PR trains."
   [layout fleet-state]
-  (layout (messages/t :layout/nav-pr-fleet)
+  (layout :fleet (messages/t :layout/nav-pr-fleet)
    [:div.fleet-view
     [:div.fleet-header.aggregate-header
      [:div.fleet-title-row

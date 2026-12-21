@@ -65,6 +65,7 @@
   {"miniforge"          ["test" "integration"]
    "job-service"        ["test"]
    "miniforge-core"     ["test"]
+   "data-foundry"       ["test"]
    "agent-environments" ["test"]})
 
 (def ^{:stratum 0} ^:private kind-test-root

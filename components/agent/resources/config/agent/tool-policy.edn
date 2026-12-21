@@ -14,9 +14,9 @@
 ;; are the ones bases/mcp-context-server's tool-registry.edn serves.
 ;;
 ;; Each role's set is the hook's half of the policy its --disallowedTools
-;; list (planner.clj, implementer.clj, tester.clj, reviewer.clj) gives the
-;; agent CLI. Keep the two in step: a tool missing here is refused even
-;; when the CLI offers it.
+;; list (planner.clj, implementer.clj, tester.clj, reviewer.clj,
+;; releaser.clj) gives the agent CLI. Keep the two in step: a tool missing
+;; here is refused even when the CLI offers it.
 
 {:common #{"mcp__context__context_read"
            "mcp__context__context_grep"
@@ -50,8 +50,8 @@
   ;; Inspects only: no write path, MCP or native, and no shell.
   :reviewer    #{}
 
-  ;; Writes .miniforge/release.edn. It has no --disallowedTools list, so
-  ;; it keeps the read tools.
+  ;; Writes .miniforge/release.edn. Its --disallowedTools list holds only
+  ;; Bash, so it keeps the read tools.
   :releaser    #{"mcp__context__context_write" "Write" "Read" "Glob" "Grep" "LS"}}
 
  ;; For each tool that names a file system path: the tool_input keys

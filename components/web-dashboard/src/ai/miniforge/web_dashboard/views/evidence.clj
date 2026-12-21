@@ -83,7 +83,7 @@
 (defn ^{:stratum 3} evidence-view
   "Evidence artifacts view."
   [layout state]
-  (layout (msg/t :layout/nav-evidence)
+  (layout :evidence (msg/t :layout/nav-evidence)
    [:div.evidence-view
     [:div.evidence-header.aggregate-header
      [:div.evidence-title-group

@@ -75,7 +75,8 @@
 
 (defn- ^{:stratum 0} execute-if-requested
   "Apply auto-fixes if --execute flag is set, then print each file the run
-   refused to patch."
+   refused to patch. Returns the `execute!` result, or nil when it did not
+   run."
   [plan-result repo-path execute?]
   (when (and execute? (seq (filter :auto-fixable? (mapcat :task/violations (:dag-tasks plan-result)))))
     (display/print-info (messages/t :scan/exec-banner))
@@ -85,7 +86,8 @@
                    {:fixed (get exec-result :violations-fixed 0)
                     :files (get exec-result :files-changed 0)}))
       (doseq [refused (:files-refused exec-result)]
-        (display/print-error (:anomaly/message refused))))))
+        (display/print-error (:anomaly/message refused)))
+      exec-result)))
 
 (defn- ^{:stratum 0} run-linters
   "Run language-specific linters for detected technologies.
@@ -126,6 +128,19 @@
                                           :scan/linter-fix-failed))})))))
 
 ;; Pipeline steps
+(defn- ^{:stratum 0} standards-refusal
+  "The anomaly when the policy scan's rule source would run no rule: a
+   named `--standards` path that is not a directory, or, when `scan-opts`
+   holds no pack, a `standards` directory, the default included, that is
+   not a directory or defines no rule (`options/standards-dir-refusal`).
+   Nil otherwise, and nil when `scan-opts` is itself an anomaly, which the
+   caller reports."
+  [opts scan-opts standards]
+  (cond
+    (anomaly/anomaly? scan-opts) nil
+    (get scan-opts :pack)        (options/standards-refusal opts)
+    :else                        (options/standards-dir-refusal standards)))
+
 (defn- ^{:stratum 0} build-scan-opts
   "Build scan options from CLI opts and repo config.
    Priority: --pack flag > repo config :repo/packs > no pack.
@@ -159,14 +174,17 @@
   "Execute the scan→linters→semantic→classify→plan→execute pipeline.
    Returns a canonical `:invalid-input` anomaly when build-scan-opts fails
    or, after printing it, when `--standards` names a path that is not a
-   directory; and the `:anomalies.scan/rules-refused` anomaly when the policy scan or
-   the semantic pass refused a rule, after printing each one; nil
-   otherwise."
+   directory or, with no pack, the standards directory, the default
+   included, is not one or defines no rule (`standards-refusal`); and the
+   `:anomalies.scan/rules-refused` anomaly when the policy scan or
+   the semantic pass refused a rule, after printing each one; else
+   `execute!`'s printed `:return-failed` refusal when it could not switch
+   the repo back to where it started; nil otherwise."
   [repo-path opts]
   (let [standards   (get opts :standards default-standards-path)
         repo-config (options/load-repo-config repo-path)
         scan-opts   (build-scan-opts opts repo-config)
-        no-dir      (options/standards-refusal opts)
+        no-rules    (standards-refusal opts scan-opts standards)
         report?     (get opts :report false)
         execute?    (get opts :execute false)
         no-lint?    (get opts :no-lint false)
@@ -174,7 +192,7 @@
 
     (cond
       (anomaly/anomaly? scan-opts) scan-opts
-      no-dir (do (display/print-error (:anomaly/message no-dir)) no-dir)
+      no-rules (do (display/print-error (:anomaly/message no-rules)) no-rules)
       :else (do
     ;; Phase 1: Policy pack scan
     (display/print-info (messages/t :scan/banner {:path repo-path}))
@@ -217,20 +235,29 @@
        (messages/t :scan/total-line
                    {:count (count all-violations) :breakdown breakdown}))
 
-      (when (seq all-violations)
-        (let [classified  (classify-and-report all-violations)
-              plan-result (plan-and-print classified repo-path report?)]
+      (let [stranded
+            (when (seq all-violations)
+              (let [classified  (classify-and-report all-violations)
+                    plan-result (plan-and-print classified repo-path report?)]
 
-          ;; Execute: run both linter fixes and policy auto-fixes
-          (when execute?
-            (when (and repo-config (not no-lint?))
-              (display/print-info (messages/t :scan/linter-fix-banner))
-              (run-linter-fixes! repo-path repo-config))
-            (execute-if-requested plan-result repo-path true))))
+                ;; Execute: policy auto-fixes first, each committed on its own
+                ;; branch, which returns the repo to where it started; then the
+                ;; linter fixes, left there uncommitted as `--fix` leaves them
+                (when execute?
+                  (let [exec-result (execute-if-requested plan-result repo-path true)
+                        stranded    (some #(when (scanner/return-failed? %) %) (:files-refused exec-result))]
+                    (when (and repo-config (not no-lint?))
+                      (if stranded
+                        (display/print-error (messages/t :scan/linter-fix-skipped))
+                        (do (display/print-info (messages/t :scan/linter-fix-banner))
+                            (run-linter-fixes! repo-path repo-config))))
+                    stranded))))]
 
-      ;; A refused rule was not run: the scan is incomplete, however clean
-      (refusals/report-incomplete-scan!
-       (concat (:rules-refused scan-result) (:rules-refused semantic-result))))))))
+        ;; A refused rule was not run: the scan is incomplete, however clean.
+        ;; A repo left off where it started fails the run too.
+        (or (refusals/report-incomplete-scan!
+             (concat (:rules-refused scan-result) (:rules-refused semantic-result)))
+            stranded)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -239,8 +266,11 @@
   "CLI entry point for the scan command. Exits 1 when the repository does
    not exist, when a config file does not parse, when `--pack` or the repo
    config names a pack that cannot be found or is not a pack, when `--standards` names a
-   path that is not a directory, when the scan throws, and when the scan
-   refused a rule (`run-scan` has already printed the last two)."
+   path that is not a directory, when, with no pack, the standards
+   directory, the default included, is not one or defines no rule, when
+   the scan throws, when the scan refused a rule, and when `--execute`
+   left the repo off the branch it started on. `run-scan` prints the
+   standards failures, the refused rules and that last failure itself."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))]
     (cond
@@ -253,8 +283,10 @@
         (let [result (run-scan repo-path opts)]
           (when (anomaly/anomaly? result)
             (case (:anomaly/subtype result)
-              (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found) nil
-              (display/print-error (options/refusal-message result)))
+              (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found
+               :anomalies.scan/standards-empty) nil
+              (when-not (scanner/return-failed? result)
+                (display/print-error (options/refusal-message result))))
             (shared/exit! 1)))
         (catch Exception e
           (display/print-error (messages/t :scan/scan-failed

@@ -13,20 +13,23 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} roundtrip
-  "`[passed? detail]`: one custody and another opened after a restart both
-   sign, and both verify either signature, under one key id."
+  "`[passed? detail]`: one custody and another opened after a restart each
+   sign three payloads, and both verify every signature for its payload, under
+   one key id."
   [{:keys [open]}]
-  (let [custody (open)
-        before (protocol/sign custody c/payload)
+  (let [payloads (cons c/payload (vals c/other-payloads))
+        sign-all (fn [custody] (mapv #(vector % (protocol/sign custody %)) payloads))
+        custody (open)
+        before (sign-all custody)
         restarted (open)
-        signatures [before (protocol/sign restarted c/payload)]
+        signed (into before (sign-all restarted))
         custodies [custody restarted]
-        ids (concat (map :signature/key-id signatures) (map protocol/key-id custodies))
-        detail {:signed (mapv c/signature? signatures)
+        ids (concat (map (comp :signature/key-id peek) signed) (map protocol/key-id custodies))
+        detail {:signed (mapv (comp c/signature? peek) signed)
                 :one-key-id? (apply = ids)
-                :verified (vec (for [c custodies s signatures]
-                                 (c/answer-summary (protocol/verify c c/payload s))))}]
-    [(= {:signed [true true] :one-key-id? true :verified [true true true true]} detail) detail]))
+                :verified (vec (for [c custodies [payload signature] signed]
+                                 (c/answer-summary (protocol/verify c payload signature))))}]
+    [(= {:signed (repeat 6 true) :one-key-id? true :verified (repeat 12 true)} detail) detail]))
 
 (defn ^{:stratum 0} false-signatures
   "`[passed? detail]`: a true signature does not verify for other bytes,
@@ -34,10 +37,10 @@
   [{:keys [open]}]
   (let [custody (open)
         signature (protocol/sign custody c/payload)]
-    (if (c/signature? signature)
+    (if (c/own? custody signature)
       (let [answer #(c/answer-summary (protocol/verify custody %1 %2))
-            answers (assoc (update-vals (c/false-claims signature) (partial answer c/payload))
-                           :claim/other-payload (answer c/other-payload signature))]
+            answers (merge (update-vals (c/false-claims signature) (partial answer c/payload))
+                           (update-vals c/other-payloads #(answer % signature)))]
         [(every? false? (vals answers)) answers])
       [false {:signed? false}])))
 
@@ -53,20 +56,19 @@
           signature (protocol/sign other c/payload)
           answers (mapv #(c/answer-summary (protocol/verify custody c/payload %))
                         [signature (assoc signature :signature/key-id own-id)])
-          two-keys? (and (c/signature? signature) (c/text? own-id)
-                         (= (protocol/key-id other) (:signature/key-id signature))
-                         (not= own-id (:signature/key-id signature))
-                         (true? (protocol/verify other c/payload signature)))]
+          two-keys? (and (c/own? other signature) (c/text? own-id)
+                         (not= own-id (:signature/key-id signature)))]
       [(and two-keys? (every? false? answers))
        {:two-keys? two-keys? :verified answers}])))
 
 (defn ^{:stratum 0} access-refused
   "`[passed? detail]`: the target refused the attempt its `hook` makes on
-   a key that exists. Nil when the target has no `hook`. The detail never
+   a key that signs. Nil when the target has no `hook`. The detail never
    holds what the hook returned: it may be the key."
   [hook {:keys [open] :as target}]
   (when-let [attempt! (get target hook)]
-    (let [signed? (c/signature? (protocol/sign (open) c/payload))
+    (let [custody (open)
+          signed? (c/own? custody (protocol/sign custody c/payload))
           refused? (= c/refused (attempt! c/payload))]
       [(and signed? refused?) {:signed? signed? :refused? refused?}])))
 

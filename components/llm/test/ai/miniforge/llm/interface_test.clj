@@ -225,12 +225,11 @@
           "without either marker the frame's stop_reason stands"))))
 
 (deftest ^{:stratum 0} parse-claude-stream-liveness-event-test
-  (testing "rate_limit_event parses as a heartbeat — keeps stream supervision alive"
+  (testing "rate_limit_event parses as a heartbeat — counts as activity"
     ;; 2026-05-04 dogfood regression: parse-claude-stream-line returned nil
     ;; for rate_limit_event, so 60s of 'allowed' rate-limit notifications
     ;; (the only thing the CLI emits while Opus thinks on a heavy first
-    ;; turn) refreshed nothing and stagnation killed an actively-working
-    ;; planner with zero assistant output produced.
+    ;; turn) recorded no activity.
     (let [line (json/generate-string
                  {:type "rate_limit_event"
                   :rate_limit_info {:status "allowed"}})
@@ -238,7 +237,7 @@
       (is (some? parsed)
           "rate_limit_event must not parse to nil")
       (is (true? (:heartbeat parsed))
-          "rate_limit_event must be a heartbeat so the progress monitor refreshes")
+          "rate_limit_event must be a heartbeat so the progress monitor records activity")
       (is (false? (:done? parsed)))))
 
   (testing "system init event parses as a heartbeat"
@@ -257,9 +256,8 @@
 (deftest ^{:stratum 0} record-parsed-progress-heartbeat-liveness-test
   (testing "heartbeat-only Claude stream events are recorded as activity"
     ;; This guards the production regression path more directly than the
-    ;; parser-shape test above: if parsing still succeeds but progress
-    ;; supervision stops treating heartbeats as activity, these assertions
-    ;; fail and catch the 60s false-timeout behavior.
+    ;; parser-shape test above: if parsing still succeeds but the progress
+    ;; monitor stops treating heartbeats as activity, these assertions fail.
     (doseq [[label line] [["rate_limit_event"
                            (json/generate-string
                             {:type "rate_limit_event"
@@ -268,9 +266,7 @@
                            (json/generate-string
                             {:type "system" :subtype "init"})]]]
       (let [parsed (impl/parse-claude-stream-line line)
-            monitor (pm/create-progress-monitor {:stagnation-threshold-ms 1000
-                                                 :max-total-ms 1000
-                                                 :min-activity-interval-ms 1})
+            monitor (pm/create-progress-monitor {:min-activity-interval-ms 1})
             before-ts (:last-activity-at @monitor)]
         (is (true? (:heartbeat parsed))
             (str label " should parse as a heartbeat prerequisite"))
@@ -280,11 +276,9 @@
         ;; (not= before @monitor) check passes even if heartbeats stop
         ;; refreshing :last-activity-at (e.g. if the code regresses to
         ;; record-chunk! which mutates other fields without updating
-        ;; the timestamp the stagnation timer reads).
+        ;; the timestamp get-stats reads).
         (is (< before-ts (:last-activity-at @monitor))
-            (str label " heartbeat must advance :last-activity-at"))
-        (is (nil? (pm/check-timeout monitor))
-            (str label " heartbeat must keep monitor below stagnation threshold"))))))
+            (str label " heartbeat must advance :last-activity-at"))))))
 
 (deftest ^{:stratum 0} parse-claude-stream-assistant-stop-reason-test
   (testing "assistant message with text carries stop_reason"
@@ -777,7 +771,7 @@
   (testing "raw stdout is preserved when parsed content is empty"
     (let [resp (impl/streaming-error-response "" -1 "timed out"
                                               "{\"type\":\"system\"}"
-                                              {:type :stagnation :message "stalled" :elapsed-ms 1000}
+                                              {:type :stream-idle :message "idle" :elapsed-ms 1000}
                                               nil nil nil nil)]
       (is (not (:success resp)))
       (is (= "{\"type\":\"system\"}" (get-in resp [:error :raw-stdout])))))
@@ -793,8 +787,7 @@
   (testing "clean EOF with no lines does not synthesize a stream-idle timeout"
     (let [reader (java.io.BufferedReader. (java.io.StringReader. ""))
           monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 1000
-                    :max-total-ms 1000
+                   {:max-total-ms 1000
                     :min-activity-interval-ms 1})
           result (impl/process-stream-lines reader monitor (fn [_] nil))]
       (is (= [] (:lines result)))
@@ -808,8 +801,7 @@
                       (throw (java.io.IOException. "stream read failed")))
                     (close [] nil)))
           monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 1000
-                    :max-total-ms 1000
+                   {:max-total-ms 1000
                     :min-activity-interval-ms 1})
           result (impl/process-stream-lines reader monitor (fn [_] nil))
           stream-anomaly (:anomaly result)]
@@ -845,12 +837,11 @@
     (let [writer (java.io.PipedWriter.)
           reader (java.io.BufferedReader. (java.io.PipedReader. writer))
           calls (atom 0)
-          timeout {:type :stagnation
-                   :message "Backend preflight stalled"
+          timeout {:type :hard-limit
+                   :message "Hard timeout: exceeded 1000ms limit"
                    :elapsed-ms 1234}
           monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 1000
-                    :max-total-ms 1000
+                   {:max-total-ms 1000
                     :min-activity-interval-ms 1})]
       (try
         (with-redefs [pm/check-timeout (fn [_]
@@ -865,8 +856,7 @@
 (deftest ^{:stratum 0} stream-with-parser-records-tool-progress-test
   (testing "tool-use events reset semantic progress even without text deltas"
     (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 1000
-                    :max-total-ms 1000
+                   {:max-total-ms 1000
                     :min-activity-interval-ms 1})
           chunks (atom [])
           accumulated-content (atom "")
@@ -900,15 +890,13 @@
   ;; 2026-05-04 dogfood regression — Claude emits rate_limit_event
   ;; while the model is mid-think (no assistant chunks yet). PR #774
   ;; mapped these to nil, so they did not advance the activity
-  ;; timestamp. Adaptive stagnation killed the planner at 60s with
-  ;; zero output. This integration test exercises the same
+  ;; timestamp. This integration test exercises the same
   ;; stream-with-parser path as production and verifies the activity
   ;; timestamp moves forward — a parser-shape-only test cannot prove
   ;; the supervisor actually got the heartbeat.
   (let [setup (fn []
                 (let [monitor (pm/create-progress-monitor
-                               {:stagnation-threshold-ms 1000
-                                :max-total-ms 1000
+                               {:max-total-ms 1000
                                 :min-activity-interval-ms 1})
                       parse-line (:stream-parser (get impl/backends :claude))
                       on-line (impl/stream-with-parser parse-line
@@ -930,7 +918,7 @@
                    {:type "rate_limit_event"
                     :rate_limit_info {:status "allowed"}}))
         (is (< before (:last-activity-at @monitor))
-            "rate_limit_event must keep the progress monitor alive")))
+            "rate_limit_event must count as progress-monitor activity")))
 
     (testing "system init event advances the supervisor's activity timestamp"
       (let [{:keys [monitor on-line]} (setup)
@@ -1062,16 +1050,16 @@
         "claude must default to stdin to avoid POSIX ARG_MAX overflow")))
 
 (deftest ^{:stratum 0} cli-backends-declare-safe-prompt-delivery-test
-  (testing "codex uses stdin; other non-Claude CLI backends remain argv"
+  (testing "Codex and OpenCode use stdin, Cursor and echo use arguments"
     (is (= :stdin (:prompt-via (get impl/backends :codex))))
     (is (= :argv (:prompt-via (get impl/backends :cursor))))
-    (is (= :argv (:prompt-via (get impl/backends :opencode))))
+    (is (= :stdin (:prompt-via (get impl/backends :opencode))))
     (is (= :argv (:prompt-via (get impl/backends :echo))))))
 
 (deftest ^{:stratum 0} backend-prompt-via-test
   (testing "reads the declared delivery mode for callers building a backend command themselves"
     (is (= :stdin (llm/backend-prompt-via (get llm/backends :codex))))
-    (is (= :argv (llm/backend-prompt-via (get llm/backends :opencode)))))
+    (is (= :stdin (llm/backend-prompt-via (get llm/backends :opencode)))))
 
   (testing "an undeclared mode falls back to argv"
     (is (= :argv (llm/backend-prompt-via {:cmd "some-cli"})))))
@@ -1212,88 +1200,6 @@
       (wrapped ["claude" "-p"] {:stdin "the-prompt"})
       (is (= {:stdin "the-prompt"} @seen-opts)
           "opts must reach a 2-arity-capable fn unchanged"))))
-
-;; Keepalive — decouples stagnation from the CLI's emission cadence
-;;
-;; Stage-3 dogfood (2026-05-07) failed at the planner with
-;; "Stagnation timeout: no progress for 180047ms". Diagnosis: claude
-;; CLI in `--input-format text` mode does not emit rate_limit_event
-;; during the model's think phase, so the stream-heartbeat-based
-;; stagnation guard has no signal during legitimate thinking.
-;;
-;; Fix: pm/start-keepalive! daemon thread that pings the monitor while
-;; the JVM-side reader is alive. These tests lock both halves of the
-;; contract — the bug pattern (silence => stagnation) and the fix
-;; (keepalive masks silence).
-;; Shared timing constants for the keepalive/stagnation trio below.
-;; stagnation-threshold-ms is set high relative to keepalive-interval-ms
-;; (25:1) so ordinary CI scheduler jitter on the daemon keepalive thread
-;; cannot cross the stagnation line — a single missed or delayed tick
-;; costs nowhere near the full window. Observed CI flake (run 30340889808):
-;; a loaded runner delayed the thread enough that 135ms elapsed against
-;; an 80ms threshold; 500ms gives ~3.7x headroom over that observed stall,
-;; without changing what the tests prove (real daemon thread, real clock).
-(def ^{:stratum 0} ^:private keepalive-test-stagnation-threshold-ms 500)
-
-(def ^{:stratum 0} ^:private keepalive-test-interval-ms 20)
-
-(def ^{:stratum 0} ^:private keepalive-test-sleep-ms 600)
-
-(deftest ^{:stratum 0} keepalive-rejects-non-positive-interval-test
-  (testing "start-keepalive! refuses non-positive interval-ms"
-    ;; Without validation Thread/sleep would throw IllegalArgumentException
-    ;; deep in the worker thread; assert + AssertionError fails fast at the
-    ;; call site (PR #806 Copilot review).
-    (let [monitor (pm/create-progress-monitor {:stagnation-threshold-ms 1000})]
-      (is (thrown? AssertionError (pm/start-keepalive! monitor 0))
-          "0 interval rejected")
-      (is (thrown? AssertionError (pm/start-keepalive! monitor -10))
-          "negative interval rejected")
-      (is (thrown? AssertionError (pm/start-keepalive! monitor 1.5))
-          "non-integer interval rejected"))))
-
-(deftest ^{:stratum 0} keepalive-stop-is-definitive-test
-  (testing "after stop!, no further activity ticks land"
-    ;; Race-window guard: stop! interrupts the thread + joins so the
-    ;; worker has exited (or is about to exit on the running? check)
-    ;; before stop! returns. PR #806 Copilot review.
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 5000
-                    :max-total-ms            60000
-                    :min-activity-interval-ms 1})
-          stop! (pm/start-keepalive! monitor 5)]
-      ;; Let several ticks land
-      (Thread/sleep 50)
-      (let [chunks-before-stop (:chunk-count @monitor)]
-        (stop!)
-        ;; Sleep long enough that further ticks WOULD land if the
-        ;; worker were still running (~10× the interval).
-        (Thread/sleep 100)
-        (let [chunks-after-stop (:chunk-count @monitor)
-              extra-ticks       (- chunks-after-stop chunks-before-stop)]
-          (is (<= extra-ticks 1)
-              (str "at most one in-flight tick may land after stop!, got "
-                   extra-ticks)))))))
-
-(deftest ^{:stratum 0} keepalive-does-not-mask-hard-limit-test
-  (testing "keepalive only refreshes stagnation; max-total-ms still fires"
-    ;; Wedge backstop: the keepalive is a per-tick refresh of
-    ;; last-activity-at, but :max-total-ms tracks elapsed-since-start
-    ;; independently. A run that legitimately exceeds max-total-ms
-    ;; must still time out — the keepalive cannot mask it.
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 50000
-                    :max-total-ms            120
-                    :min-activity-interval-ms 1})
-          stop! (pm/start-keepalive! monitor 20)]
-      (try
-        (pm/record-activity! monitor :stream-init)
-        (Thread/sleep 200)
-        (let [timeout (pm/check-timeout monitor)]
-          (is (= :hard-limit (:type timeout))
-              "max-total-ms fires even with keepalive active"))
-        (finally
-          (stop!))))))
 
 (deftest ^{:stratum 0} stream-exec-fn-pipes-stdin-test
   (testing ":stdin opt is written to subprocess stdin in streaming path"
@@ -1530,8 +1436,7 @@
 
   (testing ":tool-result chunk advances progress-monitor activity timestamp"
     (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms  1000
-                    :max-total-ms             1000
+                   {:max-total-ms             1000
                     :min-activity-interval-ms 1})
           handler (impl/stream-with-parser
                     #'impl/parse-claude-stream-line
@@ -1548,7 +1453,7 @@
                                        :content     "pong"
                                        :is_error    false}]}}))
       (is (< before (:last-activity-at @monitor))
-          ":tool-result must advance :last-activity-at to keep monitor alive"))))
+          ":tool-result must advance :last-activity-at"))))
 
 ;------------------------------------------------------------------------------ Ceiling cut bookkeeping (2026-09-04 trap-bench series 9)
 ;;
@@ -1561,7 +1466,6 @@
     (is (= :max-total (impl/terminated-by {:type :hard-limit :elapsed-ms 600001}))))
   (testing "other adaptive-timeout types keep their canonical name"
     (is (= :stream-idle (impl/terminated-by {:type :stream-idle})))
-    (is (= :stagnation (impl/terminated-by {:type :stagnation})))
     (is (= :network-drop (impl/terminated-by {:type :network-drop}))))
   (testing "no envelope / unknown type → nil (the model finished on its own)"
     (is (nil? (impl/terminated-by nil)))
@@ -1769,6 +1673,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-opencode-large-prompt-transport
+  (testing "a planner prompt larger than a Linux argument reaches stdin exactly once"
+    (let [planner-chars (* 256 1024)
+          large-prompt (str "--command\n" (.repeat "π" planner-chars) "\n")
+          seen (atom [])
+          record! (fn [cmd opts] (swap! seen conj [cmd opts]) {:out mock-response :err "" :exit 0})
+          client (llm/create-client {:backend :opencode :exec-fn record!})
+          response (llm/complete client {:prompt large-prompt})
+          [cmd opts] (first @seen)]
+      (is (llm/success? response))
+      (is (= 1 (count @seen)))
+      (is (true? (= large-prompt (:stdin opts))))
+      (is (true? (not-any? #(str/includes? % "π") cmd)))
+      (is (contains? (:env opts) "OPENCODE_CONFIG_CONTENT")))))
+
 (deftest ^{:stratum 1} streaming-limit-notice-after-answer-text-test
   (testing "the CLI's own limit notice after earlier answer text is a rate limit"
     (let [resp (streamed-response [(assistant-frame "claude-opus-5" long-answer)
@@ -1823,50 +1742,6 @@
       (is (<= 2 (count @cmds)))
       (is (every? #(not-any? #{"--tools" "--disable-slash-commands"} %) @cmds))
       (is (every? #(some #{"dontAsk"} %) @cmds)))))
-
-(deftest ^{:stratum 1} stagnation-fires-on-silence-without-keepalive-test
-  (testing "without keepalive, a silent monitor stagnates after the threshold"
-    ;; Bug demonstration: this is the dogfood failure mode in unit form.
-    ;; record-activity! once at start, then silence — the timer expires.
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms keepalive-test-stagnation-threshold-ms
-                    :max-total-ms            5000
-                    :min-activity-interval-ms 1})]
-      (pm/record-activity! monitor :stream-init)
-      (Thread/sleep keepalive-test-sleep-ms)
-      (let [timeout (pm/check-timeout monitor)]
-        (is (= :stagnation (:type timeout))
-            "silence beyond stagnation-threshold-ms ⇒ stagnation fires")))))
-
-(deftest ^{:stratum 1} keepalive-prevents-stagnation-during-silence-test
-  (testing "keepalive thread refreshes the monitor across silent periods"
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms keepalive-test-stagnation-threshold-ms
-                    :max-total-ms            5000
-                    :min-activity-interval-ms 1})
-          stop! (pm/start-keepalive! monitor keepalive-test-interval-ms)]
-      (try
-        (pm/record-activity! monitor :stream-init)
-        (Thread/sleep keepalive-test-sleep-ms)
-        (is (nil? (pm/check-timeout monitor))
-            "keepalive refreshes ⇒ stagnation timer never expires")
-        (finally
-          (stop!))))))
-
-(deftest ^{:stratum 1} keepalive-stop-fn-halts-the-thread-test
-  (testing "stop! returned by start-keepalive! halts further refreshes"
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms keepalive-test-stagnation-threshold-ms
-                    :max-total-ms            5000
-                    :min-activity-interval-ms 1})
-          stop! (pm/start-keepalive! monitor keepalive-test-interval-ms)]
-      (pm/record-activity! monitor :stream-init)
-      (Thread/sleep 50)
-      (stop!)
-      ;; Allow any in-flight tick to settle, then sleep past the threshold.
-      (Thread/sleep keepalive-test-sleep-ms)
-      (is (= :stagnation (:type (pm/check-timeout monitor)))
-          "after stop!, silence stagnates as expected"))))
 
 (deftest ^{:stratum 1} start-stream-reader!-clean-shutdown-prints-no-stderr-test
   ;; Regression: pre-fix the daemon's `(catch Exception e ...)` caught
@@ -1985,7 +1860,6 @@
                                                       (fake-blocking-stream-process))]
       (let [handler (fn [_line] nil)
             monitor (pm/create-progress-monitor {:min-activity-interval-ms 1
-                                                 :stagnation-threshold-ms  120000
                                                  :max-total-ms             120000})
             result  (impl/stream-exec-fn
                       ["unused-because-stubbed"]
