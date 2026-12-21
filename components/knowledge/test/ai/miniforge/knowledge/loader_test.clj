@@ -33,8 +33,8 @@
       (with-redefs [sut/load-rules (fn [_store rules-dir]
                                      (reset! captured-rules-dir rules-dir)
                                      {:loaded 0 :failed 0})
-                    sut/load-docs (fn [_store _project-root]
-                                    {:loaded 0 :failed 0 :files []})]
+                    sut/load-project-docs (fn [_store _project-root]
+                                            {:loaded 0 :failed 0 :files []})]
         (is (= 0 (:total (sut/initialize-knowledge-store! ::store {}))))
         (is (= ".cursor/rules" @captured-rules-dir))))))
 
@@ -44,13 +44,13 @@
       (with-redefs [sut/load-rules (fn [_store rules-dir]
                                      (reset! captured-rules-dir rules-dir)
                                      {:loaded 2 :failed 0})
-                    sut/load-docs (fn [_store _project-root]
-                                    {:loaded 1 :failed 0 :files []})]
+                    sut/load-project-docs (fn [_store _project-root]
+                                            {:loaded 1 :failed 0 :files []})]
         (let [result (sut/initialize-knowledge-store! ::store {:rules-dir ".standards"})]
           (is (= ".standards" @captured-rules-dir))
           (is (= 3 (:total result))))))))
 
-(defn- temp-project-root
+(defn- ^{:stratum 0} temp-project-root
   "A fresh temp directory with `files` ({relative-path content}) written
    under it."
   [files]
@@ -62,16 +62,18 @@
         (spit file content)))
     dir))
 
-(defn- delete-tree [dir]
+(defn- ^{:stratum 0} delete-tree [dir]
   (doseq [file (reverse (file-seq dir))]
     (io/delete-file file true)))
 
-(defn- load-docs-from [dir]
+(defn- ^{:stratum 0} load-docs-from [dir]
   (let [knowledge-store (store/create-store)]
     {:result (sut/load-project-docs knowledge-store (str dir))
      :store knowledge-store}))
 
-(deftest ^{:stratum 0} load-project-docs-names-loaded-files-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} load-project-docs-names-loaded-files-test
   (testing "given a lowercase agents.md → it loads and :files names it"
     (let [dir (temp-project-root {"agents.md" "# Agents\n\nProject guidance."})]
       (try
@@ -82,7 +84,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-uppercase-names-test
+(deftest ^{:stratum 1} load-project-docs-uppercase-names-test
   (testing "given uppercase AGENTS.md and CLAUDE.md → each loads once, under
             its real name, on case-sensitive filesystems too"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"
@@ -97,7 +99,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-dot-claude-test
+(deftest ^{:stratum 1} load-project-docs-dot-claude-test
   (testing "given CLAUDE.md and .claude/CLAUDE.md → both load, each with its
             own origin and uid"
     (let [dir (temp-project-root {"CLAUDE.md" "# Root"
@@ -112,7 +114,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-symlink-loads-once-test
+(deftest ^{:stratum 1} load-project-docs-symlink-loads-once-test
   (testing "given CLAUDE.md symlinked to AGENTS.md → the file loads once, as AGENTS.md"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"})]
       (try
@@ -125,7 +127,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-hard-link-loads-once-test
+(deftest ^{:stratum 1} load-project-docs-hard-link-loads-once-test
   (testing "given CLAUDE.md hard-linked to AGENTS.md → the file loads once, as AGENTS.md"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"})]
       (try
