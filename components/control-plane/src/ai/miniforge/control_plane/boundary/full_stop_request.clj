@@ -8,11 +8,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} record! [host current-stream! action]
+(defn ^{:stratum 0} record-authorized! [current-stream! verified]
+  (let [record! (partial audit/record! current-stream! (atom nil) (:authorization/evidence verified))
+        result (record!)]
+    (cond-> (assoc verified :audit/request result)
+      (= :failed (:audit/status result)) (assoc :audit/retry! record!))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} record! [host current-stream! action]
   (anomaly/let-ok [verified (authority/authorize! host action)]
-    (let [record! (partial audit/record! current-stream! (atom nil) (:authorization/evidence verified))
-          result (record!)]
-      (cond-> (assoc verified :audit/request result)
-        (= :failed (:audit/status result)) (assoc :audit/retry! record!)))))
+    (record-authorized! current-stream! verified)))
 
 (comment ::trusted-controller-only)

@@ -3,7 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.interface.full-stop
   "Host-only N4 authorization boundary. Never expose host ports as request data."
-  (:require [ai.miniforge.control-plane.boundary.full-stop :as boundary]
+  (:require [ai.miniforge.control-plane.boundary.capsule-dispatch :as dispatch]
+            [ai.miniforge.control-plane.boundary.full-stop :as boundary]
+            [ai.miniforge.control-plane.boundary.full-stop-fence :as fence]
             [ai.miniforge.control-plane.boundary.full-stop-request :as request]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -29,5 +31,25 @@
    that request; it cannot turn failure into authorization or a successful stop."
   [host current-stream!]
   (partial request/record! host current-stream!))
+
+(defn ^{:stratum 0} fence-controller
+  "Bind trusted host resources by exact verified workflow UUID and digest.
+   Each binding supplies the qualified :root and :fence-local!, a nonblocking
+   admission closure taking the workflow UUID and identity digest. Never
+   resolve these from the action. The private result retains separate local,
+   audit and durable observations, not proof of containment or a public reply."
+  [host current-stream! bindings]
+  (partial fence/fence! host current-stream! bindings))
+
+(defn ^{:stratum 0} capsule-controller
+  "Host only. Extend each fence binding with :capsules keyed by pinned UUID.
+   Each entry holds the signed :record, protected :current! host reader and
+   :observe! provider reader, plus bounded, idempotent :quarantine-credentials!,
+   :isolate-egress! and :terminate! ports. Each must enforce the supplied UID,
+   generation and revision preconditions atomically, returning :submitted
+   only on acceptance. Missing inventory yields :inventory-unavailable.
+   Neither submission nor an empty inventory proves a stop."
+  [host current-stream! bindings]
+  (partial dispatch/dispatch! host current-stream! bindings))
 
 (comment ::containment-only)

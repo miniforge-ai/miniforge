@@ -61,7 +61,10 @@
                        ai.miniforge.file-durability.native-process-exit-integration-test
                        ai.miniforge.file-durability.probe-cleanup-integration-test
                        ai.miniforge.file-durability.probe-failure-context-integration-test
+                       ai.miniforge.execution-grant.run-dispatch-test
+                       ai.miniforge.execution-grant.run-dispatch-integration-test
                        ai.miniforge.execution-grant.run-authority-contract-test
+                       ai.miniforge.execution-grant.run-attempt-integration-test
                        ai.miniforge.execution-grant.run-authority-test
                        ai.miniforge.execution-grant.run-authority-safety-test
                        ai.miniforge.execution-grant.run-transition-integration-test]]

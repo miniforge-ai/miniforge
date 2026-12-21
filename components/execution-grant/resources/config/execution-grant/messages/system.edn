@@ -11,6 +11,8 @@
   :run/not-registered "Run authority state is absent; effect permission cannot be inferred"
   :run/stopped "This run is fully stopped and cannot be registered again"
   :run/identity-mismatch "The retained run authority belongs to a different identity binding"
+  :run/attempt-mismatch "The expected attempt no longer owns the run"
+  :run/generation-exhausted "The run cannot acquire a higher fence generation"
   :store/read-failed "Durable grant authority could not be read or validated"
   :store/write-failed "Durable grant authority could not be persisted"
   :store/id-conflict "This authority record already exists and cannot be replaced"

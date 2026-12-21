@@ -4,6 +4,7 @@
 (ns ai.miniforge.control-plane.boundary.full-stop
   "Authenticate one full-stop request against independent host records."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.full-stop-policy :as policy]
             [ai.miniforge.control-plane.full-stop-schema :as schema]
             [ai.miniforge.control-plane.messages :as messages]
@@ -11,9 +12,6 @@
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} nonfatal? [failure]
-  (not (instance? Error failure)))
 
 (defn- ^{:stratum 0} refused []
   (anomaly/anomaly :unauthorized (messages/t :full-stop/refused) {}))
@@ -64,6 +62,6 @@
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       (unavailable))
-    (catch nonfatal? _ (unavailable))))
+    (catch failure/nonfatal? _ (unavailable))))
 
 (comment (authorize! nil nil))

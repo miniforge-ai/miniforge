@@ -74,7 +74,7 @@
   (with-redefs [shell/sh (partial legacy-command! runtime)
                 command/run! (partial native/dispatch! (:fixture/state runtime)
                                       (partial submit! runtime) (partial query! runtime read!))]
-    (executor/acquire-environment! (:fixture/executor runtime) (random-uuid) {})))
+    (executor/acquire-environment! (:fixture/executor runtime) (random-uuid) (:fixture/options runtime {}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -82,10 +82,24 @@
   (let [runtime (runtime)
         acquired (acquire! runtime pods/read-pod!)]
     (is (result/ok? acquired))
+    (is (not (contains? (get-in acquired [:data :metadata]) :capsule/id)))
     (is (= "observed-pod-uid" (get-in acquired [:data :metadata :pod-uid])))
     (is (= ["create"] @(:fixture/commands runtime)))
     (is (= 3 (count @(:fixture/queries runtime))))
     (is (= 1 (count (cached runtime))))))
+
+(deftest ^{:stratum 2} test-only-reservation-coordinates-join-the-verified-executor-receipt
+  (let [id (random-uuid)
+        reservation {:capsule/id id :capsule/generation 4 :job-uid "forged" :pod-uid "forged"}
+        options {:capsule/reservation reservation :metadata reservation}
+        runtime (assoc (runtime) :fixture/options options)
+        {:keys [environment-id metadata]} (:data (acquire! runtime pods/read-pod!))]
+    (is (= id (:capsule/id metadata)))
+    (is (= 4 (:capsule/generation metadata)))
+    (is (= "observed-job-uid" (:job-uid metadata)))
+    (is (= "observed-pod-uid" (:pod-uid metadata)))
+    (is (= environment-id (:job-name metadata)))
+    (is (= (:pod-name metadata) (get (cached runtime) environment-id)))))
 
 (deftest ^{:stratum 2} test-failed-pod-proof-never-caches-or-deletes-by-job-name
   (doseq [change [#(assoc-in % ["metadata" "ownerReferences" 0 "uid"] "replacement-job")
