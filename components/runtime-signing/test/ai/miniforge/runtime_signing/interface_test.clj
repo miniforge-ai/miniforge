@@ -203,6 +203,10 @@
                     (verify [_ _ _] false))]
       (is (= down (signing/check offline grant (apply str (repeat 64 "0"))))))))
 
+(deftest ^{:stratum 1} a-signature-shaped-like-an-outage-is-checked-test
+  (testing "given a working custody and a signature that looks like an outage → a rejection, not the outage"
+    (is (false? (signing/check (signing/memory-custody) grant (anomaly/anomaly :unavailable "key service down" {}))))))
+
 (deftest ^{:stratum 1} signatures-bind-the-exact-value-test
   (let [k (signing/memory-custody)
         signature (signing/sign k grant)]

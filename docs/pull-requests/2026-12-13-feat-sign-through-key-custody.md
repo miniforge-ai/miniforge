@@ -59,7 +59,9 @@ the first already includes the second.
    store checks the schema on read, so old grants would have become
    unreadable, and a merge waiting for approval would have failed.
    When the custody cannot say which key is in use now, checking such a
-   signature returns that outage. It is not read as a rejection.
+   signature returns that outage. It is not read as a rejection. Only bare
+   text takes that path: any other signature goes to the custody to check,
+   even one shaped like an outage.
 2. The signed bytes and the code over them have not changed. Only the
    stored form has.
 3. `bind` now reports a record it cannot encode even when the key cannot
@@ -75,6 +77,7 @@ the first already includes the second.
    anything still yields no signature for a value that cannot be encoded.
    For a signature stored in the old form, a custody that cannot give its
    key id returns its outage. It does so even when it would refuse the claim.
+   A signature shaped like an outage is refused by a working custody.
 2. `execution-grant`:
    1. A grant signed by a stand-in for a key service, whose signature is
       not hex, is valid, stored, read back and verified.

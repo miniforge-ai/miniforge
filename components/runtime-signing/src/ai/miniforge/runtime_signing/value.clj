@@ -29,22 +29,20 @@
     (.get buffer out)
     out))
 
-(defn- ^{:stratum 0} claim
-  "`signature` as a claim `verify` takes. A string is a signature stored
-   before signatures named their key. It becomes a claim on the key in use
-   now, or the anomaly `key-id` gave."
-  [custody signature]
+(defn- ^{:stratum 0} verified
+  "What `custody` says of `signature` over `signed-bytes`. A string is a
+   signature stored before signatures named their key, checked as a claim
+   on the key in use now. When the custody cannot say that key's id, the
+   anomaly `key-id` gave: passed on as a key id, the custody would reject
+   the claim, and an outage would read as a forged signature. Any other
+   signature goes to `verify` as it is, even one shaped like an anomaly."
+  [custody signed-bytes signature]
   (if (string? signature)
     (let [id (protocol/key-id custody)]
-      (if (anomaly/anomaly? id) id {:signature/key-id id :signature/value signature}))
-    signature))
-
-(defn- ^{:stratum 0} verified
-  "What `verify` says of `claimed` over `signed-bytes`, or the anomaly
-   `claim` gave. Passing that anomaly on as a key id would let the custody
-   reject the claim, and an outage would read as a forged signature."
-  [custody signed-bytes claimed]
-  (if (anomaly/anomaly? claimed) claimed (protocol/verify custody signed-bytes claimed)))
+      (if (anomaly/anomaly? id)
+        id
+        (protocol/verify custody signed-bytes {:signature/key-id id :signature/value signature})))
+    (protocol/verify custody signed-bytes signature)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -69,7 +67,7 @@
 (defn ^{:stratum 2} check
   [custody value signature]
   (let [signed-bytes (payload value)
-        answer (when-not (anomaly/anomaly? signed-bytes) (verified custody signed-bytes (claim custody signature)))]
+        answer (when-not (anomaly/anomaly? signed-bytes) (verified custody signed-bytes signature))]
     (if (anomaly/anomaly? answer) answer (true? answer))))
 
 (comment
