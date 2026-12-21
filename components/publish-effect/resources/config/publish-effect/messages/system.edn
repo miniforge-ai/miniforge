@@ -15,6 +15,9 @@
   :operation/payload-not-edn
   "EDN cannot hold it, so other content could have the same hash"
 
+  :operation/payload-key-unordered
+  "A key of one of its maps holds a map or a set, whose entries print in the order they were added, so equal content could hash two ways"
+
   :operation/busy
   "another delivery of it is under way"
 

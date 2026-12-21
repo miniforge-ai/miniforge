@@ -59,6 +59,9 @@
       (is (= :invalid-input (:anomaly/type (write payload identity))))))
   (testing "content that has no text of its own in EDN"
     (doseq [content [(LocalDate/of 2026 12 14) (Object.) (symbol "nil") #{1 1.0} "\uD800" (keyword "a b")]]
+      (is (= :invalid-input (:anomaly/type (write {:title content}))) (pr-str content))))
+  (testing "a map key that holds a map or a set, whose text follows the order of its entries"
+    (doseq [content [{(array-map :a 1 :b 2) "x"} {#{1 2} "x"} [{[{:a 1}] "x"}]]]
       (is (= :invalid-input (:anomaly/type (write {:title content}))) (pr-str content)))))
 
 (deftest ^{:stratum 0} test-content-is-hashed-in-full
@@ -66,7 +69,8 @@
         at      (.plusNanos now 1000)]
     (is (= (hash-of now) (hash-of (Date/from now))))
     (is (string? (hash-of at)))
-    (is (not= (hash-of now) (hash-of at)) "although both read back as the same date")))
+    (is (not= (hash-of now) (hash-of at)) "although both read back as the same date")
+    (is (string? (:operation/payload-hash (write {:title {[1 "a"] "x" :b "y"}}))) "a key of scalars")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
