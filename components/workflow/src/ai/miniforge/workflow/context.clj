@@ -126,8 +126,7 @@
                                  unchanged since an earlier round or phase
                                  keeps its verdict. Never persisted: a
                                  resumed run starts with none. Not in the
-                                 run's result (`runner-outcome/extract-output`
-                                 drops it).
+                                 run's result (`returned-context` drops it).
 
    ### Supervision Support
    :execution/supervision-runtime — Runtime for workflow health supervision
@@ -164,6 +163,13 @@
   "True for a run that ended :cancelled (N2 2.2)."
   [ctx]
   (= :cancelled (:execution/status ctx)))
+
+(defn ^{:stratum 0} returned-context
+  "CTX as a run returns it to its caller: without :execution/judge-verdicts,
+   which only the run's gates read and which holds every file revision they
+   judged."
+  [ctx]
+  (dissoc ctx :execution/judge-verdicts))
 
 ;------------------------------------------------------------------------------ Internal helpers
 (def ^{:stratum 0} execution-passthrough-option-keys

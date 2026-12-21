@@ -46,8 +46,10 @@ The review phase has the same problem: `:policy-review` judges the files
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
    It is not in checkpoints, so a resumed run judges its files anew, and can
    still get another answer. It is not in the run's result either:
-   `extract-output` drops it, since it holds every file revision the gates
-   judged, and `--output edn` prints the result.
+   `context/returned-context` drops it, since it holds every file revision the
+   gates judged, and `--output edn` prints the result. The runner's
+   `extract-output` and the configurable runner's `run-configurable-workflow`
+   both return through it.
 
 What blocks does not change: the rules, the grades and the limit to edited forms
 are as they were.
@@ -72,7 +74,9 @@ file again and may report something it missed before.
 5. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
    start with their own empty store and that a checkpoint does not hold it.
    `run-pipeline-returns-execution-output-test` checks that the result does not
-   hold it either.
+   hold it either, and `run-configurable-workflow-test` checks the same for a
+   configurable run that completes, runs out of phases, or names a missing
+   phase.
 6. Undoing each change on its own fails at least one of these tests.
 7. With the shipped standards pack and a stub judge, verify asks about 8 rules,
    a second verify round asks about none, and review asks about 1.
