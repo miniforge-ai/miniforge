@@ -8,7 +8,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-admission :as admission]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-authority :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-effect-admission :as effect-admission]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-schema :as schema]
@@ -33,7 +33,7 @@
     :prepare prepare!
     :admit effect-admission/admit!
     :native restore!
-    :issue authority/issue!
+    :issue issuer/recovery!
     :invoke dispatch/invoke!
     :track-commit dispatch/track-commit!
     :material [:native-baseline-restoration-readiness :opsv-verification-report :opsv/native-baseline-restoration-readiness]
