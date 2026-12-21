@@ -95,12 +95,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} load-or-create-key!
-  "The runtime key bytes, creating an owner-only key file when absent, or
-   an anomaly. Defaults to [[default-key-file]]."
-  ([] (load-or-create-key! (default-key-file)))
-  ([file] (key-file/load-or-create! (io/file file))))
-
 (defn ^{:stratum 1} file-custody
   "The local key custody: the owner-only key file, [[default-key-file]]
    unless `file` is given. The file is created when absent, and its owner
