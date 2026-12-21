@@ -11,6 +11,10 @@ on:
         description: Replay an unpublished failed attempt after a runtime repair
         required: false
         type: string
+      proposal_sha:
+        description: Optional signed branch tip on the retry baseline for the worker to inspect
+        required: false
+        type: string
   schedule:
     - cron: '43 * * * *'
 
@@ -38,6 +42,13 @@ jobs:
     env:
       OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Require a specific retry for proposal evidence
+        if: inputs.proposal_sha != ''
+        env:
+          PROPOSAL: ${{ inputs.proposal_sha }}
+          RETRY: ${{ inputs.retry_id }}
+          FRESH: ${{ inputs.fresh_after_id }}
+        run: '[[ "$PROPOSAL" =~ ^[0-9a-f]{40}$ && "$RETRY" =~ [^[:space:]] && -z "$FRESH" ]]'
       - uses: actions/checkout@v4
         with:
           path: source
@@ -112,6 +123,8 @@ jobs:
       - name: Prepare a reviewed commit with read-only repository access
         working-directory: source
         env:
+          OSS_RETRY_ID: ${{ inputs.retry_id }}
+          OSS_RETRY_PROPOSAL: ${{ inputs.proposal_sha }}
           MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
           MINIFORGE_LLM_BACKEND: opencode
           MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}

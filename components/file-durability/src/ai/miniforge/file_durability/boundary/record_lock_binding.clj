@@ -38,6 +38,9 @@
       (not (file/absent? target))
       (require-match! path expected)
 
+      (= :compare-bound operation)
+      (boundary/refuse-directory! path)
+
       ;; Legacy records can be inspected and fenced by the host's stop CAS.
       ;; Never turn an existing reservation into a trusted launch binding.
       (and (= :reserve operation) (not (file/absent? record)))

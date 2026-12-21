@@ -9,7 +9,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} invoke! [runtime issued ready record operation]
-  (authority/call! context/current! runtime issued ready record operation))
+  ;; A local full stop can land while the grant is read. Ordinary cancellation
+  ;; closes forward admission only, so do not consult the forward stop here.
+  (authority/call! context/current! runtime issued ready record
+                   #(when (context/control-bound? runtime (:context ready)) (operation))))
 
 (defn ^{:stratum 0} track-commit! [runtime operation]
   (control/track-recovery! (:control runtime) operation))
