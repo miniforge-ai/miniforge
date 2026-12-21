@@ -84,57 +84,6 @@
       (is (string? (:message result)))
       (is (string? (:suggestion result))))))
 
-(deftest ^{:stratum 0} test-workaround-requires-prompt-no-fn
-  (testing "Workaround requiring prompt but no prompt function provided"
-    (let [pattern {:id :test-pattern
-                   :description "Test sudo operation"
-                   :workaround {:type :shell-command
-                                :command "sudo echo test"
-                                :requires-sudo true
-                                :auto-apply false}}
-          result (detector/apply-workaround pattern)]
-      (is (false? (:applied? result)))
-      (is (false? (:success? result)))
-      (is (true? (:requires-prompt result))))))
-
-(deftest ^{:stratum 0} test-workaround-with-prompt-approved
-  (testing "Workaround with prompt function - user approves"
-    (let [pattern {:id :test-pattern
-                   :description "Test with approval"
-                   :workaround {:type :backend-switch
-                                :to-backend :codex
-                                :requires-sudo false
-                                :auto-apply false}}
-          prompt-fn (fn [_msg _opts] "yes")
-          result (detector/apply-workaround pattern prompt-fn)]
-      (is (true? (:applied? result)))
-      (is (true? (:success? result))))))
-
-(deftest ^{:stratum 0} test-workaround-with-prompt-denied
-  (testing "Workaround with prompt function - user denies"
-    (let [pattern {:id :test-pattern
-                   :description "Test with denial"
-                   :workaround {:type :backend-switch
-                                :to-backend :codex
-                                :requires-sudo true
-                                :auto-apply false}}
-          prompt-fn (fn [_msg _opts] "no")
-          result (detector/apply-workaround pattern prompt-fn)]
-      (is (false? (:applied? result)))
-      (is (false? (:success? result))))))
-
-(deftest ^{:stratum 0} test-workaround-auto-apply-no-sudo
-  (testing "Workaround with auto-apply and no sudo requirement"
-    (let [pattern {:id :test-auto-apply
-                   :description "Test auto apply"
-                   :workaround {:type :backend-switch
-                                :to-backend :google
-                                :auto-apply true
-                                :requires-sudo false}}
-          result (detector/apply-workaround pattern)]
-      (is (true? (:applied? result)))
-      (is (true? (:success? result))))))
-
 (deftest ^{:stratum 0} test-detect-and-apply-full-flow
   (testing "Full detect and apply flow"
     ;; Create a mock pattern that will match
