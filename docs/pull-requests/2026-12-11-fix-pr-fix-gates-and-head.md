@@ -134,6 +134,14 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
    apply: the Error goes on, and `git status --porcelain` is empty. Not reached by a test: the take-back's regular-file
    check before a delete, its catch, a path that no longer resolves, a path only the delete's resolver takes, and the
    no-follow reads.
+   `a-commit-a-failed-attempt-left-is-not-built-on-test` (Copilot review of 913cd30e0): with the PR branch checked
+   out, the first commit step commits and then returns an error; every later one is the real `commit-fix`, and two
+   attempts are allowed, the second session writing other content. The second attempt finds HEAD past the pinned tip
+   and stops as `:fix-head-moved`, naming that commit; one session runs, the commit stays on the PR branch, and nothing
+   is pushed. `a-pr-branch-ahead-of-head-is-refused-test`: HEAD detached at origin's tip and the local PR branch one
+   commit ahead, holding the credential: no session runs, the loop stops as `:fix-head-moved` naming that commit, and
+   nothing is pushed. The test helper `run-fix!` now reads origin's tip once, before the loop, and moves fix/x to HEAD
+   only when fix/x is not checked out, where git refuses to move it.
 9. `git-change-test/every-call-refuses-hooks-and-ext-test`: every gate git call carries `core.hooksPath=/dev/null`,
    `core.fsmonitor=false` and `protocol.ext.allow=never`. `no-secrets-test/a-hook-the-checkout-names-does-not-run-test`:
    the scan's `git add` runs no `post-index-change` hook the checkout's config names.
@@ -147,15 +155,24 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
     and PR 2b's review fixes: 1496 tests, 6584 assertions, 0 failures. The merge changed none of this PR's files. The 23
     mutants that run in this PR, rerun after the merge: all killed. XG15's edit now names the gate call as this PR's
     review fixes left it. After the pre-push review's fixes, with main merged in through 10cf56bce, which has PR 2b
-    squash-merged as 54d327391 (#2842): 1499 tests, 6602 assertions, 0 failures.
-12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants, 13
+    squash-merged as 54d327391 (#2842): 1499 tests, 6602 assertions, 0 failures. After Copilot's review of
+    913cd30e0, with main merged in through f16ac2d7d, under babashka: the test namespaces of pr-lifecycle, gate and
+    release-executor, and the other components' test namespaces that require a pr-lifecycle namespace (102
+    namespaces): 1274 tests, 5566 assertions passed, 3 failures and 3 errors. Five are in `format-test`, which tests
+    gate's `format`, unchanged by this PR: its two errors are babashka refusing `supportsFileAttributeView`, and its
+    three failures, in the LSP-edit and symlink tests, were not traced; CI runs it under the JVM. The sixth is
+    `a-fix-whose-gate-throws-is-taken-back-test`: babashka cannot construct `StackOverflowError`.
+    `fix-loop-head-test` under the JVM: 18 tests, 85 assertions, 0 failures.
+12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 17 mutants, 16
     killed here: `:syntax` removed from the fix gates, by each malformed-Clojure test (S1, S1b); the gates inheriting
     the process environment (M1); no HEAD comparison (M2); artifact base refs reaching the gates (M3); the PR branch ref
     (M4) or the ref HEAD names (M7) not recorded; a session started when HEAD (M5) or origin's branch (XT23) cannot be
     read; the gates measuring from HEAD instead of the recorded commit (M6); the fix gates skipped (XG15); gate git
-    calls that run checkout hooks (N6) or allow the `ext::` transport (H13b). Run in PR 4, whose test makes a commit
-    step fail after it commits: a base taken from the attempt's own HEAD (P1), and no check before an attempt (P2). Run
-    in PR 8, whose test approves an fsmonitor: gate git calls that run one (R9b). Review fixes, 12 mutants, all killed:
+    calls that run checkout hooks (N6) or allow the `ext::` transport (H13b); a base taken from the attempt's own HEAD
+    (P1), and no check before an attempt (P2), both by `a-commit-a-failed-attempt-left-is-not-built-on-test`; the
+    check before an attempt comparing only HEAD with the base, not the PR branch (B3), by
+    `a-pr-branch-ahead-of-head-is-refused-test`. Run in PR 8, whose test approves an fsmonitor: gate git calls that run
+    one (R9b). Review fixes, 12 mutants, all killed:
     the syntax gate dropped, by each malformed-Clojure test (S1, S1b); the gates seeing `:artifact/path` (S2) or the
     artifact's base refs (M3b); the gates run before the apply (S3); a refused fix left written (S4); a deleted file put
     back without its mode (S5); a fix whose writes fail part way not taken back (S6); a file the refused fix created
@@ -163,7 +180,10 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
     deletes (S10). Pre-push review fixes, 5 mutants: origin's tip read from any ref ls-remote prints (R1); an unreadable
     file thrown out of the loop (U1), or the fix applied anyway (U2); no branch on origin reported as an unreadable HEAD
     (NR1); the gates given no checkout, which refuses for another reason than the credential (B1). All 28 run after
-    those fixes, with main merged in: all killed. S3's edit now names the apply's `prior-files` check.
+    those fixes, with main merged in: all killed. S3's edit now names the apply's `prior-files` check. After Copilot's
+    review of 913cd30e0, with main merged in through f16ac2d7d, under babashka: P1, P2 and B3, each failing among
+    others its test's assertion that nothing is pushed: all killed. S9 (the take-back outside a `finally`), whose test
+    cannot run under babashka, under the JVM: killed, by its assertion that `git status --porcelain` is empty.
 13. Not changed after the pre-push review of 0d514feda:
     1. `a-refused-fix-is-taken-back-test`'s mode check is not vacuous where `core.fileMode` is false: its setup
        asserts that `run.sh` was committed as mode 100755, and fails there.
@@ -199,8 +219,7 @@ the push; until PR 4 the push sends the PR branch by name, so such a commit is p
 
 Until PR 4 (`fix/pr-fix-push-by-id`) the push sends the PR branch by name, not the checked commit (see Security
 Considerations). Until PR 8 (`fix/pr-fix-config-approval`) the fix loop's `git ls-remote` runs before anything checks
-the checkout's git configuration, so a `core.sshCommand` there runs, as it already did at main's push. The base pinning
-is tested in PR 4, where a commit step can fail after it commits without a push.
+the checkout's git configuration, so a `core.sshCommand` there runs, as it already did at main's push.
 
 Other paths push without these gates, as on main, and are outside the fix loop: the merge-conflict resolution
 (`dag_monitor` through `merge-resolution/commit-resolution!` and `push-resolution!`) and the policy-evaluation responder
@@ -220,7 +239,9 @@ local-path origin runs a command at the fix loop's `git ls-remote`; PR 4 turns t
 A refused fix is put back as the session left it. A file the session wrote itself stays written and uncommitted; it is
 committed only if a later attempt's artifact names it, and then the gates read it again. An Error thrown while the apply
 writes skips the take-back. A deleted empty directory, or a deleted entry that is not a regular file, is not made again,
-and a directory made again gets the default mode.
+and a directory made again gets the default mode. On native Windows every fix fails as `:fix-apply-failed` before it is
+applied: `fix-file-bytes` cannot read POSIX permissions there, and the gates need POSIX too (`git-change/scratch-dir`
+creates its directory with POSIX permissions, and `file-text` runs `sh`). Nothing here was run on Windows.
 
 A refusal leaves the session's commits in place for the operator, and the controller stops. A later controller on the
 same worktree, whose PR is approved and behind main, rebases HEAD and force-pushes the local branch (`merge/rebase-pr!`
