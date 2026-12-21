@@ -49,7 +49,9 @@
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
+                             :necessary ["anomaly" "audit-sink" "config" "conformance" "content-hash" "file-durability"
+                                         "hosting-target" "ledger-store" "messages" "qualification" "resource-cleanup"
+                                         "runtime-signing"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}

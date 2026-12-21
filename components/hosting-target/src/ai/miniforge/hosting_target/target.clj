@@ -1,0 +1,74 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.hosting-target.target
+  "Reading a target file: EDN that names, for each need the target meets,
+   the function that opens its adapter and the settings that function takes."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.hosting-target.messages :as msg]
+   [ai.miniforge.hosting-target.needs :as needs]
+   [clojure.edn :as edn]
+   [malli.core :as m]
+   [malli.error :as me]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Target
+  "A target file. Settings say where a secret is kept, never the secret."
+  [:map {:closed true}
+   [:target/id :keyword]
+   [:target/adapters
+    [:map-of (into [:enum] (map :need/id) needs/needs)
+     [:map {:closed true}
+      [:adapter/name :qualified-symbol]
+      [:adapter/settings {:optional true} :map]]]]])
+
+(defn- ^{:stratum 0} refused
+  [message params]
+  (anomaly/anomaly :invalid-input (msg/t message params) params))
+
+(defn- ^{:stratum 0} class-name
+  "The name of `thrown`'s class. Its text can quote a secret."
+  [thrown]
+  (.getName (class thrown)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} parsed
+  "The target in `file`, or an anomaly."
+  [file]
+  (try
+    (let [target (edn/read-string (slurp file))]
+      (if-let [problems (m/explain Target target)]
+        (refused :target/invalid {:file file :problems (pr-str (me/humanize problems))})
+        target))
+    (catch Exception e
+      (refused :target/unreadable {:file file :type (class-name e)}))))
+
+(defn- ^{:stratum 1} opened
+  "`adapter` with the function it names as `:adapter/open`, or an anomaly.
+   The function is the target owner's, so it is found only when a file
+   names it."
+  [{adapter-name :adapter/name :as adapter}]
+  (try
+    (if-let [open (requiring-resolve adapter-name)]
+      (assoc adapter :adapter/open open)
+      (refused :target/no-adapter {:adapter adapter-name}))
+    (catch Exception e
+      (refused :target/not-loaded {:adapter adapter-name :type (class-name e)}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} read-target
+  "The target `file` describes: `:target/config`, the file's content, and
+   `:target/adapters`, each need's adapter with its function as
+   `:adapter/open`. An anomaly when the file or an adapter it names cannot
+   be used."
+  [file]
+  (let [config (parsed file)]
+    (if (anomaly/anomaly? config)
+      config
+      (let [adapters (update-vals (:target/adapters config) opened)]
+        (or (first (filter anomaly/anomaly? (vals adapters)))
+            {:target/config config :target/adapters adapters})))))

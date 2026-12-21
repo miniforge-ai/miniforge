@@ -88,6 +88,8 @@
                        "components/job-service/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
+                       "components/hosting-target/src"
+                       "components/hosting-target/resources"
                        "components/caller-identity/src"
                        "components/caller-identity/resources"
                        "components/deliberation-workspace/src"
