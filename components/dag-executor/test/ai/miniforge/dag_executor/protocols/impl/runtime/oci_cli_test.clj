@@ -602,6 +602,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
@@ -656,6 +657,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]

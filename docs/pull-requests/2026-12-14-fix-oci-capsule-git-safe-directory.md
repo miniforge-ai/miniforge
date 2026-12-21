@@ -69,7 +69,8 @@ With this fix, the same steps under babashka, for an untrusted plan, returned
    credential's entries already were. Before, they were numbered from 0, and the command's
    `GIT_CONFIG_COUNT` hid the container's entries: the image's on any runtime, and with this PR the
    workdir's. Release's push retry (`token-auth-env`) is such a command when the executor resolved no
-   credential: on Podman it would fail on ownership without this.
+   credential: on Podman it would fail on ownership without this. A command's `GIT_CONFIG_COUNT` with no
+   entries (a count of 0) gets the container's count too.
 
 ### Why the exact path
 
@@ -132,7 +133,15 @@ workdir contract: N11 §4.2 clones the repo into the workdir, capsule paths are 
    untrusted one, whose image tuple is blanked. A plan without a repo URL has no git config. A command
    with two entries of its own and no credential, with or without `:git-credentials?`, from a fresh
    executor and from one with a recorded remote, gets them as entries 1 and 2 after the container's
-   one, with count 3; a command with no git config of its own gets none, and no `inspect`.
+   one, with count 3, and the count is read for that command's container. A command's own count with no
+   entries, 0 or empty, becomes the container's count. A command with no git config of its own, with or
+   without `:git-credentials?`, gets none, and no `inspect`.
+
+### Updated tests
+
+1. `oci-cli-test`: `with-git-credentials-reads-keyword-keyed-env-test` passes a container count of 0. The
+   three tests that run `execute!` with git config of their own and no credential now stub
+   `container-git-count`, so none of them runs a real `inspect`.
 2. `capsule-git-workdir-test` (Podman integration, `projects/miniforge/integration`): the OCI executor
    acquires a capsule with a repo URL served over git's dumb HTTP protocol by an http-kit server in the
    test process, reached at `host.containers.internal`. The clone has the repo's commit, `git status`
@@ -146,13 +155,13 @@ These ran under babashka, with `acquisition.clj` loaded with #3058's form replac
 (`(Thread/interrupted)`), so the bb-only race below does not show; CI runs the brick suite on the JVM.
 They ran on the head after merging main (`f16ac2d7d`), which changes none of the OCI executor's files.
 
-1. dag-executor brick suite: 53 of 53 namespaces loaded, 595 tests, 2744 assertions passed, 0 failures,
+1. dag-executor brick suite: 53 of 53 namespaces loaded, 595 tests, 2747 assertions passed, 0 failures,
    1 error: `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which errors the same
    way on main under babashka.
-2. `oci-cli-safe-workdir-test` and `oci-cli-test`: 76 tests, 267 assertions, 0 failures.
+2. `oci-cli-safe-workdir-test` and `oci-cli-test`: 76 tests, 270 assertions, 0 failures.
 3. `capsule-git-workdir-test` with Podman 5.8.2: 1 test, 7 assertions, 0 failures, on the first commit.
-   Podman's VM is down now, so it was not run again after the second.
-4. 12 mutants, each run against the two unit namespaces, all killed:
+   Podman's VM is down now, so it was not run again after the later commits.
+4. 15 mutants, each run against the two unit namespaces, all killed:
    1. No entry in the plan (also run against the Podman test, on the first commit).
    2. The entry only for a capsule without a repo URL.
    3. `*` in place of the workdir.
@@ -165,6 +174,9 @@ They ran on the head after merging main (`f16ac2d7d`), which changes none of the
    10. A command's own entries numbered from 0 when no credential resolved.
    11. A command without `:git-credentials?` left numbered from 0.
    12. The container's count read for every command.
+   13. A command's own count with no entries left as it is.
+   14. The count read for another container.
+   15. The count read for every command that asks for credentials.
 
 ## Deployment Plan
 

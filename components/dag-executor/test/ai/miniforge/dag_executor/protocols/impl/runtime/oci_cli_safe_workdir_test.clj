@@ -79,9 +79,9 @@
                     "GIT_CONFIG_VALUE_0" "git@github.com:" "GIT_CONFIG_KEY_1" "http.https://github.com/.extraHeader"
                     "GIT_CONFIG_VALUE_1" ""}
         run!       (fn [executor opts]
-                     (let [seen (atom nil) inspects (atom 0)]
+                     (let [seen (atom nil) inspects (atom [])]
                        (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
-                                     oci-ctr/container-git-count (fn [_ _ _] (swap! inspects inc) 1)
+                                     oci-ctr/container-git-count (fn [_ id _] (swap! inspects conj id) 1)
                                      oci-ctr/exec-in-container (fn [_d _id _cmd o _started] (reset! seen o)
                                                                  (result/ok {:exit-code 0}))]
                          (proto/execute! executor "c1" ["git" "push"] opts))
@@ -92,11 +92,16 @@
         (is (= [{"GIT_CONFIG_COUNT" "3"
                  "GIT_CONFIG_KEY_1" "url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_1" "git@github.com:"
                  "GIT_CONFIG_KEY_2" "http.https://github.com/.extraHeader" "GIT_CONFIG_VALUE_2" ""}
-                1]
+                ["c1"]]
                (run! executor opts))
             (pr-str opts))))
-    (testing "given a command with no git config of its own → its env unchanged, and no inspect"
-      (is (= [{} 0] (run! (oci-cli/create-docker-executor {:image "test:latest"}) {:env {"A" "1"}}))))))
+    (testing "given a count of its own and no entries → the container's count, so its entries stay"
+      (doseq [opts [{:git-credentials? true :env {"GIT_CONFIG_COUNT" "0"}} {:env {"GIT_CONFIG_COUNT" ""}}]]
+        (is (= [{"GIT_CONFIG_COUNT" "1"} ["c1"]] (run! (oci-cli/create-docker-executor {:image "test:latest"}) opts))
+            (pr-str opts))))
+    (testing "given a command with no git config of its own, with or without :git-credentials? → no inspect"
+      (doseq [opts [{:env {"A" "1"}} {:git-credentials? true :env {"A" "1"}}]]
+        (is (= [{} []] (run! (oci-cli/create-docker-executor {:image "test:latest"}) opts)) (pr-str opts))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

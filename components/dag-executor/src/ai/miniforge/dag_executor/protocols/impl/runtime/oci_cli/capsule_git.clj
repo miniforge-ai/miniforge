@@ -58,11 +58,12 @@
    When no credential resolved, or none was asked for, a caller's own
    GIT_CONFIG_* entries (the push retry's, say) are numbered after the
    container's count (`container-count`, a delay read only then), as a
-   credential's are. The container's entries then stay in effect: the
+   credential's are, and so is a caller's GIT_CONFIG_COUNT with no entries
+   (a count of 0). The container's entries then stay in effect: the
    image's, and the workdir's safe.directory (`workspace/safe-workdir-env`)."
   [opts cred-env container-count]
   (let [env  (normalize-env (:env opts))
-        own? (seq (git-config-entries env))
+        own? (contains? env "GIT_CONFIG_COUNT")
         base (cond-> (if (:git-credentials? opts) @cred-env {})
                own? (update "GIT_CONFIG_COUNT" #(or % (str @container-count))))
         opts (cond-> opts
