@@ -106,11 +106,12 @@
       (is (= {:gate :lint :passed? true :timestamp ts}
              (entry (gate-event :gate/passed "wf-1" :lint :event/timestamp ts))))
       (is (false? (:passed? (entry (gate-event :gate/failed "wf-1" :security)))))))
-  (testing "a second evaluation of the same gate in the same phase gives none"
-    (let [state0     (phase-step (sli-feed/initial-state) "wf-1" :implement)
-          event      (gate-event :gate/passed "wf-1" :lint)
-          [state1 _] (sli-feed/process-event state0 event)]
-      (is (nil? (second (sli-feed/process-event state1 event)))))))
+  (testing "a passing retry after a failed first evaluation gives none"
+    (let [state0           (phase-step (sli-feed/initial-state) "wf-1" :implement)
+          [state1 failed]  (sli-feed/process-event state0 (gate-event :gate/failed "wf-1" :lint))
+          [_ retry]        (sli-feed/process-event state1 (gate-event :gate/passed "wf-1" :lint))]
+      (is (false? (:passed? (entry-of-type :gate-metrics failed))))
+      (is (nil? retry)))))
 
 (deftest ^{:stratum 2} sli-4-same-gate-different-phases-test
   (testing "the same gate in :implement and :verify gives one entry each"
@@ -122,11 +123,13 @@
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
 (deftest ^{:stratum 2} sli-4-different-workflow-ids-test
-  (testing "two workflow ids evaluating the same gate give one entry each"
-    (let [s2 (-> (sli-feed/initial-state)
-                 (phase-step "wf-A" :implement)
-                 (phase-step "wf-B" :implement))
-          [s3 entries-a] (sli-feed/process-event s2 (gate-event :gate/passed "wf-A" :lint))
-          [_ entries-b]  (sli-feed/process-event s3 (gate-event :gate/passed "wf-B" :lint))]
-      (is (some? (entry-of-type :gate-metrics entries-a)))
-      (is (some? (entry-of-type :gate-metrics entries-b))))))
+  (testing "each workflow id keeps its own phase and its own first evaluations"
+    (let [s1           (phase-step (sli-feed/initial-state) "wf-A" :verify)
+          [s2 a-first] (sli-feed/process-event s1 (gate-event :gate/passed "wf-A" :lint))
+          s3           (phase-step s2 "wf-B" :implement)
+          [s4 a-retry] (sli-feed/process-event s3 (gate-event :gate/passed "wf-A" :lint))
+          s5           (phase-step s4 "wf-B" :verify)
+          [_ b-first]  (sli-feed/process-event s5 (gate-event :gate/passed "wf-B" :lint))]
+      (is (some? (entry-of-type :gate-metrics a-first)))
+      (is (nil? a-retry))
+      (is (some? (entry-of-type :gate-metrics b-first))))))

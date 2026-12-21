@@ -40,11 +40,14 @@ event's `:event/timestamp` as `:timestamp`.
 
 `sli-feed-test`: each SLI's entry and status; no entry for a cancellation, a
 phase start or an unknown event; a failure class only when the event carries
-one; a gate's second evaluation in the same phase gives none; the same gate in
-two phases, and in two workflow ids, gives one entry each; a gate event before
-any phase-started event is still counted once; every entry's timestamp is the
-event's. Keying the first-attempt check without the phase fails the two-phases
-test.
+one; a gate's passing retry after a failed first evaluation in the same phase
+gives none; the same gate in two phases gives one entry each; two workflow ids
+in different phases each keep their own phase and first evaluations; a gate
+event before any phase-started event is still counted once; every entry's
+timestamp is the event's. Each of these changes fails a test: keying the
+first-attempt check without the phase, or without the workflow id; a phase
+start that replaces the other workflow ids' phases; remembering only passed
+evaluations.
 
 ## Deployment plan
 
