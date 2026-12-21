@@ -19,7 +19,8 @@
   "What became of each record of a run, kept in a file beside its pipeline:
    <pipeline-dir>/.outcomes/<pipeline-filename>/<run-id>.edn. Each run has
    its own file, so a later run does not replace what an earlier one left
-   out."
+   out. A later run may go on from it. Plain try: the etl base has no
+   slingshot dependency (rule 211)."
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -28,6 +29,7 @@
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.pipeline-runner.interface :as pr-run]
    [ai.miniforge.schema.interface :as schema]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]))
 
@@ -39,13 +41,16 @@
     (io/file (.getParentFile pipeline) ".outcomes" (.getName pipeline) (str run-id ".edn"))))
 
 (defn- ^{:stratum 0} report
-  "What the file says of `run`: which run it was, how it ended, the stages
-   that did not complete, and the outcome of each record with their totals."
-  [{:pipeline-run/keys [stage-runs record-outcomes] :as run}]
+  "What the file says of `run`: which run it was and the key it was
+   admitted under, how it ended, the stages that did not complete, and the
+   outcome of each record with their totals."
+  [request-key {:pipeline-run/keys [stage-runs record-outcomes] :as run}]
   (let [unfinished (remove (comp #{:completed} :status) stage-runs)]
     (assoc (select-keys run [:pipeline-run/id :pipeline-run/pipeline-id :pipeline-run/version
                              :pipeline-run/mode :pipeline-run/status :pipeline-run/started-at
-                             :pipeline-run/completed-at :pipeline-run/record-outcomes])
+                             :pipeline-run/completed-at :pipeline-run/record-outcomes
+                             :pipeline-run/recovers])
+           :request/key request-key
            :pipeline-run/record-counts (pr-run/record-counts record-outcomes)
            :pipeline-run/unfinished-stages
            (mapv #(select-keys % [:stage/id :stage/name :status :error-kind :error-message])
@@ -81,24 +86,49 @@
     (merge (schema/failure :pipeline-run error)
            (dissoc result :success? :error))))
 
+(defn- ^{:stratum 0} read-run
+  "The run that `file` holds, or a failure when the file has none."
+  [^java.io.File file]
+  (try
+    (let [run (edn/read-string (slurp file))]
+      (if (uuid? (:pipeline-run/id run))
+        (schema/success :earlier run)
+        (schema/failure :earlier (msg/t :run/recover-not-a-run {:path (str file)}))))
+    (catch Exception e
+      (schema/failure :earlier (msg/t :run/recover-unreadable {:path (str file) :error (ex-message e)})))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} earlier-run
+  "The run `run-id`, a UUID or its text, as the file its run of the
+   pipeline at `pipeline-path` left tells it. Returns schema/success with
+   :earlier, or a failure when `run-id` is no UUID or there is no such
+   file."
+  [pipeline-path run-id]
+  (let [id   (parse-uuid (str run-id))
+        file (when id (outcomes-file pipeline-path id))]
+    (cond
+      (nil? id)            (schema/failure :earlier (msg/t :run/recover-id-invalid {:value run-id}))
+      (not (.exists file)) (schema/failure :earlier (msg/t :run/recover-not-found {:run id :path (str file)}))
+      :else                (read-run file))))
+
 (defn ^{:stratum 1} keep-outcomes!
-  "Write what became of each record of `result`'s run to a file beside the
-   pipeline at `pipeline-path`, and return `result` with the file's path
-   under :outcomes/path. A run that has no outcomes, because its pipeline
-   declares no record id or because it read no records, writes nothing.
+  "Write what became of each record of `result`'s run, admitted under
+   `request-key`, to a file beside the pipeline at `pipeline-path`, and
+   return `result` with the file's path under :outcomes/path. A run that
+   has no outcomes, because its pipeline declares no record id or because
+   it read no records, writes nothing.
 
    A file that cannot be written fails the run: the records it left out
    would be named nowhere else, and the cursor must not move past them."
-  [pipeline-path {:keys [pipeline-run] :as result}]
+  [pipeline-path request-key {:keys [pipeline-run] :as result}]
   (if (empty? (:pipeline-run/record-outcomes pipeline-run))
     result
     (let [file  (outcomes-file pipeline-path (:pipeline-run/id pipeline-run))
-          saved (write-new! file (render (report pipeline-run)))]
+          saved (write-new! file (render (report request-key pipeline-run)))]
       (if (anomaly/anomaly? saved)
         (save-failure result (str file) saved)
         (assoc result :outcomes/path (str file))))))
 
 (comment
-  (keep-outcomes! "pipeline.edn" (schema/success :pipeline-run {:pipeline-run/record-outcomes []})))
+  (keep-outcomes! "pipeline.edn" "pipeline.edn" (schema/success :pipeline-run {:pipeline-run/record-outcomes []})))

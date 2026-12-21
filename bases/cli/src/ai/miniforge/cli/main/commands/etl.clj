@@ -93,7 +93,7 @@
 
    Usage:
      miniforge etl run <pack-dir-or-pipeline.edn> --env <env.edn|name>
-       [--out <result.edn|.json>]
+       [--out <result.edn|.json>] [--recover <run-id>]
        [--workbench-out <snapshot.json> --experiment-id <id> --label <label>
         --source-hash <sha256:...> [--baseline <snapshot.json>]]
 
@@ -102,17 +102,18 @@
    `<pack>/envs/<name>.edn`. Otherwise both arguments are used as file
    paths directly."
   [opts]
-  (let [{:keys [pack env out workbench-out experiment-id label source-hash
+  (let [{:keys [pack env out recover workbench-out experiment-id label source-hash
                 baseline snapshot-id run-id]} opts]
     (if-not pack
       (shared/usage-error! :etl/run-usage
-                           (str "etl run <pack-dir-or-pipeline.edn> --env <env.edn|name> [--out <path>]"
+                           (str "etl run <pack-dir-or-pipeline.edn> --env <env.edn|name> [--out <path>] [--recover <run-id>]"
                                 " [--workbench-out <snapshot.json> --experiment-id <id> --label <label>"
                                 " --source-hash <sha256:...> [--baseline <snapshot.json>]]"))
       (try
         (let [[pipeline-path env-path] (etl-paths/resolve-pack-paths pack env)
               args (cond-> ["run" pipeline-path "--env" env-path]
                      out            (into ["--out" out])
+                     recover        (into ["--recover" (str recover)])
                      workbench-out  (into ["--workbench-out" workbench-out])
                      experiment-id  (into ["--experiment-id" experiment-id])
                      label          (into ["--label" label])

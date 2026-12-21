@@ -45,6 +45,12 @@
 (defn- ^{:stratum 0} partial-run? [result]
   (= :partial (get-in result [:pipeline-run :pipeline-run/status])))
 
+(defn- ^{:stratum 0} sendable?
+  "Whether some record may be sent again. One whose delivery is :unknown may
+   not, unless its stage says so, so a person has to look at the sink."
+  [outcomes]
+  (boolean (some #{:failed :not-attempted} (mapcat (comp vals :record/deliveries) outcomes))))
+
 (defn- ^{:stratum 0} delivery-line [[stage-name deliveries]]
   (msg/t :run/deliveries
          (merge {:stage stage-name :delivered 0 :failed 0 :unknown 0 :not-attempted 0}
@@ -76,6 +82,7 @@
   [{:keys [pipeline-run error] :as result}]
   (let [{:pipeline-run/keys [id status stage-runs record-outcomes]} pipeline-run
         path    (:outcomes/path result)
+        recover (and path (sendable? record-outcomes))
         heading (if (partial-run? result) :run/partial :run/complete)]
     (cond-> (if (schema/succeeded? result)
               [(msg/t heading)
@@ -85,7 +92,8 @@
               [(msg/t :run/failed)])
       error                 (conj (msg/t :run/error {:value error}))
       (seq record-outcomes) (into (record-lines record-outcomes))
-      path                  (conj (msg/t :run/outcomes {:path path})))))
+      path                  (conj (msg/t :run/outcomes {:path path}))
+      recover               (conj (msg/t :run/recover-hint {:run id})))))
 
 (comment
   (run-lines (schema/failure :pipeline-run "no such file")))

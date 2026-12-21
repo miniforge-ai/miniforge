@@ -97,7 +97,7 @@
                         :pipeline-run/record-outcomes (mapv (fn [id] {:record/id id :record/deliveries {"Publish" :delivered}}) ids)}
               pipeline (str (io/file dir "pipeline.edn"))
               result   (binding [*print-length* 1 *print-level* 1 *print-readably* false *print-dup* true]
-                         (outcomes/keep-outcomes! pipeline (schema/success :pipeline-run run)))]
+                         (outcomes/keep-outcomes! pipeline "key" (schema/success :pipeline-run run)))]
           (is (= (:pipeline-run/record-outcomes run)
                  (:pipeline-run/record-outcomes (contents result)))))
         (finally (delete-dir! dir))))))
