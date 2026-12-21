@@ -21,7 +21,8 @@
    `:tunnel? true` request with an error since 2.9.0."
   (:require
    [clojure.java.io :as io]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.io BufferedReader)
    (java.net InetSocketAddress Socket URI)
@@ -108,8 +109,8 @@
   [{:keys [timeout] :as options}]
   (delay
     (with-open [socket (Socket.)]
-      (deref (future (try (exchange socket options)
-                          (catch Exception e {:error e})))
+      (deref (future (try+ (exchange socket options)
+                           (catch Exception e {:error e})))
              timeout
              {}))))
 
