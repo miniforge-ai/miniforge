@@ -68,11 +68,14 @@
   (= [true :partial 3 :partial] (ending run)))
 
 (defn- ^{:stratum 1} unjudged?
-  "Whether the run's file has every record, none with a verdict."
+  "Whether the run's file has every record, each failed with no verdict
+   and no delivery, by id and in its totals."
   [run]
   (and (= fx/ids (mapv :record/id (outcomes run)))
-       (every? (comp #{:unchecked} :record/verdict) (outcomes run))
-       (= {:unchecked (count fx/ids)} (:records/by-verdict (counts run)))))
+       (every? (comp #{[:failed :unchecked {}]} (juxt :record/processing :record/verdict :record/deliveries))
+               (outcomes run))
+       (= [{:failed (count fx/ids)} {:unchecked (count fx/ids)} {}]
+          ((juxt :records/by-processing :records/by-verdict :records/by-delivery) (counts run)))))
 
 (defn- ^{:stratum 1} delivery-totals
   "The run's delivery totals for the publish stage, as its file has them."
@@ -114,8 +117,9 @@
 
 (defn ^{:stratum 2} verdict-or-error
   "A rule that rejected records ran. A validator that gave no verdict
-   rejected none, and nothing was published. Its run's file says so of each
-   record; one refused before it read any has no file."
+   rejected none, and nothing was published. Its run's file says each record
+   failed, with no verdict and no delivery; one refused before it read any
+   has no file."
   [observed]
   (let [judged (get observed :partial)
         broken (for [{:fixture/keys [id expect]} fx/broken-validators
@@ -137,13 +141,15 @@
 
 (defn ^{:stratum 2} every-record
   "The file of each run whose rules gave a verdict has one outcome for each
-   of the 100 records, whatever the policy and the sink made of them."
+   of the 100 records, whatever the policy and the sink made of them, and
+   its totals say each was processed."
   [observed]
   (let [fixtures (into fx/deliveries (concat fx/complete-policy fx/broken-receipts))]
     (result :outcomes/every-record :reason/every-record fixtures observed
             (mapcat (fn [run]
                       [(= fx/ids (mapv :record/id (outcomes run)))
                        (= (count fx/ids) (:records/total (counts run)))
+                       (= {:processed (count fx/ids)} (:records/by-processing (counts run)))
                        (every? separate-states? (outcomes run))])
                     (map (comp observed :fixture/id) fixtures)))))
 

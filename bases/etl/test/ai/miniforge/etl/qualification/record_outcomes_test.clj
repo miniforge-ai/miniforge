@@ -23,6 +23,7 @@
    [ai.miniforge.etl.qualification.files :refer [with-temp-dir workspace-root]]
    [ai.miniforge.etl.qualification.record-outcomes :as record-outcomes]
    [ai.miniforge.etl.qualification.record-outcomes-criteria :as criteria]
+   [ai.miniforge.etl.qualification.record-outcomes-fixtures :as fx]
    [ai.miniforge.qualification.interface :as qualification]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -55,6 +56,19 @@
 (defn- ^{:stratum 0} as-accepted [outcomes] (mapv #(assoc % :record/verdict :accepted) outcomes))
 
 (defn- ^{:stratum 0} as-unprocessed [outcomes] (mapv #(assoc % :record/processing :failed) outcomes))
+
+(defn- ^{:stratum 0} as-processed [outcomes] (mapv #(assoc % :record/processing :processed) outcomes))
+
+(defn- ^{:stratum 0} as-sent
+  "Every outcome in `outcomes` delivered by the publish stage."
+  [outcomes]
+  (mapv #(assoc-in % [:record/deliveries "Publish"] :delivered) outcomes))
+
+(defn- ^{:stratum 0} in-delivery-runs
+  "`observed` with `f` applied to the totals in the file of each run that
+   `fx/deliveries` names."
+  [f observed]
+  (reduce #(update-in %1 [%2 :file :pipeline-run/record-counts] f) observed (map :fixture/id fx/deliveries)))
 
 (defn- ^{:stratum 0} without-rejected [outcomes]
   (into [] (remove (comp #{:rejected} :record/verdict)) outcomes))
@@ -123,6 +137,12 @@
              [criteria/verdict-or-error [:validator-timeout :file] (constantly nil) "no file for a timeout"]
              [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) as-accepted "a verdict from no answer"]
              [criteria/verdict-or-error (cons :validator-parse-error counts-path) (constantly nil) "no totals"]
+             [criteria/verdict-or-error (cons :validator-timeout outcomes-path) as-processed "timeout processed"]
+             [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) as-sent "parse error delivered"]
+             [criteria/verdict-or-error (concat [:validator-timeout] counts-path [:records/by-processing])
+              (constantly {:processed 100}) "a timeout's totals say processed"]
+             [criteria/verdict-or-error (concat [:validator-parse-error] counts-path [:records/by-delivery])
+              (constantly {"Publish" {:delivered 100}}) "a parse error's totals say delivered"]
              [criteria/verdict-or-error [:validator-unavailable :problems] (constantly []) "unavailable rule not named"]
              [criteria/receipts [:malformed :stage-runs] without-evidence "malformed receipt not named"]
              [criteria/receipts [:contradictory :success?] (constantly true) "contradictory receipts accepted"]
@@ -141,6 +161,14 @@
              [criteria/recovery (concat [:repeatable-recovery] delivery-totals-path) (constantly nil) "no delivery totals"]
              [criteria/recovery [:recovery :file :pipeline-run/recovers] (constantly nil) "recovery not recorded"]]]
       (let [r (criterion (update-in @observed (vec path) tamper))]
+        (is (= :status/fail (:criterion/status r)) label)
+        (is (string? (:criterion/reason r)) label)))))
+
+(deftest ^{:stratum 1} test-processing-totals-must-say-processed
+  (testing "the files of the run and its two recoveries agree on processing totals that are missing or wrong → fails"
+    (doseq [[tamper label] [[#(dissoc % :records/by-processing) "no processing totals"]
+                            [#(assoc % :records/by-processing {:failed 100}) "every record failed"]]]
+      (let [r (criteria/every-record (in-delivery-runs tamper @observed))]
         (is (= :status/fail (:criterion/status r)) label)
         (is (string? (:criterion/reason r)) label)))))
 

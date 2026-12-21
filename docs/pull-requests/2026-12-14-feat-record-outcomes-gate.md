@@ -41,8 +41,8 @@ its fixtures and configuration.
 ## Testing Plan
 
 1. `record-outcomes-test` runs the gate through the harness, where every criterion has to pass.
-2. It also changes the evidence in 37 ways, such as reporting the unknown record as delivered. Each change has to fail
-   the criterion that judges it.
+2. It also changes the evidence in 43 ways, such as reporting the unknown record as delivered, or the records of a
+   validator that timed out as processed and delivered. Each change has to fail the criterion that judges it.
 3. `bb qualify pipeline/record-outcomes` on the committed tree.
 
 The sink is a fake in the same process. The gate does not show how a shipped connector behaves when its service fails.
