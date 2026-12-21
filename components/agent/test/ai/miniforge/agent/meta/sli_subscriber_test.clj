@@ -3,12 +3,13 @@
   "Tests for sli-subscriber: a run's events reach the metrics store as
    sli-feed entries.
 
-   Layer 0: constants, event and stream helpers
-   Layer 1: the reducer-step helper; tests
+   Layer 0: constants and the stream helper; the unsubscribe test
+   Layer 1: the reducer-step helper; tests that use the stream helper
    Layer 2: the concurrent-delivery test"
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.meta.sli-feed :as sli-feed]
+   [ai.miniforge.agent.meta.sli-fixtures :as fx]
    [ai.miniforge.agent.meta.sli-subscriber :as sut]
    [ai.miniforge.event-stream.interface.stream :as es])
   (:import
@@ -24,13 +25,6 @@
   "How long each of the race test's first reducer steps waits for the others."
   5000)
 
-(defn- ^{:stratum 0} event
-  "An event of event-type for workflow-id; extra overrides any field."
-  [event-type workflow-id & {:as extra}]
-  (merge {:event/type event-type :event/timestamp (java.util.Date.)
-          :workflow/id workflow-id}
-         extra))
-
 (defn- ^{:stratum 0} subscribed
   "[stream store]: an in-memory stream with the subscriber registered as
    ::run, and its store atom holding initial-store."
@@ -39,6 +33,15 @@
         store  (atom initial-store)]
     (sut/subscribe-to-run! stream store ::run)
     [stream store]))
+
+(deftest ^{:stratum 0} unsubscribe-test
+  (testing "subscribe-to-run! returns the id that es/unsubscribe! takes"
+    (let [stream (es/create-event-stream {:sinks []})
+          store  (atom {})]
+      (is (= ::run (sut/subscribe-to-run! stream store ::run)))
+      (es/unsubscribe! stream ::run)
+      (es/publish! stream (fx/workflow-event :workflow/completed "wf-1"))
+      (is (= {} @store)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -56,10 +59,10 @@
   (testing "a terminal workflow event lands under its entry type"
     (let [[stream store] (subscribed {})
           ts             (java.util.Date.)]
-      (es/publish! stream (event :workflow/completed "wf-1" :event/timestamp ts))
-      (es/publish! stream (event :workflow/failed "wf-2"
-                                 :failure/class :failure.class/timeout
-                                 :event/timestamp ts))
+      (es/publish! stream (fx/workflow-event :workflow/completed "wf-1" :event/timestamp ts))
+      (es/publish! stream (fx/workflow-event :workflow/failed "wf-2"
+                                             :failure/class :failure.class/timeout
+                                             :event/timestamp ts))
       (is (= [{:status :completed :timestamp ts} {:status :failed :timestamp ts}]
              (:workflow-metrics @store)))
       (is (= [{:failure/class :failure.class/timeout :timestamp ts}]
@@ -68,9 +71,11 @@
 (deftest ^{:stratum 1} state-carries-across-events-test
   (testing "the phase from :workflow/phase-started and a gate's first attempt carry to later events"
     (let [[stream store] (subscribed {})]
-      (es/publish! stream (event :workflow/phase-started "wf-1" :workflow/phase :implement))
-      (es/publish! stream (event :gate/failed "wf-1" :gate/id :lint))
-      (es/publish! stream (event :gate/passed "wf-1" :gate/id :lint :workflow/phase :implement))
+      (es/publish! stream (fx/workflow-event :workflow/phase-started "wf-1"
+                                             :workflow/phase :implement))
+      (es/publish! stream (fx/workflow-event :gate/failed "wf-1" :gate/id :lint))
+      (es/publish! stream (fx/workflow-event :gate/passed "wf-1"
+                                             :gate/id :lint :workflow/phase :implement))
       (is (= [{:gate :lint :passed? false}]
              (mapv #(select-keys % [:gate :passed?]) (:gate-metrics @store)))))))
 
@@ -78,21 +83,12 @@
   (testing "entries append to the store's existing vectors; an event with no entries leaves it as it was"
     (let [initial        {:workflow-metrics [] :phase-metrics []}
           [stream store] (subscribed initial)]
-      (es/publish! stream (event :workflow/cancelled "wf-1"))
+      (es/publish! stream (fx/workflow-event :workflow/cancelled "wf-1"))
       (is (= initial @store))
-      (es/publish! stream (event :workflow/completed "wf-1"))
+      (es/publish! stream (fx/workflow-event :workflow/completed "wf-1"))
       (is (= #{:workflow-metrics :phase-metrics} (set (keys @store))))
       (is (= 1 (count (:workflow-metrics @store))))
       (is (= [] (:phase-metrics @store))))))
-
-(deftest ^{:stratum 1} unsubscribe-test
-  (testing "subscribe-to-run! returns the id that es/unsubscribe! takes"
-    (let [stream (es/create-event-stream {:sinks []})
-          store  (atom {})]
-      (is (= ::run (sut/subscribe-to-run! stream store ::run)))
-      (es/unsubscribe! stream ::run)
-      (es/publish! stream (event :workflow/completed "wf-1"))
-      (is (= {} @store)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -102,7 +98,8 @@
           step  sli-feed/process-event]
       (with-redefs [sli-feed/process-event (partial rendezvous-step step latch)]
         (let [[stream store] (subscribed {})
-              gate           (event :gate/passed "wf-1" :gate/id :lint :workflow/phase :implement)
+              gate           (fx/workflow-event :gate/passed "wf-1"
+                                                :gate/id :lint :workflow/phase :implement)
               publishes      (doall (repeatedly concurrent-deliveries
                                                 #(future (es/publish! stream gate))))]
           (run! deref publishes)

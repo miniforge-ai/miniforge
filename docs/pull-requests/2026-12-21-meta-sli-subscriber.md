@@ -38,6 +38,11 @@ subscriber id, and returns the id; `es/unsubscribe!` with that id stops it.
 - The store is not pruned. The reliability engine filters by window
   (`:1h`, `:7d`, `:30d`) when it computes the SLIs, and the store's other
   writers do not prune it either.
+- Tests: the event factory from `sli-feed-test` moves to a shared
+  `sli-fixtures` test namespace, and both SLI tests use it, as
+  `testing/standards` asks of a helper used by two test files in one
+  component. With its helper gone, the stratum lint moves each
+  `sli-feed-test` form down one layer; no assertion changes.
 
 ## Testing plan
 
