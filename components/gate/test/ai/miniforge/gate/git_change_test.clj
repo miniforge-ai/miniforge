@@ -105,10 +105,26 @@
     (is (nil? (git-change/base-or-head {} {:execution/worktree-path (str (fs/create-temp-dir))}))
         "nil outside a repository")))
 
+(deftest ^{:stratum 0} new-line-follows-the-hunks-above-a-line-test
+  (let [hunks (git-change/hunks "@@ -2,2 +2 @@\n@@ -6 +5 @@\n@@ -8,0 +8,2 @@\n")]
+    (is (= [1 3 4 6 7 10] (map (partial git-change/new-line hunks) [1 4 5 7 8 9]))
+        "two lines become one at 2, 6 is rewritten, and two lines are added after 8")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} added-lines-follows-hunk-headers-test
   (is (= [[3 "x"] [4 "+y"] [9 "z"]] (git-change/added-lines diff-text))))
+
+(deftest ^{:stratum 1} hunks-read-each-hunk-header-test
+  (is (= [{:old-start 2 :removed 0 :start 3 :added 2}
+          {:old-start 5 :removed 1 :start 8 :added 0}
+          {:old-start 7 :removed 1 :start 9 :added 1}]
+         (git-change/hunks diff-text)))
+  (let [[addition deletion] (git-change/hunks diff-text)]
+    (is (= [[] [3 4]] ((juxt git-change/removed-lines git-change/hunk-added-lines) addition))
+        "an addition removes nothing")
+    (is (= [[5] []] ((juxt git-change/removed-lines git-change/hunk-added-lines) deletion))
+        "a deletion adds nothing")))
 
 (deftest ^{:stratum 1} cuts-mark-where-a-diff-removes-more-than-it-writes-test
   (is (= [{:line 9 :base-lines [5 6]}] (git-change/cuts diff-text))

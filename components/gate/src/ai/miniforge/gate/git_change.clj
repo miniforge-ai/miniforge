@@ -107,6 +107,38 @@
    lines it adds. A count left out is 1."
   #"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
+(defn- ^{:stratum 0} hunk
+  "{:old-start :removed :start :added} from the MATCH of a hunk header: the
+   old-version line the hunk starts at and how many lines it removes, the
+   new-version line it starts at and how many it adds. git numbers a side
+   with no lines by the line before it."
+  [[_ old-start removed start added]]
+  (let [old-start (parse-long old-start)
+        removed   (if removed (parse-long removed) 1)
+        start     (parse-long start)
+        added     (if added (parse-long added) 1)]
+    {:old-start old-start
+     :removed   removed
+     :start     start
+     :added     added}))
+
+(defn ^{:stratum 0} removed-lines
+  "The old-version lines HUNK (see `hunks`) removes."
+  [{:keys [old-start removed]}]
+  (range old-start (+ old-start removed)))
+
+(defn ^{:stratum 0} hunk-added-lines
+  "The new-version lines HUNK (see `hunks`) adds."
+  [{:keys [start added]}]
+  (range start (+ start added)))
+
+(defn- ^{:stratum 0} shift
+  "How far HUNK moves old-version LINE: the lines it adds less those it
+   removes when LINE comes after the hunk, else 0."
+  [line {:keys [old-start removed added]}]
+  (let [last-line (+ old-start (max 0 (dec removed)))]
+    (if (< last-line line) (- added removed) 0)))
+
 (defn- ^{:stratum 0} hunk-cuts
   "The cuts a hunk makes, given the MATCH of its header: none when it adds
    as many lines as it removes. When it only removes, one {:line n
@@ -142,6 +174,20 @@
           (some-> (get-in ctx [:execution/environment-metadata :base-sha]) vector)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} hunks
+  "The hunks of a zero-context unified diff (see `hunk`), in diff order."
+  [diff]
+  (into []
+        (comp (keep (partial re-find hunk-header))
+              (map hunk))
+        (str/split-lines (str diff))))
+
+(defn ^{:stratum 1} new-line
+  "The new-version number of old-version LINE, given HUNKS (see `hunks`),
+   none of which removes LINE."
+  [hunks line]
+  (+ line (transduce (map (partial shift line)) + 0 hunks)))
 
 (defn ^{:stratum 1} cuts
   "Where a zero-context unified diff removes more lines than it writes back

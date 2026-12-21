@@ -243,6 +243,11 @@
   [added {:keys [start end]}]
   (boolean (some #(<= start % end) added)))
 
+(defn ^{:stratum 0} lines-held
+  "How many of LINES FORM holds."
+  [{:keys [start end]} lines]
+  (count (filter #(<= start % end) lines)))
+
 (defn- ^{:stratum 0} outnumbered
   "A predicate true of a form whose SOURCE (a function of a form) more
    FORMS share than BASE-FORMS hold."
