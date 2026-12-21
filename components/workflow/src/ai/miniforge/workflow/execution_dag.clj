@@ -20,18 +20,15 @@
    result back into the execution context, or record why the DAG
    executor was skipped.
 
-   Split out of `execution` (rule 210). Copying sub-worktree changes into
-   the parent lives in `execution-dag-sync`, the result summaries behind
-   the skip diagnostic in `execution-result-summary`, and the event
+   Split out of `execution` (rule 210). The result summaries behind the
+   skip diagnostic live in `execution-result-summary`, and the event
    publishers in `execution-events`."
-  (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.phase.interface :as phase]
+  (:require [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.schema.interface :as schema]
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.dag-finalize :as dag-finalize]
             [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
-            [ai.miniforge.workflow.execution-dag-sync :as dag-sync]
             [ai.miniforge.workflow.execution-events :as exec-events]
             [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
             [ai.miniforge.workflow.execution-result-summary :as result-summary]
@@ -208,72 +205,52 @@
 
 (defn ^{:stratum 1} apply-dag-success
   "Apply a successful DAG result to the execution context.
-   Merges artifact provenance, copies sub-worktree file changes into the
-   parent worktree, and advances out of the plan phase. The DAG ran the
-   plan's tasks, which is the implement phase's work: when :implement is
-   the pipeline's next phase, a synthesized :implement result is recorded
-   and that phase is skipped (plan → verify → review → release). Any other
-   next phase runs as usual, and no :implement result is recorded for a
-   pipeline that has no such phase there."
+   Merges artifact provenance and advances out of the plan phase. The DAG
+   ran the plan's tasks, which is the implement phase's work: when
+   :implement is the pipeline's next phase, a synthesized :implement result
+   is recorded and that phase is skipped (plan → verify → review →
+   release). Any other next phase runs as usual, and no :implement result
+   is recorded for a pipeline that has no such phase there."
   [ctx dag-result pipeline transition-to-completed-fn transition-to-failed-fn]
   (let [artifacts    (:artifacts dag-result)
         task-count   (count artifacts)
-        ;; Merge sub-worktree changes into parent worktree so the release
-        ;; phase can discover dirty files via git status.
-        parent-wt    (or (get ctx :execution/worktree-path)
-                         (System/getProperty "user.dir"))
-        sub-wt-paths (:worktree-paths dag-result)
-        logger       (get ctx :execution/logger)
-        sync-result  (when (and parent-wt (seq sub-wt-paths))
-                       (dag-sync/merge-sub-worktree-changes! parent-wt sub-wt-paths logger))
-        ;; The DAG finished, so its artifacts, its spend and the pull
-        ;; requests its tasks opened are kept whether or not the sync below
-        ;; succeeds: that work happened and the run summary must show it.
-        ;; Observe monitors the tasks' pull requests and the run's
-        ;; completion reports them.
+        ;; The DAG's artifacts, its spend and the pull requests its tasks
+        ;; opened go on the context for the run summary. Observe monitors
+        ;; the tasks' pull requests and the run's completion reports them.
         ctx-with-dag (cond-> (-> ctx
                                  (update :execution/artifacts into artifacts)
                                  (assoc :execution/dag-result dag-result)
                                  (roll-dag-metrics-into-execution dag-result))
                        (seq (:pr-infos dag-result))
-                       (assoc :execution/dag-pr-infos (:pr-infos dag-result)))]
-    (if (anomaly/anomaly? sync-result)
-      ;; Anomaly already logged inside merge-sub-worktree-changes!; transition
-      ;; the workflow to :failed so the runner loop receives a valid context map
-      ;; and the failure is recorded in :execution/errors.
-      (transition-to-failed-fn
-       (update ctx-with-dag :execution/errors conj
-               {:type    :sync-sub-worktrees-failed
-                :message (:anomaly/message sync-result)
-                :anomaly sync-result}))
-      (let [implement-next? (= :implement (phase-after-active ctx))
-            ;; Synthesize new-style implement phase result.
-            synthesized-implement-result
-            {:name   :implement
-             :status :completed
-             :result {:status         :success
-                      :environment-id (get ctx :execution/environment-id)
-                      :summary        (messages/t :status/dag-executed-summary
-                                                  {:task-count task-count})
-                      :metrics        (merge {:task-count task-count}
-                                             (:metrics dag-result))}}
-            ctx-ready (cond-> ctx-with-dag
-                        implement-next?
-                        (assoc-in [:execution/phase-results :implement]
-                                  synthesized-implement-result))
-            ctx-after-plan
-            (transition/apply-phase-transition ctx-ready
-                                               :phase/succeed
-                                               pipeline
-                                               transition-to-completed-fn
-                                               transition-to-failed-fn)]
-        (if (or (not implement-next?) (phase/failed? ctx-after-plan))
-          ctx-after-plan
-          (transition/apply-phase-transition (lifecycle/begin-phase-attempt :implement ctx-after-plan)
-                                             :phase/succeed
-                                             pipeline
-                                             transition-to-completed-fn
-                                             transition-to-failed-fn))))))
+                       (assoc :execution/dag-pr-infos (:pr-infos dag-result)))
+        implement-next? (= :implement (phase-after-active ctx))
+        ;; Synthesize new-style implement phase result.
+        synthesized-implement-result
+        {:name   :implement
+         :status :completed
+         :result {:status         :success
+                  :environment-id (get ctx :execution/environment-id)
+                  :summary        (messages/t :status/dag-executed-summary
+                                              {:task-count task-count})
+                  :metrics        (merge {:task-count task-count}
+                                         (:metrics dag-result))}}
+        ctx-ready (cond-> ctx-with-dag
+                    implement-next?
+                    (assoc-in [:execution/phase-results :implement]
+                              synthesized-implement-result))
+        ctx-after-plan
+        (transition/apply-phase-transition ctx-ready
+                                           :phase/succeed
+                                           pipeline
+                                           transition-to-completed-fn
+                                           transition-to-failed-fn)]
+    (if (or (not implement-next?) (phase/failed? ctx-after-plan))
+      ctx-after-plan
+      (transition/apply-phase-transition (lifecycle/begin-phase-attempt :implement ctx-after-plan)
+                                         :phase/succeed
+                                         pipeline
+                                         transition-to-completed-fn
+                                         transition-to-failed-fn))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
