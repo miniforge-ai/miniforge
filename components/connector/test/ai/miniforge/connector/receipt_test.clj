@@ -76,5 +76,14 @@
     (testing (str description " → an anomaly naming it")
       (is (= expected (problems-of (conn/publish-result receipts))))))
   (testing "an answer with no list of receipts → every record is missing one"
-    (doseq [answer [nil {} {:publish/records-written 2} {:publish/receipts 2} :ok]]
-      (is (= [[:receipt/missing "r-1"] [:receipt/missing "r-2"]] (problems-of answer)) (pr-str answer)))))
+    (doseq [answer [nil {} {:publish/records-written 2} {:publish/receipts nil} :ok]]
+      (is (= [[:receipt/missing "r-1"] [:receipt/missing "r-2"]] (problems-of answer)) (pr-str answer))))
+  (testing "something other than a list under :publish/receipts → malformed, and every record is missing one"
+    (is (= [[:receipt/malformed nil] [:receipt/missing "r-1"] [:receipt/missing "r-2"]]
+           (problems-of {:publish/receipts 2}))))
+  (testing "no records, and something other than a list under :publish/receipts → malformed"
+    (is (= [{:receipt/problem :receipt/malformed :receipt/record-id nil}]
+           (get-in (conn/check-receipts [] {:publish/receipts 2}) [:anomaly/data :receipt/problems])))))
+
+(comment
+  (problems-of {:publish/receipts 2}))
