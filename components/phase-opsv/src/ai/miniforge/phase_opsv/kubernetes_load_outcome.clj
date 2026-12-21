@@ -48,7 +48,9 @@
 
 (defn ^{:stratum 1} unconfirmed [] (failure :unknown-outcome :load/unconfirmed))
 
-(defn ^{:stratum 1} refused [] (failure :failed :load/submission-refused))
+(defn ^{:stratum 1} refused
+  ([] (failure :failed :load/submission-refused))
+  ([reason] (failure :failed reason)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

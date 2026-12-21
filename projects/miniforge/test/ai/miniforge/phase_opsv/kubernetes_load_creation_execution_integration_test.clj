@@ -141,7 +141,9 @@
         pending (CompletableFuture.)
         reply @(native/response fixture)
         stop! (partial phase/stop-supervised-runs! supervisor clock/now)
-        create! (partial fixtures/execute-response fixture pending (constantly nil))]
+        ;; The pending POST must outlive the stop worker's entire wait.
+        timed (assoc-in fixture [:request :creation/provider :kubernetes/timeout-ms] (* 2 worker/timeout-ms))
+        create! (partial fixtures/execute-response timed pending (constantly nil))]
     (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
                   http/observe! (partial signal-observation! returned? observing http/observe!)]
       (let [creating (future (worker/run-until-finished! finished create!))]

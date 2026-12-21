@@ -19,9 +19,10 @@
 
 (defn- ^{:stratum 0} preflight! [interrupted? input record dispatch]
   (try+
-    (native/prepare-handoff (:creation/provider input) record dispatch)
-    (catch InterruptedException _ (vreset! interrupted? true) nil)
-    (catch exceptions/nonfatal? _ nil)))
+    (let [prepared (native/prepare-handoff (:creation/provider input) record dispatch)]
+      (if (fn? prepared) prepared :load/provider-rejected))
+    (catch InterruptedException _ (vreset! interrupted? true) :load/preflight-interrupted)
+    (catch exceptions/nonfatal? _ :load/preflight-unavailable)))
 
 (def ^{:stratum 0 :private true} operation
   (kind/definition input/Input
@@ -38,10 +39,11 @@
 
 (defn- ^{:stratum 1} create-pod! [interrupted? permit! ctx input record dispatch]
   (let [launch! (preflight! interrupted? input record dispatch)]
-    (if (or (handoff/defer-interruption! interrupted?) (not (fn? launch!)))
-      (outcome/refused)
-      (try+ (launch! (partial permit! ctx record))
-        (finally (handoff/defer-interruption! interrupted?))))))
+    (cond
+      (handoff/defer-interruption! interrupted?) (outcome/refused :load/preflight-interrupted)
+      (keyword? launch!) (outcome/refused launch!)
+      :else (try+ (launch! (partial permit! ctx record))
+              (finally (handoff/defer-interruption! interrupted?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

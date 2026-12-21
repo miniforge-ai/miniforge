@@ -12,6 +12,7 @@
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
+            [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -86,13 +87,19 @@
           (is (= 1 @starts)))))))
 
 (deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
-  (creation/with-creatable
-    (fn [fixture]
-      (with-redefs [admission/admit (constantly (admission/admit nil nil nil))]
-        (let [[result calls] (creation/execute fixture)]
-          (is (empty? (creation/posts calls)))
-          (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
-          (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture)))))))))
+  (let [rejected (constantly (admission/admit nil nil nil))
+        unavailable (fn [& _] (throw (java.io.IOException.)))]
+    (doseq [[admit reason] [[rejected :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
+      (creation/with-creatable
+        (fn [{:keys [host/runtime] :as fixture}]
+          (with-redefs [admission/admit admit]
+            (let [[result calls] (creation/execute fixture)
+                  record (get-in result [:anomaly/data :effect/transaction])]
+              (is (empty? (creation/posts calls)))
+              (is (= :failed (:effect/state record)))
+              (is (= (msg/ts reason) (:effect/failure record)))
+              (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
+              (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture)))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -105,6 +112,8 @@
           (faults/capture-interruption! (partial creation/execute fixture)))
         record (get-in result [:anomaly/data :effect/transaction])]
     (is restored?)
+    (when (= :admission stage)
+      (is (= (msg/ts :load/preflight-interrupted) (:effect/failure record))))
     (is (= posts (count (creation/posts calls))))
     (is (= (peek states) (:effect/state record)))
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
