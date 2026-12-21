@@ -87,4 +87,13 @@
       (is (= [[["-cp" "/tool" "-m" "stratum-lint.interface" "0.clj"] ["HOME"] "input"]
               [["-cp" "/tool" "-m" "stratum-lint.interface" "--fix" "0.clj"] ["HOME"] "input"]]
              @observed))
-      (is (thrown? Exception (invoke (conj command file)))))))
+      (is (thrown? Exception (invoke (conj command file))))
+      (is (= 2 (lint/client-status #(invoke (conj command file))))))))
+
+(deftest ^{:stratum 1} only-lint-findings-return-one
+  (let [status (fn [reply]
+                 (lint/client-status #(lint/run-client! (constantly reply) (conj command "bb.edn"))))]
+    (is (= 0 (status [0 [] nil])))
+    (is (= "bb.edn:2:4: SL003\n" (with-out-str (is (= 1 (status [1 [["0" "2" "4" "SL003"]] nil]))))))
+    (doseq [bad [nil [0] [0 [] nil "extra"] [0 nil nil] [1 [] nil] [1 [["0" "2" "4" "oops"]] nil] [2 [] nil]]]
+      (is (= 2 (status bad))))))

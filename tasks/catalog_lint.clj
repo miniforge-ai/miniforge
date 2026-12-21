@@ -32,6 +32,9 @@
 
 (def ^{:stratum 0} deadline-ms 30000)
 
+(defn ^{:stratum 0} client-status [request]
+  (try (request) (catch Exception _ 2)))
+
 (defn ^{:stratum 0} execute! [opts & command]
   (let [child (apply p/process opts command)
         ^Process proc (:proc child)]
@@ -117,9 +120,15 @@
   (let [fix? (= "--fix" (first args))
         paths (vec (if fix? (next args) args))
         contents (mapv #(slurp (fs/file %) :encoding "UTF-8") paths)
-        [exit issues fixed] (exchange [fix? contents])]
-    (check! (and (#{0 1} exit) (or (not fix?) (= (count fixed) (count paths)))))
+        [exit issues fixed :as response] (exchange [fix? contents])]
+    ;; The hook can be configured to tolerate findings. Reserve status 1
+    ;; strictly for a well-formed response with an actual lint finding.
+    (check! (and (vector? response) (= 3 (count response)) (vector? issues)
+                 (if (empty? issues) (= 0 exit) (= 1 exit))
+                 (if fix? (and (vector? fixed) (= (count fixed) (count paths)) (every? string? fixed))
+                     (nil? fixed))))
     (doseq [[idx line col rule] issues]
+      (check! (and (every? #(re-matches #"[0-9]+" %) [idx line col]) (re-matches #"SL[0-9]+" rule)))
       (println (str (nth paths (parse-long idx)) ":" line ":" col ": " rule)))
     (when fix?
       (doseq [[file before after] (map vector paths contents fixed) :when (not= before after)]
@@ -141,4 +150,4 @@
       (fn [_] (run)))))
 
 (defn ^{:stratum 2} -main [& args]
-  (System/exit (run-client! (partial connect! "/bridge/lint.sock") args)))
+  (System/exit (client-status #(run-client! (partial connect! "/bridge/lint.sock") args))))
