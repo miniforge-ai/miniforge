@@ -17,11 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-run-store.interface
   "API surface class 1 (internal EDN). What a pipeline run leaves behind so
-   that it can go on after its process died. So far: the state of one run
-   and the changes it goes through. These functions are pure, and each
-   returns the next state or an anomaly."
+   that it can go on after its process died.
+
+   A store keeps one run per request key in a directory on this machine.
+   `start-run!` and `resume-run!` return an owned run, which one process
+   holds until it releases it or dies. `update-run!` changes its state by a
+   function such as `#(start-attempt % stage-id start)`; those functions are
+   pure, and each returns the next state or an anomaly. No function here
+   throws an I/O failure; it returns an anomaly."
   (:require
    [ai.miniforge.pipeline-run-store.schema :as schema]
+   [ai.miniforge.pipeline-run-store.store :as store]
    [ai.miniforge.pipeline-run-store.transition :as transition]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -79,6 +85,53 @@
    `:completed` or `:partial` unless every stage completed."
   [state end]
   (transition/end-run state end))
+
+(defn ^{:stratum 0} open-store
+  "The run store in directory `dir`, a path or a File. Nothing is created
+   before the first run starts; its directories are then private to their
+   owner where the file system has such permissions."
+  [dir]
+  (store/open dir))
+
+(defn ^{:stratum 0} run-state
+  "The state of run `run-id`, a plan's `:plan/run-id`, nil when `store` has
+   none, or an anomaly when it cannot be read. It needs no ownership."
+  [store run-id]
+  (store/run-state store run-id))
+
+(defn ^{:stratum 0} start-run!
+  "Begin a run from {:plan :implementation :replace?} and return it, owned
+   by this process. A `:conflict` anomaly when a process owns the run
+   already, or when `store` has an unfinished execution of it and
+   `:replace?` is not true. A run that has ended is replaced."
+  [store run]
+  (store/start! store run))
+
+(defn ^{:stratum 0} resume-run!
+  "Own the unfinished run of `:plan` after its process died, as `take-over`
+   leaves it, and return it. A `:conflict` anomaly when a process owns it
+   still, when it has ended, or when it was started from another `:plan` or
+   by another `:implementation`; a `:not-found` one when `store` has none."
+  [store run]
+  (store/resume! store run))
+
+(defn ^{:stratum 0} update-run!
+  "Replace the state of `owned` by `(f state)`, and return the new state
+   once it is on disk. When `f` refuses, or the write does, return that
+   anomaly and leave the state as it was. An owner that released the run, or
+   lost it, gets a `:conflict`."
+  [owned f]
+  (store/update! owned f))
+
+(defn ^{:stratum 0} current-state
+  "The state of `owned` as it was last written."
+  [owned]
+  (store/current-state owned))
+
+(defn ^{:stratum 0} release-run!
+  "Stop owning the run. If it has not ended, it can then be resumed."
+  [owned]
+  (store/release! owned))
 
 (comment
   (running-attempt {:run/stages {}} (random-uuid)))

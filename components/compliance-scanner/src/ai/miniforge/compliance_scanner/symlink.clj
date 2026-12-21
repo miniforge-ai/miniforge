@@ -20,17 +20,19 @@
    through one: a tracked link, or a directory replaced by a link, can
    point outside the repo.
 
-   Layer 0: the per-component link check, the real-path recheck, the
-            error an open raises on a final link, the anomalies a read or
-            write returns
-   Layer 1: a read and a write that do not follow a final link
+   Layer 0: the per-component link check, the check for a path that
+            leaves the root, the real-path recheck, the error an open
+            raises on a final link, the anomalies a read or write returns
+   Layer 1: a read and two writes that do not follow a final link; the
+            refusal of a path to be created; the anomaly for an I/O error
    Layer 2: the recheck and that read or write together, for a file
             under a repo root"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
             [ai.miniforge.compliance-scanner.messages :as msg]
             [clojure.java.io                          :as io])
   (:import [java.io IOException]
-           [java.nio.file Files LinkOption OpenOption Path StandardOpenOption]))
+           [java.nio.file Files LinkOption OpenOption Path StandardOpenOption]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +55,18 @@
   (into-array OpenOption [StandardOpenOption/WRITE StandardOpenOption/TRUNCATE_EXISTING
                           LinkOption/NOFOLLOW_LINKS]))
 
+(def ^{:stratum 0} ^:private nofollow-create
+  (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/WRITE
+                          StandardOpenOption/TRUNCATE_EXISTING LinkOption/NOFOLLOW_LINKS]))
+
+(defn- ^{:stratum 0} leaves-root?
+  "True when `rel-path` is absolute or has a `..` component, so it can name
+   a place outside the root with no link on the way."
+  [rel-path]
+  (let [path (.toPath (io/file (str rel-path)))]
+    (or (.isAbsolute path)
+        (boolean (some #(= ".." (str %)) (iterator-seq (.iterator path)))))))
+
 (defn- ^{:stratum 0} in-place?
   "True when `rel-path` under `repo-root` resolves to where it sits: its
    real path is the repo root's real path joined with `rel-path`. A link
@@ -73,12 +87,21 @@
 
 (defn ^{:stratum 0} refusal
   "The `:invalid-input` anomaly for `file`, which is, or sits under, a
-   symbolic link and so is not read or written. Its message is the patch
-   phase's, the one caller that shows it."
+   symbolic link and so is not read or written. Its message is the
+   execute phase's, the one caller that shows it, for a patched file and
+   for a rule's PR doc."
   [file]
   (anomaly/anomaly :invalid-input
                    (msg/t :execute/symlink-refused {:file file})
                    {:file file :reason :symlink}))
+
+(defn- ^{:stratum 0} outside-refusal
+  "The `:invalid-input` anomaly for `file`, whose path leaves the repo root
+   (`leaves-root?`), so it is not written."
+  [file]
+  (anomaly/anomaly :invalid-input
+                   (msg/t :execute/outside-repo-refused {:file file})
+                   {:file file :reason :outside-repo}))
 
 (defn- ^{:stratum 0} io-fault
   "The `:fault` anomaly for I/O error `e` on `file`, one that is not a link."
@@ -102,6 +125,31 @@
   [path text]
   (Files/write (.toPath (io/file path)) (.getBytes ^String text "UTF-8") nofollow-write))
 
+(defn- ^{:stratum 1} create-nofollow!
+  "Write `text` to the file at `path`, created when absent, opened without
+   following a final link."
+  [path text]
+  (Files/write (.toPath (io/file path)) (.getBytes ^String text "UTF-8") nofollow-create))
+
+(defn ^{:stratum 1} create-refusal
+  "The anomaly when `rel-path` under `repo-root` may not be created: the
+   `outside-refusal` when it leaves the root, the `refusal` when it, or a
+   directory between the root and it, is a symbolic link. Nil otherwise."
+  [repo-root rel-path]
+  (cond
+    (leaves-root? rel-path)         (outside-refusal rel-path)
+    (symlinked? repo-root rel-path) (refusal rel-path)))
+
+(defn- ^{:stratum 1} io-anomaly
+  "The anomaly for I/O error `e` on `rel-path` under `repo-root`: the
+   `refusal` when the open failed on a final link, or when the path holds a
+   link, such as a dangling one `toRealPath` cannot resolve; the `io-fault`
+   otherwise."
+  [repo-root rel-path e]
+  (if (or (final-link-error? e) (symlinked? repo-root rel-path))
+    (refusal rel-path)
+    (io-fault rel-path e)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; The recheck and the open are two steps: a directory above the file swapped
@@ -112,15 +160,16 @@
   "The UTF-8 text of `rel-path` under `repo-root`, or an anomaly. It is the
    `refusal` when the file, or a directory between the root and it, is now
    a symbolic link, so it is not read: its real path is not where it sits,
-   or the open, which does not follow a final link, fails on one. Any other
-   I/O error, such as a missing file, gives a `:fault`."
+   or cannot be found through a dangling link, or the open, which does not
+   follow a final link, fails on one. Any other I/O error, such as a missing
+   file, gives a `:fault`."
   [repo-root rel-path]
   (try
     (if (in-place? repo-root rel-path)
       (read-nofollow (io/file (str repo-root) (str rel-path)))
       (refusal rel-path))
     (catch IOException e
-      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))
+      (io-anomaly repo-root rel-path e))))
 
 (defn ^{:stratum 2} write-in-repo!
   "Replace the contents of existing file `rel-path` under `repo-root` with
@@ -132,4 +181,28 @@
       (do (write-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
       (refusal rel-path))
     (catch IOException e
-      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))
+      (io-anomaly repo-root rel-path e))))
+
+(defn ^{:stratum 2} create-in-repo!
+  "Write `text` to `rel-path` under `repo-root`, creating the file and the
+   directories above it as needed. Returns nil, or an anomaly when the file
+   is not written. Before any directory is made (`create-refusal`):
+   - the `:invalid-input` one with `{:reason :outside-repo}` when `rel-path`
+     is absolute or has a `..` component;
+   - the `refusal` when `rel-path`, or a directory between the root and it,
+     is a symbolic link, since making the directories would follow it.
+   As it writes, the `refusal` again when the file's directory, once made,
+   is not where it sits under the root's real path, or when the open, which
+   does not follow a final link, fails on one: a link put in place after
+   the first check. Any other I/O error gives a `:fault`."
+  [repo-root rel-path text]
+  (if-let [refused (create-refusal repo-root rel-path)]
+    refused
+    (try
+      (let [dir (str (.getParent (io/file (str rel-path))))]
+        (Files/createDirectories (.toPath (io/file (str repo-root) dir)) (make-array FileAttribute 0))
+        (if (in-place? repo-root dir)
+          (do (create-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
+          (refusal rel-path)))
+      (catch IOException e
+        (io-anomaly repo-root rel-path e)))))

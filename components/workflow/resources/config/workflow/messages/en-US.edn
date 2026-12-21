@@ -161,6 +161,8 @@
   :supervision/invalid-transition
   "No supervision transition defined for [{state} {event}]"
 
+  :resume/controller-required "The host cannot establish a local run from this history. Use the workflow controller."
+
   ;; Execution mode
   :governed/no-capsule      "No capsule executor available for governed workflow"
   :tenancy/operator-required "This run requires an operator identity and has no valid acting context"
