@@ -793,8 +793,8 @@
           cred                 (delay {"GIT_CONFIG_COUNT" "1"
                                        "GIT_CONFIG_KEY_0" "core.hooksPath"
                                        "GIT_CONFIG_VALUE_0" "/dev/null"})
-          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred))
-          plain                (:env (with-git-credentials {:env caller-env} cred))]
+          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred (delay 0)))
+          plain                (:env (with-git-credentials {:env caller-env} cred (delay 0)))]
       (is (= [["core.hooksPath" "/dev/null"] ["http.proxy" "http://proxy.example:3128"]]
              ((private-fn 'git-config-entries) credentialed)))
       (doseq [env [credentialed plain]]
@@ -810,6 +810,7 @@
             keyword-keyed GIT_CONFIG_* entries still reach the command"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (oci-cli/create-docker-executor {:image "test:latest"}) "c1" ["git" "push"]

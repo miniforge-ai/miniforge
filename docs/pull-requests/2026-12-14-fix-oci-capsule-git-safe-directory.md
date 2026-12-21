@@ -63,6 +63,13 @@ With this fix, the same steps under babashka, for an untrusted plan, returned
    workdir (`:workdir`, default `/workspace`). It is added after the untrusted filter, which drops a
    caller's GIT_CONFIG_* tuples, so an untrusted capsule gets it too. The gate checks the plan with the
    entry in it, and the container is created from that plan.
+3. `capsule-git/with-git-credentials`, which `execute!` applies to every command: a command's own
+   GIT_CONFIG_* entries, when no credential's count comes before them, are now numbered after the
+   container's count (`container-git-count`, one `inspect`, read only for such a command), as a
+   credential's entries already were. Before, they were numbered from 0, and the command's
+   `GIT_CONFIG_COUNT` hid the container's entries: the image's on any runtime, and with this PR the
+   workdir's. Release's push retry (`token-auth-env`) is such a command when the executor resolved no
+   credential: on Podman it would fail on ownership without this.
 
 ### Why the exact path
 
@@ -83,14 +90,24 @@ workdir contract: N11 §4.2 clones the repo into the workdir, capsule paths are 
    to its workdir. A capsule with no repo URL is unchanged.
 2. On Podman, such a capsule now starts and git works in its workdir. On Docker nothing changes: the
    workdir was already uid 1000's.
+3. A command run with GIT_CONFIG_* entries of its own and no credential now keeps the container's
+   entries, the image's included (an `http.proxy`, say), on every runtime. Such a command costs one
+   `inspect` more.
 
 ## Known Limits
 
 1. A capsule with no repo URL gets no entry. If the agent runs `git init` in the workdir on Podman, git
    refuses it as before.
-2. The Kubernetes capsule will run as uid 1000 on root-owned emptyDir volumes, with the same failure.
+2. If the `inspect` that reads the container's count fails, the count reads as 0, as it did for
+   credentials before this PR. A command's own entries then hide the workdir's, git refuses the
+   workdir, and the command fails; it does not run with the check off.
+3. The entry names the workdir as given, not its real path, so a `:workdir` given with a trailing slash
+   or through a symlink may not match the path git checks. Every caller uses the default `/workspace`.
+4. The Podman test skips where Podman or the minimal image is missing. CI neither builds nor pulls that
+   image, so CI does not run it; the unit tests cover the plan and the numbering.
+5. The Kubernetes capsule will run as uid 1000 on root-owned emptyDir volumes, with the same failure.
    Its PR, stacked on the session-mount PR, sets the same entry in the pod's env.
-3. Under babashka, two acquire cleanup tests in `oci-cli-security-gate-test`
+6. Under babashka, two acquire cleanup tests in `oci-cli-security-gate-test`
    (`acquire-removes-container-when-bootstrap-fails-test` and `-throws-test`) fail intermittently on the
    removal assertion. The cause is babashka-only and predates this PR: `without-interrupt` throws a
    ClassCastException on `(Boolean/valueOf (Thread/interrupted))`, after it has started the future
@@ -99,7 +116,8 @@ workdir contract: N11 §4.2 clones the repo into the workdir, capsule paths are 
    1. The `-throws-test` alone: 2 failures in 20 runs on main, 1 in 20 with this PR.
    2. The whole namespace: 4 failing runs in 20 on main, 1 in 20 with this PR.
 
-   On the JVM, `without-interrupt` waits for the removal; the brick suite below runs there.
+   On the JVM, `without-interrupt` waits for the removal. The runs below load the JVM's form under
+   babashka (see Counts and mutants).
 
 ## Testing Plan
 
@@ -110,7 +128,11 @@ workdir contract: N11 §4.2 clones the repo into the workdir, capsule paths are 
    after the image's one entry it is entry 1, with the image's left to its ENV; with the image's count
    blanked, as an untrusted capsule has it, it is entry 0. A plan given a repo URL carries it for its
    workdir at either trust level, for the default workdir, and after an untrusted capsule's tuple is
-   dropped; a plan without a repo URL has no git config.
+   dropped. After an image's one entry, the plan's is entry 1 for a trusted capsule and entry 0 for an
+   untrusted one, whose image tuple is blanked. A plan without a repo URL has no git config. A command
+   with two entries of its own and no credential, with or without `:git-credentials?`, from a fresh
+   executor and from one with a recorded remote, gets them as entries 1 and 2 after the container's
+   one, with count 3; a command with no git config of its own gets none, and no `inspect`.
 2. `capsule-git-workdir-test` (Podman integration, `projects/miniforge/integration`): the OCI executor
    acquires a capsule with a repo URL served over git's dumb HTTP protocol by an http-kit server in the
    test process, reached at `host.containers.internal`. The clone has the repo's commit, `git status`
@@ -120,23 +142,29 @@ workdir contract: N11 §4.2 clones the repo into the workdir, capsule paths are 
 
 ### Counts and mutants
 
-These ran under babashka, since the shared JVM slots were busy; CI runs the brick suite on the JVM.
+These ran under babashka, with `acquisition.clj` loaded with #3058's form replaced as the JVM reads it
+(`(Thread/interrupted)`), so the bb-only race below does not show; CI runs the brick suite on the JVM.
+They ran on the head after merging main (`f16ac2d7d`), which changes none of the OCI executor's files.
 
-1. dag-executor brick suite: 46 of 46 namespaces loaded, 2700 assertions passed, 0 failures, 2 errors.
-   The errors are the same 2 as on main under babashka (2691 assertions passed there), both
-   babashka-only (the second is #3058):
-   1. `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`.
-   2. `without-interrupt-returns-or-throws-what-f-did-test`.
-2. `oci-cli-safe-workdir-test`: 2 tests, 9 assertions, 0 failures.
-3. `capsule-git-workdir-test` with Podman 5.8.2: 1 test, 7 assertions, 0 failures.
-4. 7 mutants, each run against the unit tests, all killed:
-   1. No entry in the plan (also run against the Podman test).
+1. dag-executor brick suite: 53 of 53 namespaces loaded, 595 tests, 2744 assertions passed, 0 failures,
+   1 error: `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which errors the same
+   way on main under babashka.
+2. `oci-cli-safe-workdir-test` and `oci-cli-test`: 76 tests, 267 assertions, 0 failures.
+3. `capsule-git-workdir-test` with Podman 5.8.2: 1 test, 7 assertions, 0 failures, on the first commit.
+   Podman's VM is down now, so it was not run again after the second.
+4. 12 mutants, each run against the two unit namespaces, all killed:
+   1. No entry in the plan (also run against the Podman test, on the first commit).
    2. The entry only for a capsule without a repo URL.
    3. `*` in place of the workdir.
    4. The entry always numbered 0.
    5. The image's count ignored.
    6. The caller's count ignored.
    7. The wrong default workdir.
+   8. The plan given `{}` in place of the image's env.
+   9. The plan's entry added before the untrusted blanks.
+   10. A command's own entries numbered from 0 when no credential resolved.
+   11. A command without `:git-credentials?` left numbered from 0.
+   12. The container's count read for every command.
 
 ## Deployment Plan
 

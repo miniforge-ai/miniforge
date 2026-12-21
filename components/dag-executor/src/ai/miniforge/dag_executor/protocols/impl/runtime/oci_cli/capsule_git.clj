@@ -53,11 +53,21 @@
    caller's env is first put in the string→string form the command gets
    (`normalize-env`), so a keyword and a string spelling of one variable
    cannot both reach the command, and a numeric GIT_CONFIG_COUNT reads as
-   the text git sees."
-  [opts cred-env]
-  (let [opts (cond-> opts
-               (:env opts)              (update :env normalize-env)
-               (:git-credentials? opts) (update :env #(combine-git-env @cred-env %)))]
+   the text git sees.
+
+   When no credential resolved, or none was asked for, a caller's own
+   GIT_CONFIG_* entries (the push retry's, say) are numbered after the
+   container's count (`container-count`, a delay read only then), as a
+   credential's are. The container's entries then stay in effect: the
+   image's, and the workdir's safe.directory (`workspace/safe-workdir-env`)."
+  [opts cred-env container-count]
+  (let [env  (normalize-env (:env opts))
+        own? (seq (git-config-entries env))
+        base (cond-> (if (:git-credentials? opts) @cred-env {})
+               own? (update "GIT_CONFIG_COUNT" #(or % (str @container-count))))
+        opts (cond-> opts
+               (:env opts)                        (assoc :env env)
+               (or own? (:git-credentials? opts)) (assoc :env (combine-git-env base env)))]
     (cond-> opts
       (seq (git-config-entries (:env opts))) (update :env merge git-trace-off-env))))
 
