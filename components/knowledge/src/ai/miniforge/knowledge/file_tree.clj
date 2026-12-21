@@ -4,7 +4,8 @@
 (ns ai.miniforge.knowledge.file-tree
   "Walking a directory of rule files whose links can lead back into it."
   (:require
-   [clojure.java.io :as io])
+   [clojure.java.io :as io]
+   [slingshot.slingshot :refer [try+]])
   (:import
    [java.io File IOException]
    [java.nio.file Files LinkOption]))
@@ -18,7 +19,7 @@
   [^File directory]
   (let [path (.toPath directory)
         through-links (make-array LinkOption 0)]
-    (try
+    (try+
       (or (Files/getAttribute path "fileKey" through-links)
           (.toRealPath path through-links))
       (catch IOException _ nil))))
@@ -30,7 +31,7 @@
   [^File entry]
   (if (.exists entry)
     entry
-    (try
+    (try+
       (io/file (.toFile (.toRealPath (.toPath (.getParentFile entry)) (make-array LinkOption 0)))
                (.getName entry))
       (catch IOException _ entry))))
