@@ -40,4 +40,43 @@
   "A shipped pack did not validate."
 
   :reason/stage-docs
-  "The user guide is missing a section or a problem kind."}}
+  "The user guide is missing a section or a problem kind."
+
+  :gate/record-outcomes-title
+  "Record outcomes and partial publication"
+
+  :criterion/every-record
+  "The file a run leaves has one outcome for each of 100 records, with its processing state, the rules' verdict and its delivery apart, and totals that say each was processed. Recovering the run loses none and counts none twice."
+
+  :criterion/by-state
+  "The file reports 7 records rejected, 90 delivered, 2 failed and 1 unknown, each by its id, and does not report the unknown one as delivered."
+
+  :criterion/policy
+  "Under the require-complete policy a run that leaves a record out fails, and one whose rule rejected records sends the sink nothing. Under allow-partial the run ends with the status partial and an exit status of its own, and its file names the rejected records and their rules."
+
+  :criterion/verdict-or-error
+  "A rule that rejects records completes its stage with violations. A validator that times out, cannot read its answer or is not registered rejects no record: its stage fails as an execution error, or the pipeline is refused, and nothing is published. The file says each record failed, with no verdict and no delivery."
+
+  :criterion/receipts
+  "The sink's receipts name the records it took, the ones it did not and the ones it cannot confirm. Malformed, contradictory, missing and duplicate receipts fail the run, name the record, and confirm no delivery."
+
+  :criterion/recovery
+  "Recovering the run sends the sink only the 2 failed records, under the same ids, and the unknown one only when the stage says a repeat does no harm. The sink takes no confirmed record twice, and the totals stay those of the first run."
+
+  :reason/every-record
+  "A run's file did not have exactly one outcome for each record, an outcome did not keep its states apart, or the totals did not say each record was processed."
+
+  :reason/by-state
+  "The records rejected, delivered, failed and unknown were not those of the fixture."
+
+  :reason/policy
+  "A require-complete run that left records out did not fail or published beside a rejection, or an allow-partial run did not end partial with its rejections on file."
+
+  :reason/verdict-or-error
+  "A broken validator rejected records or published, did not end in its expected error, or left a file that does not say each record failed undelivered and without a verdict; or the working rule did not complete."
+
+  :reason/receipts
+  "Receipts that do not account for the records were not refused, or did not leave every delivery unknown, or sound receipts did not name the open records."
+
+  :reason/recovery
+  "A recovery sent a record it should not have, left out one it should have sent, or changed the totals."}}

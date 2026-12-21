@@ -6,4 +6,6 @@
 ;; ("bb" "qualify" "<gate-id>") as its arguments, passes it as `:command`,
 ;; and exits with `qualification/exit-code`.
 {:pipeline/preflight {:ns      ai.miniforge.etl.qualification.preflight
-                      :aliases [:dev :test]}}
+                      :aliases [:dev :test]}
+ :pipeline/record-outcomes {:ns      ai.miniforge.etl.qualification.record-outcomes
+                            :aliases [:dev :test]}}
