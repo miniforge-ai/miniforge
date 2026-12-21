@@ -154,11 +154,21 @@
       (is (= "local edit\n" (repo-file "README.md")))
       (is (nil? (repo-file "src/c.txt"))))))
 
-(deftest ^{:stratum 2} unregistered-leaves-make-the-output-unavailable-test
-  (testing "a leaf this run has no branch for (it finished in an earlier attempt) is named"
+(deftest ^{:stratum 2} earlier-attempt-leaves-make-the-output-unavailable-test
+  (testing "a leaf that finished in an earlier attempt, so this run has no branch for it, is named"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
     (is (= {:combined/status :unavailable :combined/missing [:b]}
-           (combined/combine! (run-context {:c "task-c"}) tasks #{:a :b :c})))))
+           (combined/combine! (assoc (run-context {:c "task-c"}) :pre-completed-ids #{:a :b})
+                              tasks #{:a :b :c})))))
+
+(deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
+  (testing "a leaf that ran in this attempt with no branch is left out of the merge"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) tasks #{:a :b :c})]
+      (is (= :ready (:combined/status output)))
+      (is (= [:c] (:combined/leaves output)))))
+  (testing "with no leaf branched there is nothing to land"
+    (is (nil? (combined/combine! (run-context {}) tasks #{:a :b :c})))))
 
 (deftest ^{:stratum 2} apply-dag-success-lands-the-combined-output-test
   (testing "the phase after the DAG starts with the tasks' work in the run's checkout"

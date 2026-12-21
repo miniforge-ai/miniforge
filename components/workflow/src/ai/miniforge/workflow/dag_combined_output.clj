@@ -69,24 +69,28 @@
 
    - `{:combined/status :ready :branch :commit-sha :combined/leaves}` once
      the leaves' branches merge
-   - `{:combined/status :unavailable :combined/missing ids}` when a leaf has
-     no branch in CONTEXT's registry (it finished in an earlier attempt)
+   - `{:combined/status :unavailable :combined/missing ids}` when a leaf
+     finished in an earlier attempt (CONTEXT's :pre-completed-ids), so this
+     run has no branch for it
    - the merge's anomaly when the branches do not merge
-   - nil when no task completed"
+   - nil when no task completed, or no leaf has a branch in CONTEXT's
+     registry: a leaf that ran in this attempt without one ran without a
+     worktree, so there is no branch of it to merge"
   [context tasks-map completed-ids]
   (let [leaves   (leaf-task-ids tasks-map completed-ids)
         registry (some-> (:dag/branch-registry context) deref)
-        missing  (vec (remove #(dag/lookup-branch registry %) leaves))]
+        branched (filterv #(dag/lookup-branch registry %) leaves)
+        earlier  (filterv (set (:pre-completed-ids context)) (remove (set branched) leaves))]
     (cond
-      (empty? leaves) nil
-      (seq missing)   {:combined/status :unavailable :combined/missing missing}
+      (seq earlier)     {:combined/status :unavailable :combined/missing earlier}
+      (empty? branched) nil
       :else
       (let [merged (dag-merge/merge-parent-branches!
-                    context {:task/id combined-task-id :task/deps leaves})]
+                    context {:task/id combined-task-id :task/deps branched})]
         (if (dag/ok? merged)
           (assoc (select-keys (:data merged) [:branch :commit-sha])
                  :combined/status :ready
-                 :combined/leaves leaves)
+                 :combined/leaves branched)
           merged)))))
 
 (defn ^{:stratum 1} land!

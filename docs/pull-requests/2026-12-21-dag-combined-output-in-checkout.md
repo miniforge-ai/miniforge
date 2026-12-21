@@ -21,9 +21,11 @@ run's checkout before the next phase:
   with several dependencies already gets.
 - `apply-dag-success` applies that commit's changes to the run's checkout,
   uncommitted, all or nothing.
-- A merge or landing failure fails the run. A leaf with no branch in this run
-  (it finished in an earlier attempt of a resumed run) leaves its work out,
-  and a run that otherwise passes completes with warnings.
+- A merge or landing failure fails the run. A leaf that finished in an
+  earlier attempt of a resumed run has no branch in this one, so its work is
+  left out, and a run that otherwise passes completes with warnings. A leaf
+  that ran in this attempt without a worktree has no branch either; it is
+  left out of the merge, as the copy step this replaces skipped it.
 
 ## Motivation
 
@@ -96,7 +98,10 @@ task commits its work.
     change, a dependency's change through its dependent, a new file and a
     deletion; nothing is committed
   - changes that clash with a local edit leave the checkout as it was
-  - a leaf with no registered branch makes the output unavailable and is named
+  - a leaf that finished in an earlier attempt makes the output unavailable
+    and is named
+  - a leaf that ran without a worktree is left out of the merge; with no leaf
+    branched there is nothing to land
   - `apply-dag-success` lands the output before the next phase; a landing that
     does not apply fails the run and keeps its spend and artifacts; an
     unavailable output completes with warnings
