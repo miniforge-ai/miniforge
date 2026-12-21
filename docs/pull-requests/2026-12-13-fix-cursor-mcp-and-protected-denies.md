@@ -13,9 +13,12 @@ an `Mcp(server:tool)` rule against that key. A session's `.cursor/cli.json` name
 Claude's `mcp-config.json`, so no MCP rule matched. The rules now name `artifact`, and a role is denied each tool of
 that server that its tool policy does not list: the reviewer can no longer call `context_write`. Every host session's
 file also denies writes to git metadata and to the agent and session config files miniforge manages, taken from the tool
-policy, in three letter cases per path component, and at the targets of links on those paths. Cursor runs with
-`--force`, which skips the CLI's own protected-path checks, so these denies are Cursor's only check on those paths. The
-`cli-args/cursor-args` docstring now says only what the CLI bundle shows `--force` does.
+policy, in three letter cases per path component, and at the targets of links on those paths. It also denies the git
+dir and common dir that git reports for the config root. A `.git` file can name a git dir that is not called `.git`,
+which the `.git` rules miss: `gitdir: metadata`, or a worktree of a bare repository `main.git`. When git cannot say
+where they are, Cursor is refused. Cursor runs with `--force`, which skips the CLI's own protected-path checks, so
+these denies are Cursor's only check on those paths. The `cli-args/cursor-args` docstring now says only what the CLI
+bundle shows `--force` does.
 
 Part of #2936: this fixes its first half, the `context_write` deny for a role whose tool policy lacks it. The second
 half, `context_write` refusing agent config paths for every role, is left (Known Limit 6).
@@ -69,6 +72,25 @@ off Cursor's protected-path checks.
    ordinary workspace writes pass without it. What `--force` does there: approve every tool call no deny rule
    blocks, including shell, MCP, web search and fetch, and skip the CLI's own protected-path checks. The docstring
    also notes that the session's MCP server likely never loads (Known Limit 1).
+7. `cursor-git-dir-deny` (Copilot review of 4b1c175d7): a `.git` file (`gitdir: <path>`) is not a link, so the link
+   rules did not follow it, and the `**/.git` rules match only a dir named `.git`. A git dir by another name had no
+   rule: `gitdir: metadata`, a `--separate-git-dir`, or a worktree of a bare repository, whose git dir is
+   `main.git/worktrees/<name>` and whose common dir `main.git` holds the repository's config and hooks. A linked
+   worktree of an ordinary repository was already covered: its dirs are under `<main>/.git`. `git-metadata-dirs` asks
+   git, run in the canonical config root, for `--absolute-git-dir` and `--git-common-dir`, as pr-lifecycle's
+   `policy-eval.git-dir/metadata` does, so gitfiles, `commondir` and a submodule's `.git/modules` path are all
+   handled by git. Git runs with hooks off and without the variables that bind it to one repository. The list copies
+   release-executor's `repository-env-vars`, since release-executor depends on the agent through workflow. An answer
+   whose first line is not absolute counts as none: a git that does not know `--absolute-git-dir` prints it back and
+   exits 0. Each dir gets `Write(D)` and `Write(D/**)` for its canonical path and, when that is under the canonical
+   root, for the same path under the root as given. `write-cursor-permissions!` adds them to the file.
+8. `write-cursor-permissions-for-session!` (Cursor's check, `cursor-allowlist-refusal`) computes those rules once and
+   passes them to the write. When git cannot answer (not a repository, git missing), it writes no file, and the check
+   refuses Cursor with `:git-dirs` and the message `:artifact-session/cursor-allowlist-git-dirs`. Every session's
+   rewrite, whatever its backend, now runs one `git rev-parse`. The `:linked`,
+   `:no-workdir` and `:elsewhere` reasons still come first. Before this, Cursor ran in such a directory with only the
+   `.git` rules. The session's first write (`write-mcp-config!`, for every backend) still writes the file then, without
+   these rules; Cursor's check rewrites it, or refuses, before every Cursor call.
 
 ## Testing
 
@@ -100,6 +122,19 @@ off Cursor's protected-path checks.
       removes.
    3. `a-link-loop-still-writes-the-file-test`: `.claude` in a three-link loop has no canonical form; the file is still
       written, with every managed deny.
+   4. `a-linked-worktree-denies-its-git-dir-and-common-dir-test`: a worktree made by `git worktree add` in a bare
+      repository `main.git`. Cursor's check passes, and the file denies `main.git/worktrees/wt` and `main.git` with
+      their `/**`, so writes to its `config`, `hooks/pre-commit` and the worktree's `HEAD` are refused. The managed
+      denies alone leave `main.git/config` open.
+   5. `a-gitfile-git-dir-is-denied-by-both-names-test`: a `.git` file holding `gitdir: metadata`, the root reached
+      through a linked directory. The file denies `metadata` by its canonical path and under the root as given;
+      `src/metadata.clj` stays writable.
+   6. `an-inherited-git-dir-does-not-answer-test`: with `GIT_DIR` and `GIT_WORK_TREE` naming another repository in
+      the environment passed in, `git-metadata-dirs` returns the root's own `.git`. For a plain repository, whose
+      common dir git prints as `.git`, the rules name only the root's `.git`. A git that prints back the options it
+      does not know (`shell/sh` stubbed) gives no answer.
+   7. `cursor-is-refused-where-git-cannot-place-the-root-test`: a temp directory in no repository. Cursor is refused
+      with `:git-dirs`, `:conflict` and the catalog's message, and no file is written. Claude is not refused.
 3. Changed tests:
    1. `write-cursor-permissions-role-deny-test` now covers the reviewer's `context_write` deny, and
       `write-cursor-permissions-for-session-test` checks that a role's rewrite takes the session's role.
@@ -107,10 +142,21 @@ off Cursor's protected-path checks.
       `cursor-managed-deny`, and pass a role.
    3. `cursor-permission-allow-test` expects `Mcp(artifact:context_read)`.
    4. `releaser-cursor-session-denies-shell-test` sets the releaser's role.
+   5. The tests that expect Cursor's check to pass, or a session's rewrite to write the file, now run in a git
+      repository: `cursor-is-refused-without-its-allowlist-test`, `cursor-is-refused-where-its-allowlist-is-not-test`,
+      `write-cursor-permissions-for-session-test`, `session-allow-list-is-the-roles-only-test`,
+      `releaser-cursor-session-denies-shell-test`, `session-keeps-cli-json-in-memory-test` and
+      `cleanup-restores-project-cursor-mcp-json-bytes-test`. `session-allow-list-is-the-roles-only-test` and
+      `releaser-cursor-session-denies-shell-test` expect the git dir rules in the deny set;
+      `session-keeps-cli-json-in-memory-test` checks that the role's rewrite is written (pre-push review).
 4. Every agent test namespace and the `cli-args` tests: 724 tests, 3603 assertions, 0 failures. After the
    pre-push review's fixes: 724 tests, 3603 assertions, 0 failures. With main merged in through 682173b2a: 725
    tests, 3605 assertions, 0 failures. With the case and link rules: 728 tests, 3627 assertions, 0 failures. After
    Copilot's review of ea6c88ea8, with main merged in through 10cf56bce: 749 tests, 3775 assertions, 0 failures.
+   With the git dir rules and main merged in through f16ac2d7d, under babashka: 753 tests, 3797 assertions, 0
+   failures, and one error: babashka cannot
+   construct `StackOverflowError` (`invoke-catch-rethrows-errors`). That namespace is unchanged here, and CI runs it
+   under the JVM.
 5. Mutants, each run against the test named, all killed:
    1. F1: `Mcp` rules name `:mcp/server` again (`cursor-mcp-rules-name-the-mcp-json-key-test`).
    2. F2: no MCP role deny in the file (`write-cursor-permissions-role-deny-test`).
@@ -140,6 +186,29 @@ off Cursor's protected-path checks.
 
    All 23 run after Copilot's review of ea6c88ea8, with main merged in through 10cf56bce, all killed; LK5's edit now
    names the `rules` binding; F4's edit now names the new `leaf?` binding.
+
+   All 23 again with the git dir rules, under babashka: all killed. F7's edit now names the session rewrite as
+   re-indented; TW1's names the `rules` binding of `cursor-linked-path-deny`.
+
+   For the git dir rules, eleven more, under babashka, all killed, and killed again with main merged in through
+   f16ac2d7d. The 23 above ran on the same source of the changed files before that merge, which touched none of them:
+   1. GD1: the git dir gets no rule (`a-linked-worktree-denies-its-git-dir-and-common-dir-test`).
+   2. GD2: the common dir gets no rule (the same test).
+   3. GD3: an inherited `GIT_DIR` answers (`an-inherited-git-dir-does-not-answer-test`).
+   4. GD4: the session file is written when git cannot answer
+      (`cursor-is-refused-where-git-cannot-place-the-root-test`).
+   5. GD5: no rule under the root as given (`a-gitfile-git-dir-is-denied-by-both-names-test`).
+   6. GD6: no rule for the canonical path (`a-linked-worktree-denies-its-git-dir-and-common-dir-test`).
+   7. GD7: the check lets Cursor run with no file (`cursor-is-refused-where-git-cannot-place-the-root-test`).
+   8. GD8: the file leaves out the git dir rules (`a-linked-worktree-denies-its-git-dir-and-common-dir-test`).
+   9. GD9: a relative common dir taken from the JVM's directory (`an-inherited-git-dir-does-not-answer-test`).
+   10. GD10: every missing file is called linked (`cursor-is-refused-where-git-cannot-place-the-root-test`).
+   11. GD11: an option git printed back taken as the git dir (`an-inherited-git-dir-does-not-answer-test`).
+
+   Not run as mutants: dropping `core.hooksPath=/dev/null` from the git call, which is equivalent since `rev-parse`
+   runs no hook; and asking git in the root as given rather than its canonical form, which differs only for a root
+   holding `<link>/..`, a case no test builds. The whitespace branch of `write-deny-rules` is not reached by a git
+   dir in any test.
 
 ## Known Limits
 
@@ -195,4 +264,13 @@ off Cursor's protected-path checks.
 14. Nothing was run against a live Cursor CLI.
 15. The Claude hook also refuses writes to the hooks directory `core.hooksPath` names (`safe-worktree-path`, through
     `git-dir/reaches-metadata?`) and to untracked targets of links inside `.git`. Cursor gets no rule for either:
-    `cursor-linked-path-deny` follows only the direct entries of `.git`, and reads no git config.
+    `cursor-linked-path-deny` follows only the direct entries of `.git`, and `cursor-git-dir-deny` asks git for the
+    git dir and common dir only.
+16. The git dir rules name the paths git reports when `.cursor/cli.json` is written, in the letter case git prints.
+    On a case-insensitive volume another spelling of any component of such a path passes, as for the link-target
+    rules (Known Limit 4): `METADATA/config` opens `metadata/config`. A git dir reached by another name, such as
+    through a link outside the worktree, gets no rule. A repository nested inside the worktree gets no git dir rule
+    unless its git dir is named `.git`; only the config root's own repository is asked.
+17. Every session's `.cursor/cli.json`, whatever its backend, now names absolute host paths: the git dir and common
+    dir. A role that commits that file during its session would publish them. Committing the file was possible
+    before; the absolute paths are new.
