@@ -59,7 +59,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
       Its tracked lines repeat the first check's, so only its untracked lines add to it.
       `--untracked-files=normal` is explicit, so a `status.showUntrackedFiles=no` config cannot turn the
       check off. `.miniforge/` and `docs/compliance/` hold the plan phase's report and work spec.
-   `in-head?` is new: `git cat-file -e HEAD:<path>`.
+   `in-head?` is new: `git cat-file -e HEAD:<path>`. `reset-to-origin-main!` checks out with
+   `--no-overwrite-ignore`, since git otherwise overwrites a file the current branch ignores at a path
+   origin/main tracks. It and `create-rule-branch!` return true when git checked out.
 2. `execute.clj`: `commit-and-open-pr!` is split in two:
    1. `commit-rule!` stages and commits with `-- <patched files> <PR doc>`, so only those paths are
       committed, whatever else is staged. Both git calls take the global `--literal-pathspecs`, and
@@ -79,11 +81,16 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    handles a PR doc refused after patching: `commit-refusal` joins `:files-refused` and each patched
    file is restored (`restore-patched!`). `restore-doc!` then writes the doc path's earlier text back,
    or deletes the doc when the path held nothing; it writes rather than checks out, so the index does
-   not affect it. A file or doc not restored, or `:index-left`, adds the `rollback-refusal` on which
-   `execute!` stops (`halts?`). The `dirty-refusal` and `execute!` docstrings name untracked files.
+   not affect it. `restore-doc!` also runs after a failed doc write, which can leave a truncated doc,
+   and deletes only when `symlink/create-refusal` finds no link on the path, since a delete follows a
+   linked `docs` or `docs/pull-requests`. A file or doc not restored, or `:index-left`, adds the
+   `rollback-refusal` on which `execute!` stops (`halts?`). When git does not check out origin/main
+   or the rule's branch, `checkout-refusal` is the rule's only refusal and nothing is patched;
+   `:reset-failed`, for origin/main, ends the run too. The `dirty-refusal` and `execute!` docstrings
+   name untracked files.
 3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
    `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
-   `:execute/rollback-failed` names a failed commit too.
+   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed` is new.
 
 ## Behavior Changes
 
@@ -96,6 +103,10 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    branch stays pushed; delete it or open the PR by hand. Neither is a PR, and neither counts its fixes.
 4. A rule whose PR doc path holds a file HEAD does not track, such as an ignored file, is a
    `:doc-exists` refusal, and no file is patched. Move the file first.
+5. A file the start branch ignores, at a path origin/main tracks, ends the run with a `:reset-failed`
+   refusal before any file is patched, where git overwrote it before. Move the file first.
+6. A PR doc write refused because a link appeared on its path after the check ends the run with a
+   `:rollback-failed` refusal: the doc path cannot be restored through that link.
 
 ## Known Limits
 
@@ -153,28 +164,42 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    repository that ignores `docs/pull-requests/`: an existing doc at the path is refused as
    `:doc-exists`, keeps its bytes, and the rule's file is not patched.
 
+10. `pr_doc_refusal_test.clj`:
+11. `a-pr-doc-path-linked-before-its-delete-ends-the-run-test`: the git stub replaces
+      `docs/pull-requests` with a link while the commit fails. The same-named file outside keeps its
+      text, and the run ends with `:rollback-failed` before the later rule.
+12. `a-pr-doc-write-that-fails-part-way-is-undone-test`: the doc writer writes part of the doc and
+      returns an `:io-error`. A doc the run created is deleted, one HEAD tracks gets its text back, and
+      the patched file is restored.
+13. `a-checkout-git-does-not-make-patches-nothing-test`: a failed reset to origin/main ends the run
+      with `:reset-failed`, a failed branch checkout refuses each rule as `:branch-failed`, and neither
+      patches a file or runs git.
+14. `execute_repo_config_test.clj`, `test-execute-keeps-an-ignored-file-origin-main-tracks`, on a real
+   repository whose `work` branch ignores a doc that origin/main tracks: the run is refused as
+   `:reset-failed`, the ignored doc keeps its text, and the repo stays on `work`, unpatched.
+
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
-and `scan-execute-test`, and the semantic analyzer's `judge-test`: 220 tests, 979 assertions, 0 failures, 0 errors.
+and `scan-execute-test`, and the semantic analyzer's `judge-test`: 224 tests, 994 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 18 tests,
-115 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 22 tests,
+130 assertions, all passing). Each was killed:
 
-1. D1, tracked changes filtered with the plan outputs: 7 failures.
+1. D1, tracked changes filtered with the plan outputs: 6 failures.
 2. D2, untracked files not counted: 7 failures, 1 error.
 3. D3, plan outputs not left out: 5 failures.
 4. D4, the rule's commit takes the whole index: 3 failures.
-5. C1, a failed commit taken as done: 19 failures.
-6. C2, the files not put back after a failed commit: 9 failures.
-7. C3, a doc the run created left after a failed commit: 2 failures.
+5. C1, a failed commit taken as done: 20 failures.
+6. C2, the files not put back after a failed commit: 10 failures.
+7. C3, a doc the run created left after a failed commit: 3 failures.
 8. C4, the index not reset after a failed commit: 2 failures.
 9. E1, an untracked doc at the path overwritten: 1 failure.
-10. E2, a doc HEAD tracks deleted, not written back: 1 failure, 1 error.
+10. E2, a doc HEAD tracks deleted, not written back: 1 failure, 2 errors.
 11. E3, an index git did not reset taken as reset: 1 failure.
-12. E4, a doc not put back does not end the run: 1 failure.
+12. E4, a doc not put back does not end the run: 2 failures.
 13. E5, an unreadable doc path not refused: 1 failure.
 14. P2, a failed push taken as done: 4 failures.
 15. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
@@ -182,6 +207,12 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 17. L2, the commit reads names as patterns: 2 failures.
 18. L3, the add reads a name as an option: 2 failures.
 19. L4, the commit reads a name as an option: 2 failures, 1 error.
+20. R1, the doc delete runs through a link: 1 failure, 1 error.
+21. R2, the doc not put back after a failed write: 2 failures.
+22. K1, the reset overwrites a file the branch ignores: 2 failures, 1 error.
+23. K2, a failed reset not refused: 3 failures, 1 error.
+24. K3, a failed reset does not end the run: 1 failure.
+25. K4, a failed branch checkout not refused: 1 failure.
 
 ## Deployment Plan
 
