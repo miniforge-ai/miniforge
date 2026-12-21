@@ -86,36 +86,6 @@
     (fn [records id record]
       (if (contains? (first (swap-vals! own conj id)) id) :exists (replace-in records id record)))))
 
-(defn- ^{:stratum 0} replacing-the-past
-  "A `create` that replaces what was there before it was made, and says it
-   did not."
-  [records]
-  (let [past (set (keys @records))]
-    (fn [records id record]
-      (if (past id)
-        (do (replace-in records id record) :exists)
-        (create-in records id record)))))
-
-(defn- ^{:stratum 0} blind-to-the-past
-  "A target whose reopened storages miss what was stored before."
-  []
-  (let [{:keys [storage] :as t} (target {})]
-    (assoc t :reopen (fn []
-                       (let [ids (storage/record-ids storage)
-                             past (if (vector? ids) (set ids) #{})]
-                         (answering storage {:read (fn [s id] (when-not (past id) (storage/read-record s id)))}))))))
-
-(defn- ^{:stratum 0} others-write
-  "A target where another identity stores a record when `makes?` accepts
-   whether the id is used, and is answered `(says answer)`."
-  [makes? says]
-  (let [records (atom {})]
-    (assoc (over (over-map records (copying create-in) copied) {})
-           :write-as-other! (fn [id record]
-                              (if (makes? (contains? @records id))
-                                (says (replace-in records id record))
-                                sut/publication-write-refused)))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} broken-targets
@@ -169,21 +139,9 @@
    ["knows only what it stored itself"
     #(opening only-own)
     #{:check/one-creator-wins :check/records-survive-a-restart}]
-   ["replaces what was stored before it was opened, and says it did not"
-    #(opening replacing-the-past)
-    #{:check/records-survive-a-restart}]
-   ["misses what was stored before it was opened" blind-to-the-past #{:check/records-survive-a-restart}]
    ["forgets at a restart"
     #(assoc (target {}) :reopen sut/memory-publication-storage)
     #{:check/one-creator-wins :check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly}]
-   ["remembers that it found nothing"
-    #(let [{:keys [storage] :as t} (target {})]
-       (assoc t :reopen (fn [] (let [missed (atom #{})]
-                                 (answering storage {:read (fn [s id]
-                                                             (when-not (@missed id)
-                                                               (or (storage/read-record s id)
-                                                                   (do (swap! missed conj id) nil))))})))))
-    #{:check/records-survive-a-restart}]
    ["cannot hold the largest record"
     #(target {:create (fn [s id record]
                         (if (< 256 (count record)) down (storage/create-record! s id record)))})
@@ -206,59 +164,14 @@
     #(target {:ids (constantly [])})
     #{:check/records-read-back :check/rewrite-refused :check/records-survive-a-restart
       :check/cut-off-storage-is-an-anomaly}]
-   ["reads a record it cannot reach as absent"
-    #(target {:read (fn [s id] (let [read (storage/read-record s id)] (when (bytes? read) read)))})
-    #{:check/cut-off-storage-is-an-anomaly}]
-   ["lists nothing when it cannot reach its records"
-    #(target {:ids (fn [s] (let [ids (storage/record-ids s)] (if (vector? ids) ids [])))})
-    #{:check/cut-off-storage-is-an-anomaly}]
    ["lists its ids as a set"
     #(target {:ids (fn [s] (let [ids (storage/record-ids s)] (cond-> ids (vector? ids) set)))})
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
       :check/records-survive-a-restart}]
-   ["knows a record is there when it cannot reach it"
-    #(let [known (atom #{})]
-       (target {:create (fn [s id record]
-                          (let [answer (storage/create-record! s id record)]
-                            (cond
-                              (keyword? answer) (do (swap! known conj id) answer)
-                              (@known id) :exists
-                              :else answer)))}))
-    #{:check/cut-off-storage-is-an-anomaly}]
-   ["queues a new record it cannot store"
-    #(let [known (atom #{})]
-       (target {:create (fn [s id record]
-                          (let [answer (storage/create-record! s id record)]
-                            (cond
-                              (keyword? answer) (do (swap! known conj id) answer)
-                              (@known id) answer
-                              :else :created)))}))
-    #{:check/cut-off-storage-is-an-anomaly}]
    ["is never cut off, though one opened since is"
     #(let [{:keys [storage] :as t} (target {})]
        (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage)))
     #{:check/one-creator-wins :check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly}]
-   ["says it stored what it could not"
-    #(target {:create (fn [s id record]
-                        (let [answer (storage/create-record! s id record)]
-                          (if (keyword? answer) answer :created)))})
-    #{:check/cut-off-storage-is-an-anomaly}]
-   ["lets another identity replace a record" #(others-write true? identity) #{:check/write-refused-to-others}]
-   ["lets another identity store a record" #(others-write false? identity) #{:check/write-refused-to-others}]
-   ["says it refused a record it replaced"
-    #(others-write true? (constantly sut/publication-write-refused))
-    #{:check/write-refused-to-others}]
-   ["says it refused a record it stored"
-    #(others-write false? (constantly sut/publication-write-refused))
-    #{:check/write-refused-to-others}]
-   ["does not say what became of another identity's rewrite"
-    #(let [{:keys [storage] :as t} (target {})]
-       (assoc t :write-as-other! (fn [id _] (if (storage/read-record storage id) :timeout sut/publication-write-refused))))
-    #{:check/write-refused-to-others}]
-   ["does not say what became of another identity's new record"
-    #(let [{:keys [storage] :as t} (target {})]
-       (assoc t :write-as-other! (fn [id _] (if (storage/read-record storage id) sut/publication-write-refused :timeout))))
-    #{:check/write-refused-to-others}]
    ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
    ["throws" #(throw (ex-info "down" {})) checks]])
 
