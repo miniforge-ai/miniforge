@@ -34,14 +34,20 @@
     (dag/transition-task! run-atom task-id :skipped nil)))
 
 (defn- ^{:stratum 0} collect-inputs
-  "Collect input datasets and flattened records produced by upstream stages."
+  "What the stages upstream of `stage-def` produced: the :records, in the
+   order the stage lists those stages, and the same records by stage name
+   under :datasets. Stages spawned by different parents may share a name, and
+   then share a dataset."
   [stage-def stage-map stage-outputs]
-  (let [dep->dataset (fn [dep-id]
-                       (when-let [recs (get stage-outputs dep-id)]
-                         [(get-in stage-map [dep-id :stage/name]) recs]))
-        datasets    (into {} (keep dep->dataset) (:stage/dependencies stage-def))]
-    {:datasets datasets
-     :records  (vec (mapcat val datasets))}))
+  (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
+                       :let   [records (get stage-outputs dep-id)]
+                       :when  records]
+                   [(get-in stage-map [dep-id :stage/name]) records])]
+    {:datasets (reduce (fn [datasets [stage-name records]]
+                         (update datasets stage-name (fnil into []) records))
+                       {}
+                       produced)
+     :records  (into [] (mapcat second) produced)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

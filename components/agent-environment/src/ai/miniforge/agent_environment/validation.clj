@@ -65,17 +65,25 @@
 (def ^{:stratum 1} LedgerStore [:fn ledger?])
 
 (def ^{:stratum 1} ControllerOptions
-  [:map
-   [:provider [:fn provider?]]
-   [:clock fn?]
-   [:emit! fn?]
-   [:persist! fn?]
-   [:ledger [:fn ledger?]]
-   [:current-grant fn?]
-   [:claim-ttl-ms {:optional true} pos-int?]
-   [:sleep! {:optional true} fn?]
-   [:spans! {:optional true} fn?]
-   [:judge {:optional true} :map]])
+  [:and
+   [:map
+    [:provider [:fn provider?]]
+    [:clock fn?]
+    [:emit! fn?]
+    [:persist! fn?]
+    [:ledger [:fn ledger?]]
+    [:current-grant {:optional true} fn?]
+    [:model-grant-directory {:optional true} schema/NonBlank]
+    [:model-authority-pin {:optional true} grant/ModelAuthorityPin]
+    [:verify-model-owner-gone! {:optional true} fn?]
+    [:claim-ttl-ms {:optional true} pos-int?]
+    [:sleep! {:optional true} fn?]
+    [:spans! {:optional true} fn?]
+    [:judge {:optional true} :map]]
+   [:fn (fn [opts]
+          (if (:model-grant-directory opts)
+            (some? (:model-authority-pin opts))
+            (fn? (:current-grant opts))))]])
 
 (def ^{:stratum 1} Controller
   "What `create-controller` returns: its id and the ports every call uses."

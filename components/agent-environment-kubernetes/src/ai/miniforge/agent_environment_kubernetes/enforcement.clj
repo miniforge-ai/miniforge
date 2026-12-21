@@ -120,11 +120,6 @@
           :containers [{:name "probe" :image (:kubernetes/image settings)
                         :securityContext manifests/container-security}]}})
 
-(defn- ^{:stratum 0} unrefused [run as-probe {:probe/keys [policy message manifest installer?]}]
-  (let [send-request (if installer? run as-probe)
-        result (send-request ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
-    (when-not (refused-by? policy message result) result)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} requests
@@ -147,6 +142,11 @@
     :probe/manifest {:apiVersion "v1" :kind "Service"
                      :metadata {:generateName "room-" :namespace ns}
                      :spec {:type "ExternalName" :externalName "outside.invalid"}}}
+   {:probe/policy "miniforge-agent-environment-worker-egress"
+    :probe/message "the provider may create worker policy only for its dedicated placement"
+    :probe/manifest {:apiVersion "networking.k8s.io/v1" :kind "NetworkPolicy"
+                     :metadata {:name "miniforge-worker" :namespace ns}
+                     :spec {:podSelector {} :policyTypes ["Egress"] :egress [{}]}}}
    (check-pod-request ns settings by-class)
    {:probe/policy "miniforge-agent-environment-provider-pods"
     :probe/message "the provider may create only pods labelled with an isolation level"
@@ -219,7 +219,11 @@
    when every one was refused by its policy, else the first result that
    was not."
   [run as-probe requests]
-  (some (partial unrefused run as-probe) requests))
+  (letfn [(unrefused [{:probe/keys [policy message manifest installer?]}]
+            (let [send-request (if installer? run as-probe)
+                  result (send-request ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
+              (when-not (refused-by? policy message result) result)))]
+    (some unrefused requests)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

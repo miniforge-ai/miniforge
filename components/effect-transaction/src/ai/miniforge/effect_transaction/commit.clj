@@ -30,6 +30,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} settle-guarded!
+  [dir claimed effect-fn current?]
+  (let [id (:effect/id claimed)
+        changes (call/changes (call/result (partial effect-fn claimed)))
+        confirmed (when (current?)
+                    (anomaly/let-ok [settled (record/advance! dir claimed changes (:effect/updated-at claimed))
+                                     _ (store/confirm-exact! dir settled)]
+                      (when (current?) settled)))]
+    (if (or (nil? confirmed) (anomaly/anomaly? confirmed))
+      {:effect/id id :effect/state :unknown-outcome}
+      confirmed)))
+
+(defn ^{:stratum 0} unsent! [dir record now outcome current?]
+  (let [written (anomaly/let-ok [failed (record/advance! dir record {:effect/state :failed
+                                                                    :effect/failure (msg/t :grant/recheck-failed {:outcome outcome})}
+                                                    now)
+                                 _ (store/confirm-exact! dir failed)]
+                  (when (current?) failed))]
+    (if (or (nil? written) (anomaly/anomaly? written)) {:effect/id (:effect/id record) :effect/state :unknown-outcome} written)))
+
 (defn- ^{:stratum 0} execute!
   "Persist the authority result, then perform and record the effect."
   [dir t authority ^Instant now effect-fn]
@@ -51,16 +71,17 @@
     (record/advance! dir t {:effect/state :failed :effect/failure failure} now)))
 
 (defn ^{:stratum 0} read-proposed
-  "Load the only record eligible for a new effect attempt."
-  [dir id]
-  (let [t (store/read-record dir id)]
-    (cond
-      (anomaly/anomaly? t) t
-      (nil? t) (store/not-found id)
-      (not= :proposed (:effect/state t))
-      (record/wrong-state (msg/t :commit/not-proposed)
-                          (record/lifecycle-position t))
-      :else t)))
+  "Load the proposed record owned by the requested dispatch boundary."
+  ([dir id] (read-proposed dir id nil))
+  ([dir id owner-store-id]
+   (let [t (store/read-record dir id)]
+     (cond
+       (anomaly/anomaly? t) t
+       (nil? t) (store/not-found id)
+       (or (not= :proposed (:effect/state t))
+           (not= owner-store-id (:effect/owner-store-id t)))
+       (record/wrong-state (msg/t :commit/not-proposed) (record/lifecycle-position t))
+       :else t))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
