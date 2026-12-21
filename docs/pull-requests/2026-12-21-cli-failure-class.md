@@ -38,10 +38,14 @@ metrics store.
   `execute-with-events`, and both pass nil for a cancellation, since N3
   §3.21 says consumers that count failures must not count cancellations:
   - A pipeline throw passes `thrown-failure-class` of what was thrown.
-    It is nil when the Throwable or a cause in its chain is an
-    `InterruptedException`: the workflow runner's crash boundary rethrows
-    an interruption rather than recording a failure, so a cancelled run
-    reaches this catch. Otherwise a thrown anomaly's type, subtype and
+    It is nil when the run was interrupted. The Throwable or a cause in
+    its chain may be an `InterruptedException` or a
+    `ClosedByInterruptException`: the workflow runner's crash boundary
+    rethrows an interruption rather than recording a failure, so a
+    cancelled run reaches this catch. Or what was thrown may be the
+    `:unavailable` anomaly the run-owner lock throws when taking the lock
+    is interrupted, which keeps the interruption's class name under
+    `[:anomaly/data :anomaly/ex-class]`. Otherwise a thrown anomaly's type, subtype and
     category decide first, as they do for the runner's own failed event,
     then the exception's class and message. A run-owner lock conflict is
     thrown with `throw+` outside the runner's boundary; its `:conflict`
@@ -61,7 +65,9 @@ metrics store.
 - `execution-test`: a pipeline that throws `SocketTimeoutException`
   publishes one `:workflow/failed` with `:failure.class/timeout`; one that
   throws `InterruptedException` publishes one with no `:failure/class`
-  key; one that throws a `:conflict` anomaly with `throw+` publishes one
+  key, as does one that throws the lock's anomaly for an
+  `InterruptedException` or a `ClosedByInterruptException`; one that throws a `:conflict` anomaly with `throw+`
+  publishes one
   with `:failure.class/concurrency`; a sandbox setup failure's failed
   event carries the class `workflow/failure-class` gives its result.
 - `cancelled-result-test`: `publish-failure-event!` with a nil class

@@ -66,6 +66,11 @@
    classify it."
   "Run is already owned by pid 4242")
 
+(def ^{:stratum 0} ^:private lock-interrupted-message
+  "Message of the fixture anomaly the run-owner lock throws when taking
+   the lock is interrupted."
+  "Cannot take the run's owner lock: interrupted")
+
 (defn- ^{:stratum 0} run-sandbox-failure
   "Drive `execute-with-events` down the sandbox-failure branch against a
    real event stream. Returns
@@ -200,6 +205,17 @@
       (is (nil? more) "one terminal event")
       (is (= :workflow/failed (:event/type event)))
       (is (not (contains? event :failure/class))))))
+
+(deftest ^{:stratum 1} an-interrupted-lock-acquisition-publishes-no-failure-class-test
+  (testing "given the anomaly an interrupted owner-lock acquisition throws → its failed event carries no class"
+    (doseq [interruption [(InterruptedException. interrupted-message)
+                          (java.nio.channels.ClosedByInterruptException.)]]
+      (let [[event & more] (run-throwing-pipeline
+                            (anomaly/exception-anomaly :unavailable lock-interrupted-message
+                                                       {} interruption))]
+        (is (nil? more) "one terminal event")
+        (is (= :workflow/failed (:event/type event)))
+        (is (not (contains? event :failure/class)))))))
 
 (deftest ^{:stratum 1} a-thrown-anomaly-is-classified-by-its-type-test
   (testing "a run-owner conflict thrown with throw+ is classified by its anomaly type"

@@ -66,22 +66,13 @@
      :execution/errors [{:type :sandbox-setup-failed
                          :message (or (:message error) (str error))}]}))
 
-(defn- ^{:stratum 0} thrown-failure-class
-  "The canonical failure class (N1 §5.3.3) of a run that threw THROWN,
-   carried by THROWABLE. Nil when THROWABLE or a cause in its chain is an
-   `InterruptedException`: the run was cancelled, and N3 §3.21 says
-   consumers that count failures must not count a cancellation. Otherwise
-   a thrown anomaly's type, subtype and category decide first, as they do
-   for the workflow runner's own failed event, then the exception's class
-   and message."
-  [thrown throwable]
-  (when-not (some #(instance? InterruptedException %)
-                  (take-while some? (iterate ex-cause throwable)))
-    (failure-classifier/classify
-     (cond-> {:exception/class (str (type throwable))
-              :error/message (ex-message throwable)}
-       (map? thrown) (merge (select-keys thrown [:anomaly/type :anomaly/subtype :anomaly/category]))
-       (:anomaly/message thrown) (assoc :error/message (:anomaly/message thrown))))))
+(def ^{:stratum 0} ^:private interruption-class-names
+  "Exception classes that mean the run's thread was interrupted, so the run
+   was cancelled. An interrupted NIO channel operation, such as taking the
+   run-owner lock, throws `ClosedByInterruptException` instead of
+   `InterruptedException`. The lock throws an anomaly that keeps either
+   class's name under `[:anomaly/data :anomaly/ex-class]`."
+  #{"java.lang.InterruptedException" "java.nio.channels.ClosedByInterruptException"})
 
 (defn ^{:stratum 0} execute-workflow-pipeline [run-pipeline workflow input callbacks artifact-store event-stream]
   (-> callbacks
@@ -91,7 +82,29 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute-with-events [{:keys [run-pipeline workflow workflow-input context artifact-store
+(defn- ^{:stratum 1} thrown-failure-class
+  "The canonical failure class (N1 §5.3.3) of a run that threw THROWN,
+   carried by THROWABLE. Nil when the run was interrupted: THROWABLE or a
+   cause in its chain is an interruption, or THROWN is an anomaly made
+   from one. The run was then cancelled, and N3 §3.21 says consumers that
+   count failures must not count a cancellation. Otherwise a thrown
+   anomaly's type, subtype and category decide first, as they do for the
+   workflow runner's own failed event, then the exception's class and
+   message."
+  [thrown throwable]
+  (when-not (or (some #(or (instance? InterruptedException %)
+                           (contains? interruption-class-names (.getName (class %))))
+                      (take-while some? (iterate ex-cause throwable)))
+                (contains? interruption-class-names (get-in thrown [:anomaly/data :anomaly/ex-class])))
+    (failure-classifier/classify
+     (cond-> {:exception/class (str (type throwable))
+              :error/message (ex-message throwable)}
+       (map? thrown) (merge (select-keys thrown [:anomaly/type :anomaly/subtype :anomaly/category]))
+       (:anomaly/message thrown) (assoc :error/message (:anomaly/message thrown))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute-with-events [{:keys [run-pipeline workflow workflow-input context artifact-store
                                                  event-stream workflow-id sandbox-cleanup opts
                                                  usage-ledger]}]
   (let [completed? (atom false)]
