@@ -142,8 +142,12 @@ this machine, fail those tests too: a probe through a local proxy reports `:unre
 the `/Volumes/Work` ancestor of the relative root as unsafe.
 The last commit was run under babashka, since the shared JVM slots were busy: the capsule namespaces
 (33 tests, 251 assertions, 0 failures), mutant 20, and the llm brick (29 of 32 namespaces load
-under babashka; 262 tests, 1597 assertions, 0 failures). The three that do not load use Java classes
-babashka lacks: `agent-process-exit-test`, `interface-test`, `network-health-test`.
+under babashka; 262 tests, 1597 assertions, 0 failures).
+After merging main (`f16ac2d7d`), which changes none of this PR's files, again under babashka: the llm brick
+(30 of 33 namespaces load; 265 tests, 1613 assertions, 0 failures) and the workflow brick (217 of 218 namespaces load;
+1197 tests, 4585 assertions; only `the-announced-path-is-absolute-for-a-relative-root` fails, as above).
+The namespaces that do not load use Java classes babashka lacks: `agent-process-exit-test`, `interface-test`,
+`network-health-test` and `checkpoint-usage-test`. The mutants were not run again after the merge.
 
 Each mutant below replaced one function, or one form in a source file, for a run of
 the new tests, and each made them fail:
