@@ -82,7 +82,7 @@
       (let [lines      (edited-fn path content
                                   (git-change/base-text ctx base path)
                                   (set (map first (git-change/added-lines diff)))
-                                  (git-change/cut-spans diff))
+                                  (git-change/cuts diff))
             line-texts (vec (str/split-lines content))]
         (when-not (anomaly/anomaly? lines)
           {:line-texts line-texts

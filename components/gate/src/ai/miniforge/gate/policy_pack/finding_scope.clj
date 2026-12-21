@@ -39,7 +39,7 @@
 (def ^{:stratum 1} ^:private scopes
   "Each value the setting may take: the lines of a changed file it counts as
    edited, by an :edited-fn taking the path, content, base content, added
-   lines and cuts (see `git-change/cut-spans`), and the message a finding
+   lines and cuts (see `git-change/cuts`), and the message a finding
    outside them is demoted with. :edited-lines is the lines the change
    wrote and any form it cut lines from; :edited-forms is every top-level
    form the change edits."

@@ -26,29 +26,38 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} holds-cut?
-  "True when UNIT spans the whole [start end] CUT."
-  [unit [start end]]
-  (<= (:start unit) start end (:end unit)))
+(defn- ^{:stratum 0} cuts-a-form?
+  "True when CUT (see `git-change/cuts`) falls inside a form: it has no
+   :base-lines, or one of BASE-UNITS holds them both. Removing a form's
+   prefix, such as its metadata line, cuts it; removing a whole form cuts
+   neither neighbour."
+  [base-units {[last-line next-line :as base-lines] :base-lines}]
+  (or (nil? base-lines)
+      (boolean (some #(<= (:start %) last-line next-line (:end %)) base-units))))
+
+(defn- ^{:stratum 0} written-whole?
+  "True when a change wrote every line of UNIT: it holds one of CUT-LINES,
+   or it holds no WRITTEN line and EDITED holds all of its lines."
+  [written edited cut-lines unit]
+  (or (edited-forms/holds-added? cut-lines unit)
+      (and (not (edited-forms/holds-added? written unit))
+           (every? edited (edited-forms/span-lines unit)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} written-whole?
-  "True when a change wrote every line of UNIT: it holds one of CUTS, or it
-   holds no WRITTEN line and EDITED holds all of its lines."
-  [written edited cuts unit]
-  (or (boolean (some (partial holds-cut? unit) cuts))
-      (and (not (edited-forms/holds-added? written unit))
-           (every? edited (edited-forms/span-lines unit)))))
+(defn- ^{:stratum 1} cut-lines
+  "The set of lines at which CUTS cut a form of BASE-UNITS."
+  [base-units cuts]
+  (into #{} (comp (filter (partial cuts-a-form? base-units)) (map :line)) cuts))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} written-lines
   "The set of CONTENT's line numbers a change wrote, given BASE, the set of
    lines it ADDED, as `edited-forms/edited-lines` takes them, and the CUTS
-   where it removed more lines than it wrote back (see
-   `git-change/cut-spans`): the ADDED lines, and in a form file every line
-   of each unit that holds a cut, or that holds no added line and that
+   where it removed more lines than it wrote back (see `git-change/cuts`):
+   the ADDED lines, and in a form file every line of each unit that holds
+   a cut inside a form of BASE, or that holds no added line and that
    `edited-lines` counts whole, such as a form the change only deleted
    lines from. Any other unit the change wrote a line in counts only that
    line, so a cut counts its form whatever else the change wrote there. A
@@ -58,11 +67,13 @@
   (let [edited (edited-forms/edited-lines path content base added)]
     (if (or (anomaly/anomaly? edited) (not (edited-forms/form-file? path)))
       edited
-      (let [written (set added)]
+      (let [data?      (edited-forms/data-file? path)
+            base-units (when base (edited-forms/form-spans base data?))
+            written    (set added)]
         (into written
-              (comp (filter (partial written-whole? written edited cuts))
+              (comp (filter (partial written-whole? written edited (cut-lines base-units cuts)))
                     (mapcat edited-forms/span-lines))
-              (edited-forms/form-spans content (edited-forms/data-file? path)))))))
+              (edited-forms/form-spans content data?))))))
 
 ;;------------------------------------------------------------------------------ Rich Comment
 (comment

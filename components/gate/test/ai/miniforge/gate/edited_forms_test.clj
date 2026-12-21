@@ -202,33 +202,40 @@
 
 (deftest ^{:stratum 1} written-lines-are-the-lines-a-change-wrote-test
   (let [b-edited (str/replace two-forms "  2)" "  3)")
-        tmp-base (str/replace two-forms "  2)" "  ;; tmp\n  2)")]
+        tmp-base (str/replace two-forms "  2)" "  ;; tmp\n  2)")
+        tmp-cut  {:line 5 :base-lines [5 6]}]
     (testing "given a line written inside a form → that line alone, where edited-lines takes the form"
       (is (= #{5} (written-lines/written-lines path b-edited two-forms #{5} no-cuts)))
       (is (= #{3 4 5} (edited-forms/edited-lines path b-edited two-forms #{5}))))
     (testing "given a form the change only deleted a line from → the whole form, as edited-lines"
-      (is (= #{3 4 5} (written-lines/written-lines path two-forms tmp-base #{} [[4 5]])))
+      (is (= #{3 4 5} (written-lines/written-lines path two-forms tmp-base #{} [tmp-cut])))
       (is (= #{3 4 5} (edited-forms/edited-lines path two-forms tmp-base #{}))))
     (testing "given one form written in and another only deleted from → the written line and the other form"
       (is (= #{2 3 4 5} (written-lines/written-lines path (str/replace two-forms "(def a 1)" "(def a 2)")
-                                                     tmp-base #{2} [[4 5]]))))
+                                                     tmp-base #{2} [tmp-cut]))))
     (testing "given a form the change cut a line from and wrote a line in → the whole form"
       (is (= #{3 4 5} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
-                                                   tmp-base #{3} [[4 5]])))
+                                                   tmp-base #{3} [tmp-cut])))
       (is (= #{3} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
                                                tmp-base #{3} no-cuts))
           "without the cut, only the written line"))
     (testing "given a form removed from between two others → neither of them whole"
       (is (= #{5} (written-lines/written-lines path b-edited (str/replace two-forms "(defn b" "(def gone 0)\n(defn b")
-                                               #{5} [[2 3]]))
+                                               #{5} [{:line 3 :base-lines [3 4]}]))
           "b, written in on line 5, starts on the line below the cut"))
+    (testing "given a form in which the change rewrote two lines as one → the whole form"
+      (is (= #{3 4} (written-lines/written-lines path "(ns demo.core)\n(def a 1)\n(defn b\n  [] 2)\n" two-forms
+                                                 #{4} [{:line 4}]))))
+    (testing "given a form whose metadata line the change removed and that it wrote in → the whole form"
+      (is (= #{3 4 5} (written-lines/written-lines path b-edited (str/replace two-forms "(defn b" "^:private\n(defn b")
+                                                   #{5} [{:line 3 :base-lines [3 4]}]))))
     (testing "given a written unit sharing a line with a unit edited without one → the shared line counts"
       (is (= #{1 2 3 4} (written-lines/written-lines data-path (str/replace catalog ":demo/messages" ":demo/notes")
                                                      catalog #{1} no-cuts))
           "renaming the key above :a edits every entry under it")
       (is (= #{2 3 4} (written-lines/written-lines path "(ns demo.core)\n(def aa\n  1) (defn b []\n  2)\n"
                                                    "(ns demo.core)\n(def a\n  1) (defn b []\n  ;; tmp\n  2)\n"
-                                                   #{2} [[3 4]]))
+                                                   #{2} [{:line 4 :base-lines [4 5]}]))
           "b, cut from, starts on the last line of a, which the change wrote in"))
     (testing "given EDN data, or a file not read as forms → the written lines"
       (is (= #{3} (written-lines/written-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3} no-cuts)))

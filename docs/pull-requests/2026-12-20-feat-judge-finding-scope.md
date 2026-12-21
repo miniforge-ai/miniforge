@@ -33,7 +33,9 @@ Under `:edited-lines`, the round 2 finding would have been a warning.
    1. A form in which the change removed more lines than it wrote back counts whole, even when the change also
       wrote a line in it. Otherwise deleting a guard and writing one line elsewhere in its function would narrow
       a finding about the missing guard to that one line, where deleting the guard alone would not.
-   2. `git-change/cut-spans` reads those places from the hunk headers of the zero-context diff.
+   2. `git-change/cuts` reads those places from the hunk headers of the zero-context diff. A pure deletion counts
+      only when one form of the base held both its last line and the line after it. Removing a form's metadata
+      line then cuts that form, and removing a whole form cuts neither neighbour.
 3. `gate`: `policy-pack.finding-scope` checks the setting against a Malli schema and picks the scope.
    1. `:edited-lines` scopes findings by `written-lines/written-lines`. A finding elsewhere is a warning that
       says "Outside the lines this change wrote".
@@ -55,11 +57,13 @@ block a change on code it did not write, and only the judge prompt would hold th
 1. `written-lines-are-the-lines-a-change-wrote-test` covers a line written inside a form, a form only deleted
    from, both in one change, a form cut from and written in, a form removed from between two others, a line
    shared by a written form and an edited one (EDN and Clojure), EDN data, a file not read as forms and
-   unreadable content. `cut-spans-mark-where-a-diff-removes-more-than-it-writes-test` covers a pure deletion,
-   a net deletion, an addition and a one-for-one change.
+   unreadable content, plus a form rewritten shorter and a form whose metadata line was removed.
+   `cuts-mark-where-a-diff-removes-more-than-it-writes-test` covers a pure deletion, a net deletion, an addition
+   and a one-for-one change.
 2. `with-edited-lines-a-finding-blocks-on-a-line-the-change-wrote-test` runs the gate against a git checkout: a
    finding on the written line blocks and one elsewhere in its form warns, a form only deleted from blocks
-   anywhere in it, so does a form cut from and written in, and a new file blocks on every line.
+   anywhere in it, so does a form cut from and written in or stripped of its metadata line and written in, and
+   a new file blocks on every line.
 3. `an-unknown-finding-scope-fails-the-gate-test` sets `:edited-line`: the gate fails with one
    `:policy-pack/finding-scope-invalid` error naming the value, even for a finding outside the edit.
 4. The existing scope tests run with `:edited-forms`, so they keep covering the old reading.
@@ -67,5 +71,6 @@ block a change on code it did not write, and only the judge prompt would hold th
    with the host's own overrides stubbed out. `config-set-stores-typed-values-test` checks that `mf config set`
    stores the setting as a keyword.
 6. Undoing each part on its own fails at least one test: the reading, the deletion-only forms, the cut forms
-   (ignoring cuts, dropping pure deletions, or testing overlap or the cut's first line only), the refusal of an
-   unknown value, the message, and the narrowing inside written forms.
+   (ignoring cuts, dropping pure deletions or rewrites, skipping or loosening the base check, or misplacing a
+   cut's line or base lines), the refusal of an unknown value, the message, and the narrowing inside written
+   forms.

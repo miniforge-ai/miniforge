@@ -187,6 +187,10 @@
   (testing "given a form the change cut a line from and wrote another in → a finding anywhere in it blocks"
     (let [content (-> base-content (str/replace "  ;; tmp\n" "") (str/replace "(defn a" "(defn aa"))]
       (is (not (:passed? (check (base-worktree base-content) {:content content :finding-scope :edited-lines} 5))))))
+  (testing "given a form whose metadata line the change removed and that it wrote in → a finding anywhere in it blocks"
+    (let [base (str/replace base-content "(defn b" "^:private\n(defn b")]
+      (is (not (:passed? (check (base-worktree base) {:content (str/replace base-content "  2)" "  20)")
+                                                      :finding-scope :edited-lines} 8))))))
   (testing "given a new file → every line was written"
     (is (not (:passed? (check (base-worktree nil) {:content base-content :finding-scope :edited-lines} 9))))))
 
