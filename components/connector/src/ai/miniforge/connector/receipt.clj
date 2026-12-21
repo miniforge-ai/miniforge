@@ -86,16 +86,19 @@
    Otherwise an :invalid-input anomaly whose data lists each problem under
    :receipt/problems: :receipt/malformed, :receipt/duplicate,
    :receipt/contradictory, :receipt/unrequested or :receipt/missing. A
-   result with no list of receipts has every one missing."
+   result with no list of receipts has every one missing. One that holds
+   something else under :publish/receipts is also :receipt/malformed, with
+   no record id, even when there are no records."
   [record-ids result]
   (let [given    (when (map? result) (:publish/receipts result))
-        receipts (if (sequential? given) given [])
-        problems (receipt-problems record-ids receipts)]
+        listed?  (sequential? given)
+        problems (cond->> (receipt-problems record-ids (if listed? given []))
+                   (and (some? given) (not listed?)) (into [(problem :receipt/malformed nil)]))]
     (if (seq problems)
       (anomaly/anomaly :invalid-input
                        (msg/t :receipt/unaccounted {:problems (count problems) :records (count record-ids)})
                        {:receipt/problems problems})
-      (into {} (map (juxt :receipt/record-id identity)) receipts))))
+      (into {} (map (juxt :receipt/record-id identity)) given))))
 
 (comment
   (check-receipts ["r-1" "r-2"] (publish-result [(receipt "r-1" :acknowledged)])))
