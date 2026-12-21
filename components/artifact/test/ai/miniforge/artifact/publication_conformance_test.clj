@@ -9,9 +9,11 @@
             [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-conformance.trial :as trial]
-            [ai.miniforge.artifact.publication-targets :refer [answering checks copied copying create-in down outcomes over over-map replace-in target]]
+            [ai.miniforge.artifact.publication-targets :as tg :refer [answering checks copied copying create-in down outcomes over over-map replace-in target]]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util.concurrent CountDownLatch Semaphore]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,6 +30,14 @@
                    {:make-target #(target {:create answers :read answers :ids answers})})]
       (is (not (str/includes? (pr-str results) "SECRET"))))))
 
+(defn- ^{:stratum 0} locking-target
+  "A target whose creates off the `runner` thread take its one lock and
+   keep it, interrupted or not, until `release` is counted down. Its reads
+   wait for the lock."
+  [runner release]
+  (let [lock (Semaphore. 1)]
+    (target {:create (partial tg/create-holding runner lock release) :read (partial tg/read-under lock)})))
+
 (defn- ^{:stratum 0} by-thread
   "A `create` that asks `lost` when another thread stored something under
    the id. The checks race on one thread for each caller, and use one
@@ -40,14 +50,6 @@
         (if (= me owner)
           (create-in records id record)
           (lost records id record))))))
-
-(deftest ^{:stratum 0} a-race-that-does-not-end-fails-in-time-test
-  (testing "given a storage that never answers two callers at once → that check fails, and the others run"
-    (let [runner (Thread/currentThread)
-          create (fn [s id record]
-                   (if (= runner (Thread/currentThread)) (storage/create-record! s id record) @(promise)))]
-      (with-redefs [trial/race-timeout-ms 20]
-        (is (= #{:check/one-creator-wins} (:check/failed (outcomes #(target {:create create})))))))))
 
 (defn- ^{:stratum 0} answers
   "A `create` that stores and then gives `(says answer)`."
@@ -83,6 +85,15 @@
       (if (contains? (first (swap-vals! own conj id)) id) :exists (replace-in records id record)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-race-that-does-not-end-fails-in-time-test
+  (testing "given racing callers that never answer and keep what a read waits for → that check fails in time, and the others run"
+    (let [release (CountDownLatch. 1)
+          make-target #(locking-target (Thread/currentThread) release)]
+      (try
+        (with-redefs [trial/race-timeout-ms 20]
+          (is (= #{:check/one-creator-wins} (:check/failed (deref (future (outcomes make-target)) 2000 :hung)))))
+        (finally (.countDown release))))))
 
 (def ^{:stratum 1} broken-targets
   "What is wrong, a function that makes the target, and the checks it must

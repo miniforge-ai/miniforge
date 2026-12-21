@@ -8,9 +8,7 @@
   (:require
    [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
    [ai.miniforge.artifact.publication-conformance.trial :as t]
-   [ai.miniforge.conformance.interface :as conformance])
-  (:import
-   [java.util Arrays]))
+   [ai.miniforge.conformance.interface :as conformance]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,8 +16,9 @@
   "An id nothing is stored under reads as nil and is not listed."
   [{:keys [storage]}]
   (let [id (random-uuid)
-        detail {:read (t/outcome (storage/read-record storage id))
-                :listed (t/times-listed storage [id])}]
+        read (t/outcome (storage/read-record storage id))
+        listed (t/times-listed storage [id])
+        detail {:read read :listed listed}]
     [(= {:read :nothing :listed [0]} detail) detail]))
 
 (defn ^{:stratum 0} read-back
@@ -28,21 +27,11 @@
    array it stored or read."
   [{:keys [storage]}]
   (let [records (zipmap (repeatedly random-uuid) [(t/record 1) (t/largest-record)])
-        created (mapv (fn [[id record]]
-                        (let [given (aclone ^bytes record)
-                              answer (storage/create-record! storage id given)]
-                          (Arrays/fill given (byte 0))
-                          (t/outcome answer)))
-                      records)
-        read? (fn [[id record]]
-                (let [read (storage/read-record storage id)
-                      same? (t/same? record read)]
-                  (when same? (Arrays/fill ^bytes read (byte 0)))
-                  same?))
-        detail {:created created
-                :read? (mapv read? records)
-                :read-again? (mapv read? records)
-                :listed (t/times-listed storage (keys records))}]
+        created (mapv (partial t/create-from-copy! storage) records)
+        read? (mapv (partial t/read-and-clear! storage) records)
+        read-again? (mapv (partial t/read-and-clear! storage) records)
+        listed (t/times-listed storage (keys records))
+        detail {:created created :read? read? :read-again? read-again? :listed listed}]
     [(= {:created [:created :created] :read? [true true] :read-again? [true true] :listed [1 1]} detail)
      detail]))
 
@@ -52,24 +41,28 @@
   [{:keys [storage]}]
   (let [id (random-uuid)
         records [(t/record 1) (t/record 1) (t/record 2)]
-        detail {:answers (mapv #(t/outcome (storage/create-record! storage id %)) records)
-                :kept? (t/same? (first records) (storage/read-record storage id))
-                :listed (t/times-listed storage [id])}]
+        answers (mapv #(t/outcome (storage/create-record! storage id %)) records)
+        kept? (t/same? (first records) (storage/read-record storage id))
+        listed (t/times-listed storage [id])
+        detail {:answers answers :kept? kept? :listed listed}]
     [(= {:answers [:created :exists :exists] :kept? true :listed [1]} detail) detail]))
 
 (defn ^{:stratum 0} one-creator-wins
   "Of many callers storing under one id at once, one is answered `:created`
    and its record is the one stored. The rest are answered `:exists`. Half
-   of them use a reopened storage when the target can open one."
+   of them use a reopened storage when the target can open one. Nothing is
+   read back unless every caller was answered so: one still storing may
+   hold what a read would wait for."
   [{:keys [storage reopen]}]
   (let [storages (cond-> [storage] reopen (conj (reopen)))
         id (random-uuid)
         answers (t/race storages id)
+        tally (frequencies (map peek answers))
+        answered? (= t/one-winner tally)
         [[winner]] (filter (comp #{:created} peek) answers)
-        detail {:answers (frequencies (map peek answers))
-                :winner-read? (mapv #(t/same? winner (storage/read-record % id)) storages)}]
-    [(and (= {:created 1 :exists (dec t/creators)} (:answers detail)) (every? true? (:winner-read? detail)))
-     detail]))
+        winner-read? (when answered? (t/reads? storages id winner))
+        detail {:answers tally :winner-read? winner-read?}]
+    [(and answered? (every? true? winner-read?)) detail]))
 
 ;------------------------------------------------------------------------------ Layer 1
 

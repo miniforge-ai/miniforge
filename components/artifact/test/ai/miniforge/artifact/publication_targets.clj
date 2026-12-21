@@ -6,7 +6,9 @@
    outcomes, and storages whose answers are changed."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as sut]
-            [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]))
+            [ai.miniforge.artifact.interface.protocols.publication-storage :as storage])
+  (:import
+   [java.util.concurrent CountDownLatch Semaphore]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -52,6 +54,20 @@
   (swap! records assoc id record)
   :created)
 
+(defn ^{:stratum 0} hold-until!
+  "Take `lock` and keep it until `release` is counted down, deaf to
+   interrupts, as a call blocked on I/O is."
+  [^Semaphore lock ^CountDownLatch release]
+  (.acquireUninterruptibly lock)
+  (while (not (try (.await release) true (catch InterruptedException _ false))))
+  (.release lock))
+
+(defn ^{:stratum 0} read-under
+  "A `read` that waits for `lock` first."
+  [^Semaphore lock s id]
+  (.acquireUninterruptibly lock)
+  (try (storage/read-record s id) (finally (.release lock))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} copying
@@ -72,6 +88,13 @@
     {:storage changed
      :reopen (constantly changed)
      :disconnect! #(reset! down? true)}))
+
+(defn ^{:stratum 1} create-holding
+  "A `create` that, off the `runner` thread, first holds `lock` until
+   `release` is counted down."
+  [runner lock release s id record]
+  (when-not (= runner (Thread/currentThread)) (hold-until! lock release))
+  (storage/create-record! s id record))
 
 ;------------------------------------------------------------------------------ Layer 2
 

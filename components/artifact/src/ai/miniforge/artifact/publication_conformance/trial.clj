@@ -72,5 +72,33 @@
         (cycle storages))
    race-timeout-ms))
 
+(def ^{:stratum 1} one-winner
+  "How the racing callers must be answered: one `:created`, the rest
+   `:exists`."
+  (frequencies (cons :created (repeat (dec creators) :exists))))
+
+(defn ^{:stratum 1} create-from-copy!
+  "The outcome of storing a copy of `record` under `id`. The copy is then
+   zeroed, so a storage that keeps the array it is given shows it."
+  [storage [id record]]
+  (let [given (aclone ^bytes record)
+        answer (storage/create-record! storage id given)]
+    (Arrays/fill given (byte 0))
+    (outcome answer)))
+
+(defn ^{:stratum 1} read-and-clear!
+  "Whether `storage` reads `record` under `id`. A matching read is then
+   zeroed, so a storage that hands out the array it keeps shows it."
+  [storage [id record]]
+  (let [read (storage/read-record storage id)
+        matches? (same? record read)]
+    (when matches? (Arrays/fill ^bytes read (byte 0)))
+    matches?))
+
+(defn ^{:stratum 1} reads?
+  "Whether each of `storages` reads `record` under `id`."
+  [storages id record]
+  (mapv #(same? record (storage/read-record % id)) storages))
+
 (comment
   (outcome :created))
