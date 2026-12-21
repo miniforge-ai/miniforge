@@ -245,7 +245,7 @@
         (is (= "tracked" (slurp (io/file repo doc-path))) "a doc HEAD tracks gets its text back")
         (is (= fx/source (slurp (io/file repo "regular.clj"))))))))
 
-(deftest ^{:stratum 1} a-checkout-git-does-not-make-patches-nothing-test
+(deftest ^{:stratum 1} a-failed-checkout-patches-nothing-test
   (fx/with-fixture
     (fn [{:keys [repo]}]
       (spit (io/file repo "later.clj") fx/source)

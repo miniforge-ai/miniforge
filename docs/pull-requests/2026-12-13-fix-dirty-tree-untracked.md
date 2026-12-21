@@ -163,20 +163,19 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 9. `execute_repo_config_test.clj`, `test-execute-refuses-a-pr-doc-path-head-does-not-track`, on a real
    repository that ignores `docs/pull-requests/`: an existing doc at the path is refused as
    `:doc-exists`, keeps its bytes, and the rule's file is not patched.
-
 10. `pr_doc_refusal_test.clj`:
-11. `a-pr-doc-path-linked-before-its-delete-ends-the-run-test`: the git stub replaces
-      `docs/pull-requests` with a link while the commit fails. The same-named file outside keeps its
-      text, and the run ends with `:rollback-failed` before the later rule.
-12. `a-pr-doc-write-that-fails-part-way-is-undone-test`: the doc writer writes part of the doc and
-      returns an `:io-error`. A doc the run created is deleted, one HEAD tracks gets its text back, and
-      the patched file is restored.
-13. `a-checkout-git-does-not-make-patches-nothing-test`: a failed reset to origin/main ends the run
-      with `:reset-failed`, a failed branch checkout refuses each rule as `:branch-failed`, and neither
-      patches a file or runs git.
-14. `execute_repo_config_test.clj`, `test-execute-keeps-an-ignored-file-origin-main-tracks`, on a real
-   repository whose `work` branch ignores a doc that origin/main tracks: the run is refused as
-   `:reset-failed`, the ignored doc keeps its text, and the repo stays on `work`, unpatched.
+    1. `a-pr-doc-path-linked-before-its-delete-ends-the-run-test`: the git stub replaces
+       `docs/pull-requests` with a link while the commit fails. The same-named file outside keeps its
+       text, and the run ends with `:rollback-failed` before the later rule.
+    2. `a-pr-doc-write-that-fails-part-way-is-undone-test`: the doc writer writes part of the doc and
+       returns an `:io-error`. A doc the run created is deleted, one HEAD tracks gets its text back,
+       and the patched file is restored.
+    3. `a-failed-checkout-patches-nothing-test`: a failed reset to origin/main ends the run with
+       `:reset-failed`, a failed branch checkout refuses each rule as `:branch-failed`, and neither
+       patches a file or runs git.
+11. `execute_repo_config_test.clj`, `test-execute-keeps-an-ignored-file-origin-main-tracks`, on a real
+    repository whose `work` branch ignores a doc that origin/main tracks: the run is refused as
+    `:reset-failed`, the ignored doc keeps its text, and the repo stays on `work`, unpatched.
 
 ### Results
 

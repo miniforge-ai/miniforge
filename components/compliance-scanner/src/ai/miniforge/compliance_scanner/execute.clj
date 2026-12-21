@@ -255,15 +255,15 @@
    nothing. When git does not check out origin/main or the rule's branch,
    its `checkout-refusal` is the only refusal and nothing is patched."
   [repo-path rule-id category title tasks]
-  (let [branch (git/branch-slug category title)
-        moved  (cond
-                 (not (git/reset-to-origin-main! repo-path))
-                 (checkout-refusal rule-id "origin/main" :reset-failed)
+  (let [branch  (git/branch-slug category title)
+        unmoved (cond
+                  (not (git/reset-to-origin-main! repo-path))
+                  (checkout-refusal rule-id "origin/main" :reset-failed)
 
-                 (not (git/create-rule-branch! repo-path branch))
-                 (checkout-refusal rule-id branch :branch-failed))]
-    (if moved
-      {:rule/id rule-id :branch branch :violations-fixed 0 :files-changed 0 :files-refused [moved]}
+                  (not (git/create-rule-branch! repo-path branch))
+                  (checkout-refusal rule-id branch :branch-failed))]
+    (if unmoved
+      {:rule/id rule-id :branch branch :violations-fixed 0 :files-changed 0 :files-refused [unmoved]}
       (let [pr-doc-path (pr-doc/pr-doc-filename category title)
             created     (symlink/create-refusal repo-path pr-doc-path)
             before      (when-not created (doc-before repo-path pr-doc-path))
