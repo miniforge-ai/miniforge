@@ -64,7 +64,8 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
 
 2. The context server in those runs was miniforge's own.
 3. The agent, llm and native worker tests that cover this pass: 156 tests, 888
-   assertions.
+   assertions. The session test takes over 100 ms, so it is in the miniforge
+   project's integration tests.
 4. 22 deliberate faults were tried one at a time, and the tests caught each one.
 5. The governed worker's own switches left `spawn_agent` in place for `gpt-5.6-luna`.
    With the new one it is gone.

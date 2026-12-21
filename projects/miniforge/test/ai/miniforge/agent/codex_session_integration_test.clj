@@ -15,10 +15,11 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent.codex-session-test
+(ns ai.miniforge.agent.codex-session-integration-test
   "An artifact session starts Codex with its role's grants and with the
    context server the session's other backends get, on the command line:
-   Codex reads no project config that its user has not trusted."
+   Codex reads no project config that its user has not trusted. These take
+   over 100 ms, so they run with the integration tests."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.llm.interface :as llm]
