@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.merge-resolution :as merge-resolution]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.string :as str]))
 
@@ -69,10 +70,13 @@
 
    - `{:combined/status :ready :branch :commit-sha :combined/leaves}` once
      the leaves' branches merge
-   - `{:combined/status :unavailable :combined/missing ids}` when a leaf
-     finished in an earlier attempt (CONTEXT's :pre-completed-ids), so this
-     run has no branch for it
-   - the merge's anomaly when the branches do not merge
+   - `{:combined/status :unavailable :combined/missing ids}` when a task
+     finished in an earlier attempt (CONTEXT's :pre-completed-ids): this
+     attempt has no branch of its work, and a task after it started without
+     that work
+   - the merge's anomaly when the branches do not merge. A conflict is not
+     resolved: a resolution edit would be in the combined commit and in no
+     task's branch or pull request
    - nil when no task completed, or no leaf has a branch in CONTEXT's
      registry: a leaf that ran in this attempt without one ran without a
      worktree, so there is no branch of it to merge"
@@ -80,13 +84,15 @@
   (let [leaves   (leaf-task-ids tasks-map completed-ids)
         registry (some-> (:dag/branch-registry context) deref)
         branched (filterv #(dag/lookup-branch registry %) leaves)
-        earlier  (filterv (set (:pre-completed-ids context)) (remove (set branched) leaves))]
+        earlier  (vec (sort-by str (:pre-completed-ids context)))]
     (cond
       (seq earlier)     {:combined/status :unavailable :combined/missing earlier}
       (empty? branched) nil
       :else
       (let [merged (dag-merge/merge-parent-branches!
-                    context {:task/id combined-task-id :task/deps branched})]
+                    (assoc context :dag/resolution-overrides
+                           {:agent-edit-fn merge-resolution/no-op-agent-edit-fn})
+                    {:task/id combined-task-id :task/deps branched})]
         (if (dag/ok? merged)
           (assoc (select-keys (:data merged) [:branch :commit-sha])
                  :combined/status :ready
@@ -124,9 +130,12 @@
 
 (defn ^{:stratum 2} with-combined-output
   "RESULT, a finished DAG's result, with its tasks' combined output under
-   :combined-output when the DAG succeeded and some task completed."
+   :combined-output when the DAG succeeded, some task completed, and
+   CONTEXT's caller lands that output (:dag/combine-output?)."
   [result context tasks-map completed-ids]
-  (if-let [combined (and (:success? result) (combine! context tasks-map completed-ids))]
+  (if-let [combined (and (:dag/combine-output? context)
+                         (:success? result)
+                         (combine! context tasks-map completed-ids))]
     (assoc result :combined-output combined)
     result))
 

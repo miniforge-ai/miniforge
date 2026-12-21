@@ -98,11 +98,13 @@
 (defn- ^{:stratum 0} dag-context
   "CTX as the DAG orchestrator reads it. The orchestrator files task events
    and merge refs under :workflow-id; a run context holds its id as
-   :execution/id."
+   :execution/id. The run lands the tasks' combined output, so the DAG
+   builds it."
   [ctx]
   (assoc ctx
          :workflow-id (:execution/id ctx)
-         :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})))
+         :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})
+         :dag/combine-output? true))
 
 (defn ^{:stratum 0} redirected-after-delivery?
   "True when the transition from BEFORE to AFTER took a redirect (the

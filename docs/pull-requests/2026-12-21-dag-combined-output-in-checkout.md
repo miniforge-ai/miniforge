@@ -21,11 +21,12 @@ run's checkout before the next phase:
   with several dependencies already gets.
 - `apply-dag-success` applies that commit's changes to the run's checkout,
   uncommitted, all or nothing.
-- A merge or landing failure fails the run. A leaf that finished in an
-  earlier attempt of a resumed run has no branch in this one, so its work is
-  left out, and a run that otherwise passes completes with warnings. A leaf
-  that ran in this attempt without a worktree has no branch either; it is
-  left out of the merge, as the copy step this replaces skipped it.
+- A merge or landing failure fails the run; a conflict between the leaves is
+  not resolved. A task that finished in an earlier attempt of a resumed run
+  has no branch in this one, and the tasks after it started without its work,
+  so a run that otherwise passes completes with warnings. A leaf that ran in
+  this attempt without a worktree has no branch either; it is left out of the
+  merge, as the copy step this replaces skipped it.
 
 ## Motivation
 
@@ -48,18 +49,24 @@ task commits its work.
   - `combine!`: merges the leaves' branches through
     `dag-merge/merge-parent-branches!` under a synthetic task id
     (`dag-combined-output`), so it gets the single-parent fast path, parent
-    collapse and conflict handling a fan-in task gets. Returns a `:ready` map
-    with the merge's branch and commit, `:unavailable` with the leaves that
-    finished in an earlier attempt (`:pre-completed-ids`) and so have no
-    branch in this run, the merge's anomaly, or nil when no task completed or
-    no leaf has a branch.
+    collapse a fan-in task gets. A conflict is not resolved: the merge runs
+    with the no-op resolution edit, because a resolution edit would be in the
+    combined commit and in no task's branch or pull request. Returns a
+    `:ready` map with the merge's branch and commit, `:unavailable` with the
+    tasks that finished in an earlier attempt (`:pre-completed-ids`), which
+    have no branch in this run and whose dependents started without their
+    work, the merge's anomaly, or nil when no task completed or no leaf has a
+    branch.
   - `land!`: diffs the combined commit against its merge base with the
     checkout's HEAD, checks the patch with `git apply --check`, then applies
     it. Binary changes, new files and deletions are carried. When the check
     fails, the checkout is left as it was.
   - `with-combined-output` and `land-combined!`, the two entry points below.
 - `dag-loop/execute-dag-loop`: a finished DAG's result carries
-  `:combined-output`.
+  `:combined-output` when its context sets `:dag/combine-output?`. Only the
+  runner's DAG step (`execution-dag/dag-context`) sets it, because only it
+  lands the output; the configurable runner's DAG step does not, so it runs
+  no merge whose result it would ignore.
 - `execution-dag/apply-dag-success`: lands `:combined-output` in
   `:execution/worktree-path`. A merge or landing anomaly fails the run with an
   `:execution/errors` entry and a response-chain failure
@@ -87,6 +94,12 @@ task commits its work.
   single leaf's branch is used as it is.
 - A checkout with its own uncommitted edits that clash with the tasks' changes
   now fails the run instead of being checked without the tasks' work.
+- Leaves whose branches conflict fail the run; no resolution agent runs on
+  the combined merge.
+- A governed run's verify and release read the capsule's own checkout, which
+  a landing in the host worktree does not reach. That was so for the copy step
+  this replaces too; the follow-up change makes such a run complete with a
+  warning that says so.
 
 ## Testing plan
 
@@ -94,13 +107,17 @@ task commits its work.
   host repo and the run's checkout:
   - leaves are the completed tasks nothing depends on; unknown ids are left
     out
-  - a failed DAG, or one with no completed task, gets no combined output
+  - a failed DAG, or one with no completed task, gets no combined output; a
+    caller that does not set `:dag/combine-output?` gets none and runs no
+    merge
   - three task branches (one built on another) merge and land: a leaf's own
     change, a dependency's change through its dependent, a new file and a
     deletion; nothing is committed
   - changes that clash with a local edit leave the checkout as it was
-  - a leaf that finished in an earlier attempt makes the output unavailable
-    and is named
+  - tasks that finished in an earlier attempt make the output unavailable and
+    are named, including one whose dependent ran in this attempt
+  - leaves whose branches conflict give the merge's anomaly, and an
+    `:agent-edit-fn` on the context is never called
   - a leaf that ran without a worktree is left out of the merge; with no leaf
     branched there is nothing to land
   - `apply-dag-success` lands the output before the next phase; a landing that

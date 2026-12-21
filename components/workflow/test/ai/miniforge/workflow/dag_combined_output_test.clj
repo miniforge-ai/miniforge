@@ -118,10 +118,16 @@
     (is (= [:b :c] (combined/leaf-task-ids tasks #{:a :b :c :gone})))))
 
 (deftest ^{:stratum 1} with-combined-output-test
-  (testing "a failed DAG gets no combined output"
-    (is (= {:success? false} (combined/with-combined-output {:success? false} {} tasks #{:a :b :c}))))
-  (testing "a DAG with no completed task gets none"
-    (is (= {:success? true} (combined/with-combined-output {:success? true} {} tasks #{})))))
+  (let [landing {:dag/combine-output? true}]
+    (testing "a failed DAG gets no combined output"
+      (is (= {:success? false}
+             (combined/with-combined-output {:success? false} landing tasks #{:a :b :c}))))
+    (testing "a DAG with no completed task gets none"
+      (is (= {:success? true} (combined/with-combined-output {:success? true} landing tasks #{}))))
+    (testing "a caller that does not land the output gets none, and no merge runs"
+      (is (= {:success? true}
+             (combined/with-combined-output {:success? true} {:pre-completed-ids #{:a}}
+                                            tasks #{:a :b :c}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -154,12 +160,29 @@
       (is (= "local edit\n" (repo-file "README.md")))
       (is (nil? (repo-file "src/c.txt"))))))
 
-(deftest ^{:stratum 2} earlier-attempt-leaves-make-the-output-unavailable-test
-  (testing "a leaf that finished in an earlier attempt, so this run has no branch for it, is named"
+(deftest ^{:stratum 2} earlier-attempt-tasks-make-the-output-unavailable-test
+  (testing "tasks that finished in an earlier attempt, so this run has no branch for them, are named"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-    (is (= {:combined/status :unavailable :combined/missing [:b]}
+    (is (= {:combined/status :unavailable :combined/missing [:a :b]}
            (combined/combine! (assoc (run-context {:c "task-c"}) :pre-completed-ids #{:a :b})
+                              tasks #{:a :b :c}))))
+  (testing "a leaf that ran in this attempt started without its earlier-attempt dependency's work"
+    (task-branch! "task-b" "main" {"README.md" "b\n"})
+    (is (= {:combined/status :unavailable :combined/missing [:a]}
+           (combined/combine! (assoc (run-context {:b "task-b" :c "task-c"}) :pre-completed-ids #{:a})
                               tasks #{:a :b :c})))))
+
+(deftest ^{:stratum 2} conflicting-leaves-fail-without-a-resolution-test
+  (testing "leaves that conflict give the merge's anomaly, and no resolution edit is made"
+    (task-branch! "task-b" "main" {"README.md" "b\n"})
+    (task-branch! "task-c" "main" {"README.md" "c\n"})
+    (let [edits  (atom 0)
+          output (combined/combine! (assoc (run-context {:b "task-b" :c "task-c"})
+                                           :dag/resolution-overrides
+                                           {:agent-edit-fn (fn [& _] (swap! edits inc))})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})]
+      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output)))
+      (is (zero? @edits)))))
 
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
