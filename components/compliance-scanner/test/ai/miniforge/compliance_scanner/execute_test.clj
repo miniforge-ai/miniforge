@@ -103,8 +103,9 @@
     (spit (io/file repo "a.txt") "foo bar\n")
     (spit (io/file repo "b.txt") "foo bar\n")
     (try
-      (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that applied"
-        (is (= {:patched [{:file "b.txt" :violations [fresh]}] :refused []}
+      (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that
+                applied, and its text from before the patch"
+        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused []}
                (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
                                              {:task/file "b.txt" :task/violations [stale fresh]}])))
         (is (= ["foo bar\n" "baz bar\n"] (mapv #(slurp (io/file repo %)) ["a.txt" "b.txt"]))))

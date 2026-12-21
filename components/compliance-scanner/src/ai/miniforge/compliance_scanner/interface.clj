@@ -210,7 +210,10 @@
    - delta-report - DeltaReport map
    - repo-path    - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or an anomaly when nothing was written: the
+   `:invalid-input` one with `{:reason :symlink}` when the path goes
+   through a symbolic link, which can point outside the repo; a `:fault`
+   for any other I/O error."
   [delta-report repo-path]
   (report/write-report! delta-report repo-path))
 
@@ -221,7 +224,8 @@
    - work-spec - markdown string
    - repo-path - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or an anomaly when nothing was written, as
+   `write-report!` does."
   [work-spec repo-path]
   (report/write-work-spec! work-spec repo-path))
 
@@ -273,7 +277,8 @@
    - classified     - vector of classified Violation maps (from classify phase)
    - plan           - Plan map (for :summary)
 
-   Returns the path written."
+   Returns the path written, or the anomaly `write-report!` returns when
+   nothing was written."
   [repo-path standards-path classified plan]
   (let [timestamp    (.toString (java.time.Instant/now))
         delta-report (factory/->delta-report repo-path standards-path timestamp
@@ -359,7 +364,9 @@
 
    Returns Plan map (also writes reports to disk). When the scan refused
    any rule, returns the `:invalid-input` anomaly `pr-review` returns and
-   writes nothing, so no report presents a partial scan as complete."
+   writes nothing, so no report presents a partial scan as complete. When
+   a report is not written, as for a path through a symbolic link, returns
+   the first writer's anomaly in place of the plan."
   [repo-path standards-path opts]
   (let [scan-result (scan repo-path standards-path opts)]
     (or (incomplete-scan-anomaly scan-result)
@@ -372,9 +379,10 @@
                             timestamp
                             (:summary the-plan)
                             classified)]
-          (write-report! delta-report repo-path)
-          (write-work-spec! (:work-spec the-plan) repo-path)
-          the-plan))))
+          (or (some #(when (anomaly/anomaly? %) %)
+                    [(write-report! delta-report repo-path)
+                     (write-work-spec! (:work-spec the-plan) repo-path)])
+              the-plan)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

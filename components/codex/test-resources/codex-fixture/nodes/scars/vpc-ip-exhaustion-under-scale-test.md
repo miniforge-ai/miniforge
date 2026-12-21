@@ -23,7 +23,7 @@ Tags::[[Thesium Codex]] [[scar]] [[Infrastructure]]
 **Cost:: cluster module redesign  ·  2025  ·  Origin:: owned  ·  Cost-horizon:: operational**
 
 ## What happened
-A Hermes scale-up test exhausted the VPC's IP space. The binding constraint was addressing, which no capacity model had accounted for, and the fix was a redesign of the cluster module.
+A scale-up test exhausted the VPC's IP space. The binding constraint was addressing, which no capacity model had accounted for, and the fix was a redesign of the cluster module.
 
 ## What it changed
 Scale limits are rarely where the dashboard points. Enumerate every finite resource in the path, including the ones with no metric.
