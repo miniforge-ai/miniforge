@@ -48,6 +48,10 @@
    {:phase :release :agent :releaser :skip-after-dag? true}
    {:phase :done}])
 
+(def ^{:stratum 0} merge-conflict
+  "A DAG result's :combined-output when the tasks' branches did not merge."
+  (anomaly/anomaly :conflict "task-a and task-b changed the same lines" {}))
+
 (def ^{:stratum 0} verify-anomaly
   (anomaly/anomaly :fault "2 tests failed" {}))
 
@@ -222,5 +226,12 @@
       (is (some? (:anomaly thrown)))
       (is (= (:anomaly thrown) (get-in delivered [:error :anomaly])))
       (is (str/includes? (get-in delivered [:error :message]) "verify could not start")))))
+
+(deftest ^{:stratum 2} failed-landing-keeps-the-tasks-pull-requests-test
+  (testing "a DAG whose combined changes cannot land fails the run and still reports its tasks' PRs"
+    (let [result (after-dag pr-infos {} {:combined-output merge-conflict})]
+      (is (= :failed (:execution/status result)))
+      (is (some #(= :dag-combined-output-failed (:type %)) (:execution/errors result)))
+      (is (= pr-infos (:execution/dag-pr-infos result))))))
 
 (use-fixtures :once isolation/with-isolated-host)

@@ -153,6 +153,18 @@ pipeline's implement through release phases on its own branch, and can open
 its own pull request. After the DAG, the run goes on from the phase after
 implement:
 
+- First, the run merges the branches of the tasks no other task depends on
+  and copies the combined changes, uncommitted, into its own checkout, so the
+  phases after it check the plan's work as a whole. If those branches
+  conflict, the changes do not apply to the checkout, or they move a
+  submodule's revision, which uncommitted changes cannot carry, the run
+  fails. A conflict is not resolved: the resolution would be in no task's
+  pull request.
+  A task that finished in an earlier attempt of a resumed run has no branch in
+  this one, and the tasks after it started without its work, so the checkout
+  lacks it and a run that otherwise passes completes with warnings. A task
+  that ran without a worktree has no branch either, so it is left out of the
+  merge.
 - Once the tasks have opened pull requests, a pipeline entry with
   `:skip-after-dag? true` is skipped, because each task already did that
   phase's work. canonical-sdlc marks review and release this way. When the
