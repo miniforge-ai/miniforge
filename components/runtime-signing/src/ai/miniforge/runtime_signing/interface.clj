@@ -36,6 +36,15 @@
   "The strict UTF-8 payload that sign authenticates. Rejects lossy inputs."
   hmac/canonical-bytes)
 
+(def ^{:stratum 0} Signature
+  "Malli schema of a stored signature: the map `sign` returns, or the 64
+   hex characters stored before signatures named their key."
+  [:or
+   [:map {:closed true}
+    [:signature/key-id [:string {:min 1}]]
+    [:signature/value [:string {:min 1}]]]
+   [:re #"\A[0-9a-f]{64}\z"]])
+
 (def ^{:stratum 0} sign
   "Hex HMAC-SHA256 of a value's canonical encoding: (sign key-bytes value).
    Throws for a value that cannot be encoded losslessly."
@@ -83,12 +92,17 @@
   ([] (load-or-create-key! (default-key-file)))
   ([file] (key-file/load-or-create! (io/file file))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} file-custody
+(defn ^{:stratum 1} file-custody
   "The local key custody: the owner-only key file, [[default-key-file]]
-   unless `file` is given. The file is created when absent and checked on
-   each operation, as by [[load-or-create-key!]]. It refuses other users
+   unless `file` is given. The file is created when absent, and its owner
+   and permissions are checked on each operation. It refuses other users
    of the machine, not another process of the same user."
   ([] (file-custody (default-key-file)))
-  ([file] (custody/over-key #(load-or-create-key! file))))
+  ([file] (custody/over-key #(key-file/load-or-create! (io/file file)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} runtime-custody
+  "The custody that signs the authority this runtime issues."
+  []
+  (file-custody))

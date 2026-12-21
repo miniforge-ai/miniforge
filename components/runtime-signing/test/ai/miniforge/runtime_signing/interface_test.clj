@@ -54,55 +54,55 @@
 
 (deftest ^{:stratum 1} a-new-key-is-owner-only-and-stable-test
   (let [file (key-file)
-        created (signing/load-or-create-key! file)]
+        created (key-file/load-or-create! file)]
     (is (= 32 (alength ^bytes created)))
     (is (= "rw-------" (mode file)) "created owner-only, not through the umask")
-    (is (= (seq created) (seq (signing/load-or-create-key! file)))
+    (is (= (seq created) (seq (key-file/load-or-create! file)))
         "an existing key is read back, never replaced")))
 
 (deftest ^{:stratum 1} an-unsafe-key-file-is-refused-test
   (testing "given a key readable by other users → refused"
     (let [file (key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (Files/setPosixFilePermissions (.toPath file) (PosixFilePermissions/fromString "rw-r--r--"))
-      (is (anomaly/anomaly? (signing/load-or-create-key! file)))))
+      (is (anomaly/anomaly? (key-file/load-or-create! file)))))
   (testing "given a symbolic link in place of the key → refused"
     (let [target (key-file)
           link (io/file (.getParentFile (.getParentFile target)) "linked.key")]
-      (signing/load-or-create-key! target)
+      (key-file/load-or-create! target)
       (Files/createSymbolicLink (.toPath link) (.toPath target) (into-array FileAttribute []))
-      (is (anomaly/anomaly? (signing/load-or-create-key! link)))))
+      (is (anomaly/anomaly? (key-file/load-or-create! link)))))
   (testing "given a key directory other users can write → refused"
     (let [file (key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (Files/setPosixFilePermissions (.toPath (.getParentFile file))
                                      (PosixFilePermissions/fromString "rwxrwxrwx"))
-      (is (anomaly/anomaly? (signing/load-or-create-key! file)))))
+      (is (anomaly/anomaly? (key-file/load-or-create! file)))))
   (testing "given no key yet and a key directory other users can write → refused before anything is written in it"
     (let [file (key-file)
           dir (.getParentFile file)]
       (.mkdirs dir)
       (Files/setPosixFilePermissions (.toPath dir) (PosixFilePermissions/fromString "rwxrwxrwx"))
-      (is (anomaly/anomaly? (signing/load-or-create-key! file)))
+      (is (anomaly/anomaly? (key-file/load-or-create! file)))
       (is (empty? (.list dir)))))
   (testing "given a FIFO in place of the key → refused without blocking"
     (let [file (key-file)]
       (.mkdirs (.getParentFile file))
       (.waitFor (.start (ProcessBuilder. ["mkfifo" (str file)])))
-      (is (anomaly/anomaly? (deref (future (signing/load-or-create-key! file)) fifo-wait-ms :hung)))))
+      (is (anomaly/anomaly? (deref (future (key-file/load-or-create! file)) fifo-wait-ms :hung)))))
   (testing "given malformed key text → refused"
     (let [file (key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (spit file "not a key")
-      (is (anomaly/anomaly? (signing/load-or-create-key! file)))))
+      (is (anomaly/anomaly? (key-file/load-or-create! file)))))
   (testing "given a valid key followed by padding and garbage → refused"
     (let [file (key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (spit file (str (apply str (repeat 64 "a")) (apply str (repeat 192 " ")) "garbage"))
-      (is (anomaly/anomaly? (signing/load-or-create-key! file))))))
+      (is (anomaly/anomaly? (key-file/load-or-create! file))))))
 
 (deftest ^{:stratum 1} printer-bindings-do-not-change-signatures-test
-  (let [k (signing/load-or-create-key! (key-file))
+  (let [k (key-file/load-or-create! (key-file))
         signature (signing/sign k grant)]
     (binding [*print-length* 0 *print-level* 1 *print-namespace-maps* true
               *print-readably* false]
@@ -113,7 +113,7 @@
           "unquoted strings must not make two maps sign alike"))))
 
 (deftest ^{:stratum 1} distinct-values-never-share-a-signature-test
-  (let [k (signing/load-or-create-key! (key-file))
+  (let [k (key-file/load-or-create! (key-file))
         at (Instant/parse "2026-10-29T00:00:00Z")]
     (is (not= (signing/sign k #{1 1.0}) (signing/sign k #{1})))
     (is (not= (signing/sign k [1]) (signing/sign k [1.0])))
@@ -163,13 +163,13 @@
       (is (string? (signing/sign k {:x 0.1}))))))
 
 (deftest ^{:stratum 1} signatures-bind-the-exact-value-test
-  (let [k (signing/load-or-create-key! (key-file))
+  (let [k (key-file/load-or-create! (key-file))
         signature (signing/sign k grant)]
     (is (signing/signed? k grant signature))
     (is (signing/signed? k (into {} (reverse (seq grant))) signature)
         "key order does not change the canonical value")
     (is (not (signing/signed? k (assoc-in grant [:grant/scope :pr/number] 8) signature)))
-    (is (not (signing/signed? (signing/load-or-create-key! (key-file)) grant signature))
+    (is (not (signing/signed? (key-file/load-or-create! (key-file)) grant signature))
         "another runtime's key does not verify")
     (is (not (signing/signed? k grant nil)))
     (is (not (signing/signed? k grant (apply str (repeat 64 "0")))))))
@@ -187,35 +187,35 @@
 (deftest ^{:stratum 1} the-owner-probe-stays-out-of-the-key-directory-test
   (testing "given a key in a directory this process cannot write and no remembered owner → the key loads"
     (let [file (key-file)
-          created (signing/load-or-create-key! file)]
+          created (key-file/load-or-create! file)]
       (Files/setPosixFilePermissions (.toPath (.getParentFile file)) (PosixFilePermissions/fromString "r-x------"))
       (with-redefs [material/known-owner (atom nil)]
-        (is (= (seq created) (seq (signing/load-or-create-key! file))))))))
+        (is (= (seq created) (seq (key-file/load-or-create! file))))))))
 
 (deftest ^{:stratum 1} every-load-forces-the-key-directory-test
   (testing "given a key another process linked → loading it forces its directory before returning it"
     (let [file (key-file)
-          created (signing/load-or-create-key! file)
+          created (key-file/load-or-create! file)
           synced (atom [])]
       (with-redefs [durability/sync-ancestry! (fn [dir] (swap! synced conj dir) {:synced dir})]
-        (is (= (seq created) (seq (signing/load-or-create-key! file)))))
+        (is (= (seq created) (seq (key-file/load-or-create! file)))))
       (is (= [(.getParentFile (.getAbsoluteFile file))] @synced))))
   (testing "given a directory that cannot be forced → no key is returned"
     (let [file (key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (with-redefs [durability/sync-ancestry! (fn [_] (anomaly/anomaly :unavailable "sync failed" {}))]
-        (is (anomaly/anomaly? (signing/load-or-create-key! file))))))
+        (is (anomaly/anomaly? (key-file/load-or-create! file))))))
   (testing "given no key yet and a directory that cannot be forced → no key is returned"
     (with-redefs [durability/sync-ancestry! (fn [_] (anomaly/anomaly :unavailable "sync failed" {}))]
-      (is (anomaly/anomaly? (signing/load-or-create-key! (key-file))))))
+      (is (anomaly/anomaly? (key-file/load-or-create! (key-file))))))
   (testing "given a file system without POSIX modes (Windows) → the key loads without forcing its directory"
     (let [file (key-file)
           synced (atom 0)]
       (with-redefs [material/posix-file-system? (constantly false)
                     durability/sync-ancestry! (fn [_] (swap! synced inc) (anomaly/anomaly :unavailable "no sync" {}))]
-        (let [created (signing/load-or-create-key! file)]
+        (let [created (key-file/load-or-create! file)]
           (is (not (anomaly/anomaly? created)))
-          (is (= (seq created) (seq (signing/load-or-create-key! file))))))
+          (is (= (seq created) (seq (key-file/load-or-create! file))))))
       (is (zero? @synced)))))
 
 (deftest ^{:stratum 1} a-key-is-never-written-into-an-existing-file-test
