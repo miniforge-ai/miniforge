@@ -159,12 +159,19 @@
         {:keys [verdict review-cause phase-status reviewer-blocked? failed-review? current-fp
                 current-blocking-count warning-only-count review-cycle-count feedback]} decision
         prior-history (get-in ctx [:execution :review-fingerprints] [])
+        termination (phase-terminal/derive-termination-reason result nil)
+        cause (when review-cause {:review/cause review-cause})
         ;; A reviewer that failed reviewed nothing: its empty fingerprint and
         ;; zero count would spend a cycle of the cap and break the trend.
         updated-ctx (cond-> (-> ctx
                                 (accumulate-base-ctx end-time duration-ms phase-status
                                                      metrics iterations)
-                                (attach-verdict verdict))
+                                (attach-verdict verdict)
+                                ;; The runner's :workflow/phase-completed reads the
+                                ;; termination reason from the phase map, and the
+                                ;; runner records that map, review cause included,
+                                ;; as the phase result.
+                                (update :phase merge termination cause))
                       (not failed-review?) (review-verdict/record-review-cycle current-fp current-blocking-count)
                       reviewer-blocked? (record-warning-cycle-count warning-only-count))
         next-ctx (review-verdict/apply-verdict verdict updated-ctx feedback
@@ -174,14 +181,14 @@
       (knowledge/capture-feedback-learning!
        (:knowledge-store ctx) :reviewer
        (get-in ctx [:execution/input :title]) feedback))
-    (phase/emit-phase-completed! next-ctx :review
+    (phase/emit-phase-milestone! next-ctx :review
       ;; :outcome from the FINAL (verdict-corrected) status, not phase-status:
       ;; apply-verdict promotes :accept-with-warnings to :completed.
       (merge {:outcome     (phase/outcome result (= :completed (get-in next-ctx [:phase :status])))
               :duration-ms duration-ms
               :tokens      (:tokens metrics 0)}
-             (phase-terminal/derive-termination-reason result nil)
-             (when review-cause {:review/cause review-cause})))
+             termination
+             cause))
     next-ctx))
 
 (defn ^{:stratum 1} enter-review
@@ -192,8 +199,8 @@
   (let [config (phase/merge-with-defaults (get-in ctx [:phase-config]))
         {:keys [gates budget]} config
         start-time (System/currentTimeMillis)
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :review)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :review)
         reviewer-agent (agent/create-reviewer
                         (select-keys ctx [:llm-backend]))
         {:keys [task rules-manifest codex-outcome]} (review-task/build-review-task ctx)

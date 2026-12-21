@@ -392,6 +392,33 @@
              (reason (steered (str (str/replace claude-init "\"native-9\"" "\"\"") "\n"
                                    (str/replace claude-result "\"native-7\"" "7") "\n"))))))))
 
+(deftest ^{:stratum 1} test-governed-usage-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "A"))]
+    (nf/write-stream! w (str secret "\n"))
+    (let [result (worker/usage (:wc w) (:acting w) session)]
+      (is (= :anomalies.agent-worker/stream-unparseable (reason result)))
+      (is (= {:stream/line 1} (:anomaly/data result)))
+      (is (not (str/includes? (pr-str result) secret))))
+    (with-redefs [turn/read-stream (fn [& _] (anomaly/anomaly :fault secret {:output secret}))]
+      (let [result (worker/usage (:wc w) (:acting w) session)]
+        (is (= :fault (:anomaly/type result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
+
+(deftest ^{:stratum 1} test-governed-inspection-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "B"))]
+    (with-redefs [turn/status (fn [& _] (anomaly/sub-anomaly :fault :anomalies.agent-worker/status-failed
+                                                             secret {:exec/stderr secret}))]
+      (let [result (worker/inspect (:wc w) (:acting w) session)]
+        (is (= :anomalies.agent-worker/status-failed (reason result)))
+        (is (= {} (:anomaly/data result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-cache-tokens-count-as-input-once
