@@ -57,13 +57,16 @@
 
 (defn- ^{:stratum 0} with-verdict
   "`outcome` after a stage that ran quality rules. A record one stage
-   rejected stays rejected whatever another stage says."
-  [outcome {:keys [run rules]} id]
+   rejected stays rejected whatever another stage says. The stage's name
+   goes under :rule/stages, so a later run knows which publish stages the
+   rejection holds back."
+  [outcome {:keys [stage run rules]} id]
   (let [rule-ids  (get rules id)
         rejected? (= :rejected (:record/verdict outcome))]
     (cond
       rule-ids                                            (-> (assoc outcome :record/verdict :rejected)
-                                                              (update :rule/ids (fnil into []) rule-ids))
+                                                              (update :rule/ids (fnil into []) rule-ids)
+                                                              (update :rule/stages (fnil conj []) (:stage/name stage)))
       (and (:quality-report run) (not rejected?)) (assoc outcome :record/verdict :accepted)
       :else                                               outcome)))
 
@@ -104,14 +107,16 @@
 
 (defn- ^{:stratum 1} well-formed?
   "Whether `outcome` names its record and has states `record-outcomes`
-   gives."
+   gives. A rejection names the stages that made it."
   [outcome]
   (and (map? outcome)
-       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors]} outcome]
+       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors] :rule/keys [stages]} outcome]
          (and (string? id)
               (not (str/blank? id))
               (contains? processing-order processing)
               (contains? #{:accepted :rejected :unchecked} verdict)
+              (or (nil? stages) (and (sequential? stages) (every? string? stages)))
+              (or (not= :rejected verdict) (boolean (seq stages)))
               (map? deliveries)
               (every? string? (keys deliveries))
               (every? #{:delivered :failed :unknown :not-attempted} (vals deliveries))
@@ -139,7 +144,8 @@
   "One outcome for each record some stage produced, in the order they first
    appeared: {:record/id id, :record/processing :processed, :consumed,
    :pending or :failed, :record/verdict :accepted, :rejected or :unchecked,
-   :rule/ids the rules that rejected it, :record/deliveries {publish-stage
+   :rule/ids the rules that rejected it, :rule/stages the names of their
+   stages, :record/deliveries {publish-stage
    :delivered, :failed, :unknown or :not-attempted}, :delivery/errors
    {publish-stage what its sink said of the record, if anything}}.
 

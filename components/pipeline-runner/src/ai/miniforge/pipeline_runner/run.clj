@@ -105,8 +105,9 @@
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
    stage ends :failed, as does one that leaves open what a publish stage of
-   the run it recovers did not deliver; a run that left records out, as its
-   publication policy allows, ends :partial."
+   the run it recovers did not deliver, or, under :require-complete, a
+   record no stage of that run finished with; a run that left records out,
+   as its publication policy allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -128,14 +129,17 @@
         cancelled?   (= :cancelled (:status stopped))
         left-open    (when-not failed?
                        (seq (publication/left-open policy (:pipeline-run/record-outcomes outcomes))))
+        unprocessed  (when-not failed?
+                       (publication/unprocessed policy (:pipeline-run/record-outcomes outcomes)))
         status       (cond
-                       cancelled?             :cancelled
-                       (or failed? left-open) :failed
-                       :else                  (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
+                       cancelled?                         :cancelled
+                       (or failed? left-open unprocessed) :failed
+                       :else (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
         error        (cond
-                       cancelled? (msg/t :run/stage-cancelled {:name (:stage/name stopped)})
-                       failed?    (msg/t :run/stage-failed {:name (:stage/name stopped)})
-                       left-open  (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)}))
+                       cancelled?  (msg/t :run/stage-cancelled {:name (:stage/name stopped)})
+                       failed?     (msg/t :run/stage-failed {:name (:stage/name stopped)})
+                       left-open   (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
+                       unprocessed (msg/t :run/records-left-unprocessed {:count unprocessed}))
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
                              :pipeline-run/stage-runs        stage-runs

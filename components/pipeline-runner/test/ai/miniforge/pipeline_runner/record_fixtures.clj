@@ -78,6 +78,11 @@
 (defn- ^{:stratum 0} failing [_records _config]
   (throw (ex-info "transform failed" {})))
 
+(defn- ^{:stratum 0} fragile
+  "The records as they are, unless one of them has :boom?."
+  [records _config]
+  (if (some :boom? records) (throw (ex-info "transform failed" {})) records))
+
 (defn- ^{:stratum 0} one-publish
   "A spawn fn's request for one publish stage, with the config's :child/name,
    when there are records."
@@ -119,7 +124,7 @@
            :pipeline/output-datasets []}
           declared)
    {:source (source records) :sink sink-connector}
-   (cond-> {:transforms {:summed summed :failing failing}
+   (cond-> {:transforms {:summed summed :failing failing :fragile fragile}
             :spawn-fns  {:failing failing :one-publish one-publish}}
      earlier (assoc :pipeline-run/recovers earlier))))
 

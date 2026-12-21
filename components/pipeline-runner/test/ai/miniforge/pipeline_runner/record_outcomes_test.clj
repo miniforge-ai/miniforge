@@ -113,7 +113,7 @@
       (is (= [{:record/id "a" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :delivered}}
               {:record/id "b" :record/processing :processed :record/verdict :rejected
-               :rule/ids [:must-be-ok] :record/deliveries {}}
+               :rule/ids [:must-be-ok] :rule/stages ["Check"] :record/deliveries {}}
               {:record/id "c" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :failed}}
               {:record/id "d" :record/processing :processed :record/verdict :accepted
