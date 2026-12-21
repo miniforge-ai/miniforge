@@ -82,11 +82,15 @@
 
 (def ^{:stratum 0} ^:private codex-ability-off
   "The `codex exec` arguments that take an ability away from a session, by
-   ability. Writing has none: it is the sandbox mode (`codex-grant-args`)."
-  (array-map :shell      ["--disable" "shell_tool"]
-             :image      ["--disable" "view_image"]
-             :web        ["-c" "web_search=\"disabled\""]
-             :sub-agents ["-c" "agents.enabled=false"]))
+   ability. Writing has none: it is the sandbox mode (`codex-grant-args`).
+   Image generation is a feature of its own, on by default and left on when
+   viewing images is off. Its tool sends the image files the model names to
+   the provider, and writes the images it makes to disk."
+  (array-map :shell            ["--disable" "shell_tool"]
+             :image            ["--disable" "view_image"]
+             :image-generation ["--disable" "image_generation"]
+             :web              ["-c" "web_search=\"disabled\""]
+             :sub-agents       ["-c" "agents.enabled=false"]))
 
 (defn- ^{:stratum 0} codex-context-server-args
   "The `-c` overrides that give a Codex session miniforge's context server

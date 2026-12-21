@@ -167,9 +167,9 @@
     (is (str/includes? launch "model_providers.miniforge.stream_max_retries=0"))
     (is (str/includes? launch "shell_environment_policy.exclude=[\"MINIFORGE_MODEL_TOKEN\"]"))
     (is (str/includes? launch "'--sandbox=workspace-write'"))
-    (testing "given that profile → a shell, and no image tool, web search or sub-agents"
+    (testing "given that profile → a shell, and no image tools, web search or sub-agents"
       (is (not (str/includes? launch "shell_tool")))
-      (doseq [off ["'--disable' 'view_image'" "web_search=\"disabled\"" "agents.enabled=false"]]
+      (doseq [off ["'--disable' 'view_image'" "'--disable' 'image_generation'" "web_search=\"disabled\"" "agents.enabled=false"]]
         (is (str/includes? launch off))))
     (doseq [bad ["http://other.invalid/v1" "https://user@model.invalid/v1"
                  "https://model.invalid/v1?target=x" "https://model.invalid/v1#fragment"]]

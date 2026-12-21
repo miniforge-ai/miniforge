@@ -48,8 +48,8 @@
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")
 
 (def ^{:stratum 0} abilities
-  "What the profile lets Codex do (`llm/codex-abilities`): no web search,
-   which the model provider would run, and no sub-agents."
+  "What the profile lets Codex do (`llm/codex-abilities`): no web search or
+   image generation, which the model provider would run, and no sub-agents."
   #{:shell :write})
 
 (defn ^{:stratum 0} base-url? [url]

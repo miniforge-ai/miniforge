@@ -203,7 +203,9 @@
  ;; What each tool lets a Codex session do. Codex takes no list of allowed
  ;; tools, so the llm client (`cli-args/codex-args`) turns off every ability
  ;; none of the role's tools gives. A patch is how Codex writes a file, and
- ;; :image is its one native read tool. No role has "Agent".
+ ;; :image is the one native read tool a role can get. No tool gives
+ ;; :image-generation, whose tool also reads image files and writes the
+ ;; images it makes. No role has "Agent".
  :codex/abilities
  {"Bash" :shell
   "Write" :write "Edit" :write "MultiEdit" :write "NotebookEdit" :write

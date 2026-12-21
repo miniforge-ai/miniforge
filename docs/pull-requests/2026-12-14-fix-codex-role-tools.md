@@ -41,6 +41,9 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
    3. The context server goes on the command line, offering only the role's tools. It is
       required, so a session whose server cannot start ends at once with an error.
    4. A call outside a session gets nothing. The other backends already did that.
+   5. Image generation is its own switch, and no tool grants it. Codex turns it on by
+      default, and turning off image viewing leaves it on. Its tool sends the image files
+      the model names to the provider, and writes the images it makes to disk.
 5. The native Codex worker builds its launch from the same function, so it now names what
    it wants:
    1. Without a gateway it keeps every ability, as its environment confines it.
@@ -76,13 +79,18 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
 6. A host session whose source root and worktree hold different copies of a file: Codex's
    server reads the worktree's copy. With the source root as its read root, the test
    fails.
+7. Image generation: Codex 0.177.3 lists `image_generation` as on by default. Its tool
+   gate returns false first when the feature is off. The installed 0.179.0 accepts
+   `--disable image_generation`; it exits on a feature it does not know.
 
 ## Known Limits
 
 1. Claude's hook also checks each command and path against the policy. Codex has no such
    check: the implementer and the tester can run any command that the sandbox allows.
 2. With a shell, those two can still read files past the context cache.
-3. Miniforge still writes `.codex/config.toml`, which Codex still skips. Removing that
+3. The image tool was not run. Codex offers it only through an OpenAI sign-in that is not
+   on the free plan, and the fake model's provider has none.
+4. Miniforge still writes `.codex/config.toml`, which Codex still skips. Removing that
    touches files that PR 3033 changes, so it follows separately.
 
 ## Related Issues/PRs

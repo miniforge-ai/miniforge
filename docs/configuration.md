@@ -114,7 +114,8 @@ no list of allowed tools, so Miniforge turns off what the role lacks:
 4. The releaser has no shell. It writes files.
 
 Every role reads files through Miniforge's context server. If that server cannot
-start, Codex ends the call with an error. A call outside a role's session, such as
+start, Codex ends the call with an error. No role can make or edit images: Codex's
+image tool sends the image files it edits to the model provider. A call outside a role's session, such as
 a judge's, can only answer.
 
 ## Codex network access
