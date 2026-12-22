@@ -95,6 +95,11 @@ Behavior to note:
   216 assertions, 0 failures.
 - With the config read ignored, `the-cycle-wait-comes-from-config-test`
   fails.
+- With the trigger's earlier catches (`ExecutionException`, then
+  `InterruptedException`), `a-cycle-wait-that-cannot-be-read-leaves-the-run-alone-test`
+  fails twice: a completed run returns no result, and a thrown run rethrows
+  the lookup's exception instead of its own. A user config whose `:workflow`
+  is not a map makes the lookup throw.
 - The agent component suite: 737 tests, 3720 assertions, 0 failures.
 - The CLI base suite: 791 tests, 3220 assertions, 0 failures.
 - With the `try` around `attach-meta-loop-feed!` removed,

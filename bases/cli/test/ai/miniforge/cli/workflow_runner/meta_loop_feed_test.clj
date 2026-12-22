@@ -113,6 +113,16 @@
     (with-redefs [config/load-merged-config (constantly {:workflow {:meta-loop-cycle-wait-ms non-positive-wait-ms}})]
       (is (= @#'control/default-meta-loop-cycle-wait-ms (control/meta-loop-cycle-wait-ms))))))
 
+;; A user config whose :workflow is not a map parses, then fails the merge.
+(deftest ^{:stratum 1} a-cycle-wait-that-cannot-be-read-leaves-the-run-alone-test
+  (testing "given a cycle-wait lookup that throws → a completed run returns its result and a thrown run rethrows its own exception"
+    (let [unreadable (assoc runner-cycle #'control/meta-loop-cycle-wait-ms
+                            (fn [] (throw (IllegalArgumentException. "unreadable config"))))
+          completed (harness/run-spec! (constantly completed-result) unreadable)
+          thrown (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) unreadable)]
+      (is (= :completed (get-in completed [:result :execution/status])))
+      (is (= "boom" (ex-message (:thrown thrown)))))))
+
 (deftest ^{:stratum 1} a-meta-loop-that-cannot-start-leaves-the-run-alone-test
   (testing "given a meta-loop context that throws when built → the run completes and returns its result"
     (let [run (harness/run-spec! (constantly completed-result)

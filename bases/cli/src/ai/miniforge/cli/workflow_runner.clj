@@ -59,9 +59,9 @@
   (try
     (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!)))
            (control/meta-loop-cycle-wait-ms) nil)
-    (catch java.util.concurrent.ExecutionException _failed nil)
     (catch InterruptedException _interrupted
-      (.interrupt (Thread/currentThread)))))
+      (.interrupt (Thread/currentThread)))
+    (catch Exception _failed nil)))
 
 (defn- ^{:stratum 0} attach-meta-loop-feed!
   "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
