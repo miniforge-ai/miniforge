@@ -23,10 +23,14 @@ had no step that could.
 
 ## Changes in detail
 
-- `workflows/simple.edn` and `workflows/simple-v2.0.0.edn`: add
-  `{:phase :review :on-fail :implement}` after verify, and name review in the
-  description. The entry takes the registry defaults: the reviewer agent and
-  the review-approved, quality-check and policy-review gates.
+- `workflows/simple.edn` and a new `workflows/simple-v2.1.0.edn`: add
+  `{:phase :review :on-fail :implement}` after verify, name review in the
+  description, and set the version to 2.1.0. The entry takes the registry
+  defaults: the reviewer agent and the review-approved, quality-check and
+  policy-review gates.
+- `workflows/simple-v2.0.0.edn` is unchanged, so a run recorded under 2.0.0
+  resumes on the pipeline it started with (see below).
+- `workflows/README.md`: the catalog lists 2.1.0.
 - `simple-workflow-definition-test`:
   - both copies list plan, implement, verify, review and done; review
     returns to implement and keeps the registry's gates
@@ -34,6 +38,10 @@ had no step that could.
     implement, and an approval finishes the run
   - a DAG task's sub-workflow under `:simple` runs implement, verify, review
     and done
+  - a run that names no version loads 2.1.0
+  - a run recorded under 2.0.0 loads the 2.0.0 pipeline, which continues
+    the machine state it saved after verify; under 2.1.0 no phase matches
+    that state
 
 ### Behavior changes to note
 
@@ -56,19 +64,25 @@ had no step that could.
   already applies to every workflow with a review phase. The parent run is
   the one checked, so an unscoped spec never reaches its DAG; a DAG task's
   planned files count as its scope.
-- `miniforge resume` loads the workflow definition again by its id and
-  version, so a `:simple` run resumed after this change runs review before
-  done. The version stays 2.0.0, as when verify was added.
+- `miniforge resume` loads the workflow at the version the run recorded. A
+  `:simple` run started before this change recorded 2.0.0, so it resumes and
+  finishes without review. A checkpoint names the machine state by the
+  phase's position in the pipeline, and review takes done's position, so a
+  2.0.0 run saved after verify could not continue under the new pipeline.
+- `:simple-v2`, which loads the highest `simple-v2.*` file whatever version
+  it names, now loads 2.1.0. No spec in `work/` names it.
 
 ## Testing plan
 
 - `simple-workflow-definition-test` passes, and its phase-list, review and
   DAG-task tests fail with the review entries removed.
+- The resume test fails if `simple-v2.0.0.edn` gains the review entry.
 - The workflow component's full test suite passes.
 
 ## Deployment plan
 
-No migration. A resumed run reads the current definition (see above).
+No migration. New runs use 2.1.0; runs recorded under 2.0.0 resume on 2.0.0
+(see above).
 
 ## Related work
 

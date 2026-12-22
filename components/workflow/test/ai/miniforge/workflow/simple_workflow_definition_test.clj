@@ -24,15 +24,30 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.execution-transition :as transition]
-   [ai.miniforge.workflow.fsm :as fsm]))
+   [ai.miniforge.workflow.fsm :as fsm]
+   [ai.miniforge.workflow.loader :as loader]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Fixtures
 (def ^{:stratum 0} ^:private simple-workflow-resources
-  "Both copies of the :simple workflow. The loader reads the versioned file
-   when a run names version 2.0.0 and the unversioned one otherwise."
-  ["workflows/simple.edn" "workflows/simple-v2.0.0.edn"])
+  "Both copies of the current :simple workflow. The loader reads the
+   versioned file when a run names version 2.1.0 and the unversioned one
+   when it names none."
+  ["workflows/simple.edn" "workflows/simple-v2.1.0.edn"])
+
+(def ^{:stratum 0} ^:private recorded-version
+  "The version a :simple run started before review was added records. A
+   resume loads the workflow at the version the run recorded."
+  "2.0.0")
+
+(def ^{:stratum 0} ^:private current-version
+  "The version that added review."
+  "2.1.0")
+
+(def ^{:stratum 0} ^:private unnamed-version
+  "What a run that names no version asks the loader for."
+  "latest")
 
 (def ^{:stratum 0} ^:private completed-result
   "A phase result that succeeded: the machine moves on to the next phase
@@ -56,18 +71,38 @@
   [workflow phase-id]
   (some #(when (= phase-id (:phase %)) %) (:workflow/pipeline workflow)))
 
-(defn- ^{:stratum 0} phase-after
-  "The phase the workflow's machine is in after the given phase results,
-   each turned into an event the way a run's step turns it."
+(defn- ^{:stratum 0} state-after
+  "The machine state the workflow reaches after the given phase results,
+   each turned into an event the way a run's step turns it. A checkpoint
+   saves this state."
   [workflow results]
   (let [machine (fsm/compile-execution-machine workflow)
         start   (fsm/start-execution machine (fsm/initialize-execution machine))
         step    (fn [state result]
                   (fsm/transition-execution machine state
                                             (transition/determine-phase-event {} result)))]
-    (fsm/current-phase-id machine (reduce step start results))))
+    (reduce step start results)))
+
+(defn- ^{:stratum 0} current-phase
+  "The phase the workflow's machine runs in `state`; nil when the machine
+   has no such state."
+  [workflow state]
+  (fsm/current-phase-id (fsm/compile-execution-machine workflow) state))
+
+(defn- ^{:stratum 0} load-simple
+  [version]
+  (:workflow (loader/load-workflow :simple version {:skip-cache? true})))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private verified-results
+  "Plan, implement and verify each completed."
+  [completed-result completed-result completed-result])
+
+(defn- ^{:stratum 1} phase-after
+  "The phase the workflow's machine is in after the given phase results."
+  [workflow results]
+  (current-phase workflow (state-after workflow results)))
 
 ;; Tests
 (deftest ^{:stratum 1} test-simple-workflow-verifies-and-reviews-before-done
@@ -84,25 +119,6 @@
         (is (not (contains? (phase-entry workflow :review) :gates))
             "Review keeps the registry's gate list, which includes review-approved.")))))
 
-(deftest ^{:stratum 1} test-simple-implement-repairs-a-denial
-  (doseq [resource-path simple-workflow-resources]
-    (testing (str "given " resource-path " and a gate-denied implement → implement runs again")
-      (is (= :implement (phase-after (read-workflow resource-path)
-                                     [completed-result failed-result]))
-          "The next implement attempt gets the denial in its prompt."))))
-
-(deftest ^{:stratum 1} test-simple-review-gates-done
-  (doseq [resource-path simple-workflow-resources]
-    (let [workflow (read-workflow resource-path)
-          ;; plan, implement and verify each completed
-          verified [completed-result completed-result completed-result]]
-      (testing (str "given " resource-path " and a verified run → review runs next")
-        (is (= :review (phase-after workflow verified))))
-      (testing (str "given " resource-path " and a review that requests changes → implement runs next")
-        (is (= :implement (phase-after workflow (conj verified failed-result)))))
-      (testing (str "given " resource-path " and an approving review → the run is done")
-        (is (= :done (phase-after workflow (conj verified completed-result))))))))
-
 (deftest ^{:stratum 1} test-simple-dag-task-runs-verify-and-review
   (testing "given a DAG task under :simple → the task's sub-workflow runs verify and review"
     (let [context  {:execution/workflow (read-workflow (first simple-workflow-resources))}
@@ -110,7 +126,32 @@
       (is (= [:implement :verify :review :done]
              (phase-ids (dag-sub-workflow/task-sub-workflow task-def context)))))))
 
-(deftest ^{:stratum 1} test-simple-already-done-claim-is-verified
+(deftest ^{:stratum 1} test-a-new-simple-run-loads-the-review-pipeline
+  (testing "given a run that names no version → it loads 2.1.0, with review"
+    (let [workflow (load-simple unnamed-version)]
+      (is (= current-version (:workflow/version workflow)))
+      (is (= [:plan :implement :verify :review :done] (phase-ids workflow))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-simple-implement-repairs-a-denial
+  (doseq [resource-path simple-workflow-resources]
+    (testing (str "given " resource-path " and a gate-denied implement → implement runs again")
+      (is (= :implement (phase-after (read-workflow resource-path)
+                                     [completed-result failed-result]))
+          "The next implement attempt gets the denial in its prompt."))))
+
+(deftest ^{:stratum 2} test-simple-review-gates-done
+  (doseq [resource-path simple-workflow-resources]
+    (let [workflow (read-workflow resource-path)]
+      (testing (str "given " resource-path " and a verified run → review runs next")
+        (is (= :review (phase-after workflow verified-results))))
+      (testing (str "given " resource-path " and a review that requests changes → implement runs next")
+        (is (= :implement (phase-after workflow (conj verified-results failed-result)))))
+      (testing (str "given " resource-path " and an approving review → the run is done")
+        (is (= :done (phase-after workflow (conj verified-results completed-result))))))))
+
+(deftest ^{:stratum 2} test-simple-already-done-claim-is-verified
   (doseq [resource-path simple-workflow-resources]
     (let [workflow (read-workflow resource-path)]
       (testing (str "given " resource-path " and a plan that reports the work done → implement runs next")
@@ -118,3 +159,14 @@
       (testing (str "given " resource-path " and an implement that reports the work done → verify runs next")
         (is (= :verify (phase-after workflow [completed-result
                                               {:status :already-implemented}])))))))
+
+(deftest ^{:stratum 2} test-a-run-recorded-before-review-resumes-on-its-own-pipeline
+  (let [recorded    (load-simple recorded-version)
+        current     (load-simple current-version)
+        saved-state (state-after recorded verified-results)]
+    (testing "given a run recorded under 2.0.0 → resume loads the 2.0.0 pipeline, without review"
+      (is (= [:plan :implement :verify :done] (phase-ids recorded))))
+    (testing "given the state it saved after verify → the 2.0.0 pipeline continues it at done"
+      (is (= :done (current-phase recorded saved-state))))
+    (testing "given that state under the 2.1.0 pipeline → no phase runs it, so 2.0.0 must stay as it was"
+      (is (nil? (current-phase current saved-state))))))
