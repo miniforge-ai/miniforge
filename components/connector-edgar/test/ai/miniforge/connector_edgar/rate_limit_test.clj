@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 (ns ai.miniforge.connector-edgar.rate-limit-test
   (:require [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.connector-edgar.impl :as impl]))
+            [ai.miniforge.connector-edgar.impl :as impl]
+            [ai.miniforge.connector-http.interface :as http]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,30 +27,32 @@
 
 (def ^:private thread-count 6)
 
-(def ^:private interval-ms (/ 1000.0 rps))
+(def ^:private overlap-window-ms
+  "Short hold inside the stubbed limiter so unserialized callers overlap."
+  2)
 
-(def ^:private slack-ms
-  "Allowance for timer granularity when comparing grant times."
-  10)
-
-(defn- concurrent-grant-times
-  "Grant times, sorted, of `thread-count` callers released together."
+(defn- observed-overlap
+  "Highest number of callers simultaneously inside the limiter when
+   `thread-count` callers are released together. The limiter is stubbed so
+   the test needs no real rate-limit waiting."
   []
-  (let [start  (promise)
-        grants (atom [])
-        calls  (doall (repeatedly thread-count
-                                  #(future @start
-                                           (rate-limit! rps)
-                                           (swap! grants conj (System/nanoTime)))))]
-    (deliver start true)
-    (run! deref calls)
-    (sort @grants)))
+  (let [start   (promise)
+        active  (atom 0)
+        highest (atom 0)
+        acquire (fn [_rps last-ms]
+                  (swap! highest max (swap! active inc))
+                  (Thread/sleep overlap-window-ms)
+                  (swap! active dec)
+                  (inc (or last-ms 0)))]
+    (with-redefs [http/time-based-acquire! acquire]
+      (->> (repeatedly thread-count #(future @start (rate-limit! rps)))
+           doall
+           (#(do (deliver start true) %))
+           (run! deref)))
+    @highest))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} concurrent-callers-are-spaced-test
-  (testing "concurrent callers never get requests closer than the interval"
-    (let [times (concurrent-grant-times)
-          gaps  (map (fn [a b] (/ (- b a) 1e6)) times (rest times))]
-      (is (= thread-count (count times)))
-      (is (every? #(>= % (- interval-ms slack-ms)) gaps)))))
+(deftest ^{:stratum 1} concurrent-callers-are-serialized-test
+  (testing "only one caller at a time reads, waits on and updates the shared timestamp"
+    (is (= 1 (observed-overlap)))))
