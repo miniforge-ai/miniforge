@@ -244,6 +244,7 @@
   (let [merged (phase/merge-with-defaults config)]
     {:name ::review
      :config merged
+     :refuse-input review-task/unscoped-input-refusal
      :enter (fn [ctx]
               (enter-review (assoc ctx :phase-config merged)))
      :leave leave-review

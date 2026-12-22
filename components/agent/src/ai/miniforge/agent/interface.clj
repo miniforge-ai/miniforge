@@ -33,6 +33,7 @@
    [ai.miniforge.agent.interface.supervision :as supervision]
    [ai.miniforge.agent.interface.watchdog :as watchdog]
    [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.agent.reviewer.scope :as review-scope]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -779,6 +780,14 @@
    quotes so paths with spaces, $, or other shell metacharacters are
    safe to use in commands passed to sh -c."
   file-artifacts/shell-quote)
+
+(def ^{:stratum 0} declared-review-scope
+  "The paths a review task declares as its scope, or nil when it declares
+   none. Reads `:task/scope`, then `:task/files-in-scope`, then the
+   `:scope` of `:task/intent`, and keeps the first level with a non-blank
+   path. A reviewer given a task for which this is nil refuses the task,
+   so a caller can check it before the work the review would judge."
+  review-scope/declared-scope)
 
 ;; Tool supervision
 (def ^{:stratum 0} evaluate-tool-use
