@@ -66,7 +66,7 @@
    :components {:extend [:workflow :dag-executor :event-stream]}}
 
   {:id :rn-03
-   :spec "work/rn-03-reliability-events.spec.edn"
+   :spec "work/done/rn-03-reliability-events.spec.edn"
    :title "Reliability & Repo Intelligence Event Schemas"
    :tier 1
    :depends-on []
@@ -75,7 +75,7 @@
 
   ;; ── Tier 2: Core Reliability ─────────────────────────
   {:id :rn-04
-   :spec "work/rn-04-sli-slo-engine.spec.edn"
+   :spec "work/done/rn-04-sli-slo-engine.spec.edn"
    :title "Feed SLI inputs from each run's event stream"
    :tier 2
    :depends-on [:rn-01 :rn-02 :rn-03]

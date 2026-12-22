@@ -193,7 +193,6 @@ The PR lifecycle (create, CI status, reviews, merge) runs against
 | medium | ● | unassigned | `pr-comment-monitoring.spec.edn` — PR Comment Monitoring — Autonomous Fix/Resolve Workflow | - |
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
-| medium | ● | unassigned | `rn-03-reliability-events.spec.edn` — RN-03: Define Reliability Metric Event Schemas | - |
 | medium | ● | unassigned | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
 | medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |
