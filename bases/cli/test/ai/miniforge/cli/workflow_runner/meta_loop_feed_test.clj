@@ -89,6 +89,13 @@
       (is (some? (:failure/class (first (:failure-events (store run))))))
       (is (contains? (computed-slis run) :SLI-6)))))
 
+(deftest ^{:stratum 1} an-interrupted-run-feeds-no-entry-test
+  (testing "given a pipeline interrupted mid-run → the run rethrows, and its cancellation adds no workflow or failure entry"
+    (let [run (harness/run-spec! (fn [& _] (throw (InterruptedException. "stopped"))) waited-cycle)]
+      (is (instance? InterruptedException (:thrown run)))
+      (is (empty? (:workflow-metrics (store run))))
+      (is (empty? (:failure-events (store run)))))))
+
 (deftest ^{:stratum 1} a-meta-loop-that-cannot-start-leaves-the-run-alone-test
   (testing "given a meta-loop context that throws when built → the run completes and returns its result"
     (let [run (harness/run-spec! (constantly completed-result)

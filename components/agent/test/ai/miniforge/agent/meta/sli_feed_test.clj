@@ -54,14 +54,13 @@
       (is (= [state nil]
              (sli-feed/process-event state (fx/workflow-event :some/unknown "wf-1")))))))
 
-;------------------------------------------------------------------------------ Layer 1
+(deftest ^{:stratum 0} failed-without-class-test
+  (testing "given :workflow/failed without :failure/class → no entry: an interrupted run's cancellation is not counted (N3 §3.21)"
+    (let [state (sli-feed/initial-state)]
+      (is (= [state nil]
+             (sli-feed/process-event state (fx/workflow-event :workflow/failed "wf-1")))))))
 
-(deftest ^{:stratum 1} sli-1-failed-without-class-test
-  (testing ":workflow/failed without :failure/class gives only a :workflow-metrics entry"
-    (let [[_ entries] (sli-feed/process-event (sli-feed/initial-state)
-                                              (fx/workflow-event :workflow/failed "wf-1"))]
-      (is (= #{:workflow-metrics} (entry-types entries)))
-      (is (= :failed (:status (entry-of-type :workflow-metrics entries)))))))
+;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} sli-6-with-class-test
   (testing ":workflow/failed with :failure/class also gives a :failure-events entry"

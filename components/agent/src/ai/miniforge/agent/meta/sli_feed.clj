@@ -3,11 +3,11 @@
   "Translate a run's events into metrics-store entries for the SLIs those
    events carry (N1 §5.5.2):
 
-   - SLI-1: :workflow/completed and :workflow/failed each give a
-     :workflow-metrics entry. :workflow/cancelled gives none (N3 §3.21:
-     consumers that count failures MUST NOT count cancellations).
-   - SLI-6: a :workflow/failed event with :failure/class also gives a
-     :failure-events entry.
+   - SLI-1: :workflow/completed and :workflow/failed with :failure/class
+     each give a :workflow-metrics entry. A cancellation gives none
+     (N3 §3.21), nor does a :workflow/failed without a class: only an
+     interrupted run publishes one.
+   - SLI-6: that :workflow/failed also gives a :failure-events entry.
    - SLI-4: the first :gate/passed or :gate/failed for a workflow id, phase
      and gate id gives a :gate-metrics entry; later evaluations of that gate
      in that phase give none. The phase is the event's :workflow/phase
@@ -55,13 +55,12 @@
                       {:status :completed :timestamp (:event/timestamp event)})]])
 
 (defn- ^{:stratum 1} translate-failed
-  "SLI-1, and SLI-6 when the event names the failure's class."
+  "SLI-1 and SLI-6 for a failure that names its class; none for one without."
   [state event]
-  (let [ts            (:event/timestamp event)
-        failure-class (:failure/class event)]
-    [state (cond-> [(feed-entry :workflow-metrics {:status :failed :timestamp ts})]
-             failure-class (conj (feed-entry :failure-events
-                                             {:failure/class failure-class :timestamp ts})))]))
+  (let [ts (:event/timestamp event)]
+    [state (when-let [failure-class (:failure/class event)]
+             [(feed-entry :workflow-metrics {:status :failed :timestamp ts})
+              (feed-entry :failure-events {:failure/class failure-class :timestamp ts})])]))
 
 (defn- ^{:stratum 1} translate-gate
   "SLI-4: an entry for the first evaluation of a gate in a phase of a

@@ -12,7 +12,9 @@
 the run's event stream through `agent/attach-run-stream!`, and unsubscribes in
 the run's `finally`. The run's `:workflow/completed`, `:workflow/failed` and
 gate events give the meta loop its SLI-1, SLI-6 and SLI-4 entries, translated
-and applied by the SLI feed and subscriber that #3221 and #3225 added.
+and applied by the SLI feed and subscriber that #3221 and #3225 added. An
+interrupted run, whose `:workflow/failed` carries no failure class, adds no
+entry: it is a cancellation, which N3 §3.21 leaves out of failure counts.
 
 `record-workflow-outcome!`, which the runner called once per run with a status
 and no failure class, is removed. The rn-04 spec moves to `work/done`.
@@ -37,11 +39,12 @@ returned-failure and the thrown paths. This PR connects them to the runner.
 | `agent/meta/loop.clj` | `attach-run-stream!` replaces `record-workflow-outcome!`. It subscribes the context's metrics store to a run stream and passes the reliability engine's configured windows, so the store keeps entries for the longest one |
 | `agent/interface.clj`, `agent/interface/meta.clj` | Export `attach-run-stream!`; drop `record-workflow-outcome!` |
 | `cli/workflow_runner.clj` | `attach-meta-loop-feed!` subscribes under `[::sli-feed workflow-id]` right after the run registers with the operator channel, inside the run's `try`. A failure to attach is swallowed, as the cycle trigger's is, so the meta loop cannot fail a run. The `finally` unsubscribes. `trigger-meta-loop-after-workflow!` takes no arguments and only runs the cycle |
+| `agent/meta/sli_feed.clj` | A `:workflow/failed` without `:failure/class` gives no entry. N3 §3.1 requires the class on every failure; the CLI publishes a failed event without one only for an interrupted run, a cancellation it has no cancel record to report as `:workflow/cancelled`. Before this PR only a returned run reached the outcome recorder, so attaching the feed would otherwise start counting interrupted runs as failures, against N3 §3.21 |
 | `cli/.../spec_run_harness.clj` | New: one spec-driven run with every collaborator outside the process stubbed, shared by the runner tests |
 | `cli/.../run_identity_test.clj` | Uses the shared harness instead of its own copy of the stubs |
-| `cli/.../meta_loop_feed_test.clj` | New: what one spec-driven run puts in the meta-loop store |
+| `cli/.../meta_loop_feed_test.clj` | New: what one spec-driven run puts in the meta-loop store, including none for an interrupted run |
 | `agent/.../loop_test.clj` | Run-stream tests for SLI-1, retention by the longest window and SLI-4 first-evaluation counting; the `record-workflow-outcome!` test is removed with the function |
-| `agent/.../sli_fixtures.clj`, `sli_feed_test.clj` | `gate-event` moves into the shared fixtures, for the loop tests to use |
+| `agent/.../sli_fixtures.clj`, `sli_feed_test.clj` | `gate-event` moves into the shared fixtures, for the loop tests to use; a failed event without a class now gives no entry |
 | `reliability/.../engine_test.clj`, `sli_test.clj` | Two docstrings named `record-workflow-outcome!` as the source of a workflow entry; they now name the SLI feed |
 | `work/` | rn-04 moves to `work/done`; `QUEUE.md` regenerated, which drops the reliability-taxonomy section rn-04 was alone in |
 
@@ -50,6 +53,9 @@ Behavior to note:
 - A cancelled run still skips the cycle trigger. Its terminal event gives no
   workflow entry (N3 §3.21), so the entries its earlier gate events added wait
   for the next run's cycle.
+- An interrupted run rethrows and adds no workflow or failure entry. The CLI
+  still publishes `:workflow/failed` for it, as before; only the meta loop's
+  count changes.
 - Each run subscribes under its own id and has its own reducer state, so two
   runs in one process count their gates separately.
 - The production context comes from `opsv-control/context`, which builds it
@@ -71,13 +77,16 @@ Behavior to note:
 
 - The changed namespaces: `agent.meta.loop-test`, `context-cycle-test`,
   `sli-subscriber-test`, `sli-feed-test`, `cli.workflow-runner.meta-loop-feed-test`,
-  `run-identity-test`, `reliability.engine-test` and `sli-test`: 42 tests,
-  139 assertions, 0 failures.
-- The agent component suite: 736 tests, 3719 assertions, 0 failures.
-- The CLI base suite: 789 tests, 3212 assertions, 0 failures.
+  `run-identity-test`, `reliability.engine-test` and `sli-test`: 43 tests,
+  141 assertions, 0 failures.
+- The agent component suite: 736 tests, 3718 assertions, 0 failures.
+- The CLI base suite: 790 tests, 3215 assertions, 0 failures.
 - With the `try` around `attach-meta-loop-feed!` removed,
   `a-meta-loop-that-cannot-start-leaves-the-run-alone-test` fails, so the
   test covers the guard.
+- With the feed's class check removed (the `translate-failed` of #3221),
+  `an-interrupted-run-feeds-no-entry-test` and `failed-without-class-test`
+  both fail.
 - clj-kondo reports 0 errors and 0 warnings on the changed files, and
   stratum lint passes on each.
 - Each commit is under the 200-line commit budget, and the PR is under 600.
