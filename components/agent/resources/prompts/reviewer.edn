@@ -249,6 +249,13 @@ only `:blocking` issues actually block the verdict.
 Findings outside the scope are out-of-scope — report them in
 `:review/out-of-scope-observations`, NOT in `:review/issues`.
 
+Code to Review shows only the files this change touched. A file under
+these paths that is not shown was left unchanged. That is not a finding
+unless the task requires a change in that file; then name the
+requirement. To check an unchanged file, read it with `context_read`.
+Do not ask for a file to be changed only so that it appears in the
+review.
+
 {% for path in review_scope %}- {{path|safe}}
 {% endfor %}
 {% endif %}{% if has_constraints %}## Constraints
