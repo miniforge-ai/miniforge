@@ -82,7 +82,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} thrown-failure-class
+(defn ^{:stratum 1} thrown-failure-class
   "The canonical failure class (N1 §5.3.3) of a run that threw THROWN,
    carried by THROWABLE. Nil when the run was interrupted: THROWABLE or a
    cause in its chain is an interruption, or THROWN is an anomaly made

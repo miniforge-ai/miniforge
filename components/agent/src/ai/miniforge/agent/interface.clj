@@ -719,15 +719,20 @@
      config       - optional {:reliability {} :degradation {}}"
   meta/create-meta-loop-context)
 
-(def ^{:stratum 0} record-workflow-outcome!
-  "Record a workflow completion for use in the next meta-loop cycle.
+(def ^{:stratum 0} attach-run-stream!
+  "Feed a run's event stream into the meta loop's metrics store: each
+   event's SLI entries (workflow outcomes, failure classes, first gate
+   attempts) are appended to ctx's :metrics-store, which keeps entries for
+   the longest window ctx's reliability engine computes.
 
    Arguments:
      ctx           - MetaLoopContext
-     workflow-id   - uuid
-     status        - :completed | :failed | :escalated
-     failure-class - optional :failure.class/* keyword"
-  meta/record-workflow-outcome!)
+     run-stream    - the run's event stream atom
+     subscriber-id - the subscription's id on run-stream
+
+   Returns subscriber-id; pass it to the event stream's unsubscribe! when
+   the run ends."
+  meta/attach-run-stream!)
 
 (def ^{:stratum 0} run-cycle-from-context!
   "Run one meta-loop cycle using the accumulated metrics in ctx.

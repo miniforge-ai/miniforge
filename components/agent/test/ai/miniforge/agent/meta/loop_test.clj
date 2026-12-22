@@ -21,11 +21,13 @@
 
    Tests the full closed-loop cycle: reliability → diagnosis → improvement.
 
-   Layer 0: Test factories
-   Layer 1: Tests"
+   Layer 0: Test factories and expected values
+   Layer 1: Run-stream helpers; cycle tests
+   Layer 2: Run-stream tests"
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.meta.loop :as meta-loop]
+   [ai.miniforge.agent.meta.sli-fixtures :as fx]
    [ai.miniforge.reliability.interface :as rel]
    [ai.miniforge.improvement.interface :as imp]
    [ai.miniforge.event-stream.interface.stream :as stream]))
@@ -65,9 +67,69 @@
     :improvement-pipeline (imp/create-pipeline)
     :event-stream stream}))
 
+(def ^{:stratum 0} ^:private stale-entry-age-ms
+  "Two hours: older than an :1h window, inside a :7d one."
+  (* 2 60 60 1000))
+
+(def ^{:stratum 0} ^:private only-the-new-entry
+  "The store's workflow entries when the stale one was dropped: the run's own."
+  1)
+
+(def ^{:stratum 0} ^:private stale-and-new-entries
+  "The store's workflow entries when the stale one was kept beside the run's."
+  2)
+
+(def ^{:stratum 0} ^:private no-first-attempt-passed
+  "SLI-4 when every gate's first evaluation in its phase failed."
+  0.0)
+
+(def ^{:stratum 0} ^:private half-of-first-attempts-passed
+  "SLI-4 when one of two first evaluations passed."
+  0.5)
+
+(def ^{:stratum 0} ^:private every-first-attempt-passed
+  "SLI-4 when every gate's first evaluation in its phase passed."
+  1.0)
+
+(def ^{:stratum 0} ^:private one-first-evaluation
+  "Gate entries when every evaluation was of one gate, in one phase of one
+   workflow: only its first counts."
+  1)
+
+(def ^{:stratum 0} ^:private two-first-evaluations
+  "Gate entries when one gate was first evaluated twice: in two phases of
+   one workflow, or by two workflows."
+  2)
+
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Tests
+(defn- ^{:stratum 1} gate-results-after
+  "The gate entries in the store, and the SLI-4 value its reliability engine
+   computes, after GATE-EVENTS are published on a run stream attached to a
+   fresh context."
+  [gate-events]
+  (let [ctx        (meta-loop/create-meta-loop-context (make-stream))
+        run-stream (make-stream)]
+    (meta-loop/attach-run-stream! ctx run-stream ::run)
+    (run! #(stream/publish! run-stream %) gate-events)
+    (let [store @(:metrics-store ctx)
+          slis  (:slis (rel/compute-cycle! (:reliability-engine ctx) store))]
+      {:gate-entries (count (:gate-metrics store))
+       :sli-4 (some #(when (= :SLI-4 (:sli/name %)) (:sli/value %)) slis)})))
+
+(defn- ^{:stratum 1} workflow-entries-after-run-event
+  "How many workflow entries the store of a context whose reliability
+   engine computes WINDOWS holds after a run's completed event, when it
+   already held one entry `stale-entry-age-ms` old."
+  [windows]
+  (let [ctx        (meta-loop/create-meta-loop-context (make-stream) {:reliability {:windows windows}})
+        run-stream (make-stream)
+        stale-at   (java.util.Date. (- (System/currentTimeMillis) stale-entry-age-ms))]
+    (swap! (:metrics-store ctx) update :workflow-metrics conj {:status :completed :timestamp stale-at})
+    (meta-loop/attach-run-stream! ctx run-stream ::run)
+    (stream/publish! run-stream (fx/workflow-event :workflow/completed "wf-1"))
+    (count (:workflow-metrics @(:metrics-store ctx)))))
+
 (deftest ^{:stratum 1} meta-loop-cycle-test
   (testing "full meta-loop cycle with unhealthy metrics"
     (let [stream (make-stream)
@@ -138,14 +200,38 @@
       (is (= 2 (:cycle-number r2)))
       (is (= 3 (:cycle-number r3))))))
 
-(deftest ^{:stratum 1} meta-loop-context-records-workflow-outcomes-test
-  (testing "context metrics store accumulates workflow outcomes and failures"
-    (let [ctx (meta-loop/create-meta-loop-context (make-stream))]
-      (meta-loop/record-workflow-outcome! ctx #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" :completed)
-      (meta-loop/record-workflow-outcome! ctx
-                                          #uuid "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-                                          :failed
-                                          :failure.class/timeout)
-      (let [metrics-store @(:metrics-store ctx)]
-        (is (= 2 (count (:workflow-metrics metrics-store))))
-        (is (= 1 (count (:failure-events metrics-store))))))))
+(deftest ^{:stratum 1} run-stream-feeds-the-metrics-store-test
+  (testing "given a run stream attached to the context → its terminal events land in the store and SLI-1 computes from them"
+    (let [ctx        (meta-loop/create-meta-loop-context (make-stream))
+          run-stream (make-stream)]
+      (meta-loop/attach-run-stream! ctx run-stream ::run)
+      (stream/publish! run-stream (fx/workflow-event :workflow/completed "wf-1"))
+      (stream/publish! run-stream (fx/workflow-event :workflow/failed "wf-2"
+                                                     :failure/class :failure.class/timeout))
+      (let [store @(:metrics-store ctx)]
+        (is (= [:completed :failed] (mapv :status (:workflow-metrics store))))
+        (is (= [:failure.class/timeout] (mapv :failure/class (:failure-events store))))
+        (is (some #{:SLI-1}
+                  (map :sli/name (:slis (rel/compute-cycle! (:reliability-engine ctx) store)))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} run-stream-keeps-entries-for-the-engines-longest-window-test
+  (testing "given a two-hour-old entry → an :1h engine's store drops it at the next event, an :1h and :7d engine's store keeps it"
+    (is (= only-the-new-entry (workflow-entries-after-run-event [:1h])))
+    (is (= stale-and-new-entries (workflow-entries-after-run-event [:1h :7d])))))
+
+(deftest ^{:stratum 2} run-stream-counts-each-gates-first-evaluation-in-a-phase-test
+  (testing "given a gate that fails and then passes in one phase → one entry, and SLI-4 counts the failure"
+    (is (= {:gate-entries one-first-evaluation :sli-4 no-first-attempt-passed}
+           (gate-results-after [(fx/gate-event :gate/failed "wf-1" :lint :workflow/phase :implement)
+                                (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)]))))
+  (testing "given :lint passing in implement and failing its first evaluation in verify → two entries, half passed"
+    (is (= {:gate-entries two-first-evaluations :sli-4 half-of-first-attempts-passed}
+           (gate-results-after [(fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)
+                                (fx/gate-event :gate/failed "wf-1" :lint :workflow/phase :verify)
+                                (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :verify)]))))
+  (testing "given two workflow ids that each pass the same gate first → two entries, all passed"
+    (is (= {:gate-entries two-first-evaluations :sli-4 every-first-attempt-passed}
+           (gate-results-after [(fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)
+                                (fx/gate-event :gate/passed "wf-2" :lint :workflow/phase :implement)])))))

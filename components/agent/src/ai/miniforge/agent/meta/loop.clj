@@ -5,10 +5,11 @@
    Wires the complete closed loop:
      reliability → diagnosis → improvement → evaluation → deployment → learning
 
-   Layer 0: Cycle context, pipeline stages and cycle results
+   Layer 0: Cycle context, pipeline stages, cycle results and the run-stream feed
    Layer 1: Context from an event stream; one pass of the pipeline
    Layer 2: Context constructor and the meta-loop cycle (stateful)"
   (:require
+   [ai.miniforge.agent.meta.sli-subscriber :as sli-subscriber]
    [ai.miniforge.reliability.interface :as reliability]
    [ai.miniforge.diagnosis.interface :as diagnosis]
    [ai.miniforge.improvement.interface :as improvement]
@@ -101,20 +102,19 @@
      :cycle/degradation-mode degradation-mode
      :cycle/recommendation recommendation}))
 
-(defn ^{:stratum 0} record-workflow-outcome!
-  "Record a workflow completion for use in the next meta-loop cycle."
-  [ctx workflow-id status & [failure-class]]
-  (let [now (java.util.Date.)]
-    (swap! (:metrics-store ctx) update :workflow-metrics conj
-           {:workflow/id workflow-id
-            :status status
-            :timestamp now})
-    (when failure-class
-      (swap! (:metrics-store ctx) update :failure-events conj
-             {:failure/class failure-class
-              :workflow/id workflow-id
-              :timestamp now})))
-  nil)
+(defn ^{:stratum 0} attach-run-stream!
+  "Append the SLI entries of each event on RUN-STREAM, a run's event
+   stream, to CTX's metrics store, which the next cycles compute from.
+   The store keeps entries for the longest window CTX's reliability engine
+   computes. The engine's :config holds its windows merged over the
+   reliability defaults, which that component does not expose otherwise.
+   Returns SUBSCRIBER-ID; pass it to the event stream's `unsubscribe!`
+   when the run ends."
+  [ctx run-stream subscriber-id]
+  (sli-subscriber/subscribe-to-run! run-stream
+                                    (:metrics-store ctx)
+                                    subscriber-id
+                                    (get-in ctx [:reliability-engine :config :windows])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
