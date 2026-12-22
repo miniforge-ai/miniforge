@@ -18,7 +18,8 @@
 (ns ai.miniforge.phase-software-factory.review-task
   "The reviewer's task, built from the execution context: the implement
    artifact (from the phase result, or rebuilt from the worktree), the
-   verify summary, knowledge context, behavior addendum and Codex landings.
+   change's diff against its base, the verify summary, knowledge context,
+   behavior addendum and Codex landings.
    Split out of `review` (rule 210 layer budget)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -26,6 +27,7 @@
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.messages :as messages]
+   [ai.miniforge.phase-software-factory.task-base :as task-base]
    [ai.miniforge.agent.interface :as agent]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -107,18 +109,9 @@
   (let [outer-artifact     (:artifact implement-phase-result)
         inner-artifact     (get-in implement-phase-result [:result :artifact])
         inner-output       (get-in implement-phase-result [:result :output])
-        worktree-path      (or (get ctx :execution/worktree-path)
-                               (get ctx :worktree-path))
-        base-branch        (or (get-in ctx [:execution/environment-metadata :base-branch])
-                               (get-in ctx [:execution/opts :branch])
-                               (get-in ctx [:execution/input :branch]))
-        base-refs          (cond-> []
-                             (get-in ctx [:execution/environment-metadata :base-sha])
-                             (conj (get-in ctx [:execution/environment-metadata :base-sha]))
-                             base-branch
-                             (conj (str "origin/" base-branch) base-branch))
+        worktree-path      (task-base/worktree-path ctx)
         worktree-artifact  (when worktree-path
-                             (or (agent/collect-worktree-files worktree-path base-refs)
+                             (or (agent/collect-worktree-files worktree-path (task-base/base-refs ctx))
                                  (agent/collect-written-files (agent/empty-snapshot)
                                                               worktree-path)))]
     (or
@@ -160,6 +153,7 @@
         codex-outcome (codex-pin/landings-outcome :review (get-in ctx [:execution/logger]))
         codex-landings (:text codex-outcome)
         changed-paths (changed-file-paths artifact)
+        diff (task-base/base-diff ctx changed-paths)
         behavior-addendum (phase/load-and-filter-behaviors
                             :review {:task     {:task/intent (:intent input)}
                                      :artifact {:artifact/paths changed-paths}})
@@ -185,6 +179,9 @@
                (assoc :task/behavior-addendum behavior-addendum)
                codex-landings
                (assoc :task/codex-landings codex-landings)
+               ;; Lets the reviewer tell the change's code from the base's.
+               diff
+               (assoc :task/base-diff diff)
                ;; Implement's gates passed with these; a warning never
                ;; denies, so review is where one is judged against the code.
                (seq (:phase/gate-warnings implement-phase-result))
