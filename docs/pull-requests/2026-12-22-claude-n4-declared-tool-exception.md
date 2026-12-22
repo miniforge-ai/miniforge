@@ -54,6 +54,21 @@ hand. Review of the draft found four things, fixed here:
 - The draft recorded the version in a note under the title. N4 records each
   version in its Version History list, so the entry is there instead.
 
+PR review then changed two things:
+
+- Item 1 said reading the declaration at the base commit means the task
+  "cannot change which tool runs". The gate runs the declared command in the
+  task's checkout, so the command line is fixed but a repository-local tool's
+  own code (for `bb lint:kondo-files`, `bb.edn` and `tasks/lint.clj`) is read
+  from the checkout. Item 1 now claims only what is true: the task cannot
+  change the declaration. Whether the tool's code must also come from the base
+  commit is open on the PR.
+- Item 2 forbade every side effect, which made `bb lint:kondo-files`
+  nonconformant: it builds a clj-kondo cache in a temporary directory and
+  deletes it after. Item 2 now allows a temporary file outside the checkout
+  that the tool removes before it returns, and the same wording is in
+  `policy-gate-compiler.spec.edn`.
+
 ## Changes in Detail
 
 | File | Change |

@@ -543,8 +543,10 @@ repository declares (today the `:lint` capability's `:lint/linters` in
 capability is a declared-tool capability, and:
 
 1. It MUST read the declaration naming the tool at the task's base commit, so the
-   task under the gate cannot change which tool runs.
-2. It MUST NOT write to the checkout and MUST have no other side effects.
+   task under the gate cannot change the declaration.
+2. It MUST NOT write to the checkout. A temporary file it creates MUST be outside
+   the checkout and removed before it returns. It MUST have no other side
+   effects.
 3. Its determinism means equal results for identical artifacts, checkout, base
    commit and tool.
 4. A missing tool, or one that errors or times out, is a rule failure under §3.5.1
