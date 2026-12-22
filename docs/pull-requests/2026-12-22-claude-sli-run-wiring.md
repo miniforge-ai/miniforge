@@ -83,16 +83,20 @@ Behavior to note:
 | Only the first evaluation of a gate in a phase of a workflow id adds a gate entry | `loop-test/run-stream-counts-each-gates-first-evaluation-in-a-phase-test` (SLI-4 of 0.0, 0.5 and 1.0 for the spec's three cases), and the feed tests from #3221 |
 | Each spec-driven run is counted once | `meta-loop-feed-test/a-completed-run-feeds-one-workflow-entry-test` |
 | A run's stream is unsubscribed when the run ends | `meta-loop-feed-test/events-after-the-run-reach-no-store-test` |
-| The store drops entries older than the longest configured window | `loop-test/run-stream-keeps-entries-for-the-engines-longest-window-test`, `sli-subscriber-test/expired-entries-dropped-from-every-vector-test` |
+| The store drops entries older than the longest configured window | `loop-test/run-stream-keeps-entries-for-the-engines-longest-window-test`, and `sli-subscriber-test/expired-entries-dropped-from-every-vector-test` from #3235 |
 
 ## Testing plan
 
-- The changed namespaces: `agent.meta.loop-test`, `context-cycle-test`,
-  `sli-subscriber-test`, `sli-feed-test`, `cli.workflow-runner.meta-loop-feed-test`,
-  `run-identity-test`, `reliability.engine-test` and `sli-test`: 44 tests,
-  145 assertions, 0 failures.
+- The changed namespaces (`agent.meta.loop-test`, `sli-feed-test`,
+  `cli.workflow-runner.meta-loop-feed-test`, `run-identity-test`,
+  `reliability.engine-test`, `sli-test`, `config.user-defaults-test`,
+  `cli.config-schema-test` and `config-schema-source-scan-test`) plus
+  `sli-subscriber-test`, whose store prune this builds on: 54 tests,
+  216 assertions, 0 failures.
+- With the config read ignored, `the-cycle-wait-comes-from-config-test`
+  fails.
 - The agent component suite: 737 tests, 3720 assertions, 0 failures.
-- The CLI base suite: 790 tests, 3217 assertions, 0 failures.
+- The CLI base suite: 791 tests, 3220 assertions, 0 failures.
 - With the `try` around `attach-meta-loop-feed!` removed,
   `a-meta-loop-that-cannot-start-leaves-the-run-alone-test` fails, so the
   test covers the guard.
@@ -119,7 +123,7 @@ results and failure classes from the first spec-driven run after deploy.
 - rn-04 spec, now `work/done/rn-04-sli-slo-engine.spec.edn`; cut to this gap in #2974
 - #3221 translates a run's events into SLI entries
 - #3225 applies them to the metrics store
-- The store-prune PR, which this builds on, drops expired entries from every vector in the store
+- #3235, which this builds on, drops expired entries from every vector in the store
 - #3226 puts the failure class on a spec-driven run's failed event
 - #3229 moved the context cycle out of the meta-loop namespace
 
