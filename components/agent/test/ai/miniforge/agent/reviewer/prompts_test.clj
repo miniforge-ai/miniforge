@@ -142,6 +142,22 @@
       (is (re-find #":review/out-of-scope-observations" prompt)
           "must instruct the LLM where to put out-of-scope findings")))
 
+  (testing "Scope section says an unchanged in-scope file is not a finding and can be read"
+    ;; The artifact carries only the files the change touched. Without this,
+    ;; a reviewer reported planned files it could not see as missing, and the
+    ;; implementer edited them only so they would appear in the review.
+    (let [prompt (reviewer-prompts/build-review-prompt
+                   {:task/title "Test"
+                    :task/intent {:type :refactor
+                                  :scope ["components/foo/src"]}
+                    :task/artifact {:code/files [{:path "components/foo/src/a.clj"
+                                                  :content "(def x 1)"
+                                                  :action :modify}]}})]
+      (is (re-find #"left unchanged" prompt))
+      (is (re-find #"context_read" prompt)
+          "the full-body prompt must name the read tool, not only the shed manifest")
+      (is (re-find #"Do not ask for a file to be changed only so that it appears" prompt))))
+
   (testing "build-review-prompt raises when no scope signal is present"
     ;; PR #1039: missing scope is a programmer error, not a quiet fallback.
     (is (thrown? IllegalArgumentException
