@@ -51,15 +51,24 @@
 
 ;; Meta-loop context — process-scoped, accumulates metrics across workflows
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
-  "Record workflow outcome and run a background meta-loop cycle.
-   Failures are swallowed — the meta-loop must never crash the workflow runner."
-  [workflow-id status failure-class]
+  "Run a background meta-loop cycle over the metrics the meta loop holds,
+   which the run's own events have already fed through the subscription
+   `run-workflow-from-spec!` attaches. Failures are swallowed — the
+   meta-loop must never crash the workflow runner."
+  []
   (future
     (try
-      (let [ctx (control/meta-loop-context!)]
-        (agent/record-workflow-outcome! ctx workflow-id status failure-class)
-        (agent/run-cycle-from-context! ctx))
+      (agent/run-cycle-from-context! (control/meta-loop-context!))
       (catch Exception _e nil))))
+
+(defn- ^{:stratum 0} attach-meta-loop-feed!
+  "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
+   under SUBSCRIBER-ID. Failures are swallowed — the meta-loop must never
+   crash the workflow runner."
+  [event-stream subscriber-id]
+  (try
+    (agent/attach-run-stream! (control/meta-loop-context!) event-stream subscriber-id)
+    (catch Exception _e nil)))
 
 ;; Workflow interface resolution and pipeline helpers
 (defn- ^{:stratum 0} enqueue-workflow-gc-best-effort!
@@ -236,6 +245,9 @@
           ;; Control state the governed operator channel flips for
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
+          ;; The meta loop's subscription to this run's events, which feed
+          ;; its SLI metrics. Removed in the finally below.
+          sli-subscriber [::sli-feed workflow-id]
           ;; Create workflow-specific LLM client for execution
           llm-client (context/client-for-mode
                       mode (context/create-llm-client workflow spec quiet backend-override
@@ -281,6 +293,7 @@
         ;; its cleanups even if registration fails. The consumer is
         ;; process-scoped; this workflow only registers its live handles.
         (control/register-workflow-control! workflow-id control-state event-stream)
+        (attach-meta-loop-feed! event-stream sli-subscriber)
         (when-not quiet
           (display/print-workflow-header (keyword (str "adhoc-" (hash spec))) "adhoc" quiet))
         (dashboard/print-dashboard-status! quiet)
@@ -301,14 +314,16 @@
                                            :usage-ledger usage-ledger})
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
-          ;; Trigger meta-loop learning cycle in background. A cancel is
-          ;; neither outcome, and counting it as a failure would skew the
-          ;; learning (N3: consumers that count failures do not count it).
+          ;; Run a meta-loop learning cycle in the background. A cancel is
+          ;; neither outcome: its terminal event adds no workflow entry (N3:
+          ;; consumers that count failures do not count it), and the entries
+          ;; its earlier events added wait for the next run's cycle.
           (when-not (= :cancelled status)
-            (trigger-meta-loop-after-workflow! workflow-id status nil))
+            (trigger-meta-loop-after-workflow!))
           result)
         (finally
           (progress-cleanup)
+          (es/unsubscribe! event-stream sli-subscriber)
           (control/release-workflow-control! workflow-id)
           ;; Schedule deferred GC for this workflow's scratch ref — in finally
           ;; so it fires on both normal completion and exception exit paths.
