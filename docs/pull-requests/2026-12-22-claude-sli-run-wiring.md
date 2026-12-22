@@ -38,15 +38,15 @@ returned-failure and the thrown paths. This PR connects them to the runner.
 |------|--------|
 | `agent/meta/loop.clj` | `attach-run-stream!` replaces `record-workflow-outcome!`. It subscribes the context's metrics store to a run stream and passes the reliability engine's configured windows, so the store keeps entries for the longest one |
 | `agent/interface.clj`, `agent/interface/meta.clj` | Export `attach-run-stream!`; drop `record-workflow-outcome!` |
-| `cli/workflow_runner.clj` | `attach-meta-loop-feed!` subscribes under `[::sli-feed workflow-id]` right after the run registers with the operator channel, inside the run's `try`. A failure to attach is swallowed, as the cycle trigger's is, so the meta loop cannot fail a run. The `finally` unsubscribes. `trigger-meta-loop-after-workflow!` takes no arguments, runs the cycle and waits up to `control/meta-loop-cycle-wait-ms` for it. Before, the cycle was a future nothing waited on, and `finish!` calls `System/exit 1` right after a failed run, so a one-shot process could exit before its cycle finished. A run that throws a classified failure also starts the cycle, then rethrows the same exception: its failed event has fed an entry, and in a one-shot process the store is lost once the process exits, so no later cycle would evaluate it |
-| `cli/workflow_runner/control.clj` | `meta-loop-cycle-wait-ms`, 5 s, beside `meta-loop-context!`. A constant in the runner itself would raise the trigger a stratum and give the runner a fourth layer (SL003) |
+| `cli/workflow_runner.clj` | `attach-meta-loop-feed!` subscribes under `[::sli-feed workflow-id]` right after the run registers with the operator channel, inside the run's `try`. A failure to attach is swallowed, as the cycle trigger's is, so the meta loop cannot fail a run. The `finally` unsubscribes. `trigger-meta-loop-after-workflow!` takes no arguments, runs the cycle and waits up to `(control/meta-loop-cycle-wait-ms)` for it. Before, the cycle was a future nothing waited on, and `finish!` calls `System/exit 1` right after a failed run, so a one-shot process could exit before its cycle finished. A run that throws a classified failure also starts the cycle, then rethrows the same exception: its failed event has fed an entry, and in a one-shot process the store is lost once the process exits, so no later cycle would evaluate it |
+| `cli/workflow_runner/control.clj` | `meta-loop-cycle-wait-ms` reads `[:workflow :meta-loop-cycle-wait-ms]` from the merged user config, and falls back to `default-meta-loop-cycle-wait-ms`, 5 s, when that is not a positive integer. It sits beside `meta-loop-context!`; in the runner itself it would raise the trigger a stratum and give the runner a fourth layer (SL003) |
+| `cli/.../config-schema.edn`, both `default-user-config` files | The new key is typed `:integer` in the user-config schema and ships at 5000, as `[:workflow :max-concurrent-test-runs]` does |
 | `cli/workflow_runner/execution.clj` | `thrown-failure-class` is public, so the runner starts a cycle for exactly the throws whose failed event names a class |
-| `agent/meta/sli_subscriber.clj` | Each append drops expired entries from every vector in the store, not only the vectors it appended to. Diagnosis counts every failure event the store holds, with no window, so failures older than the longest window kept producing recurring-failure diagnoses while later runs completed |
 | `agent/meta/sli_feed.clj` | A `:workflow/failed` without `:failure/class` gives no entry. N3 §3.1 requires the class on every failure; the CLI publishes a failed event without one only for an interrupted run, a cancellation it has no cancel record to report as `:workflow/cancelled`. Before this PR only a returned run reached the outcome recorder, so attaching the feed would otherwise start counting interrupted runs as failures, against N3 §3.21 |
 | `cli/.../spec_run_harness.clj` | New: one spec-driven run with every collaborator outside the process stubbed, shared by the runner tests |
 | `cli/.../run_identity_test.clj` | Uses the shared harness instead of its own copy of the stubs |
-| `cli/.../meta_loop_feed_test.clj` | New: what one spec-driven run puts in the meta-loop store, including none for an interrupted run, and the cycles a returned, thrown or interrupted run starts, counted with the runner's own trigger the moment the run returns or throws |
-| `agent/.../sli_subscriber_test.clj` | A completed run's entry drops an expired failure event |
+| `cli/.../meta_loop_feed_test.clj` | New: what one spec-driven run puts in the meta-loop store, including none for an interrupted run, the configured cycle wait and its fallback, and the cycles a returned, thrown or interrupted run starts, counted with the runner's own trigger the moment the run returns or throws |
+| `config/.../user_defaults_test.clj` | The shipped default wait is 5000 |
 | `agent/.../loop_test.clj` | Run-stream tests for SLI-1, retention by the longest window and SLI-4 first-evaluation counting; the `record-workflow-outcome!` test is removed with the function |
 | `agent/.../sli_fixtures.clj`, `sli_feed_test.clj` | `gate-event` moves into the shared fixtures, for the loop tests to use; a failed event without a class now gives no entry |
 | `reliability/.../engine_test.clj`, `sli_test.clj` | Two docstrings named `record-workflow-outcome!` as the source of a workflow entry; they now name the SLI feed |
@@ -62,9 +62,10 @@ Behavior to note:
   the meta loop's count changes.
 - A run that throws any other failure starts the cycle, as a returned run
   does, and the runner rethrows the original exception.
-- A run that starts a cycle waits for it, up to 5 s, before it returns or
+- A run that starts a cycle waits for it, up to
+  `[:workflow :meta-loop-cycle-wait-ms]` (5 s by default), before it returns or
   rethrows. A cycle computes over the in-process store and calls no model, so
-  the wait is normally short. A cycle still running at 5 s carries on in the
+  the wait is normally short. A cycle still running then carries on in the
   background, as every cycle did before; a cycle that fails is swallowed, as
   before.
 - Each run subscribes under its own id and has its own reducer state, so two
@@ -99,8 +100,7 @@ Behavior to note:
   `an-interrupted-run-feeds-no-entry-test` and `failed-without-class-test`
   both fail.
 - With the runner's catch removed, `a-thrown-run-feeds-a-failed-entry-test`
-  fails on its cycle count. With the old prune, which cut only the vectors an
-  event appended to, `expired-entries-dropped-from-every-vector-test` fails.
+  fails on its cycle count.
 - With the trigger's wait removed (the cycle a future nothing waits on),
   `meta-loop-feed-test` fails in each of 5 rounds in one JVM; with the wait,
   all 5 rounds pass.
@@ -110,7 +110,8 @@ Behavior to note:
 
 ## Deployment plan
 
-No migration or configuration. The meta loop's SLIs start counting gate
+No migration. `[:workflow :meta-loop-cycle-wait-ms]` is optional; without it
+a run waits up to 5 s for its cycle. The meta loop's SLIs start counting gate
 results and failure classes from the first spec-driven run after deploy.
 
 ## Related
@@ -118,6 +119,7 @@ results and failure classes from the first spec-driven run after deploy.
 - rn-04 spec, now `work/done/rn-04-sli-slo-engine.spec.edn`; cut to this gap in #2974
 - #3221 translates a run's events into SLI entries
 - #3225 applies them to the metrics store
+- The store-prune PR, which this builds on, drops expired entries from every vector in the store
 - #3226 puts the failure class on a spec-driven run's failed event
 - #3229 moved the context cycle out of the meta-loop namespace
 

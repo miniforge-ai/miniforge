@@ -22,12 +22,13 @@
    computes from the run's entry.
 
    Layer 0: results and store readers
-   Layer 1: run-returning; tests that call the harness directly
+   Layer 1: run-returning; tests that call the harness or read the cycle wait
    Layer 2: tests that call run-returning"
   (:require
    [ai.miniforge.cli.workflow-runner :as sut]
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.reliability.interface :as rel]
    [ai.miniforge.workflow.interface :as workflow]
@@ -48,6 +49,14 @@
   "The meta-loop cycles the runner starts after a run that does not cancel:
    one, finished before the run returns or rethrows its outcome."
   1)
+
+(def ^{:stratum 0} ^:private configured-wait-ms
+  "A cycle wait an operator sets, unlike the default."
+  250)
+
+(def ^{:stratum 0} ^:private non-positive-wait-ms
+  "A cycle wait the runner does not use."
+  0)
 
 (def ^{:stratum 0} ^:private runner-cycle
   "The runner's own meta-loop cycle trigger, in place of the harness's stub."
@@ -95,6 +104,14 @@
       (is (empty? (:workflow-metrics (store run))))
       (is (empty? (:failure-events (store run))))
       (is (empty? (cycles run))))))
+
+(deftest ^{:stratum 1} the-cycle-wait-comes-from-config-test
+  (testing "given a positive [:workflow :meta-loop-cycle-wait-ms] → the runner waits that long"
+    (with-redefs [config/load-merged-config (constantly {:workflow {:meta-loop-cycle-wait-ms configured-wait-ms}})]
+      (is (= configured-wait-ms (control/meta-loop-cycle-wait-ms)))))
+  (testing "given a wait that is not positive → the default"
+    (with-redefs [config/load-merged-config (constantly {:workflow {:meta-loop-cycle-wait-ms non-positive-wait-ms}})]
+      (is (= @#'control/default-meta-loop-cycle-wait-ms (control/meta-loop-cycle-wait-ms))))))
 
 (deftest ^{:stratum 1} a-meta-loop-that-cannot-start-leaves-the-run-alone-test
   (testing "given a meta-loop context that throws when built → the run completes and returns its result"

@@ -58,7 +58,7 @@
   []
   (try
     (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!)))
-           control/meta-loop-cycle-wait-ms nil)
+           (control/meta-loop-cycle-wait-ms) nil)
     (catch java.util.concurrent.ExecutionException _failed nil)
     (catch InterruptedException _interrupted
       (.interrupt (Thread/currentThread)))))
