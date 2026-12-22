@@ -71,10 +71,11 @@ squash merge lands only the final state.
 
 ## Testing plan
 
-The agent component's suite at the last commit. `context-cycle-test` fails
-if `run-cycle-from-context!` passes the cycle anything other than the
-store's metrics: with an empty metrics map the first `testing` block finds
-no SLIs.
+The agent component's suite at the last commit: 733 tests, 3706
+assertions, 0 failures. `loop-test` and `context-cycle-test` also pass at
+each earlier commit. `context-cycle-test` fails if `run-cycle-from-context!`
+passes the cycle anything other than the store's metrics: with an empty
+metrics map the first `testing` block finds no SLIs.
 
 ## Deployment plan
 
@@ -90,4 +91,4 @@ removes `record-workflow-outcome!`.
 
 - [x] Each commit passes the stratum lint and the commit budget
 - [x] `context-cycle-test` fails with the store ignored
-- [ ] Agent suite green at the last commit
+- [x] Agent suite green at the last commit
