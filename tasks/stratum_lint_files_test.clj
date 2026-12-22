@@ -28,7 +28,8 @@
    [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing run-tests]])
+   [clojure.test :refer [deftest is testing run-tests]]
+   [task-messages :as msg])
   (:refer-clojure :exclude [run!]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -151,7 +152,9 @@
           (is (= 1 exit)
               (str "lint:stratum-files on an over-budget file should exit 1; file: " path))
           (is (str/includes? out "SL003")
-              (str "stdout should contain SL003; got: " (pr-str out))))
+              (str "stdout should contain SL003; got: " (pr-str out)))
+          (is (str/includes? out (msg/t :stratum/findings-remain))
+              "stdout should explain that relabelling cannot clear SL003"))
         (finally
           (fs/delete-tree dir))))))
 
@@ -159,10 +162,12 @@
   (testing "fixable-only file (SL001) → exit 0 and file contains ^{:stratum metadata"
     (let [{:keys [dir path]} (write-fixture! fixable-file-content ".clj")]
       (try
-        (let [{:keys [exit]} (run-task path)
-              fixed-content   (slurp path)]
+        (let [{:keys [exit out]} (run-task path)
+              fixed-content       (slurp path)]
           (is (zero? exit)
               (str "lint:stratum-files on a fixable file should exit 0; file: " path))
+          (is (not (str/includes? out (msg/t :stratum/findings-remain)))
+              "a check that passes prints no findings explanation")
           (is (str/includes? fixed-content "^{:stratum")
               (str "fixed file should contain ^{:stratum metadata; got:\n" fixed-content)))
         (finally

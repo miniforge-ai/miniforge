@@ -108,10 +108,15 @@
 
 (defn- ^{:stratum 1} run-check-step!
   "Plain check over `files` for `lint-files!`: prints stratum-lint's
-   output, then exits 1 when stratum-lint exits 1 (findings remain, or
-   the Clojure CLI failed) and 2 on any other nonzero exit."
+   output, under the same explanation `post-fix-lint!` gives when
+   stratum-lint exits 1 with findings printed, then exits 1 when
+   stratum-lint exits 1 (findings remain, or the Clojure CLI failed) and
+   2 on any other nonzero exit. The `:lint` gate hands this output to the
+   implementer as its repair instruction."
   [files]
   (let [{:keys [exit out err]} (stratum-lint-subprocess :check files)]
+    (when (and (= 1 exit) (not (str/blank? out)))
+      (println (msg/t :severity/error) (msg/t :stratum/findings-remain)))
     (when-not (str/blank? out) (println out))
     (when-not (str/blank? err) (binding [*out* *err*] (println err)))
     (when-not (zero? exit)
