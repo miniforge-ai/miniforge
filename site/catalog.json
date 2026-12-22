@@ -71,7 +71,7 @@
         "aider-ai-aider-repomap-symbol-pagerank"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-22T17:00:35+00:00"
     },
     {
       "id": "897825f791b8dfc8b71fdc6c",
@@ -143,7 +143,7 @@
         "aider-ai-aider-linter-contextual-diagnostics"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-22T17:00:35+00:00"
     },
     {
       "id": "22c33b9a504f91aca92fb8da",
@@ -214,7 +214,7 @@
         "microsoft-magentic-ui-quicksand-session-mount-rollback"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-22T17:00:35+00:00"
     },
     {
       "id": "58bac860822ec3b330f65683",
@@ -285,7 +285,7 @@
         "microsoft-magentic-ui-fara-session-state-checkpoint"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:22:19+00:00"
+      "last_seen": "2026-12-22T17:00:35+00:00"
     },
     {
       "id": "bac9fed77abff9e4ce4ef1bf",
@@ -2028,62 +2028,63 @@
     {
       "id": "0c6d7ea2b735c35e16c19a85",
       "repo": "0sec-labs/0security",
-      "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
-      "title": "Pytest fixture and marker for CLI-backed evaluations",
-      "mechanism": "Registers a CLI command option and ini setting, configures the package when a command is supplied, and exposes a client fixture and an evaluation-test marker.",
-      "benefit": "Offers a pattern for integrating CLI-backed evaluations into an existing pytest workflow.",
+      "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+      "title": "Pytest CLI configuration and evaluation fixture",
+      "mechanism": "A pytest plugin registers a CLI option, an ini setting and an evaluation marker. It configures the package when a CLI command is supplied and exposes a fixture that returns a client using that command or the default client.",
+      "benefit": "Offers a reusable way to configure and select CLI-backed evaluation tests within pytest.",
       "conditions": [
-        "The package and pytest plugin must be available to pytest, and a usable CLI must be configured or available through the client defaults.",
-        "The command-line option takes precedence over the ini value when both are nonempty."
+        "Requires pytest and an installed or otherwise loaded plugin.",
+        "A usable CLI and client configuration are needed to run CLI-backed evaluations."
       ],
       "baggage": [
-        "The supplied repository metadata identifies the license as Apache-2.0.",
-        "The plugin imports pytest and the zerosecurity client; actual CLI startup requires further components."
+        "Supplied repository license: Apache-2.0.",
+        "Depends on pytest and the zerosecurity Python client and CLI."
       ],
       "uncertainties": [
-        "The supplied plugin does not establish how the client starts the CLI or handles its failures.",
-        "The plugin docstring describes pytest11 entry-point loading, but packaging metadata was not supplied to verify registration."
+        "The supplied file does not show client execution, subprocess error handling or the default client's resolution behavior.",
+        "The module docstring describes entry-point loading, but packaging metadata was not supplied to verify registration."
       ],
       "evidence": [
         {
           "path": "packages/python/src/zerosecurity/pytest_plugin.py",
           "anchor": "value = config.getoption(\"zerosecurity_cli\", default=None) or config.getini(\"zerosecurity_cli\")",
-          "claim": "The command-line value is selected before the ini value.",
+          "claim": "The command-line option takes precedence over the ini setting when it is nonempty.",
           "kind": "implementation",
           "start_line": 30,
           "end_line": 30,
           "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
-          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L30-L30"
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L30-L30"
         },
         {
           "path": "packages/python/src/zerosecurity/pytest_plugin.py",
           "anchor": "config.addinivalue_line(\"markers\", \"zerosecurity: an eval test that runs the 0security CLI\")",
-          "claim": "The plugin registers an evaluation-test marker.",
+          "claim": "The plugin registers an evaluation marker.",
           "kind": "implementation",
           "start_line": 35,
           "end_line": 35,
           "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
-          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L35-L35"
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L35-L35"
         },
         {
           "path": "packages/python/src/zerosecurity/pytest_plugin.py",
           "anchor": "return Client(cli) if cli else zerosecurity.default_client()",
-          "claim": "The fixture uses the configured command when present and otherwise returns the default client.",
+          "claim": "The fixture selects an explicitly configured client or the default client.",
           "kind": "implementation",
           "start_line": 45,
           "end_line": 45,
           "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
-          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/python/src/zerosecurity/pytest_plugin.py#L45-L45"
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L45-L45"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "0sec-labs-0security-pytest-eval-integration",
       "key": "0c6d7ea2b735c35e16c19a85",
       "source_ids": [
+        "0sec-labs-0security-pytest-cli-fixture",
         "0sec-labs-0security-pytest-eval-integration"
       ],
       "first_seen": "2026-12-19T23:34:14+00:00",
-      "last_seen": "2026-12-19T23:34:14+00:00"
+      "last_seen": "2026-12-22T17:00:35+00:00"
     },
     {
       "id": "55946ca8c401fa5c9df2837d",
@@ -2336,6 +2337,209 @@
       ],
       "first_seen": "2026-12-19T23:38:53+00:00",
       "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "3815c8ba42d8cc7a2d40a8a3",
+      "repo": "abhaymettu/hookc",
+      "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+      "title": "Conservative, runtime-aware hook gating",
+      "mechanism": "A Python reference model maps runtime-specific events and payload paths to common fields, then decides whether a hook should run or skip. It runs on ambiguous events, untrusted payloads, or missing and doubtful fields; otherwise, configured tool and content triggers can cause a skip.",
+      "benefit": "Provides a reusable decision-order pattern for avoiding unnecessary hook work while defaulting to execution when inputs cannot be interpreted confidently.",
+      "conditions": [
+        "Requires event and field mappings for each supported runtime and an entry specifying the field and triggers.",
+        "The supplied model supports substring triggers and only the two regex translations explicitly listed in ERE_TO_PY.",
+        "Payloads over 4 MiB, malformed JSON, excessive nesting, and ambiguous or absent fields lead to execution rather than skipping."
+      ],
+      "baggage": [
+        "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+        "The Python model imports tomllib and requires a Python version providing it."
+      ],
+      "uncertainties": [
+        "The supplied code is a test oracle, not the production hook implementation; production behavior and integration are not verified.",
+        "Defaulting to run can increase work, and a configured trigger miss or unlisted tool can skip work even if the configuration is incomplete."
+      ],
+      "evidence": [
+        {
+          "path": "test/oracle.py",
+          "anchor": "for rt in (\"claude-code\", \"codex\"):",
+          "claim": "The model defines event rows for multiple runtimes.",
+          "kind": "implementation",
+          "start_line": 15,
+          "end_line": 15,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L15-L15"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "sig = {(r[3], r[4], tuple(r[5].get(field, []))) for r in hits}",
+          "claim": "Event resolution checks whether matching runtime rows agree on the relevant signature.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 123,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L123-L123"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "if any(v is DOUBT for v in values):\n        return \"run\"",
+          "claim": "A doubtful field causes the model to run the hook.",
+          "kind": "implementation",
+          "start_line": 166,
+          "end_line": 167,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L166-L167"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "return None if tool in entry[\"tools\"] else \"skip\"",
+          "claim": "A resolved tool outside the configured list causes a skip.",
+          "kind": "implementation",
+          "start_line": 147,
+          "end_line": 147,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L147-L147"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "abhaymettu-hookc-conservative-hook-gating",
+      "key": "3815c8ba42d8cc7a2d40a8a3",
+      "source_ids": [
+        "abhaymettu-hookc-conservative-hook-gating"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "22415c0c77630f5e254c0a95",
+      "repo": "abhaymettu/hookc",
+      "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+      "title": "Guarded SDLC output compaction",
+      "mechanism": "A Python reference model strips terminal escapes, classifies common build and test progress lines, collapses sufficiently long consecutive runs, and summarizes selected generated-file diffs. A hook adapter emits updated Bash tool output only when eligible stdout or stderr changes.",
+      "benefit": "Offers a pattern for shortening repetitive build and test output while retaining representative lines and markers describing collapsed content.",
+      "conditions": [
+        "The hook adapter accepts a PostToolUse Bash response with a string stdout or stderr and emits nothing if no eligible field changes.",
+        "Inputs over 4 MiB, containing NUL, or not valid UTF-8 are returned unchanged by the compactor.",
+        "Runs collapse only at four or more matching keys and only when the marker is shorter than the replaced content."
+      ],
+      "baggage": [
+        "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+        "Classification and generated-file detection rely on hard-coded patterns, filenames, and suffixes."
+      ],
+      "uncertainties": [
+        "The supplied code is a test oracle; the production compactor and hook integration were not supplied or verified.",
+        "Compaction is lossy: generated diffs are summarized, terminal escapes are removed, and even repeated identical diagnostic lines can be collapsed."
+      ],
+      "evidence": [
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "if has_guard(line, ignore_flags=(name == \"compile-cmd\")):\n                return (\"text\", line)",
+          "claim": "Guarded lines are not grouped under a general progress class, although identical text can still share a key.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 124,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L123-L124"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "marker = b\"[... %d similar lines collapsed ...]\" % (run - 2)",
+          "claim": "Collapsed runs receive a count marker.",
+          "kind": "implementation",
+          "start_line": 189,
+          "end_line": 189,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L189-L189"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "generated = last in LOCKFILES or path.endswith(GENERATED_SUFFIXES)",
+          "claim": "Generated-diff handling selects paths using a lockfile list and suffixes.",
+          "kind": "implementation",
+          "start_line": 166,
+          "end_line": 166,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L166-L166"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "if members.get(\"hook_event_name\") != \"PostToolUse\" or members.get(\"tool_name\") != \"Bash\":",
+          "claim": "The modeled hook adapter is restricted to PostToolUse Bash events.",
+          "kind": "implementation",
+          "start_line": 342,
+          "end_line": 342,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L342-L342"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "abhaymettu-hookc-sdlc-output-compaction",
+      "key": "22415c0c77630f5e254c0a95",
+      "source_ids": [
+        "abhaymettu-hookc-sdlc-output-compaction"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "3ba6c7a100a6f7464f0e51b5",
+      "repo": "0sec-labs/0security",
+      "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+      "title": "Asynchronous evaluation matchers with unknown-result failures",
+      "mechanism": "Provides asynchronous rubric, factuality, similarity and refusal matchers for expect.extend-compatible frameworks and a Chai adapter. A missing judge verdict throws rather than becoming a pass or fail, including under negation.",
+      "benefit": "Makes evaluation checks usable within existing JavaScript test workflows while keeping inconclusive judge results visible.",
+      "conditions": [
+        "Await the asynchronous matchers and register them with a compatible test framework.",
+        "Judge-based checks require a configured judge model; embedding similarity requires an embeddings model unless the texts are identical or lexical mode is selected."
+      ],
+      "baggage": [
+        "Supplied repository license: Apache-2.0.",
+        "Uses the project's public judge, similarity, embeddings and refusal-detection APIs; model-backed modes require the corresponding model service."
+      ],
+      "uncertainties": [
+        "Judge accuracy and similarity quality are not established by the supplied code.",
+        "Failure messages include a clipped reply, which may expose output in test logs.",
+        "Behavior inside the imported judge and similarity implementations is not supplied."
+      ],
+      "evidence": [
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "if (verdict.pass === null) throw new Error(`${name}: the judge gave no verdict",
+          "claim": "A null judge verdict throws instead of returning a boolean matcher result.",
+          "kind": "implementation",
+          "start_line": 106,
+          "end_line": 106,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L106-L106"
+        },
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "const threshold = options.threshold ?? (mode === \"embedding\" ? 0.8 : 0.7);",
+          "claim": "Similarity uses mode-dependent default thresholds.",
+          "kind": "implementation",
+          "start_line": 140,
+          "end_line": 140,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L140-L140"
+        },
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "chai.Assertion.addMethod(name, function (this: ChaiAssertion, ...args: unknown[]) {",
+          "claim": "The Chai adapter registers matcher methods as assertions.",
+          "kind": "implementation",
+          "start_line": 197,
+          "end_line": 197,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L197-L197"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-async-eval-matchers",
+      "key": "3ba6c7a100a6f7464f0e51b5",
+      "source_ids": [
+        "0sec-labs-0security-async-eval-matchers"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
     }
   ]
 }

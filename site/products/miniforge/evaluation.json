@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "target_commit": "b7f26d4a600f267753f5bc1d0c7c2e6034a96c44",
-  "cards": 34,
+  "target_commit": "d6f258a71e221d00c0e4fa894c70ab546289aecb",
+  "cards": 37,
   "fresh": 16,
   "model_categories": {
-    "unknown": 14,
-    "gap": 1,
-    "problem_fix": 1
+    "gap": 2,
+    "unknown": 13,
+    "already_present": 1
   },
-  "ranked": 1,
+  "ranked": 0,
   "audits": [],
   "resolved_per_ranked": {
     "count": 0,
-    "total": 1,
-    "rate": 0.0
+    "total": 0,
+    "rate": null
   },
   "gap_per_resolved": {
     "count": 0,

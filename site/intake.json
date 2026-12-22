@@ -1,47 +1,57 @@
 {
-  "query": "topic:etl",
-  "checked_at": 1797723535.3619542,
+  "query": "topic:ai-agents",
+  "checked_at": 1797958837.690379,
   "screened": 12,
   "eligible": [
     {
-      "repo": "dexadata/dexaflow",
-      "id": 1246290402,
-      "reason": "topic:etl"
+      "repo": "abhaymettu/hookc",
+      "id": 1483161649,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "apache/airflow",
-      "id": 33884891,
-      "reason": "topic:etl"
+      "repo": "NeuraLiying/Awesome-Agent-Harnesses",
+      "id": 1287417256,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "koralium/flowtide",
-      "id": 708535366,
-      "reason": "topic:etl"
+      "repo": "celsiusm/jarvis-workspace",
+      "id": 1357269614,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "KrishivAI/krishiv-engine",
-      "id": 1422194682,
-      "reason": "topic:etl"
+      "repo": "stablyai/orca",
+      "id": 1183888342,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "hugues31/duckpad",
-      "id": 1432958333,
-      "reason": "topic:etl"
+      "repo": "kirodotdev/KiroCrew",
+      "id": 1303258850,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "nationalarchives/ds-caselaw-ingester",
-      "id": 473658782,
-      "reason": "topic:etl"
+      "repo": "hproxy-com/free-proxy-list",
+      "id": 1271491651,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "inboxpraveen/Cleanframe",
-      "id": 1297138051,
-      "reason": "topic:etl"
+      "repo": "Kernel-Hunter/mudroom",
+      "id": 1406124712,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "panodata/omniload",
-      "id": 1239302889,
-      "reason": "topic:etl"
+      "repo": "future-agi/omega",
+      "id": 1490952445,
+      "reason": "topic:ai-agents"
+    },
+    {
+      "repo": "DariuszNewecki/CORE",
+      "id": 1019681038,
+      "reason": "topic:ai-agents"
+    },
+    {
+      "repo": "Avik-creator/markdown_video",
+      "id": 1116049316,
+      "reason": "topic:ai-agents"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"
