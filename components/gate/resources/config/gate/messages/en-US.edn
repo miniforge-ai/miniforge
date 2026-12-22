@@ -180,6 +180,10 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings on code the change left as the base had it
+  :policy-pack/pre-existing
+  "Already in the base, on lines this change leaves alone, so not blocking: {message} ({sites})"
+
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor
   "Graded minor by the judge, so not blocking: {message} ({sites})"

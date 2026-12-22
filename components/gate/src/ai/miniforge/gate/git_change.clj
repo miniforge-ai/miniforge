@@ -112,6 +112,25 @@
       (and n (str/starts-with? line " ")) (recur more (inc n) acc)
       :else (recur more n acc))))
 
+(def ^{:stratum 0} ^:private hunk-header
+  "A unified diff's hunk header, `@@ -a[,r] +s[,n] @@`. Its groups are r,
+   the lines the hunk removes; s, where it starts in the new version; and
+   n, the lines it adds. Git leaves out a count of one."
+  #"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+(defn- ^{:stratum 0} hunk-touched-lines
+  "The new version's lines one hunk touches, from its `hunk-header`
+   groups: the lines it adds and, when it removes lines, the lines on
+   either side of them. A hunk that adds nothing names the line just
+   before its removal, so that line and the next are its sides."
+  [[_ removed start added]]
+  (let [start   (parse-long start)
+        added   (if added (parse-long added) 1)
+        removed (if removed (parse-long removed) 1)
+        sides   (if (zero? added) [start (inc start)] [(dec start) (+ start added)])]
+    (cond-> (range start (+ start added))
+      (pos? removed) (concat sides))))
+
 (defn ^{:stratum 0} scratch-dir
   "A fresh temp directory named from PREFIX that only its owner can enter,
    created with that mode in one step: the base and artifact copies
@@ -130,6 +149,15 @@
           (some-> (get-in ctx [:execution/environment-metadata :base-sha]) vector)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} touched-lines
+  "The set of the new version's line numbers a zero-context unified DIFF
+   touches (see `hunk-touched-lines`). A line of the new version not in
+   the set stands in the old version too, with the same lines around it."
+  [diff]
+  (into #{}
+        (comp (keep (partial re-find hunk-header)) (mapcat hunk-touched-lines) (filter pos?))
+        (str/split-lines (str diff))))
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range

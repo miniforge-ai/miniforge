@@ -39,6 +39,12 @@
   [lines text n]
   (str/includes? (get lines (dec n) "") text))
 
+(defn ^{:stratum 0} span-covers?
+  "True when SPAN, [first last] line numbers as `quote-spans` gives them,
+   covers a line number in LINE-SET."
+  [line-set [from to]]
+  (boolean (some line-set (range from (inc to)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} quote-text
@@ -53,6 +59,14 @@
   [lines line]
   (when (pos-int? line)
     (filter #(<= 1 % (count lines)) (map (partial + line) citation-drift))))
+
+(defn- ^{:stratum 1} quote-lines
+  "QUOTE's lines, each trimmed and without a trailing elision, less blank
+   lines at either end; nil when none are left."
+  [quote]
+  (->> (str/split-lines (str quote))
+       (map #(str/trim (str/replace % trailing-elision "")))
+       (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -69,6 +83,18 @@
     (if (and (seq hits) (not= (first gaps) (second gaps)))
       (first hits)
       line)))
+
+(defn ^{:stratum 2} quote-spans
+  "[first last] for each run of consecutive LINES (a file's content split
+   into lines) that holds judge FINDING's quote (:current) line for line,
+   as `quote-lines` reads it: every place in the file the quote can be
+   about. None when it has no quote or no run holds it."
+  [lines {:keys [current]}]
+  (when-let [text (quote-lines current)]
+    (let [n (count text)]
+      (for [start (range 1 (+ (- (count lines) n) 2))
+            :when (every? #(holds? lines (nth text %) (+ start %)) (range n))]
+        [start (+ start n -1)]))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
