@@ -443,7 +443,58 @@
       (is (anomaly/anomaly? result))
       (is (= :invalid-input (:anomaly/type result))))))
 
+(def ^{:stratum 0} unnamed-version
+  "The version a `:workflow/started` spec carries when the spec named none:
+   the CLI's `run-workflow-from-spec!` defaults it to \"latest\", and
+   `create-workflow-context` publishes that."
+  "latest")
+
+(def ^{:stratum 0} loaded-version
+  "The `:workflow/version` of the definition a run loaded, which the workflow
+   context records as `:execution/workflow-version`. Any concrete version
+   other than `requested-version` will do; the tests tell the two apart."
+  "2.0.0")
+
+(def ^{:stratum 0} requested-version
+  "A version a spec names itself. It differs from `loaded-version` so a test
+   can tell which of the two resume chose."
+  "1.2.3")
+
+(def ^{:stratum 0} resumed-workflow-name
+  "The started spec's `:name` for the runs these tests resume. Any workflow
+   will do; `:simple` is the one whose pipeline changed between versions."
+  "simple")
+
+(def ^{:stratum 0} resumed-workflow-id
+  "The workflow id a run of `resumed-workflow-name` records in its machine
+   snapshot as `:execution/workflow-id`."
+  :simple)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} identity-for
+  "The resume identity of a run whose started spec asked for `spec-version`
+   and whose machine snapshot recorded `snapshot-version`; nil leaves either out."
+  [spec-version snapshot-version]
+  (core/resolve-workflow-identity
+   {:workflow-spec (cond-> {:name resumed-workflow-name}
+                     spec-version (assoc :version spec-version))
+    :machine-snapshot (cond-> {:execution/workflow-id resumed-workflow-id}
+                        snapshot-version (assoc :execution/workflow-version snapshot-version))}
+   (constantly nil)))
+
+(defn- ^{:stratum 1} checkpoint-after-verify
+  "Checkpoint data, as `load-checkpoint-data` returns it, of a run of
+   `resumed-workflow-id` that loaded `version` and saved after verify."
+  [workflow-id version]
+  {:machine-snapshot {:execution/id workflow-id
+                      :execution/workflow-id resumed-workflow-id
+                      :execution/workflow-version version
+                      :execution/status :running}
+   :manifest {:workflow/phases-completed [:plan :implement :verify]}
+   :phase-results {:plan {:status :completed}
+                   :implement {:status :completed}
+                   :verify {:status :completed}}})
 
 (defn- ^{:stratum 1} configured-checkpoint-data
   [config-key workflow-id]
@@ -573,6 +624,35 @@
             (is (= wf-id (get-in result [:anomaly/data :workflow/run-id])))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} resolve-workflow-identity-version-test
+  (testing "given a spec that asked for latest and a snapshot that loaded 2.0.0 → the run resumes on 2.0.0"
+    (is (= loaded-version (:workflow-version (identity-for unnamed-version loaded-version)))))
+  (testing "given a spec that named a version → that version, whatever the snapshot recorded"
+    (is (= requested-version (:workflow-version (identity-for requested-version loaded-version)))))
+  (testing "given a spec with no version → the snapshot's version"
+    (is (= loaded-version (:workflow-version (identity-for nil loaded-version)))))
+  (testing "given a spec that asked for latest and no recorded version → latest"
+    (is (= unnamed-version (:workflow-version (identity-for unnamed-version nil))))))
+
+(deftest ^{:stratum 2} a-run-started-on-latest-resumes-on-the-version-it-loaded-test
+  (with-temp-events-dir
+    (fn [base-dir]
+      (let [wf-id (str (random-uuid))
+            wf-dir (doto (io/file base-dir wf-id) .mkdirs)
+            checkpoint-data (checkpoint-after-verify wf-id loaded-version)]
+        (write-event! wf-dir "20261222T000000Z-start.json"
+                      {"~:event/type" "~:workflow/started"
+                       "~:workflow/id" (str "~u" wf-id)
+                       "~:workflow/spec" {"~:name" resumed-workflow-name
+                                          "~:version" unnamed-version}})
+        (with-redefs [workflow-checkpoints/load-checkpoint-data (fn [_workflow-run-id] checkpoint-data)]
+          (testing "given a started event that asked for latest and a checkpoint that loaded 2.0.0 → resume loads 2.0.0"
+            (let [ctx (core/reconstruct-context base-dir wf-id)]
+              (is (= unnamed-version (get-in ctx [:workflow-spec :version])))
+              (is (= {:workflow-type resumed-workflow-id
+                      :workflow-version loaded-version}
+                     (core/resolve-workflow-identity ctx (constantly nil)))))))))))
 
 (deftest ^{:stratum 2} reconstruct-context-trims-only-completed-checkpoint-phases-test
   (testing "checkpoint manifests may list failed/retrying phases; resume skips only completed results"
