@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "examples/custom-verifiers/labels.py",
+      "packages/python/src/zerosecurity/pytest_plugin.py",
+      "packages/cli/src/api/matchers.ts"
+    ],
+    "why": "Candidates for reusable AI-evaluation checks in SDLC workflows: a custom label verifier, pytest integration, and JavaScript test matchers. The README claims support for custom verifiers and existing test suites; the filenames suggest where to inspect their implementations. Source contents were not supplied, so behavior and reusability are unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958886-Xaj8H7TzUqLc2r0lDIJ8",
+  "usage": {
+    "input_tokens": 10392,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 10389,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 10389
+      }
+    },
+    "output_tokens": 331,
+    "output_tokens_details": {
+      "reasoning_tokens": 205
+    },
+    "total_tokens": 10723,
+    "cost": 0.01464425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01464425,
+      "upstream_inference_input_cost": 0.01298925,
+      "upstream_inference_output_cost": 0.001655
+    }
+  },
+  "request_sha256": "0fac9448ccebf70194900298e01e0eb0ab72c5ee95858caff19f7f1a6841e4a3"
+}

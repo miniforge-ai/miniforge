@@ -1,0 +1,128 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "abhaymettu-hookc-conservative-hook-gating",
+        "repo": "abhaymettu/hookc",
+        "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+        "title": "Conservative, runtime-aware hook gating",
+        "mechanism": "A Python reference model maps runtime-specific events and payload paths to common fields, then decides whether a hook should run or skip. It runs on ambiguous events, untrusted payloads, or missing and doubtful fields; otherwise, configured tool and content triggers can cause a skip.",
+        "benefit": "Provides a reusable decision-order pattern for avoiding unnecessary hook work while defaulting to execution when inputs cannot be interpreted confidently.",
+        "conditions": [
+          "Requires event and field mappings for each supported runtime and an entry specifying the field and triggers.",
+          "The supplied model supports substring triggers and only the two regex translations explicitly listed in ERE_TO_PY.",
+          "Payloads over 4 MiB, malformed JSON, excessive nesting, and ambiguous or absent fields lead to execution rather than skipping."
+        ],
+        "baggage": [
+          "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+          "The Python model imports tomllib and requires a Python version providing it."
+        ],
+        "uncertainties": [
+          "The supplied code is a test oracle, not the production hook implementation; production behavior and integration are not verified.",
+          "Defaulting to run can increase work, and a configured trigger miss or unlisted tool can skip work even if the configuration is incomplete."
+        ],
+        "evidence": [
+          {
+            "path": "test/oracle.py",
+            "anchor": "for rt in (\"claude-code\", \"codex\"):",
+            "claim": "The model defines event rows for multiple runtimes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/oracle.py",
+            "anchor": "sig = {(r[3], r[4], tuple(r[5].get(field, []))) for r in hits}",
+            "claim": "Event resolution checks whether matching runtime rows agree on the relevant signature.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/oracle.py",
+            "anchor": "if any(v is DOUBT for v in values):\n        return \"run\"",
+            "claim": "A doubtful field causes the model to run the hook.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/oracle.py",
+            "anchor": "return None if tool in entry[\"tools\"] else \"skip\"",
+            "claim": "A resolved tool outside the configured list causes a skip.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "abhaymettu-hookc-sdlc-output-compaction",
+        "repo": "abhaymettu/hookc",
+        "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+        "title": "Guarded SDLC output compaction",
+        "mechanism": "A Python reference model strips terminal escapes, classifies common build and test progress lines, collapses sufficiently long consecutive runs, and summarizes selected generated-file diffs. A hook adapter emits updated Bash tool output only when eligible stdout or stderr changes.",
+        "benefit": "Offers a pattern for shortening repetitive build and test output while retaining representative lines and markers describing collapsed content.",
+        "conditions": [
+          "The hook adapter accepts a PostToolUse Bash response with a string stdout or stderr and emits nothing if no eligible field changes.",
+          "Inputs over 4 MiB, containing NUL, or not valid UTF-8 are returned unchanged by the compactor.",
+          "Runs collapse only at four or more matching keys and only when the marker is shorter than the replaced content."
+        ],
+        "baggage": [
+          "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+          "Classification and generated-file detection rely on hard-coded patterns, filenames, and suffixes."
+        ],
+        "uncertainties": [
+          "The supplied code is a test oracle; the production compactor and hook integration were not supplied or verified.",
+          "Compaction is lossy: generated diffs are summarized, terminal escapes are removed, and even repeated identical diagnostic lines can be collapsed."
+        ],
+        "evidence": [
+          {
+            "path": "test/compact_oracle.py",
+            "anchor": "if has_guard(line, ignore_flags=(name == \"compile-cmd\")):\n                return (\"text\", line)",
+            "claim": "Guarded lines are not grouped under a general progress class, although identical text can still share a key.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/compact_oracle.py",
+            "anchor": "marker = b\"[... %d similar lines collapsed ...]\" % (run - 2)",
+            "claim": "Collapsed runs receive a count marker.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/compact_oracle.py",
+            "anchor": "generated = last in LOCKFILES or path.endswith(GENERATED_SUFFIXES)",
+            "claim": "Generated-diff handling selects paths using a lockfile list and suffixes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "test/compact_oracle.py",
+            "anchor": "if members.get(\"hook_event_name\") != \"PostToolUse\" or members.get(\"tool_name\") != \"Bash\":",
+            "claim": "The modeled hook adapter is restricted to PostToolUse Bash events.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958901-uiPWRuxceWrK1YCqRl2a",
+  "usage": {
+    "input_tokens": 13168,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13165,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 13165
+      }
+    },
+    "output_tokens": 1388,
+    "output_tokens_details": {
+      "reasoning_tokens": 136
+    },
+    "total_tokens": 14556,
+    "cost": 0.02339925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02339925,
+      "upstream_inference_input_cost": 0.01645925,
+      "upstream_inference_output_cost": 0.00694
+    }
+  },
+  "request_sha256": "d53fbe26e305e4324189cd341a473e65ceb6f72d10f97ad4ec72761c133492db"
+}

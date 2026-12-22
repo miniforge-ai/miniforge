@@ -1,0 +1,41 @@
+{
+  "result": {
+    "files": [
+      "components/repo-index/src/ai/miniforge/repo_index/repo_map.clj",
+      "components/repo-index/src/ai/miniforge/repo_index/search_lex.clj",
+      "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+      "components/task/src/ai/miniforge/task/graph.clj",
+      "components/pipeline/src/ai/miniforge/pipeline/dag.clj",
+      "components/event-stream/src/ai/miniforge/event_stream/sinks/fleet.clj"
+    ],
+    "why": "Inspect the connected repository-map generator and lexical ranking implementation together before assessing graph-ranked SDLC context. Compare cycle detection across shared DAG primitives, task graphs, and pipelines before considering Airflow\u2019s approach. Inspect the fleet event sink as a potential workflow and ETL telemetry batching integration point. These are inspection targets; the supplied symbols do not establish their behavior."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958945-Hl84zX9GobZEq14uD8te",
+  "usage": {
+    "input_tokens": 13979,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13976,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 13976
+      }
+    },
+    "output_tokens": 393,
+    "output_tokens_details": {
+      "reasoning_tokens": 199
+    },
+    "total_tokens": 14372,
+    "cost": 0.019438,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.019438,
+      "upstream_inference_input_cost": 0.017473,
+      "upstream_inference_output_cost": 0.001965
+    }
+  },
+  "request_sha256": "aebdfb5e19767338718152e36bb87b3d013f3215e7b2b82fc5bf367b75879e33"
+}

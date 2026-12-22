@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "test/oracle.py",
+      "test/compact_oracle.py",
+      "test/audit_oracle.py"
+    ],
+    "why": "Candidate reference-model files for three README-described mechanisms: a fail-open hook gate, failure-preserving log compaction, and prompt-cache prefix auditing. The README claims independent Python models test these behaviors. Only filenames and README claims were supplied; the files\u2019 contents and production implementation were not inspected."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958876-2Di3oMd8mpZohVXWzvkY",
+  "usage": {
+    "input_tokens": 4048,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 4045,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 4045
+      }
+    },
+    "output_tokens": 325,
+    "output_tokens_details": {
+      "reasoning_tokens": 230
+    },
+    "total_tokens": 4373,
+    "cost": 0.00668425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00668425,
+      "upstream_inference_input_cost": 0.00505925,
+      "upstream_inference_output_cost": 0.001625
+    }
+  },
+  "request_sha256": "183187a7f34319c94a737ea2a8d4f99abf623528ab73c984ac0933190c1b9018"
+}

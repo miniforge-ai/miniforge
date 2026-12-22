@@ -1,0 +1,115 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "0sec-labs-0security-async-eval-matchers",
+        "repo": "0sec-labs/0security",
+        "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+        "title": "Asynchronous evaluation matchers with unknown-result failures",
+        "mechanism": "Provides asynchronous rubric, factuality, similarity and refusal matchers for expect.extend-compatible frameworks and a Chai adapter. A missing judge verdict throws rather than becoming a pass or fail, including under negation.",
+        "benefit": "Makes evaluation checks usable within existing JavaScript test workflows while keeping inconclusive judge results visible.",
+        "conditions": [
+          "Await the asynchronous matchers and register them with a compatible test framework.",
+          "Judge-based checks require a configured judge model; embedding similarity requires an embeddings model unless the texts are identical or lexical mode is selected."
+        ],
+        "baggage": [
+          "Supplied repository license: Apache-2.0.",
+          "Uses the project's public judge, similarity, embeddings and refusal-detection APIs; model-backed modes require the corresponding model service."
+        ],
+        "uncertainties": [
+          "Judge accuracy and similarity quality are not established by the supplied code.",
+          "Failure messages include a clipped reply, which may expose output in test logs.",
+          "Behavior inside the imported judge and similarity implementations is not supplied."
+        ],
+        "evidence": [
+          {
+            "path": "packages/cli/src/api/matchers.ts",
+            "anchor": "if (verdict.pass === null) throw new Error(`${name}: the judge gave no verdict",
+            "claim": "A null judge verdict throws instead of returning a boolean matcher result.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/cli/src/api/matchers.ts",
+            "anchor": "const threshold = options.threshold ?? (mode === \"embedding\" ? 0.8 : 0.7);",
+            "claim": "Similarity uses mode-dependent default thresholds.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/cli/src/api/matchers.ts",
+            "anchor": "chai.Assertion.addMethod(name, function (this: ChaiAssertion, ...args: unknown[]) {",
+            "claim": "The Chai adapter registers matcher methods as assertions.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "0sec-labs-0security-pytest-cli-fixture",
+        "repo": "0sec-labs/0security",
+        "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+        "title": "Pytest CLI configuration and evaluation fixture",
+        "mechanism": "A pytest plugin registers a CLI option, an ini setting and an evaluation marker. It configures the package when a CLI command is supplied and exposes a fixture that returns a client using that command or the default client.",
+        "benefit": "Offers a reusable way to configure and select CLI-backed evaluation tests within pytest.",
+        "conditions": [
+          "Requires pytest and an installed or otherwise loaded plugin.",
+          "A usable CLI and client configuration are needed to run CLI-backed evaluations."
+        ],
+        "baggage": [
+          "Supplied repository license: Apache-2.0.",
+          "Depends on pytest and the zerosecurity Python client and CLI."
+        ],
+        "uncertainties": [
+          "The supplied file does not show client execution, subprocess error handling or the default client's resolution behavior.",
+          "The module docstring describes entry-point loading, but packaging metadata was not supplied to verify registration."
+        ],
+        "evidence": [
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "value = config.getoption(\"zerosecurity_cli\", default=None) or config.getini(\"zerosecurity_cli\")",
+            "claim": "The command-line option takes precedence over the ini setting when it is nonempty.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "config.addinivalue_line(\"markers\", \"zerosecurity: an eval test that runs the 0security CLI\")",
+            "claim": "The plugin registers an evaluation marker.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+            "anchor": "return Client(cli) if cli else zerosecurity.default_client()",
+            "claim": "The fixture selects an explicitly configured client or the default client.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958922-XA6TwRZwRf08bzTePkBF",
+  "usage": {
+    "input_tokens": 4355,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 4352,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 4352
+      }
+    },
+    "output_tokens": 933,
+    "output_tokens_details": {
+      "reasoning_tokens": 102
+    },
+    "total_tokens": 5288,
+    "cost": 0.010108,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.010108,
+      "upstream_inference_input_cost": 0.005443,
+      "upstream_inference_output_cost": 0.004665
+    }
+  },
+  "request_sha256": "3707475d80571eafacdacc5f46b0441f09f0c6927c4feb390225c627bbdbcb4d"
+}

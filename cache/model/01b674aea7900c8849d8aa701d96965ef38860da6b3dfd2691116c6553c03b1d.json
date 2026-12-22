@@ -1,0 +1,39 @@
+{
+  "result": {
+    "matches": [
+      {
+        "id": "0sec-labs-0security-async-eval-matchers",
+        "existing_key": "",
+        "reason": "Neither previous entry describes the asynchronous matcher and adapter mechanism."
+      },
+      {
+        "id": "0sec-labs-0security-pytest-cli-fixture",
+        "existing_key": "0c6d7ea2b735c35e16c19a85",
+        "reason": "Both describe the same pytest CLI configuration, client fixture, and evaluation marker."
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797958935-OC2w3tWoikgeLj76EAPc",
+  "usage": {
+    "input_tokens": 587,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 124,
+    "output_tokens_details": {
+      "reasoning_tokens": 20
+    },
+    "total_tokens": 711,
+    "cost": 0.001207,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.001207,
+      "upstream_inference_input_cost": 0.000587,
+      "upstream_inference_output_cost": 0.00062
+    }
+  },
+  "request_sha256": "01b674aea7900c8849d8aa701d96965ef38860da6b3dfd2691116c6553c03b1d"
+}
