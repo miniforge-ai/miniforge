@@ -37,6 +37,8 @@ empty id.
 |------|--------|
 | `components/web-dashboard/src/ai/miniforge/web_dashboard/server.clj` | Evidence detail, artifact detail and provenance, listener annotate and deregister, and approval sign and get cut the path at `(count "<prefix>")` instead of 15 or 16 |
 | `components/web-dashboard/test/ai/miniforge/web_dashboard/server/detail_routes_test.clj` | New: drives the assembled handler with a logged-in session through all seven requests and checks the id each handler receives |
+| `components/web-dashboard/test/ai/miniforge/web_dashboard/server/fixtures.clj` | New: the operator dashboard state, request body and login cookie that both handler-level test files use, with the operator's credentials as named constants so the configured user and the login form cannot drift apart |
+| `components/web-dashboard/test/ai/miniforge/web_dashboard/server/control_gate_test.clj` | Uses the shared fixtures instead of its own copies; stratum lint renumbered its forms, moving `train-action-is-post-only` into Layer 0 |
 
 The `/api/workflow/` route cuts at 14, which is its prefix's length, and the
 archive route already counts its prefix. Neither changes.
@@ -48,7 +50,8 @@ archive route already counts its prefix. Neither changes.
 - With the server change reverted, `detail-routes-test` fails on all 7
   requests, each handler receiving its id without the first character
   (`f-7` for `wf-7`).
-- The web-dashboard component suite: 371 tests, 1368 assertions, 0 failures.
+- The web-dashboard component suite: 371 tests, 1368 assertions, 0 failures,
+  both before and after the helpers moved to `server/fixtures.clj`.
 - clj-kondo reports 0 errors and 0 warnings on the changed files, and stratum
   lint passes on each.
 

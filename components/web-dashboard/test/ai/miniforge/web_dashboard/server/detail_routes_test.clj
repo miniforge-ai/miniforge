@@ -23,28 +23,14 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.web-dashboard.server :as server]
-   [ai.miniforge.web-dashboard.server.auth :as auth]
-   [ai.miniforge.web-dashboard.server.handlers :as handlers]
-   [ai.miniforge.web-dashboard.state.core :as state-core]))
+   [ai.miniforge.web-dashboard.server.fixtures :as fixtures]
+   [ai.miniforge.web-dashboard.server.handlers :as handlers]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private stub-response
   "What a stubbed handler returns; the tests read the id it was given, not this."
   {:status 200 :headers {} :body ""})
-
-(defn- ^{:stratum 0} authed-state
-  "A dashboard with one operator, so read and mutating routes both pass the
-   gates once the request carries that operator's session."
-  []
-  (state-core/create-state
-   {:auth (auth/build-auth-state
-           {:users [{:username "alice"
-                     :password "wonderland"
-                     :role :operator}]})}))
-
-(defn- ^{:stratum 0} body-stream [content]
-  (java.io.ByteArrayInputStream. (.getBytes (str content) "UTF-8")))
 
 (defn- ^{:stratum 0} route-case
   "One detail route: the request to send, the handler var it must reach, and
@@ -64,15 +50,6 @@
    (route-case :post "/api/approvals/apr-7/sign" #'handlers/handle-api-approval-sign "apr-7")
    (route-case :get "/api/approvals/apr-7" #'handlers/handle-api-approval-get "apr-7")])
 
-(defn- ^{:stratum 1} login-cookie
-  "Drive the login flow against `handler` and return the session cookie."
-  [handler]
-  (-> (handler {:uri "/login"
-                :request-method :post
-                :headers {"content-type" "application/x-www-form-urlencoded"}
-                :body (body-stream "username=alice&password=wonderland&return-to=%2F")})
-      (get-in [:headers "Set-Cookie"])))
-
 (defn- ^{:stratum 1} id-received
   "Send `route`'s request through `handler` with the route's handler stubbed,
    and return the id the stub was given."
@@ -83,15 +60,15 @@
       #(handler {:uri uri
                  :request-method method
                  :headers {"content-type" "application/json" "cookie" cookie}
-                 :body (body-stream "{}")}))
+                 :body (fixtures/body-stream "{}")}))
     @seen))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} detail-routes-pass-the-whole-id-test
   (testing "given a detail route with an id after its prefix → its handler gets that whole id"
-    (let [handler (server/create-handler (authed-state))
-          cookie (login-cookie handler)]
+    (let [handler (server/create-handler (fixtures/authed-state))
+          cookie (fixtures/login-cookie handler)]
       (doseq [{:keys [uri expected-id] :as route} detail-routes]
         (is (= expected-id (id-received handler cookie route))
             (str uri " must reach its handler with id " expected-id))))))
