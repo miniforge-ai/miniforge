@@ -91,6 +91,16 @@
   "SLI-4 when every gate's first evaluation in its phase passed."
   1.0)
 
+(def ^{:stratum 0} ^:private one-first-evaluation
+  "Gate entries when every evaluation was of one gate, in one phase of one
+   workflow: only its first counts."
+  1)
+
+(def ^{:stratum 0} ^:private two-first-evaluations
+  "Gate entries when one gate was first evaluated twice: in two phases of
+   one workflow, or by two workflows."
+  2)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} gate-results-after
@@ -213,15 +223,15 @@
 
 (deftest ^{:stratum 2} run-stream-counts-each-gates-first-evaluation-in-a-phase-test
   (testing "given a gate that fails and then passes in one phase → one entry, and SLI-4 counts the failure"
-    (is (= {:gate-entries 1 :sli-4 no-first-attempt-passed}
+    (is (= {:gate-entries one-first-evaluation :sli-4 no-first-attempt-passed}
            (gate-results-after [(fx/gate-event :gate/failed "wf-1" :lint :workflow/phase :implement)
                                 (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)]))))
   (testing "given :lint passing in implement and failing its first evaluation in verify → two entries, half passed"
-    (is (= {:gate-entries 2 :sli-4 half-of-first-attempts-passed}
+    (is (= {:gate-entries two-first-evaluations :sli-4 half-of-first-attempts-passed}
            (gate-results-after [(fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)
                                 (fx/gate-event :gate/failed "wf-1" :lint :workflow/phase :verify)
                                 (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :verify)]))))
   (testing "given two workflow ids that each pass the same gate first → two entries, all passed"
-    (is (= {:gate-entries 2 :sli-4 every-first-attempt-passed}
+    (is (= {:gate-entries two-first-evaluations :sli-4 every-first-attempt-passed}
            (gate-results-after [(fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement)
                                 (fx/gate-event :gate/passed "wf-2" :lint :workflow/phase :implement)])))))

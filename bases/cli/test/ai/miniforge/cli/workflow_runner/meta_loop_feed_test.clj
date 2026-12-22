@@ -44,6 +44,11 @@
   {:execution/status :failed
    :execution/errors [{:type :test-failure :message "boom"}]})
 
+(def ^{:stratum 0} ^:private cycles-per-run
+  "The meta-loop cycles the runner starts after a run that does not cancel:
+   one, in the background, once the run has returned its outcome."
+  1)
+
 (def ^{:stratum 0} ^:private waited-cycle
   "The runner's own meta-loop cycle trigger, waited on, so the cycle has run
    when the spec run returns."
@@ -97,7 +102,7 @@
   (testing "given a run that completes → one :completed entry, which the cycle after it computes from"
     (let [run (run-returning completed-result)]
       (is (= [:completed] (map :status (:workflow-metrics (store run)))))
-      (is (= 1 (count (cycles run))) "one cycle ran after the run")
+      (is (= cycles-per-run (count (cycles run))) "one cycle ran after the run")
       (is (pos? (:cycle/sli-count (first (cycles run))))))))
 
 (deftest ^{:stratum 2} a-failed-run-feeds-its-failure-class-test
