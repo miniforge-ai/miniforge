@@ -190,18 +190,6 @@
       (is (= 2 (:cycle-number r2)))
       (is (= 3 (:cycle-number r3))))))
 
-(deftest ^{:stratum 1} meta-loop-context-records-workflow-outcomes-test
-  (testing "context metrics store accumulates workflow outcomes and failures"
-    (let [ctx (meta-loop/create-meta-loop-context (make-stream))]
-      (meta-loop/record-workflow-outcome! ctx #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" :completed)
-      (meta-loop/record-workflow-outcome! ctx
-                                          #uuid "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-                                          :failed
-                                          :failure.class/timeout)
-      (let [metrics-store @(:metrics-store ctx)]
-        (is (= 2 (count (:workflow-metrics metrics-store))))
-        (is (= 1 (count (:failure-events metrics-store))))))))
-
 (deftest ^{:stratum 1} run-stream-feeds-the-metrics-store-test
   (testing "given a run stream attached to the context → its terminal events land in the store and SLI-1 computes from them"
     (let [ctx        (meta-loop/create-meta-loop-context (make-stream))

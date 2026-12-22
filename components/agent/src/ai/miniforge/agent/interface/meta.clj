@@ -82,16 +82,6 @@
      config       - optional {:reliability {} :degradation {}}"
   meta-loop/create-meta-loop-context)
 
-(def ^{:stratum 0} record-workflow-outcome!
-  "Record a workflow completion for use in the next meta-loop cycle.
-
-   Arguments:
-     ctx           - MetaLoopContext
-     workflow-id   - uuid
-     status        - :completed | :failed | :escalated
-     failure-class - optional :failure.class/* keyword"
-  meta-loop/record-workflow-outcome!)
-
 (def ^{:stratum 0} attach-run-stream!
   "Feed a run's event stream into the meta loop's metrics store: each
    event's SLI entries (workflow outcomes, failure classes, first gate

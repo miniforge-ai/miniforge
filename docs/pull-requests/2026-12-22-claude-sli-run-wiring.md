@@ -1,0 +1,104 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(cli): a spec-driven run feeds the meta loop's SLIs through its own events
+
+## Overview
+
+`run-workflow-from-spec!` now subscribes the process-wide meta-loop context to
+the run's event stream through `agent/attach-run-stream!`, and unsubscribes in
+the run's `finally`. The run's `:workflow/completed`, `:workflow/failed` and
+gate events give the meta loop its SLI-1, SLI-6 and SLI-4 entries, translated
+and applied by the SLI feed and subscriber that #3221 and #3225 added.
+
+`record-workflow-outcome!`, which the runner called once per run with a status
+and no failure class, is removed. The rn-04 spec moves to `work/done`.
+
+## Motivation
+
+Before this change the runner recorded one workflow entry per run by calling
+`record-workflow-outcome!` with the run's status and a nil failure class. The
+meta loop's SLI-4 (gate pass rate) and SLI-6 (unknown failure rate) had no
+inputs from real runs, and nothing dropped old entries from the store.
+
+rn-04, cut down in #2974 to this gap, asks for the SLI inputs to come from each
+run's event stream. #3221 translates events into store entries, #3225 applies
+them to the store with retention for the longest SLI window, and #3226 puts the
+failure class on a spec-driven run's `:workflow/failed` event, on both the
+returned-failure and the thrown paths. This PR connects them to the runner.
+
+## Changes in detail
+
+| File | Change |
+|------|--------|
+| `agent/meta/loop.clj` | `attach-run-stream!` replaces `record-workflow-outcome!`. It subscribes the context's metrics store to a run stream and passes the reliability engine's configured windows, so the store keeps entries for the longest one |
+| `agent/interface.clj`, `agent/interface/meta.clj` | Export `attach-run-stream!`; drop `record-workflow-outcome!` |
+| `cli/workflow_runner.clj` | `attach-meta-loop-feed!` subscribes under `[::sli-feed workflow-id]` right after the run registers with the operator channel, inside the run's `try`. A failure to attach is swallowed, as the cycle trigger's is, so the meta loop cannot fail a run. The `finally` unsubscribes. `trigger-meta-loop-after-workflow!` takes no arguments and only runs the cycle |
+| `cli/.../spec_run_harness.clj` | New: one spec-driven run with every collaborator outside the process stubbed, shared by the runner tests |
+| `cli/.../run_identity_test.clj` | Uses the shared harness instead of its own copy of the stubs |
+| `cli/.../meta_loop_feed_test.clj` | New: what one spec-driven run puts in the meta-loop store |
+| `agent/.../loop_test.clj` | Run-stream tests for SLI-1, retention by the longest window and SLI-4 first-evaluation counting; the `record-workflow-outcome!` test is removed with the function |
+| `agent/.../sli_fixtures.clj`, `sli_feed_test.clj` | `gate-event` moves into the shared fixtures, for the loop tests to use |
+| `reliability/.../engine_test.clj`, `sli_test.clj` | Two docstrings named `record-workflow-outcome!` as the source of a workflow entry; they now name the SLI feed |
+| `work/` | rn-04 moves to `work/done`; `QUEUE.md` regenerated, which drops the reliability-taxonomy section rn-04 was alone in |
+
+Behavior to note:
+
+- A cancelled run still skips the cycle trigger. Its terminal event gives no
+  workflow entry (N3 §3.21), so the entries its earlier gate events added wait
+  for the next run's cycle.
+- Each run subscribes under its own id and has its own reducer state, so two
+  runs in one process count their gates separately.
+- The production context comes from `opsv-control/context`, which builds it
+  with `agent/create-meta-loop-context`, so it carries the `:metrics-store`
+  and `:reliability-engine` that `attach-run-stream!` reads.
+
+## Acceptance criteria
+
+| rn-04 criterion | Test |
+|-----------------|------|
+| A run's completed or failed event adds one workflow entry, and `compute-cycle!` reports SLI-1 | `loop-test/run-stream-feeds-the-metrics-store-test` |
+| A failed spec-driven run's failed event carries its failure class and adds a failure entry, for a returned failure and a throw, and `compute-cycle!` reports SLI-6 | `meta-loop-feed-test/a-failed-run-feeds-its-failure-class-test`, `a-thrown-run-feeds-a-failed-entry-test` |
+| Only the first evaluation of a gate in a phase of a workflow id adds a gate entry | `loop-test/run-stream-counts-each-gates-first-evaluation-in-a-phase-test` (SLI-4 of 0.0, 0.5 and 1.0 for the spec's three cases), and the feed tests from #3221 |
+| Each spec-driven run is counted once | `meta-loop-feed-test/a-completed-run-feeds-one-workflow-entry-test` |
+| A run's stream is unsubscribed when the run ends | `meta-loop-feed-test/events-after-the-run-reach-no-store-test` |
+| The store drops entries older than the longest configured window | `loop-test/run-stream-keeps-entries-for-the-engines-longest-window-test` |
+
+## Testing plan
+
+- The changed namespaces: `agent.meta.loop-test`, `context-cycle-test`,
+  `sli-subscriber-test`, `sli-feed-test`, `cli.workflow-runner.meta-loop-feed-test`,
+  `run-identity-test`, `reliability.engine-test` and `sli-test`: 42 tests,
+  139 assertions, 0 failures.
+- The agent component suite: 736 tests, 3719 assertions, 0 failures.
+- The CLI base suite: 789 tests, 3212 assertions, 0 failures.
+- With the `try` around `attach-meta-loop-feed!` removed,
+  `a-meta-loop-that-cannot-start-leaves-the-run-alone-test` fails, so the
+  test covers the guard.
+- clj-kondo reports 0 errors and 0 warnings on the changed files, and
+  stratum lint passes on each.
+- Each commit is under the 200-line commit budget, and the PR is under 600.
+
+## Deployment plan
+
+No migration or configuration. The meta loop's SLIs start counting gate
+results and failure classes from the first spec-driven run after deploy.
+
+## Related
+
+- rn-04 spec, now `work/done/rn-04-sli-slo-engine.spec.edn`; cut to this gap in #2974
+- #3221 translates a run's events into SLI entries
+- #3225 applies them to the metrics store
+- #3226 puts the failure class on a spec-driven run's failed event
+- #3229 moved the context cycle out of the meta-loop namespace
+
+## Checklist
+
+- [x] Tests ship with the code (rule 716)
+- [x] Each commit under 200 reportable lines; PR under 600
+- [x] Stratum lint and clj-kondo clean on the changed files
+- [x] No `record-workflow-outcome!` reference remains
+- [x] Spec moved to `work/done` and the queue regenerated

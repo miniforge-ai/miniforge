@@ -102,21 +102,6 @@
      :cycle/degradation-mode degradation-mode
      :cycle/recommendation recommendation}))
 
-(defn ^{:stratum 0} record-workflow-outcome!
-  "Record a workflow completion for use in the next meta-loop cycle."
-  [ctx workflow-id status & [failure-class]]
-  (let [now (java.util.Date.)]
-    (swap! (:metrics-store ctx) update :workflow-metrics conj
-           {:workflow/id workflow-id
-            :status status
-            :timestamp now})
-    (when failure-class
-      (swap! (:metrics-store ctx) update :failure-events conj
-             {:failure/class failure-class
-              :workflow/id workflow-id
-              :timestamp now})))
-  nil)
-
 (defn ^{:stratum 0} attach-run-stream!
   "Append the SLI entries of each event on RUN-STREAM, a run's event
    stream, to CTX's metrics store, which the next cycles compute from.
