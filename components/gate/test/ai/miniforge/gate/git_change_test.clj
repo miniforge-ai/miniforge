@@ -116,3 +116,10 @@
 
 (deftest ^{:stratum 1} added-lines-follows-hunk-headers-test
   (is (= [[3 "x"] [4 "+y"] [9 "z"]] (git-change/added-lines diff-text))))
+
+(deftest ^{:stratum 1} touched-lines-covers-additions-and-the-sides-of-removals-test
+  (is (= #{3 4 8 9 10} (git-change/touched-lines diff-text))
+      "lines 3-4 added; line 8 the removal's line before, 9 after it and changed, 10 after the change")
+  (is (= #{1} (git-change/touched-lines "@@ -1,2 +0,0 @@\n-a\n-b\n"))
+      "a removal at the top touches the new first line")
+  (is (= #{} (git-change/touched-lines "")) "no hunks"))
