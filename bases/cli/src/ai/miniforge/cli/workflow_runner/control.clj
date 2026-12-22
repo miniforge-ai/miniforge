@@ -57,6 +57,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} meta-loop-cycle-wait-ms
+  "The longest a run waits for its meta-loop cycle before it ends."
+  5000)
+
 ;; Process-scoped singletons
 (defonce ^{:stratum 0} ^:private meta-loop-ctx
   ;; Lazily initialized by the first consuming path: a governed

@@ -46,14 +46,12 @@
 
 (def ^{:stratum 0} ^:private cycles-per-run
   "The meta-loop cycles the runner starts after a run that does not cancel:
-   one, in the background, once the run has returned or thrown its outcome."
+   one, finished before the run returns or rethrows its outcome."
   1)
 
-(def ^{:stratum 0} ^:private waited-cycle
-  "The runner's own meta-loop cycle trigger, waited on, so the cycle has run
-   when the spec run returns."
-  (let [trigger @#'sut/trigger-meta-loop-after-workflow!]
-    {#'sut/trigger-meta-loop-after-workflow! (fn [] @(trigger))}))
+(def ^{:stratum 0} ^:private runner-cycle
+  "The runner's own meta-loop cycle trigger, in place of the harness's stub."
+  {#'sut/trigger-meta-loop-after-workflow! @#'sut/trigger-meta-loop-after-workflow!})
 
 (defn- ^{:stratum 0} store
   "The metrics store of the meta-loop context RUN attached to."
@@ -79,11 +77,11 @@
 (defn- ^{:stratum 1} run-returning
   "Run a spec whose pipeline returns RESULT, with the cycle waited on."
   [result]
-  (harness/run-spec! (constantly result) waited-cycle))
+  (harness/run-spec! (constantly result) runner-cycle))
 
 (deftest ^{:stratum 1} a-thrown-run-feeds-a-failed-entry-test
   (testing "given a pipeline that throws → the run rethrows, its failed event lands with a class for SLI-6, and a cycle runs after it"
-    (let [run (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) waited-cycle)]
+    (let [run (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) runner-cycle)]
       (is (some? (:thrown run)))
       (is (= [:failed] (map :status (:workflow-metrics (store run)))))
       (is (some? (:failure/class (first (:failure-events (store run))))))
@@ -92,7 +90,7 @@
 
 (deftest ^{:stratum 1} an-interrupted-run-feeds-no-entry-test
   (testing "given a pipeline interrupted mid-run → the run rethrows, and its cancellation adds no workflow or failure entry and starts no cycle"
-    (let [run (harness/run-spec! (fn [& _] (throw (InterruptedException. "stopped"))) waited-cycle)]
+    (let [run (harness/run-spec! (fn [& _] (throw (InterruptedException. "stopped"))) runner-cycle)]
       (is (instance? InterruptedException (:thrown run)))
       (is (empty? (:workflow-metrics (store run))))
       (is (empty? (:failure-events (store run))))

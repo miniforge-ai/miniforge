@@ -51,15 +51,17 @@
 
 ;; Meta-loop context — process-scoped, accumulates metrics across workflows
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
-  "Run a background meta-loop cycle over the metrics the meta loop holds,
-   which the run's own events have already fed through the subscription
-   `run-workflow-from-spec!` attaches. Failures are swallowed — the
+  "Run a meta-loop cycle over the metrics the run's events fed through the
+   subscription `run-workflow-from-spec!` attaches, and wait up to
+   `control/meta-loop-cycle-wait-ms` for it. Failures are swallowed — the
    meta-loop must never crash the workflow runner."
   []
-  (future
-    (try
-      (agent/run-cycle-from-context! (control/meta-loop-context!))
-      (catch Exception _e nil))))
+  (try
+    (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!)))
+           control/meta-loop-cycle-wait-ms nil)
+    (catch java.util.concurrent.ExecutionException _failed nil)
+    (catch InterruptedException _interrupted
+      (.interrupt (Thread/currentThread)))))
 
 (defn- ^{:stratum 0} attach-meta-loop-feed!
   "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
@@ -323,7 +325,7 @@
                          (throw+)))
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
-          ;; Run a meta-loop learning cycle in the background. A cancel is
+          ;; Run a meta-loop learning cycle. A cancel is
           ;; neither outcome: its terminal event adds no workflow entry (N3:
           ;; consumers that count failures do not count it), and the entries
           ;; its earlier events added wait for the next run's cycle.
