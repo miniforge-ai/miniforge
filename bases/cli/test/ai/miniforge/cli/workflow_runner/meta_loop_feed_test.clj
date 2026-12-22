@@ -46,7 +46,7 @@
 
 (def ^{:stratum 0} ^:private cycles-per-run
   "The meta-loop cycles the runner starts after a run that does not cancel:
-   one, in the background, once the run has returned its outcome."
+   one, in the background, once the run has returned or thrown its outcome."
   1)
 
 (def ^{:stratum 0} ^:private waited-cycle
@@ -82,19 +82,21 @@
   (harness/run-spec! (constantly result) waited-cycle))
 
 (deftest ^{:stratum 1} a-thrown-run-feeds-a-failed-entry-test
-  (testing "given a pipeline that throws → the run rethrows, and its failed event still lands with a class for SLI-6"
+  (testing "given a pipeline that throws → the run rethrows, its failed event lands with a class for SLI-6, and a cycle runs after it"
     (let [run (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) waited-cycle)]
       (is (some? (:thrown run)))
       (is (= [:failed] (map :status (:workflow-metrics (store run)))))
       (is (some? (:failure/class (first (:failure-events (store run))))))
-      (is (contains? (computed-slis run) :SLI-6)))))
+      (is (contains? (computed-slis run) :SLI-6))
+      (is (= cycles-per-run (count (cycles run))) "one cycle ran after the run"))))
 
 (deftest ^{:stratum 1} an-interrupted-run-feeds-no-entry-test
-  (testing "given a pipeline interrupted mid-run → the run rethrows, and its cancellation adds no workflow or failure entry"
+  (testing "given a pipeline interrupted mid-run → the run rethrows, and its cancellation adds no workflow or failure entry and starts no cycle"
     (let [run (harness/run-spec! (fn [& _] (throw (InterruptedException. "stopped"))) waited-cycle)]
       (is (instance? InterruptedException (:thrown run)))
       (is (empty? (:workflow-metrics (store run))))
-      (is (empty? (:failure-events (store run)))))))
+      (is (empty? (:failure-events (store run))))
+      (is (empty? (cycles run))))))
 
 (deftest ^{:stratum 1} a-meta-loop-that-cannot-start-leaves-the-run-alone-test
   (testing "given a meta-loop context that throws when built → the run completes and returns its result"

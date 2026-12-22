@@ -302,16 +302,25 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              result (execution/execute-with-events {:run-pipeline run-pipeline
-                                           :workflow workflow
-                                           :workflow-input run-input
-                                           :context context
-                                           :artifact-store artifact-store
-                                           :event-stream event-stream
-                                           :workflow-id workflow-id
-                                           :sandbox-cleanup sandbox-cleanup
-                                           :opts opts
-                                           :usage-ledger usage-ledger})
+              result (try+
+                       (execution/execute-with-events {:run-pipeline run-pipeline
+                                                       :workflow workflow
+                                                       :workflow-input run-input
+                                                       :context context
+                                                       :artifact-store artifact-store
+                                                       :event-stream event-stream
+                                                       :workflow-id workflow-id
+                                                       :sandbox-cleanup sandbox-cleanup
+                                                       :opts opts
+                                                       :usage-ledger usage-ledger})
+                       (catch Object thrown
+                         ;; A run that threw a classified failure has fed its
+                         ;; entry, so its cycle runs as a returned run's does.
+                         ;; An interrupted run's failed event names no class
+                         ;; and feeds nothing.
+                         (when (execution/thrown-failure-class thrown (:throwable &throw-context))
+                           (trigger-meta-loop-after-workflow!))
+                         (throw+)))
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
           ;; Run a meta-loop learning cycle in the background. A cancel is
