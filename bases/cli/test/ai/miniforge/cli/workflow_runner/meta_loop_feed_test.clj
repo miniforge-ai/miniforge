@@ -60,8 +60,9 @@
   0)
 
 (def ^{:stratum 0} ^:private runner-cycle
-  "The runner's own meta-loop cycle trigger, in place of the harness's stub."
-  {#'sut/trigger-meta-loop-after-workflow! @#'sut/trigger-meta-loop-after-workflow!})
+  "The runner's own cycle trigger, in place of the harness's stub, with the default wait, not the host's config."
+  {#'sut/trigger-meta-loop-after-workflow! @#'sut/trigger-meta-loop-after-workflow!
+   #'control/meta-loop-cycle-wait-ms (constantly @#'control/default-meta-loop-cycle-wait-ms)})
 
 (defn- ^{:stratum 0} store
   "The metrics store of the meta-loop context RUN attached to."
@@ -123,8 +124,7 @@
 ;; A user config whose :workflow is not a map parses, then fails the merge.
 (deftest ^{:stratum 1} a-cycle-wait-that-cannot-be-read-leaves-the-run-alone-test
   (testing "given a cycle-wait lookup that throws → no cycle starts, a completed run returns its result and a thrown run rethrows its own exception"
-    (let [unreadable (assoc runner-cycle #'control/meta-loop-cycle-wait-ms
-                            (fn [] (throw (IllegalArgumentException. "unreadable config"))))
+    (let [unreadable (assoc runner-cycle #'control/meta-loop-cycle-wait-ms (fn [] (throw (IllegalArgumentException. "unreadable config"))))
           completed (harness/run-spec! (constantly completed-result) unreadable)
           thrown (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) unreadable)]
       (is (= :completed (get-in completed [:result :execution/status])))

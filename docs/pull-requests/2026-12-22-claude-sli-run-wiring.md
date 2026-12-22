@@ -112,6 +112,11 @@ Behavior to note:
 - The CLI base suite: 791 tests, 3220 assertions, 0 failures.
 - After the wait moved before the cycle: the 36 workflow-runner test
   namespaces, 285 tests, 856 assertions, 0 failures.
+- The runner tests that restore the real trigger fix its wait at
+  `default-meta-loop-cycle-wait-ms`, so they do not read the host's user
+  config. With `MINIFORGE_HOME` pointing at a config whose wait is 1 ms,
+  `meta-loop-feed-test` passes; with that stub removed, it has 2 failures
+  and 1 error.
 - With the `try` around `attach-meta-loop-feed!` removed,
   `a-meta-loop-that-cannot-start-leaves-the-run-alone-test` fails, so the
   test covers the guard.
@@ -125,7 +130,8 @@ Behavior to note:
   all 5 rounds pass.
 - clj-kondo reports 0 errors and 0 warnings on the changed files, and
   stratum lint passes on each.
-- Each commit is under the 200-line commit budget, and the PR is under 600.
+- Each commit is under the 200-line commit budget. The PR is at 600, the
+  most `bb pr-budget` allows.
 
 ## Deployment plan
 
