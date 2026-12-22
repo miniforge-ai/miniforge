@@ -5,7 +5,7 @@
    `subscribe-to-run!` registers a subscriber on a run's event stream. Each
    event goes through `sli-feed/process-event`, and the entries it gives are
    appended to the store under their :entry-type. The same update drops,
-   from each vector it appended to, the entries older than the longest SLI
+   from every vector in the store, the entries older than the longest SLI
    window the reliability engine computes, so a long-lived process's store
    stays bounded. The engine counts only entries inside a window, so no SLI
    reads the entries dropped.
@@ -45,34 +45,29 @@
           entries))
 
 (defn- ^{:stratum 0} drop-expired
-  "STORE with each vector under ENTRY-TYPES cut to its entries whose
-   :timestamp is after CUTOFF, a java.util.Date: the entries the
-   reliability engine's window filter keeps for a window that starts at
-   CUTOFF."
-  [store entry-types ^java.util.Date cutoff]
-  (reduce (fn [acc entry-type]
-            (update acc entry-type
-                    (partial filterv (fn [{:keys [^java.util.Date timestamp]}]
-                                       (and timestamp (.after timestamp cutoff))))))
-          store
-          entry-types))
+  "STORE with every vector cut to its entries whose :timestamp is after
+   CUTOFF, a java.util.Date: the entries the reliability engine's window
+   filter keeps for a window that starts at CUTOFF."
+  [store ^java.util.Date cutoff]
+  (update-vals store
+               (partial filterv (fn [{:keys [^java.util.Date timestamp]}]
+                                  (and timestamp (.after timestamp cutoff))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} apply-event!
   "Step FEED, an atom holding [state entries], with EVENT and append the
    entries it gives to METRICS-STORE. The same `swap!` of the store drops,
-   from each vector an entry went to, the entries more than RETENTION-MS
-   old. One `swap!` of FEED both advances the state and yields the event's
-   entries, so two events delivered at once on different threads never
-   step from the same state."
+   from every vector in it, the entries more than RETENTION-MS old. One
+   `swap!` of FEED both advances the state and yields the event's entries,
+   so two events delivered at once on different threads never step from
+   the same state."
   [feed metrics-store retention-ms event]
   (let [[_ entries] (swap! feed step-feed event)]
     (when entries
-      (let [cutoff      (java.util.Date. (- (System/currentTimeMillis) retention-ms))
-            entry-types (into #{} (map :entry-type) entries)]
+      (let [cutoff (java.util.Date. (- (System/currentTimeMillis) retention-ms))]
         (swap! metrics-store
-               #(-> % (append-entries entries) (drop-expired entry-types cutoff)))))))
+               #(-> % (append-entries entries) (drop-expired cutoff)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
