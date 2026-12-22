@@ -49,6 +49,13 @@ had no step that could.
   review's `:skip-after-dag?` (canonical-sdlc's flag) would never apply. A
   DAG run under `:simple` therefore makes one review per task and one for
   the combined output.
+- A `:simple` spec that declares no review scope (no `:spec/intent :scope`)
+  is now refused when the run starts, before plan, with the reviewer's
+  scope-missing message. Before this change `:simple` had no review and ran
+  such a spec. The refusal is the review phase's own admission check, which
+  already applies to every workflow with a review phase. The parent run is
+  the one checked, so an unscoped spec never reaches its DAG; a DAG task's
+  planned files count as its scope.
 - `miniforge resume` loads the workflow definition again by its id and
   version, so a `:simple` run resumed after this change runs review before
   done. The version stays 2.0.0, as when verify was added.
@@ -67,7 +74,10 @@ No migration. A resumed run reads the current definition (see above).
 
 Follows the change that lands a DAG run's combined task output in the run's
 checkout before verify; without it, the run's review after a DAG would read a
-checkout without the tasks' changes.
+checkout without the tasks' changes. Also follows the change that refuses a
+reviewing run with no declared review scope at admission; without it, an
+unscoped `:simple` spec would run plan, implement and verify and then fail
+in review.
 
 ## Checklist
 
