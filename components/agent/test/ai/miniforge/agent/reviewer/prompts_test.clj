@@ -261,6 +261,27 @@
     (testing "given no gate warnings → no section"
       (is (not (str/includes? (prompt-with []) "## Gate Warnings"))))))
 
+(deftest ^{:stratum 0} build-review-prompt-renders-base-diff-before-code-test
+  (let [diff        "@@ -1 +1 @@\n-(def x 1)\n+(def x 2)"
+        prompt-with (fn [base-diff]
+                      (reviewer-prompts/build-review-prompt
+                        (cond-> {:task/title "t"
+                                 :task/scope ["src"]
+                                 :task/artifact {:code/files []}}
+                          base-diff (assoc :task/base-diff base-diff))))]
+    (testing "given the change's diff against its base → it renders, before the code"
+      (let [prompt (prompt-with diff)]
+        (is (str/includes? prompt "## Changes from Base"))
+        (is (str/includes? prompt (str "```diff\n" diff "\n```")))
+        (is (< (.indexOf ^String prompt "## Changes from Base")
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given no diff, or a blank one → no section"
+      (is (not (str/includes? (prompt-with nil) "## Changes from Base")))
+      (is (not (str/includes? (prompt-with " \n") "## Changes from Base"))))
+    (testing "the system prompt tells the reviewer what the section means for a finding"
+      (is (str/includes? @reviewer-prompts/reviewer-system-prompt
+                         "`## Changes from Base`")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} build-review-prompt-shows-test-counts-without-runner-output-test

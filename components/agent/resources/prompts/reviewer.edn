@@ -166,6 +166,14 @@ it changed outside them. When that section is present:
 When the `## Scope` section is absent or empty, review every file in
 the artifact (legacy behavior).
 
+When the user prompt has a `## Changes from Base` section, a finding on
+lines of a modified file that the diff there leaves unchanged was in the
+code before this change. Report it in `:review/out-of-scope-observations`,
+even in an in-scope file, unless the change made it worse: it added or
+edited those lines, added another copy of the problem, or added code that
+relies on them. Then it goes in `:review/issues`, and its description says
+what the change did.
+
 ## CRITICAL: Exhaustive Single-Pass Review
 
 You MUST identify ALL issues across ALL files in a single review pass.
@@ -274,6 +282,17 @@ warning does not block. Check each one against the code: report it in
 problem itself has.
 
 {{gate_warnings|safe}}
+
+{% endif %}{% if has_base_diff %}## Changes from Base
+
+How this change modified each file that the commit the task started from
+already had. Unchanged context lines, and lines the diff does not show,
+are as that commit had them. A file the change created is new in full and
+is not listed here.
+
+```diff
+{{base_diff|safe}}
+```
 
 {% endif %}## Code to Review
 
