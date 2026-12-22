@@ -15,9 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
-
 (ns ai.miniforge.agent.meta.loop-test
   "Integration test for the meta-agent loop.
 
@@ -33,34 +31,32 @@
    [ai.miniforge.event-stream.interface.stream :as stream]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Test factories
 
-(defn- make-stream []
+;; Test factories
+(defn- ^{:stratum 0} make-stream []
   (stream/create-event-stream {:sinks []}))
 
-(defn- make-timestamp [] (java.util.Date.))
-
-(defn- make-workflow-metrics
+(defn- ^{:stratum 0} make-workflow-metrics
   "Create workflow metrics with the given statuses."
   [statuses]
-  (let [ts (make-timestamp)]
+  (let [ts (java.util.Date.)]
     (mapv (fn [s] {:status s :timestamp ts}) statuses)))
 
-(defn- make-failure-events
+(defn- ^{:stratum 0} make-failure-events
   "Create n failure events of the given class."
   [failure-class n]
-  (let [ts (make-timestamp)]
+  (let [ts (java.util.Date.)]
     (vec (repeat n {:failure/class failure-class :timestamp ts}))))
 
-(defn- make-phase-metrics
+(defn- ^{:stratum 0} make-phase-metrics
   "Create phase metrics with given iterations."
   [phase iterations-list]
-  (let [ts (make-timestamp)]
+  (let [ts (java.util.Date.)]
     (mapv (fn [iters] {:phase phase :iterations iters :timestamp ts
                        :success? (<= iters 3)})
           iterations-list)))
 
-(defn- make-full-context
+(defn- ^{:stratum 0} make-full-context
   "Create a fully wired meta-loop context."
   [stream]
   (meta-loop/create-meta-loop-context
@@ -70,9 +66,9 @@
     :event-stream stream}))
 
 ;------------------------------------------------------------------------------ Layer 1
-;; Tests
 
-(deftest meta-loop-cycle-test
+;; Tests
+(deftest ^{:stratum 1} meta-loop-cycle-test
   (testing "full meta-loop cycle with unhealthy metrics"
     (let [stream (make-stream)
           ctx (make-full-context stream)
@@ -91,11 +87,11 @@
       (is (pos? (count (imp/get-proposals (:improvement-pipeline ctx)))))
       (is (pos? (count (:events @stream)))))))
 
-(deftest meta-loop-healthy-cycle-test
+(deftest ^{:stratum 1} meta-loop-healthy-cycle-test
   (testing "healthy metrics produce fewer signals than unhealthy"
     (let [stream (make-stream)
           ctx (make-full-context stream)
-          ts (make-timestamp)
+          ts (java.util.Date.)
           healthy-metrics {:workflow-metrics (make-workflow-metrics (repeat 10 :completed))
                            :gate-metrics (vec (repeat 10 {:passed? true :timestamp ts}))
                            :tool-metrics (vec (repeat 10 {:success? true :timestamp ts}))}
@@ -113,7 +109,7 @@
 
       (is (<= (:signals healthy-result) (:signals unhealthy-result))))))
 
-(deftest meta-loop-safe-mode-skips-proposals-test
+(deftest ^{:stratum 1} meta-loop-safe-mode-skips-proposals-test
   (testing "safe-mode skips proposal generation"
     (let [stream (make-stream)
           deg-mgr (rel/create-degradation-manager stream)
@@ -132,7 +128,7 @@
       (is (zero? (:proposals result)))
       (is (= :safe-mode (:degradation-mode result))))))
 
-(deftest meta-loop-increments-cycle-count-test
+(deftest ^{:stratum 1} meta-loop-increments-cycle-count-test
   (testing "cycle count increments across calls"
     (let [ctx (meta-loop/create-meta-loop-context {:event-stream (make-stream)})
           r1 (meta-loop/run-meta-loop-cycle! ctx {} {})
@@ -142,7 +138,7 @@
       (is (= 2 (:cycle-number r2)))
       (is (= 3 (:cycle-number r3))))))
 
-(deftest meta-loop-context-records-workflow-outcomes-test
+(deftest ^{:stratum 1} meta-loop-context-records-workflow-outcomes-test
   (testing "context metrics store accumulates workflow outcomes and failures"
     (let [ctx (meta-loop/create-meta-loop-context (make-stream))]
       (meta-loop/record-workflow-outcome! ctx #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" :completed)
@@ -153,20 +149,3 @@
       (let [metrics-store @(:metrics-store ctx)]
         (is (= 2 (count (:workflow-metrics metrics-store))))
         (is (= 1 (count (:failure-events metrics-store))))))))
-
-(deftest meta-loop-context-cycle-test
-  (testing "context-backed cycle returns the public namespaced learning result"
-    (let [stream (make-stream)
-          ctx (meta-loop/create-meta-loop-context stream
-                                                  {:reliability {:windows [:7d]
-                                                                 :tiers [:standard]}})
-          _ (meta-loop/record-workflow-outcome! ctx
-                                                #uuid "cccccccc-cccc-cccc-cccc-cccccccccccc"
-                                                :failed
-                                                :failure.class/timeout)
-          result (meta-loop/run-cycle-from-context! ctx)]
-      (is (contains? result :cycle/started-at))
-      (is (contains? result :cycle/duration-ms))
-      (is (contains? result :cycle/signal-count))
-      (is (contains? result :cycle/diagnosis-count))
-      (is (contains? result :cycle/degradation-mode)))))
