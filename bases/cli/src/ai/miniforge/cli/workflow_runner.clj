@@ -54,11 +54,11 @@
   "Run a meta-loop cycle over the metrics the run's events fed through the
    subscription `run-workflow-from-spec!` attaches, and wait up to
    `control/meta-loop-cycle-wait-ms` for it. Failures are swallowed — the
-   meta-loop must never crash the workflow runner."
+   meta-loop must never crash the workflow runner; a wait that cannot be read starts none."
   []
   (try
-    (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!)))
-           (control/meta-loop-cycle-wait-ms) nil)
+    (let [wait-ms (control/meta-loop-cycle-wait-ms)]
+      (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!))) wait-ms nil))
     (catch InterruptedException _interrupted
       (.interrupt (Thread/currentThread)))
     (catch Exception _failed nil)))

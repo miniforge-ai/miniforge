@@ -25,6 +25,7 @@
    Layer 1: run-returning; tests that call the harness or read the cycle wait
    Layer 2: tests that call run-returning"
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.cli.workflow-runner :as sut]
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
@@ -106,21 +107,28 @@
       (is (empty? (cycles run))))))
 
 (deftest ^{:stratum 1} the-cycle-wait-comes-from-config-test
-  (testing "given a positive [:workflow :meta-loop-cycle-wait-ms] → the runner waits that long"
+  (testing "given a positive [:workflow :meta-loop-cycle-wait-ms] → the lookup returns it"
     (with-redefs [config/load-merged-config (constantly {:workflow {:meta-loop-cycle-wait-ms configured-wait-ms}})]
       (is (= configured-wait-ms (control/meta-loop-cycle-wait-ms)))))
+  (testing "given a cycle that never finishes → the run returns its result once that wait passes"
+    (let [release (promise)
+          stalled (assoc runner-cycle #'control/meta-loop-cycle-wait-ms (constantly configured-wait-ms)
+                         #'agent/run-cycle-from-context! (fn [_ctx] @release))
+          run (try (harness/run-spec! (constantly completed-result) stalled) (finally (deliver release nil)))]
+      (is (= :completed (get-in run [:result :execution/status])))))
   (testing "given a wait that is not positive → the default"
     (with-redefs [config/load-merged-config (constantly {:workflow {:meta-loop-cycle-wait-ms non-positive-wait-ms}})]
       (is (= @#'control/default-meta-loop-cycle-wait-ms (control/meta-loop-cycle-wait-ms))))))
 
 ;; A user config whose :workflow is not a map parses, then fails the merge.
 (deftest ^{:stratum 1} a-cycle-wait-that-cannot-be-read-leaves-the-run-alone-test
-  (testing "given a cycle-wait lookup that throws → a completed run returns its result and a thrown run rethrows its own exception"
+  (testing "given a cycle-wait lookup that throws → no cycle starts, a completed run returns its result and a thrown run rethrows its own exception"
     (let [unreadable (assoc runner-cycle #'control/meta-loop-cycle-wait-ms
                             (fn [] (throw (IllegalArgumentException. "unreadable config"))))
           completed (harness/run-spec! (constantly completed-result) unreadable)
           thrown (harness/run-spec! (fn [& _] (throw (ex-info "boom" {}))) unreadable)]
       (is (= :completed (get-in completed [:result :execution/status])))
+      (is (empty? (cycles completed)) "no cycle started")
       (is (= "boom" (ex-message (:thrown thrown)))))))
 
 (deftest ^{:stratum 1} a-meta-loop-that-cannot-start-leaves-the-run-alone-test

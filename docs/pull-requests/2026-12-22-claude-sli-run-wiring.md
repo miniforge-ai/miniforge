@@ -68,6 +68,10 @@ Behavior to note:
   the wait is normally short. A cycle still running then carries on in the
   background, as every cycle did before; a cycle that fails is swallowed, as
   before.
+- The runner reads the wait before it starts the cycle. A wait that cannot be
+  read starts no cycle, and the run returns or rethrows as it would have. A
+  user config whose `:workflow` is not a map is one such case: it parses, then
+  makes the defaults merge throw.
 - Each run subscribes under its own id and has its own reducer state, so two
   runs in one process count their gates separately.
 - The production context comes from `opsv-control/context`, which builds it
@@ -98,10 +102,16 @@ Behavior to note:
 - With the trigger's earlier catches (`ExecutionException`, then
   `InterruptedException`), `a-cycle-wait-that-cannot-be-read-leaves-the-run-alone-test`
   fails twice: a completed run returns no result, and a thrown run rethrows
-  the lookup's exception instead of its own. A user config whose `:workflow`
-  is not a map makes the lookup throw.
+  the lookup's exception instead of its own. With the wait read after the
+  cycle starts, as before, its `no cycle started` assertion fails in 4 of 5
+  rounds in one JVM (the cycle races the check).
+- `the-cycle-wait-comes-from-config-test` runs a cycle that never finishes
+  under the configured wait, and the run still returns its result. With the
+  wait's bound removed, it hangs: a 240 s run of that test alone is killed.
 - The agent component suite: 737 tests, 3720 assertions, 0 failures.
 - The CLI base suite: 791 tests, 3220 assertions, 0 failures.
+- After the wait moved before the cycle: the 36 workflow-runner test
+  namespaces, 285 tests, 856 assertions, 0 failures.
 - With the `try` around `attach-meta-loop-feed!` removed,
   `a-meta-loop-that-cannot-start-leaves-the-run-alone-test` fails, so the
   test covers the guard.
