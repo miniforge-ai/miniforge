@@ -116,6 +116,15 @@
       (is (= [kept {:status :completed :timestamp ts}]
              (:workflow-metrics @store))))))
 
+(deftest ^{:stratum 2} expired-entries-dropped-from-every-vector-test
+  (testing "given a failure event older than the longest window → a completed run's entry drops it, so diagnosis no longer counts it"
+    (let [expired        {:failure/class :failure.class/timeout
+                          :timestamp (java.util.Date. (- (System/currentTimeMillis) expired-age-ms))}
+          [stream store] (subscribed {:workflow-metrics [] :failure-events [expired]})]
+      (es/publish! stream (fx/workflow-event :workflow/completed "wf-1"))
+      (is (= [:completed] (map :status (:workflow-metrics @store))))
+      (is (= [] (:failure-events @store))))))
+
 (deftest ^{:stratum 2} concurrent-delivery-test
   (testing "copies of one gate's first evaluation delivered at once give one :gate-metrics entry"
     (let [latch (CountDownLatch. concurrent-deliveries)
