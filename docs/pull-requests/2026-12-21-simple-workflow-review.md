@@ -91,7 +91,9 @@ checkout before verify; without it, the run's review after a DAG would read a
 checkout without the tasks' changes. Also follows the change that refuses a
 reviewing run with no declared review scope at admission; without it, an
 unscoped `:simple` spec would run plan, implement and verify and then fail
-in review.
+in review. Builds on #3232, which resumes a run started on "latest" on the
+version its snapshot recorded; without it, a 2.0.0 run started on "latest"
+would resume on 2.1.0 and fail with `:missing-current-phase`.
 
 ## Checklist
 
