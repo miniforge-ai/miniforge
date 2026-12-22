@@ -92,6 +92,21 @@
      failure-class - optional :failure.class/* keyword"
   meta-loop/record-workflow-outcome!)
 
+(def ^{:stratum 0} attach-run-stream!
+  "Feed a run's event stream into the meta loop's metrics store: each
+   event's SLI entries (workflow outcomes, failure classes, first gate
+   attempts) are appended to ctx's :metrics-store, which keeps entries for
+   the longest window ctx's reliability engine computes.
+
+   Arguments:
+     ctx           - MetaLoopContext
+     run-stream    - the run's event stream atom
+     subscriber-id - the subscription's id on run-stream
+
+   Returns subscriber-id; pass it to the event stream's unsubscribe! when
+   the run ends."
+  meta-loop/attach-run-stream!)
+
 (def ^{:stratum 0} run-cycle-from-context!
   "Run one meta-loop cycle using the accumulated metrics in ctx.
 

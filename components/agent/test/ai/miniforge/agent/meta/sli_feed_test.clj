@@ -12,13 +12,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} gate-event
-  "A gate evaluation of gate-id for workflow-id; extra overrides any field."
-  [event-type workflow-id gate-id & {:as extra}]
-  (merge {:event/type event-type :event/timestamp (java.util.Date.)
-          :workflow/id workflow-id :gate/id gate-id}
-         extra))
-
 (defn- ^{:stratum 0} entry-of-type
   "The :entry of the first entry with entry-type, or nil."
   [entry-type entries]
@@ -85,7 +78,7 @@
 
 (deftest ^{:stratum 1} sli-4-gate-without-prior-phase-test
   (testing "a gate event before any phase start is counted once"
-    (let [event (gate-event :gate/passed "wf-99" :lint)
+    (let [event (fx/gate-event :gate/passed "wf-99" :lint)
           [state entries] (sli-feed/process-event (sli-feed/initial-state) event)]
       (is (some? (entry-of-type :gate-metrics entries)))
       (is (nil? (second (sli-feed/process-event state event)))))))
@@ -94,9 +87,9 @@
   (testing "a gate event's own :workflow/phase keys it, with no phase start"
     (let [[s1 e-impl]   (sli-feed/process-event
                          (sli-feed/initial-state)
-                         (gate-event :gate/passed "wf-1" :lint :workflow/phase :implement))
+                         (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :implement))
           [_ e-verify]  (sli-feed/process-event
-                         s1 (gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
+                         s1 (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
       (is (some? (entry-of-type :gate-metrics e-impl)))
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
@@ -107,41 +100,41 @@
           entry (fn [event] (entry-of-type :gate-metrics
                                            (second (sli-feed/process-event state event))))]
       (is (= {:gate :lint :passed? true :timestamp ts}
-             (entry (gate-event :gate/passed "wf-1" :lint :event/timestamp ts))))
-      (is (false? (:passed? (entry (gate-event :gate/failed "wf-1" :security)))))))
+             (entry (fx/gate-event :gate/passed "wf-1" :lint :event/timestamp ts))))
+      (is (false? (:passed? (entry (fx/gate-event :gate/failed "wf-1" :security)))))))
   (testing "a passing retry after a failed first evaluation gives none"
     (let [state0           (phase-step (sli-feed/initial-state) "wf-1" :implement)
-          [state1 failed]  (sli-feed/process-event state0 (gate-event :gate/failed "wf-1" :lint))
-          [_ retry]        (sli-feed/process-event state1 (gate-event :gate/passed "wf-1" :lint))]
+          [state1 failed]  (sli-feed/process-event state0 (fx/gate-event :gate/failed "wf-1" :lint))
+          [_ retry]        (sli-feed/process-event state1 (fx/gate-event :gate/passed "wf-1" :lint))]
       (is (false? (:passed? (entry-of-type :gate-metrics failed))))
       (is (nil? retry)))))
 
 (deftest ^{:stratum 1} sli-4-same-gate-different-phases-test
   (testing "the same gate in :implement and :verify gives one entry each"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-1" :implement)
-          [s2 e-impl]  (sli-feed/process-event s1 (gate-event :gate/passed "wf-1" :lint))
+          [s2 e-impl]  (sli-feed/process-event s1 (fx/gate-event :gate/passed "wf-1" :lint))
           s3           (phase-step s2 "wf-1" :verify)
-          [_ e-verify] (sli-feed/process-event s3 (gate-event :gate/passed "wf-1" :lint))]
+          [_ e-verify] (sli-feed/process-event s3 (fx/gate-event :gate/passed "wf-1" :lint))]
       (is (some? (entry-of-type :gate-metrics e-impl)))
       (is (some? (entry-of-type :gate-metrics e-verify))))))
 
 (deftest ^{:stratum 1} sli-4-event-phase-over-tracked-test
   (testing "an event's own phase wins over the tracked phase it differs from"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-1" :implement)
-          [s2 tracked] (sli-feed/process-event s1 (gate-event :gate/passed "wf-1" :lint))
+          [s2 tracked] (sli-feed/process-event s1 (fx/gate-event :gate/passed "wf-1" :lint))
           [_ explicit] (sli-feed/process-event
-                        s2 (gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
+                        s2 (fx/gate-event :gate/passed "wf-1" :lint :workflow/phase :verify))]
       (is (some? (entry-of-type :gate-metrics tracked)))
       (is (some? (entry-of-type :gate-metrics explicit))))))
 
 (deftest ^{:stratum 1} sli-4-different-workflow-ids-test
   (testing "each workflow id keeps its own phase and its own first evaluations"
     (let [s1           (phase-step (sli-feed/initial-state) "wf-A" :verify)
-          [s2 a-first] (sli-feed/process-event s1 (gate-event :gate/passed "wf-A" :lint))
+          [s2 a-first] (sli-feed/process-event s1 (fx/gate-event :gate/passed "wf-A" :lint))
           s3           (phase-step s2 "wf-B" :implement)
-          [s4 a-retry] (sli-feed/process-event s3 (gate-event :gate/passed "wf-A" :lint))
+          [s4 a-retry] (sli-feed/process-event s3 (fx/gate-event :gate/passed "wf-A" :lint))
           s5           (phase-step s4 "wf-B" :verify)
-          [_ b-first]  (sli-feed/process-event s5 (gate-event :gate/passed "wf-B" :lint))]
+          [_ b-first]  (sli-feed/process-event s5 (fx/gate-event :gate/passed "wf-B" :lint))]
       (is (some? (entry-of-type :gate-metrics a-first)))
       (is (nil? a-retry))
       (is (some? (entry-of-type :gate-metrics b-first))))))
