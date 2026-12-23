@@ -1,7 +1,8 @@
 ;; Reliability Nines — DAG Manifest
 ;;
 ;; This file defines the dependency DAG for all reliability nines work specs.
-;; Each node references a .spec.edn file in this directory.
+;; Each node references a .spec.edn file in this directory, or in done/ once
+;; the spec is complete.
 ;;
 ;; Execution order is determined by :depends-on — specs within the same tier
 ;; can run in parallel if their dependencies are met.
@@ -66,7 +67,7 @@
    :components {:extend [:workflow :dag-executor :event-stream]}}
 
   {:id :rn-03
-   :spec "work/done/rn-03-reliability-events.spec.edn"
+   :spec "work/rn-03-reliability-events.spec.edn"
    :title "Reliability & Repo Intelligence Event Schemas"
    :tier 1
    :depends-on []

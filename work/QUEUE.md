@@ -160,6 +160,16 @@ The PR lifecycle (create, CI status, reviews, merge) runs against
 |---|---|---|---|---|
 | medium | ● | git-providers | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | scale |
 
+## Theme — Reliability taxonomy (`reliability-taxonomy`, status: planned)
+
+A canonical failure taxonomy + reliability event schema + SLI/SLO
+   engine. Foundation for self-healing decisions and for distinguishing
+   agent-caused failures from infrastructure-caused failures.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform the reliability and repo-index event schemas to N3 §3.17 and §3.18 | correctness |
+
 ## Theme — unassigned (`unassigned`, status: planned)
 
 (no theme description)

@@ -1,0 +1,86 @@
+;; Reliability Nines — RN-03: Reliability Metric Events
+;; Tier 1 (Foundation) — no dependencies
+;; Blocks: RN-04, RN-05, RN-07, RN-16
+
+{:spec/title "RN-03: Conform the reliability and repo-index event schemas to N3 §3.17 and §3.18"
+ :version "2.0.0"
+ :type :enhancement
+
+ :spec/description
+ "Close the gaps between event-stream's reliability and repo-index events and
+  N3 §3.17 and §3.18.
+
+  Already on main, and not to be redone: Malli schemas, constructors and
+  registry entries for the four reliability events (reliability/sli-computed,
+  reliability/slo-breach, reliability/error-budget-update,
+  reliability/degradation-mode-changed), with the N3 §3.17 field sets except
+  :deployment/id, and their tests in reliability_schema_test.clj.
+
+  What remains:
+
+  1. N3 §3.17 marks :deployment/id (string) REQUIRED on all four reliability
+     events. None of their schemas has it, and their constructors do not take
+     it. Nothing outside event-stream emits these events on main, so no
+     emitter has to change.
+
+  2. N3 §3.18 requires repo-index/quality-computed. Main instead has
+     repo-index/quality-measured, with :index/id and :index/* fields where
+     N3 has :repo/id, :revision/commit-sha and :quality/*. Replace it: the
+     schema, constructor, registry entry and message key become
+     quality-computed with the N3 §3.18 fields. Nothing outside event-stream
+     emits quality-measured on main.
+
+  3. N3 §3.18 requires repo-index/canary-failed. Main has no such event.
+     Add its schema, constructor, registry entry and message key with the
+     N3 §3.18 fields. Main's repo-index/coverage-changed is a different
+     event; leave it as it is.
+
+  4. N3 Annex A.1 lists the two repo-index divergences as open work. Remove
+     those two rows once the events conform.
+
+  Schemas and constructors only: emission is RN-04's and RN-16's work."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/event-stream/src/ai/miniforge/event_stream/schema.clj"
+          "components/event-stream/src/ai/miniforge/event_stream/core.clj"
+          "components/event-stream/src/ai/miniforge/event_stream/interface.clj"
+          "components/event-stream/resources/config/event-stream/"
+          "components/event-stream/test/ai/miniforge/event_stream/"
+          "specs/normative/N3-event-stream.md"]}
+
+ :normative-refs
+ {:primary "N3 §3.17 — Reliability Metric Events"
+  :secondary ["N3 §3.18 — Repository Intelligence Events"
+              "N3 Annex A.1 — Name Divergences"]}
+
+ :gap-analysis-ref "gap-analysis-reliability-nines.md #11, #12"
+ :dag/id :rn-03
+ :dag/depends-on []
+ :dag/blocks [:rn-04 :rn-05 :rn-07 :rn-16]
+
+ :spec/constraints
+ ["Follow event-stream's existing schema, constructor and registry patterns"
+  "Every event keeps the standard envelope fields (:event/id, :event/type, :event/timestamp, :event/version, :event/sequence-number)"
+  "Field names and REQUIRED/OPTIONAL markings follow N3 §3.17 and §3.18 exactly"
+  "No emission logic in this spec — schemas and constructors only"]
+
+ :spec/acceptance-criteria
+ ["Each of the four reliability event schemas rejects an event without :deployment/id and accepts one with a string :deployment/id"
+  "Each of the four reliability event constructors puts the :deployment/id it is given on the event, and the event validates against its schema"
+  "A repo-index/quality-computed schema validates an event with :repo/id, :revision/commit-sha, :quality/freshness-lag-ms and :quality/coverage-score, and rejects one missing any of them"
+  "The repo-index-quality-computed constructor's output validates against that schema"
+  "A repo-index/canary-failed schema validates an event with :repo/id, :revision/commit-sha, :canary/expected-recall and :canary/actual-recall, and rejects one missing any of them"
+  "The repo-index-canary-failed constructor's output validates against that schema"
+  "event-type-registry.edn lists repo-index/quality-computed and repo-index/canary-failed, and no longer lists repo-index/quality-measured"
+  "N3 Annex A.1 no longer lists the repo-index/quality-computed and repo-index/canary-failed rows"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness}
+  :theme :reliability-taxonomy
+  :rationale "RN-16 emits both repo-index events and cannot until their N3 schemas exist; the :deployment/id gap makes every reliability event non-conformant."
+  :blocks ["rn-16-index-quality.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
