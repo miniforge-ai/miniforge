@@ -26,6 +26,7 @@
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
    [ai.miniforge.effect-transaction.guarded-commit :as guarded]
    [ai.miniforge.effect-transaction.messages :as msg]
+   [ai.miniforge.effect-transaction.persistence :as persistence]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
@@ -128,6 +129,15 @@
    store: (free-attempt-id dir basis). Returns an anomaly when the store
    cannot be read or the attempts are exhausted."
   attempt/free-attempt-id)
+
+(def ^{:stratum 0} with-record-lock
+  "Call a function of no arguments while this process holds the file lock of
+   an id in a store: (with-record-lock dir id f). Returns what it returns, or
+   at once a :conflict anomaly when another process holds the lock, or a
+   storage anomaly. A dead process holds none. `f` must not change the record
+   with that id, which takes the same lock. On POSIX a second call for an id in
+   one JVM drops the first one's lock, so the caller keeps threads apart."
+  persistence/with-record-lock)
 
 (def ^{:stratum 0} propose!
   "Create a durable proposal without replacing an existing effect ID."

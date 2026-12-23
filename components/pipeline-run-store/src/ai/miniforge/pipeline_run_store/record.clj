@@ -22,7 +22,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
-   [ai.miniforge.pipeline-run-store.refusal :refer [refusal]]
+   [ai.miniforge.pipeline-run-store.refusal :refer [explained refusal]]
    [ai.miniforge.pipeline-run-store.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -32,7 +32,7 @@
    has none; or an anomaly when what it has cannot be read, is not a run's
    state, or was written in another format."
   [runs run-id]
-  (anomaly/let-ok [found (ledger/read-entry runs [run-id])]
+  (anomaly/let-ok [found (explained :record/unreadable {:run run-id} (ledger/read-entry runs [run-id]))]
     (let [{:ledger/keys [entry revision]} found
           version  (:run/state-version entry)
           absent?  (and (nil? entry) (nil? revision))]
@@ -58,7 +58,7 @@
       (cond
         (not (anomaly/anomaly? written))    {:state state :revision (:ledger/revision written)}
         (= :conflict (:anomaly/type written)) (refusal :conflict :record/owner-replaced {:run run-id})
-        :else                               written))
+        :else                               (explained :record/not-written {:run run-id} written)))
     (refusal :invalid-input :record/not-a-state {:run run-id})))
 
 (comment

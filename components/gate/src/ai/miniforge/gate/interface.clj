@@ -51,6 +51,7 @@
    [ai.miniforge.gate.capabilities]
    [ai.miniforge.event-stream.interface :as events]
    [ai.miniforge.gate.event-context :as event-context]
+   [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.no-secrets :as no-secrets]
    [ai.miniforge.gate.registry :as registry]
    [ai.miniforge.gate.result :as check-result]
@@ -89,6 +90,12 @@
    check; emits no gate event, since no phase gate is running."
   [ctx]
   (no-secrets/check-no-secrets {} ctx))
+
+(def ^{:stratum 0} change-diff
+  "(change-diff artifact ctx paths): CTX's checkout's diff of PATHS
+   against the base every gate measures the change from, for files that
+   base already had, read where the checkout is. Nil when there is none."
+  git-change/base-diff)
 
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates

@@ -286,6 +286,15 @@
       it's a synthetic DAG-task key.
    3. The caller-supplied `fallback-fn` (typically a selection profile).
 
+   Preference order for `:workflow-version`:
+
+   1. A version the recorded `:workflow/spec` names, unless it names \"latest\".
+   2. The `:execution/workflow-version` from the machine snapshot: the
+      version of the definition the run loaded. A run started on
+      \"latest\" resumes on the definition it ran, not a newer one whose
+      phase positions no longer match its checkpointed state.
+   3. \"latest\".
+
    Returns a `:not-found` anomaly if no source yields a loadable type.
 
    Arguments:
@@ -312,7 +321,7 @@
                             (when-not (synthetic-dag-task-workflow-id? workflow-id-from-snapshot)
                               workflow-id-from-snapshot)
                             (fallback-fn))
-          workflow-version (or (get workflow-spec :version)
+          workflow-version (or (definition/named-version workflow-spec)
                                (:execution/workflow-version machine-snapshot)
                                "latest")]
       (if workflow-type

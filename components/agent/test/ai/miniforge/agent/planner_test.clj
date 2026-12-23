@@ -37,9 +37,11 @@
 
 ;------------------------------------------------------------------------------ Regression-floor constants
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the planner main-turn :max-total-ms. Covers the longest
-   historical successful planner run."
-  600000)
+  "Floor for the planner main-turn :max-total-ms. Below this, planners
+   still writing their plan are cut mid-turn: completed dogfood planner
+   turns have taken up to 588s, and two turns cut at a 600s ceiling were
+   still writing."
+  1200000)
 
 ;; Test fixtures
 (def ^{:stratum 0} valid-plan
@@ -767,9 +769,13 @@
   ;; regression in prompt loading or create-planner-progress-monitor
   ;; would otherwise let :max-total-ms silently drift back to a
   ;; too-tight default. Asserts the loaded :progress-monitor opt carries
-  ;; the resources/prompts/planner.edn value.
+  ;; the resources/prompts/planner.edn value on the llm/chat-stream call,
+  ;; the call through which a streaming CLI backend applies it (a buffered
+  ;; call has its own exec timeout). It checks that the planner passes the
+  ;; monitor, not that the LLM client enforces it.
   (testing "given planner.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
+          buffered (atom nil)
           fake-llm-client {:type :fake}
           fake-plan {:plan/id (random-uuid)
                      :plan/name "stub"
@@ -783,7 +789,7 @@
                                                      (pr-str fake-plan)
                                                      "\n```"))
                     llm/chat (fn [_client _prompt opts]
-                               (reset! captured opts)
+                               (reset! buffered opts)
                                {:status :success})
                     llm/chat-stream (fn [_client _prompt _on-chunk opts]
                                       (reset! captured opts)
@@ -809,15 +815,17 @@
             (core/invoke agent {:llm-backend fake-llm-client
                                 :title "t"
                                 :description "t"
-                                :intent "t"}
+                                :intent "t"
+                                :on-chunk (fn [_chunk])}
                          "build a thing")
             (catch Exception _))
+          (is (nil? @buffered) "A planner given :on-chunk streams its call")
           (is (some? @captured) "LLM client should have been called")
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
             (is (>= (:max-total-ms @monitor) min-total-budget-ms)
-                "Total budget must be ≥ min-total-budget-ms — covers the longest historical successful planner run")))))))
+                "Total budget must be ≥ min-total-budget-ms, so a planner still writing its plan is not cut")))))))
 
 (deftest ^{:stratum 1} planner-submission-retry-fires-on-success-without-artifact
   (testing "a CLEAN success that produced plan prose but NO artifact triggers recovery
