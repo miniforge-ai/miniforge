@@ -21,18 +21,16 @@
    pure and returns the next state, or a `:conflict` anomaly when the state
    does not allow the change."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.pipeline-run-store.messages :as msg]
+   [ai.miniforge.pipeline-run-store.refusal :as refusal]
    [ai.miniforge.pipeline-run-store.schema :as schema]
    [ai.miniforge.pipeline-run-store.stage-schema :as stage]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} refusal
-  "A `:conflict` anomaly; its data carries `params` and the reason's
-   message key as :refusal/reason."
+  "A `:conflict` anomaly that names its reason."
   [message-key params]
-  (anomaly/anomaly :conflict (msg/t message-key params) (assoc params :refusal/reason message-key)))
+  (refusal/refusal :conflict message-key params))
 
 (defn- ^{:stratum 0} pending-stage [{:stage/keys [name dependencies]}]
   {:stage/name         name
@@ -58,10 +56,11 @@
 
 (defn- ^{:stratum 0} close-attempt
   "`state` with stage `stage-id`'s last attempt ended with `outcome`, and
-   the stage given `status`."
-  [state stage-id outcome status at]
+   the stage given `status`. `result-hash` is nil when it has no result."
+  [state stage-id {:keys [outcome result-hash status at]}]
   (let [closed (fn [{:stage/keys [attempts] :as stage}]
-                 (let [attempt (assoc (peek attempts) :attempt/outcome outcome :attempt/ended-at at)]
+                 (let [attempt (cond-> (assoc (peek attempts) :attempt/outcome outcome :attempt/ended-at at)
+                                 result-hash (assoc :attempt/result-hash result-hash))]
                    (assoc stage
                           :stage/status status
                           :stage/attempts (conj (pop attempts) attempt))))]
@@ -121,9 +120,9 @@
    ends `:unknown`."
   [at state stage-id]
   (if (:attempt/repeatable? (peek (get-in state [:run/stages stage-id :stage/attempts])))
-    (close-attempt state stage-id :interrupted :pending at)
+    (close-attempt state stage-id {:outcome :interrupted :status :pending :at at})
     (-> state
-        (close-attempt stage-id :interrupted :unknown at)
+        (close-attempt stage-id {:outcome :interrupted :status :unknown :at at})
         (update :run/ended-stages conj stage-id))))
 
 (defn- ^{:stratum 1} ended-refusal
@@ -171,11 +170,13 @@
 
 (defn ^{:stratum 2} end-attempt
   "`state` after `attempt`, as `running-attempt` named it, ended with
-   `outcome`. `children` are the definitions of the stages it spawned.
+   `:outcome`. `:children` are the definitions of the stages it spawned, and
+   `:result-hash` is the hash of the file that holds its result, if it has
+   one.
    Once some stage did not complete, the pending ones are skipped, new
    children included. Refused when `attempt` is not the one running, because
    its owner was replaced or its stage has ended, and when it is nil."
-  [state {stage-id :stage/id :as attempt} {:keys [outcome children at]}]
+  [state {stage-id :stage/id :as attempt} {:keys [outcome children] :as end}]
   (let [status (get stage/attempt-outcome->stage-status outcome)
         child  (known-child state children)]
     (or (ended-refusal state)
@@ -188,7 +189,7 @@
 
           :else
           (let [ended (-> state
-                          (close-attempt stage-id outcome status at)
+                          (close-attempt stage-id (assoc end :status status))
                           (update :run/ended-stages conj stage-id))]
             (stop-if-incomplete (cond-> ended
                                   (= :completed status) (with-children stage-id children))))))))

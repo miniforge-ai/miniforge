@@ -87,8 +87,29 @@ Apply N3 §§9.1–9.4. A recording failure MUST fail the triggering operation a
 Before dispatch, block the effect. If recording fails after dispatch, treat the effect as uncertain,
 fence further use and reconcile independently before retry. Surface failure to the caller and through
 the workflow failure path when applicable and available. A slow reader alone is not a recording failure.
-Only the existing authorized workflow full-stop exception in N3 §9.1.1 may proceed within its stated limits.
+For workflows the only exception remains N3 §9.1.1 within its stated limits.
 Test failed writes before and after dispatch, extended holds and prefix expiry using a controlled clock.
+
+#### Preauthorized standalone containment
+
+For standalone operations only, the recording and construction rules in this delta cannot delay withdrawal
+of access required by N16 §§2.2 and 5. Before granting access, require independent, prior authorization
+for the controller to fence the exact tenant, environment UID and lease generation on expiry, revocation,
+a verified release request or loss of provable authority. Arm fail-closed enforcement at the execution
+and preview boundaries before activation.
+Refuse activation if either enabled path could remain open during an audit outage or restart.
+
+During an outage, enforce those fences, withdraw preview and stop renewal even without a new audit
+acknowledgment. This allows no new access. A missing or mismatched binding cannot authorize a provider
+mutation. Deny access locally and report unconfirmed containment. This exception never permits workload
+execution, provisioning, recovery, reset, deletion or unrelated changes. Cleanup still needs separate authority.
+
+The triggering operation remains failed. Report outstanding audit debt independently of observed containment.
+Preserve the original binding, trigger, attempted actions and observations for audit retry. If persistence
+also fails, report uncertainty and reconcile every potentially live binding from protected admission records
+before reactivation. Never claim durable fencing without proof or invent a successful event on recovery.
+Test revocation and expiry with recording unavailable, stale generations, restart, rejected execution and
+preview access, and audit retry without replaying the original effect.
 
 ### Delivery and redaction
 
@@ -96,7 +117,8 @@ The registry carries identifiers, codes and measurements only. No field carries 
 of class `:payload` under N3 §8.4, including inside the JSON `payload` object. Use safe references at
 construction. For this stream only, the following rule replaces N3 §8.2.
 If a field would require a secret or a redaction marker, refuse the observation before sequencing.
-Block dependent effects and record the failure separately without the sensitive value.
+Subject to the containment rules above, block dependent effects.
+Record the failure separately without the sensitive value.
 Never put a marker in a typed field.
 
 For a field classified as restricted by deployment policy, enforce access at delivery for each recipient.

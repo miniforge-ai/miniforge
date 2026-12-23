@@ -40,7 +40,9 @@
         {:keys [card assessment]} candidate
         ;; Only the trusted template supplies retry instructions. Prior output stays data.
         guidance (when (seq (:retry_history record)) (:retry-guidance template))
-        description (str (:description template) (when guidance (str "\n\n" guidance)) "\n\n" evidence)
+        description (str (:description template) (when guidance (str "\n\n" guidance))
+                         (when (and guidance (:proposal candidate)) (str "\n\n" (:proposal-guidance template)))
+                         "\n\n" evidence)
         criteria (conj (:acceptance-criteria template) (:experiment assessment))]
     {:spec/title (:title card)
      :spec/description description

@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.control-plane.interface.capsule-identity
   "Class 1: trusted controller operations. Identity evidence is not action authority."
-  (:require [ai.miniforge.control-plane.capsule-identity :as capsule]))
+  (:require [ai.miniforge.control-plane.capsule-exit :as exit]
+            [ai.miniforge.control-plane.capsule-identity :as capsule]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -20,5 +21,18 @@
   "Use protected host state and fresh provider reads before every action.
    Verify containment authority, fences and provider preconditions separately."
   capsule/matches?)
+
+(def ^{:stratum 0} observe-pod-exit
+  "Use fresh native observations and the protected current host binding.
+   Confirms only container exits in the exact signed Pod. Not proof that
+   the Job has no other Pods or that containment is complete."
+  exit/observe)
+
+(def ^{:stratum 0} observe-job-exit
+  "Trusted host only: independently retain all Pod UIDs in :retained-pod-uids.
+   Read :job-before, one fresh unfiltered namespace :pod-list (first and
+   only page), then :job. Supply the current cluster and namespace as for
+   observe-pod-exit. Reports observed exits, not containment or authority."
+  exit/observe-job)
 
 (comment ::a-job-name-is-not-a-capsule-identity)

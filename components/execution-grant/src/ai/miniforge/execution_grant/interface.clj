@@ -37,6 +37,7 @@
    [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
    [ai.miniforge.execution-grant.revocation :as revocation]
    [ai.miniforge.execution-grant.run-authority :as run-authority]
+   [ai.miniforge.execution-grant.run-dispatch :as run-dispatch]
    [ai.miniforge.execution-grant.run-schema :as run-schema]
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.signature :as signature]
@@ -283,6 +284,19 @@
     (if (valid-input? run-schema/StopArguments args)
       (run-authority/stop! root request)
       (invalid :run/invalid run-schema/StopArguments args))))
+
+(defn ^{:stratum 1} with-run-attempt!
+  "Class 1: verify the exact active owner under exclusion against transfer and
+   durable stop. Pass the host's shared stop ref, never a fresh flag per call.
+   The trusted prepare! must recheck grant, policy and revocation and return
+   a zero-argument synchronous handoff or an anomaly. The coordinator claims
+   before handoff. Observe completion outside this call and preserve evidence
+   even on cleanup failure. The owner map does not authenticate a caller."
+  [root owner stopped? prepare!]
+  (let [args [root owner stopped? prepare!]]
+    (if (valid-input? run-dispatch/Arguments args)
+      (run-dispatch/invoke! root owner stopped? prepare!)
+      (invalid :run/invalid run-dispatch/Arguments args))))
 
 (defn ^{:stratum 1} register-identified-run-authority!
   "Reserve the UUID for the controller's already verified identity digest.

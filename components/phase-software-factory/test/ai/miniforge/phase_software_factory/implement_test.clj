@@ -178,7 +178,7 @@
       (is (= 0 (get-in result [:metrics :implementation :repair-cycles]))
           "Nil iterations should fall back to first-attempt metrics"))))
 
-;------------------------------------------------------------------------------ Layer 2b: Stream watchdog stall classification
+;; Stream watchdog stall classification
 (defn- ^{:stratum 0} mock-curator-no-files
   "Mock curator returning the terminal :curator/no-files-written verdict —
    the empty-diff outcome a killed/stalled agent leaves behind."

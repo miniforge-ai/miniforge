@@ -4,7 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-execution
   "API surface class 1: one governed staging candidate effect, not whole-trial success."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-authority :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-admission :as admission]
@@ -25,7 +25,7 @@
     :effect-id :effect/id
     :readiness admission/readiness!
     :prepare prepare!
-    :issue authority/issue!
+    :issue issuer/forward!
     :invoke dispatch/admit-replica!
     :track-transaction dispatch/track-transaction!
     :material [:native-replica-trial-readiness :opsv-verification-report :opsv/native-replica-trial-readiness]
