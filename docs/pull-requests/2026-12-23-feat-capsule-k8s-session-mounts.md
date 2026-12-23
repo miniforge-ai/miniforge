@@ -39,10 +39,11 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 
 ## Changes in Detail
 
-1. Pod `securityContext`: `runAsUser`, `runAsGroup` and `fsGroup` 1000, `runAsNonRoot: true`, and
-   `seccompProfile: RuntimeDefault` (a kubelet without `--seccomp-default` otherwise runs it unconfined,
-   where Podman applies its default profile). Each container: read-only root, no privilege escalation, every
-   capability dropped.
+1. Pod `securityContext`, the default for every container: `runAsUser`, `runAsGroup` and `fsGroup` 1000,
+   `runAsNonRoot: true`, and `seccompProfile: RuntimeDefault` (a kubelet without `--seccomp-default`
+   otherwise runs it unconfined, where Podman applies its default profile). Each container: read-only root,
+   no privilege escalation, every capability dropped. The session writer overrides the user and group with
+   1001 (item 3).
 2. emptyDir volumes for `/tmp`, `/home/agent` (HOME is always set to it) and the session files, which the
    task container mounts read-only.
 3. A `session-writer` container (same image, small resources) mounts the session volume read-write. It runs
@@ -178,8 +179,9 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
 
 ## Deployment Plan
 
-Kubernetes capsule images must run as uid 1000 with a read-only root (Behavior Changes, 1), and the
-cluster must allow the `RuntimeDefault` seccomp profile. No config change.
+Kubernetes capsule images must run as uid 1000, and as uid 1001 for the session writer, with a read-only
+root (Behavior Changes, 1), and the cluster must allow the `RuntimeDefault` seccomp profile. No config
+change.
 
 ## Related Issues/PRs
 

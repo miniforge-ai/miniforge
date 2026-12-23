@@ -47,7 +47,8 @@ spec:
       automountServiceAccountToken: false
       # Terminate quickly on deletion
       terminationGracePeriodSeconds: 10
-      # Every container runs as uid and gid 1000, never root
+      # Pod default: uid and gid 1000, never root. The session-writer
+      # overrides it with 1001
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
