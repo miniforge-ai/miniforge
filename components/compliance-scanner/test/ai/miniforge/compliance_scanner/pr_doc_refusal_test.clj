@@ -52,9 +52,13 @@
   [result]
   (mapv (comp (juxt :file :reason) :anomaly/data) (:files-refused result)))
 
-(def ^{:stratum 0} ^:private disk-full
-  "The message of the `IOException` a write on a full disk (ENOSPC) throws."
-  "No space left on device")
+(defn- ^{:stratum 0} cut-short!
+  "Empty `file` under `root`, as a write that fails part way on a full disk
+   (ENOSPC) can leave it, and return the `:io-error` `symlink/io-fault`
+   gives for that failure."
+  [root file]
+  (spit (io/file root file) "")
+  (#'symlink/io-fault file (java.io.IOException. "No space left on device")))
 
 (deftest ^{:stratum 0} pr-doc-filename-is-one-segment-test
   (with-redefs [pr-doc/today-str (constantly "2026-01-01")]
@@ -104,18 +108,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} full-disk
-  "`run-execute` stubs with a `symlink/write-in-repo!` that, for its first
-   `n` writes of `file`, empties the file and returns the `:io-error`
-   `symlink/io-fault` gives for a full disk, as a write that fails part
-   way does. Every other write is made."
-  [file n]
-  (let [write symlink/write-in-repo! left (atom n)]
-    {#'symlink/write-in-repo! (fn [root f text]
-                                (if (and (= file f) (<= 0 (swap! left dec)))
-                                  (do (spit (io/file root f) "")
-                                      (#'symlink/io-fault f (java.io.IOException. ^String disk-full)))
-                                  (write root f text)))}))
+(defn- ^{:stratum 1} write-cut-short!
+  "A `symlink/write-in-repo!` stub for `run-execute`: while the atom `left`
+   is above 0, a write of `file` counts it down and is cut short
+   (`cut-short!`). Every other write goes to `write`."
+  [write file left root f text]
+  (if (and (= file f) (<= 0 (swap! left dec)))
+    (cut-short! root f)
+    (write root f text)))
 
 (deftest ^{:stratum 1} a-linked-pr-doc-path-opens-no-pr-test
   (doseq [[label rel kind] [["docs/pull-requests is a link" "docs/pull-requests" :dir]
@@ -204,14 +204,17 @@
   (fx/with-fixture
     (fn [{:keys [repo]}]
       (spit (io/file repo "later.clj") fx/source)
-      (let [tasks [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]]
+      (let [tasks     [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
+            write     symlink/write-in-repo!
+            cut-once  {#'symlink/write-in-repo! (partial write-cut-short! write "regular.clj" (atom 1))}
+            cut-twice {#'symlink/write-in-repo! (partial write-cut-short! write "regular.clj" (atom 2))}]
         (testing "the file gets its text back, and the run goes on"
           (is (= [["regular.clj" :io-error]]
-                 (refused-as (:result (run-execute repo tasks (full-disk "regular.clj" 1))))))
+                 (refused-as (:result (run-execute repo tasks cut-once)))))
           (is (= fx/source (slurp (io/file repo "regular.clj"))))
           (is (not= fx/source (slurp (io/file repo "later.clj"))) "the later rule is fixed"))
         (spit (io/file repo "later.clj") fx/source)
         (testing "a file not written back ends the run"
           (is (= [["regular.clj" :io-error] ["regular.clj" :io-error] ["." :rollback-failed]]
-                 (refused-as (:result (run-execute repo tasks (full-disk "regular.clj" 2))))))
+                 (refused-as (:result (run-execute repo tasks cut-twice)))))
           (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run"))))))

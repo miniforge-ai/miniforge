@@ -51,14 +51,14 @@
    the anomaly of each file not written back."
   [repo-path tasks]
   (reduce (fn [acc task]
-            (let [file       (get task :task/file)
-                  viols      (filterv :auto-fixable? (get task :task/violations))
-                  before     (symlink/read-in-repo repo-path file)
-                  result     (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))
-                  io-failed? (= :io-error (get-in result [:anomaly/data :reason]))
-                  undone     (when (and (string? before) io-failed?) (symlink/write-in-repo! repo-path file before))]
+            (let [file         (get task :task/file)
+                  viols        (filterv :auto-fixable? (get task :task/violations))
+                  before       (symlink/read-in-repo repo-path file)
+                  result       (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))
+                  io-failed?   (= :io-error (get-in result [:anomaly/data :reason]))
+                  not-restored (when (and (string? before) io-failed?) (symlink/write-in-repo! repo-path file before))]
               (cond
-                undone                    (-> acc (update :refused conj result) (update :unrestored conj undone))
+                not-restored              (-> acc (update :refused conj result) (update :unrestored conj not-restored))
                 (anomaly/anomaly? result) (update acc :refused conj result)
                 (seq result)              (update acc :patched conj
                                                   {:file file :violations result :original before})

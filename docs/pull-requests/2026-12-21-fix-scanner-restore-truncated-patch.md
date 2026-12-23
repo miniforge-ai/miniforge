@@ -58,7 +58,7 @@ Domain: the `compliance-scanner` component only. Base branch: `main`.
 ## Testing Plan
 
 1. `pr_doc_refusal_test.clj`, `a-patch-write-that-fails-part-way-is-undone-test`, with
-   `symlink/write-in-repo!` stubbed to empty `regular.clj` and return an `:io-error` (`full-disk`):
+   `symlink/write-in-repo!` stubbed to empty `regular.clj` and return an `:io-error` (`write-cut-short!`):
    1. The patch write fails: `regular.clj` gets its text back, the refusal is one `:io-error`, and the
       later rule's file is fixed.
    2. The write-back fails too: the refusals are both `:io-error`s and `:rollback-failed`, and the later
