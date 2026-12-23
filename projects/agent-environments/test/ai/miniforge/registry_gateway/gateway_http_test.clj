@@ -11,6 +11,7 @@
    [ai.miniforge.registry-gateway.registry-stub :as stub]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io ByteArrayInputStream IOException]
@@ -40,6 +41,13 @@
   [later {:credential/keys [expires-at]}]
   (reset! later (- (.getEpochSecond ^Instant expires-at) (.getEpochSecond (Instant/now)))))
 
+(defn- ^{:stratum 0} seed!
+  "Push an image to `repository` as its registry's owner, past the gateway
+   whose host it names: `behind` gives the registry behind each."
+  [behind repository]
+  (let [[host path] (str/split repository #"/" 2)]
+    (image/push! stub/owner (str (behind host) "/" path))))
+
 (defn- ^{:stratum 0} token-refused
   "Ask the gateway for a token, as a client with no credential would."
   [host scope]
@@ -68,6 +76,7 @@
      :push! image/push!
      :pull image/pull
      :other-host (:host other)
+     :seed! (partial seed! {(:host gateway) (:host registry) (:host other) (:host other-registry)})
      :await-expiry! (partial await-expiry! later)
      :disconnect! (partial core/stop! gateway)
      :issue-as-other! (partial token-refused (:host gateway))}))

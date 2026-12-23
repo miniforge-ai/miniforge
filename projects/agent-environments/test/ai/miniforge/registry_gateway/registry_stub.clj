@@ -16,6 +16,10 @@
   "The header the registry takes requests with."
   "Basic Z2F0ZXdheTpvbmx5")
 
+(def ^{:stratum 0} owner
+  "The login that `password` encodes, as a client's credential."
+  {:credential/username "gateway" :credential/secret "only"})
+
 (def ^{:stratum 0} broken-off
   "The name of a manifest whose answer ends before its stated length."
   "broken-off")
@@ -90,8 +94,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} registry!
-  "A registry on a free local port: its URL, the headers of each request it
-   got, by lowercase name, and how to stop it."
+  "A registry on a free local port: its host and URL, the headers of each
+   request it got, by lowercase name, and how to stop it."
   []
   (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
         executor (Executors/newVirtualThreadPerTaskExecutor)
@@ -100,6 +104,8 @@
       (.createContext "/" (reify HttpHandler (handle [_ exchange] (reply! exchange (answer! state exchange)))))
       (.setExecutor executor)
       (.start))
-    {:url (str "http://127.0.0.1:" (.getPort (.getAddress server)))
-     :seen (:seen state)
-     :stop! (partial stop-serving! server executor)}))
+    (let [host (str "127.0.0.1:" (.getPort (.getAddress server)))]
+      {:host host
+       :url (str "http://" host)
+       :seen (:seen state)
+       :stop! (partial stop-serving! server executor)})))

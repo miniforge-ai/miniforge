@@ -53,13 +53,22 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 1. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
    in front of a stub registry that takes one password.
-   1. Every conformance check of the port passes.
+   1. Every conformance check of the port passes. The target seeds images as the
+      registry's owner, past the gateway, so the checks at names no run owns and on
+      another registry run too.
    2. A 3 MB layer arrives whole. A HEAD request gets its length. The registry sees only
       the gateway's password.
    3. A layer sent in chunks, as image clients send them, and a manifest whose type passes
       both ways.
    4. An answer that breaks off, a registry that is down, a registry that takes another
       password, an address in use, and a stopped gateway.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 613 of 600 reportable lines. The 13 over are the hook that
+lets the port's last two conformance checks run: names no run owns, and another registry.
+Without them the gateway's refusals at those names go untested; the rest of the diff is
+the component and the tests of what it does.
 
 ## Deployment Plan
 
