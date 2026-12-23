@@ -9,9 +9,11 @@
 ## Overview
 
 The planner's main-turn progress monitor now allows 1200s instead of 600s.
-The monitor applies to a streamed call, which every dogfood plan phase makes;
-a buffered call, made with no chunk callback, is bounded by
-`:exec :default-timeout-ms` (600s), which this PR does not change. The stream
+The monitor applies to a streamed call to a streaming CLI backend, such as
+Claude Code, which is the call every dogfood plan phase makes. Other calls
+have their own limits, which this PR does not change: a buffered CLI call,
+made with no chunk callback, is bounded by `:exec :default-timeout-ms`
+(600s), and an HTTP backend by `:http :idle-timeout-ms`. The stream
 line timeout (420s with no output line) is unchanged; it catches
 a planner whose CLI goes silent. The ceiling is a backstop for a planner
 that keeps writing but never finishes. The reviewer's ceiling was raised to
@@ -68,9 +70,11 @@ session data says it did not.
 
 ## Deployment Plan
 
-None. A streamed planner that runs past 600s now has until 1200s instead of
-being cut at 600s; one still writing at 1200s is cut there. A buffered
-planner call keeps its 600s exec timeout. At most, a planner that keeps
+None. A streamed CLI planner that runs past 600s now has until 1200s instead
+of being cut at 600s; one still writing at 1200s is cut there. The ceiling
+bounds the CLI's output: once that ends, the client still waits up to
+`:stream :process-join-timeout-ms` (600s, unchanged) for the process to
+exit. A buffered planner call keeps its 600s exec timeout. At most, a planner that keeps
 writing and never finishes now runs 10 more minutes before it is cut.
 
 ## Related Issues/PRs

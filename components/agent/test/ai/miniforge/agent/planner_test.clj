@@ -769,8 +769,10 @@
   ;; regression in prompt loading or create-planner-progress-monitor
   ;; would otherwise let :max-total-ms silently drift back to a
   ;; too-tight default. Asserts the loaded :progress-monitor opt carries
-  ;; the resources/prompts/planner.edn value on the streamed call, the only
-  ;; call that applies it (a buffered call has its own exec timeout).
+  ;; the resources/prompts/planner.edn value on the llm/chat-stream call,
+  ;; the call through which a streaming CLI backend applies it (a buffered
+  ;; call has its own exec timeout). It checks that the planner passes the
+  ;; monitor, not that the LLM client enforces it.
   (testing "given planner.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
           buffered (atom nil)
