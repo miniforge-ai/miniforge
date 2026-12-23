@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1416 reportable lines, over the 600-line budget; the override
+This PR is 1425 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -109,13 +109,14 @@ and its rationale are in the PR description.
 - The JVM program `load-file`s each written file under a classpath
   directory whose first form is an `ns` or `clojure.core/ns` form; the
   reader skips comments before it. A written file is on the classpath
-  when the class loader finds it: a trailing part of its path names a
-  classpath resource, in any classpath directory, that is the same file
-  with links resolved, or its `ns` form names a namespace that the
-  classpath resolves to that file. So a broken namespace below a link in
-  `src` fails by either of its paths, also when the link is named unlike
-  its target, and so does one written through a link to `src`. A file
-  outside the classpath whose first form does not read stays off it. `load-file` compiles each exact written source. `require`
+  when a classpath directory, or a directory reached from one through
+  links, holds it, with links resolved. The file's own name and its `ns`
+  form play no part. So a broken namespace below a link in `src` fails
+  by either of its paths, also when the link is named unlike its target
+  and the file declares another namespace than its path names, and so
+  does one written through a link to `src`. Only a file under no
+  classpath directory's own path costs a walk of the classpath
+  directories, following links. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
   and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
@@ -237,6 +238,10 @@ and its rationale are in the PR description.
   in a classpath directory, or whose `ns` form loads such a namespace, is
   unloaded and compiled again from source, so its top-level effects run
   twice. A namespace that loads one outside its `ns` form stays loaded.
+- A written file under no classpath directory's own path costs a walk of
+  every classpath directory, following links, within the gate's bound. In
+  this workspace, 754 classpath directories hold 3,436 directories. A
+  link to a large tree makes the walk that much longer.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -432,18 +437,17 @@ and its rationale are in the PR description.
   - a broken namespace below `src/demo`, a link to `shared/demo`, fails
     whether written at `src/demo/caller.clj` or at
     `shared/demo/caller.clj`, and so does one written at
-    `shared/lib/caller.clj` with `src/demo` a link to `shared/lib`, and
-    one written through `linked`, a link to `src`. Three heads back, the
-    first case passed with an off-classpath warning; two heads back, the
-    second did; at the prior head, the third did. Mutation check: without
-    the `ns`-name test, the third case fails. A file outside the classpath
-    whose first form is an unknown tagged literal still passes with a
-    warning; without the `try` around the `ns`-name test, it fails. A broken
+    `shared/lib/caller.clj` with `src/demo` a link to `shared/lib`, one
+    that declares `demo.caller` written at `shared/lib/shadow.clj`, and
+    one written through `linked`, a link to `src`. Four heads back, the
+    first case passed with an off-classpath warning; three heads back, the
+    second did; two heads back, the third did; at the prior head, the
+    fourth did. Mutation checks: without the walk through links, all but
+    the last case fail; comparing paths without resolving links, all but
+    the first fail. A file outside the classpath whose first form is an
+    unknown tagged literal still passes with a warning. A broken
     `demo.caller` written in `lib`, a classpath directory after `src`,
-    fails while `src` holds a loadable one. Mutation checks: comparing a
-    resource's path without resolving links fails both `shared/demo`
-    cases; taking only the first resource for a name fails the `lib`
-    case;
+    fails while `src` holds a loadable one;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped;
   - with no `clojure` on its PATH, the script prints the no-clojure

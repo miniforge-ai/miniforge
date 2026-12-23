@@ -143,13 +143,12 @@
    directory whose first form is an ns form, plain or clojure.core/ns,
    with load-file, so each written source is compiled: `require` skips a
    name an earlier ns form registered. A file is under a classpath
-   directory when a classpath resource named by a trailing part of its
-   path is the same file, links resolved: a file below a link in a
-   classpath directory counts, by either path, and so does one written
-   through a link to a classpath directory. So does a file whose ns form
-   names a namespace the classpath resolves to it, as through a link named
-   unlike its target; for this, a file the reader cannot read is off the
-   classpath. First come the files whose
+   directory when that directory, or one reached from it through links,
+   holds it, links resolved: a file below a link in a classpath directory
+   counts, by either path and whatever the link's name or the file's ns
+   form, and so does one written through a link to a classpath directory.
+   Only a file under no classpath directory's own path costs a walk of
+   the classpath directories. First come the files whose
    namespace name the classpath resolves to them, each after the written
    namespaces its ns form loads (an :as-alias alone in :require loads
    none, while :use loads each lib it names): its
@@ -195,18 +194,26 @@
    a process once the JVM has killed its own. Before each halt, and in a shutdown
    hook for an exit a loaded namespace makes, it kills each process
    descended from the JVM, so no process a load started outlives it."
-  '(let [resource-here? (fn [path]
-                          (let [file  (.getCanonicalPath (java.io.File. path))
-                                names (.toPath (java.io.File. path))
-                                depth (.getNameCount names)
-                                same? (fn [url] (and (= "file" (.getProtocol url))
-                                                     (= file (.getCanonicalPath (java.io.File. (.toURI url))))))]
-                            (some (fn [start]
-                                    (some same? (enumeration-seq
-                                                 (.getResources (ClassLoader/getSystemClassLoader)
-                                                                (.replace (str (.subpath names start depth))
-                                                                          java.io.File/separatorChar \/)))))
-                                  (range depth))))
+  '(let [real-path (fn [file] (.toPath (.getCanonicalFile file)))
+         classpath-dirs (filterv (fn [file] (.isDirectory file))
+                                 (map (fn [entry] (java.io.File. entry))
+                                      (.split (System/getProperty "java.class.path") java.io.File/pathSeparator)))
+         on-cp? (fn [path]
+                  (let [file    (real-path (java.io.File. path))
+                        holds?  (fn [dir] (.startsWith file (real-path dir)))
+                        found   (atom false)
+                        visitor (proxy [java.nio.file.SimpleFileVisitor] []
+                                  (preVisitDirectory [dir _]
+                                    (if (holds? (.toFile dir))
+                                      (do (reset! found true) java.nio.file.FileVisitResult/TERMINATE)
+                                      java.nio.file.FileVisitResult/CONTINUE))
+                                  (visitFileFailed [_ _] java.nio.file.FileVisitResult/CONTINUE))
+                        walk    (fn [dir]
+                                  (when-not @found
+                                    (java.nio.file.Files/walkFileTree (.toPath dir) #{java.nio.file.FileVisitOption/FOLLOW_LINKS}
+                                                                      Integer/MAX_VALUE visitor)))]
+                    (or (boolean (some holds? classpath-dirs))
+                        (do (run! walk classpath-dirs) @found))))
          ns-form (fn [path]
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]
@@ -224,9 +231,6 @@
                       (let [ns-sym (second (ns-form path))]
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
-         on-cp? (fn [path]
-                  (or (resource-here? path)
-                      (try (named-here path) (catch Exception _ nil))))
          lib-names (fn [form]
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
@@ -309,18 +313,20 @@
                                    (loaded-libs)))
                nil)
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
-                               (let [paths (filter ns-form (filter on-cp? targets))]
+                               (let [on-cp (filterv on-cp? targets)
+                                     paths (filter ns-form on-cp)]
                                  (run! load-fresh (dependency-order (filter named-here paths)))
                                  (run! (fn [path] (load-fresh path) (clear path (second (ns-form path))))
                                        (remove named-here paths))
                                  (when-let [pairs (not-empty (merge @unloaded-misnamed (misnamed (loaded-libs))))]
-                                   (throw (ex-info (str misnamed-message pairs) {})))))
-                             true)
-             loaded? (try (deref loading bound-ms false)
+                                   (throw (ex-info (str misnamed-message pairs) {})))
+                                 (vec (remove (set on-cp) targets)))))
+             off     (try (deref loading bound-ms nil)
                           (catch java.util.concurrent.ExecutionException e
                             (throw (.getCause e))))
+             loaded? (some? off)
              report  (if loaded?
-                       {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
+                       {:gate.load/not-on-classpath off}
                        timed-out-report)]
          (.print report-out (str "\n" (plain (fn [] (pr-str report))) "\n"))
          (.flush report-out)

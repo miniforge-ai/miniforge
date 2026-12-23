@@ -589,6 +589,9 @@
            ["src/demo, a link to shared/lib, and demo.caller written at its path in shared/lib"
             {"src/.keep" "" "shared/lib/dep.clj" dep-source "shared/lib/caller.clj" unloadable-caller}
             ["src/demo" "shared/lib"] "shared/lib/caller.clj"]
+           ["src/demo, a link to shared/lib, and demo.caller written in shared/lib/shadow.clj"
+            {"src/.keep" "" "shared/lib/dep.clj" dep-source "shared/lib/shadow.clj" unloadable-caller}
+            ["src/demo" "shared/lib"] "shared/lib/shadow.clj"]
            ["linked, a link to src, and demo.caller written through it"
             (project-with-caller unloadable-caller) ["linked" "src"] "linked/demo/caller.clj"]]]
     (testing (str "given " layout ", calling a var its dependency lacks → the gate fails with the JVM's error")
