@@ -55,6 +55,24 @@
   "Adding a container to a pod that runs, as `kubectl debug` does, for each verb."
   [["patch" "pods" "--subresource=ephemeralcontainers"] ["update" "pods" "--subresource=ephemeralcontainers"]])
 
+(defn- ^{:stratum 0} changes
+  "Changing an object of `resource` in place, as `kubectl set image` does to
+   a pod, for each verb: what runs in the object is then the changer's."
+  [resource]
+  [["patch" resource] ["update" resource]])
+
+(defn- ^{:stratum 0} bindable
+  "The roles that `grants` let their principal bind by name, each as its
+   kind and name."
+  [grants]
+  (for [[kind question] refusals/role-bindings role (grants/named grants [question])] [kind role]))
+
+(defn- ^{:stratum 0} bound-as
+  "`binding` with `metadata`, binding `user` to the role of `kind` and `role`."
+  [binding user metadata [kind role]]
+  (-> (assoc binding :metadata metadata :subjects [{:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}])
+      (update :roleRef assoc :kind kind :name role)))
+
 (defn- ^{:stratum 0} questions
   "Each of `asked` in `namespace`, of the object `name` when there is one,
    as `kubectl auth can-i` takes it, keyed by `key` and the verb."
@@ -164,6 +182,19 @@
   [{:keys [placed run]}]
   (update-vals (places placed) (partial grants/listed run)))
 
+(defn- ^{:stratum 1} self-bound
+  "The answer to the principal that `t` calls as binding itself, in each
+   place, to the provider's role and to each role its grants there let it
+   bind: one admitted could give itself the provider's work. Nothing when
+   it gives no name, which `identified` reports."
+  [{:keys [own placed] :as t} listed]
+  (when-let [user (not-empty (user-of t))]
+    (let [binding (:own/binding own)
+          own-role (mapv (:roleRef binding) [:kind :name])]
+      (target/created t (into {} (for [[place namespace] (places placed)
+                                       role (cons own-role (bindable (:grants (get listed place))))]
+                                   [(into ["bind" place] role) (bound-as binding user {:name new-name :namespace namespace} role)]))))))
+
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
    about a kind as a whole, RBAC refuses what such a grant gives. Applied on
@@ -183,7 +214,8 @@
    administrators may do, asked by the principal that `run` calls as, with
    the grants `listed` gave it. Workloads are tried in the environment's
    namespace, and as the provider account in the namespace that holds it;
-   commands and added containers in both. A token Secret of the account is
+   commands, added containers, changes to workloads, and binding itself to
+   a role it could work through, in both. A token Secret of the account is
    tried, and reading Secrets, in the account's namespace."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
@@ -194,13 +226,17 @@
         in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
         in-account (assoc (workloads as-account) "Secret" token-secret)
         objects {"environment" in-environment "account" in-account}
-        created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))]
+        created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
+        changing (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
+                   (asked-in (changes resource) (:grants (get listed place)) resource place namespace))]
     (into {}
           cat
           [(mapcat #(apply created %) objects)
            (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-account)
+           (self-bound t listed)
+           (target/permitted t (into {} changing))
            (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
                                      (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))
                                      (places placed)))

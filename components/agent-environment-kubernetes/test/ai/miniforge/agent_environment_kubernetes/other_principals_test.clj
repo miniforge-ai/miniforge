@@ -50,6 +50,8 @@
 
 (def ^{:private true :stratum 0} an-account "system:serviceaccount:tenant:worker")
 
+(def ^{:private true :stratum 0} pod-role "The provider's role." "miniforge-agent-environment-provider-pods")
+
 (def ^{:private true :stratum 0} one-level
   "The fixture's settings with one isolation level. The check of others asks
    the same at each level, so one is enough, at half the cost."
@@ -93,7 +95,13 @@
             #{["create" "environment" "Pod"] ["create" "account" "Pod"]}]
            ["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
-            #{["create" "environment" "RoleBinding"]}]
+            #{["create" "environment" "RoleBinding"] ["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]}]
+           ["bind itself alone, as admission may restrict"
+            #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
+            #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]}]
+           ["change running pods"
+            #(asked? % "patch" "pods" "-n")
+            #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
            ["run commands"
             cluster/exec?
             #{["command" "environment" "get"] ["command" "environment" "create"]
@@ -175,6 +183,11 @@
                           (for [kind (conj makes-pods "Secret")] ["create" "account" kind])
                           (for [verb ["get" "list" "watch"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
+                          (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"
+                                                                          "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
+                                verb ["patch" "update"]]
+                            [resource place verb])
+                          (for [place ["environment" "account"]] ["bind" place "ClusterRole" pod-role])
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
@@ -193,7 +206,7 @@
              (frequencies (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")))
              (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
     (testing "given those calls → pods in the account's namespace run as the account, and a controller keeps its pods running"
-      (is (= #{"provider"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret"} :kind) (get created account))))))
+      (is (= #{"provider"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
                                     :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
                                 (:restartPolicy (pod-spec made)))))))))
@@ -207,17 +220,21 @@
       (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
 
 (deftest ^{:stratum 2} what-a-grant-names-is-tried-by-that-name-test
-  (testing "given grants that name the provider's pod, a Deployment and a Secret → each is tried by name"
+  (testing "given grants that name the provider's pod, a Deployment, a Secret and a role to bind → each is tried by name"
     (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups [""] :resources ["pods/ephemeralcontainers"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}
-                 {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}]
+                 {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}
+                 {:verbs ["update"] :apiGroups [""] :resources ["pods"] :resourceNames ["provider-pod"]}
+                 {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["admin"]}]
           by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name]))
-                        (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held"))
+                        (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held")
+                        (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name])))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
       (is (= (set (conj (for [place ["environment" "account"]
                               found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
-                                     ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]]]
+                                     ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
+                                     ["pods" place "provider-pod" "update"] ["bind" place "ClusterRole" "admin"]]]
                           (into ["tenant"] found))
                         ["tenant" "read" "account" "held" "get"]))
              (set (keys found)))))))

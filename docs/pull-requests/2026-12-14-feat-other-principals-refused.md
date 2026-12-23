@@ -28,9 +28,11 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 1. `other_principals.clj` holds what is asked as each principal:
    1. Creating a pod, or any built-in controller that makes pods, in an environment's
       namespace, and in the namespace of the provider's account under that account.
-   2. Creating a role binding in an environment's namespace.
+   2. Creating a role binding in an environment's namespace. In both namespaces, binding
+      the principal itself to the provider's role and to each role its grants let it bind.
    3. Running a command there, and in the account's namespace. Adding a container to a
-      pod in both, as `kubectl debug` does.
+      pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
+      `kubectl set image` does.
    4. Taking the account's token, impersonating it, or creating a Secret that Kubernetes
       fills with its token. Reading Secrets in the account's namespace.
    5. Changing or deleting each object `install-access!` makes, the environment's
@@ -69,8 +71,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 1. Eleven unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
-   1. Grants that name the provider's pod, a Deployment and a Secret are tried by those
-      names.
+   1. Grants that name the provider's pod, a Deployment, a Secret and a role to bind are
+      tried by those names.
    2. Grants that cannot all be listed leave the check unrun, unless a pod was admitted.
    3. The table of what a principal may do asks as all its principals in one run, at one
       isolation level, so it stays a fast component test (rule 310). Each principal's
@@ -88,7 +90,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
    have not been run since. Nor have the review changes: by-name grants, commands in the
    account's namespace, collection deletes asked about the kind, the token Secret, Secret
-   reads and added containers.
+   reads, added containers, bindings of the principal itself and workload changes.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
