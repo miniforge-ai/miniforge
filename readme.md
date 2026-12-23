@@ -82,7 +82,10 @@ Spec ──► Explore ──► Plan ──► Implement ──► Verify ─�
 | Observe | Saves the pull request to a watch list | Nothing is checked |
 
 Independent tasks run in parallel, each in its own worktree, and each opens its
-own pull request.
+own pull request. The run then merges the tasks' branches and checks the
+combined change; branches that conflict fail the run. Once the tasks have opened
+pull requests, the run skips its own review and release, and a failed check ends
+the run instead of going back to implement.
 
 Some checks depend on your repository. The syntax and leftover-name checks read
 Clojure code only. The lint check runs the linters you declare in
@@ -268,11 +271,14 @@ Miniforge is open source and in active development, and it runs on its own
 repository. These are the
 [merged pull requests its runs opened here](https://github.com/miniforge-ai/miniforge/pulls?q=is%3Apr+is%3Amerged+head%3Amf%2F).
 
-When CI passes on the newest commit on `main`, that commit is published as a
+When CI passes on a commit on `main`, that commit is published as a
 [release](https://github.com/miniforge-ai/miniforge/releases), with builds for
-macOS on Apple silicon, Linux and Windows. An open `release-blocker` issue holds
-releases. An install from a release updates with `mf update`. The quickstart
-builds from source instead, and `bb install:local` updates that build.
+macOS on Apple silicon, Linux and Windows. If the newest commit on `main` has
+already passed CI, that one is published instead. Nothing is published when
+the newest release already has that code or newer, or while a `release-blocker`
+issue is open.
+An install from a release updates with `mf update`. The quickstart builds from
+source instead, and `bb install:local` updates that build.
 
 See [SPEC_INDEX.md](specs/SPEC_INDEX.md) for normative specification status
 and [ROADMAP.md](ROADMAP.md) for delivery priorities.

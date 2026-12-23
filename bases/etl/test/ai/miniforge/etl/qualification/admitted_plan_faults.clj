@@ -24,6 +24,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} records-of
+  "What a stage's outcome says of the `n` records it produced. The probe
+   puts the name of the stage for its id."
+  [stage-name n]
+  [{:artifact/kind :records :artifact/stage stage-name :artifact/count n}])
+
 (def ^{:stratum 0} conflicting-request
   "The gate's request key with other inputs."
   (assoc fx/request :request/inputs {:window/from "2026-02-01"}))
@@ -42,18 +48,20 @@
                                [:request/pipeline :pipeline/stages 2 :stage/config :stage/quality-pack :pack/rules]
                                [{:rule/type :no-such-rule :rule/field :title}])})
 
-(def ^{:stratum 0} stage-cases
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} stage-cases
   "One stage run on its own per case. :case/source names the source:
    :records is the gate's own; any other is the anomaly category its
    extract throws, or :uncategorized for a plain exception."
   [{:case/id     :succeeds
     :case/stage  "Users"
     :case/source :records
-    :case/expect {:outcome :succeeded :rejected 0 :artifacts [2] :calls [:connect :extract]}}
+    :case/expect {:outcome :succeeded :rejected 0 :artifacts (records-of "Users" 2) :calls [:connect :extract]}}
    {:case/id     :rejects-a-record
     :case/stage  "Check"
     :case/source :records
-    :case/expect {:outcome :succeeded :rejected 1 :artifacts [1] :calls []}}
+    :case/expect {:outcome :succeeded :rejected 1 :artifacts (records-of "Check" 1) :calls []}}
    {:case/id     :source-unavailable
     :case/stage  "Users"
     :case/source :anomalies/unavailable
@@ -67,8 +75,6 @@
     :case/source     :records
     :case/cancelled? true
     :case/expect     {:outcome :cancelled :rejected 0 :artifacts [] :calls []}}])
-
-;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private evaluating-form
   "A form `clojure.core/read-string` runs as it reads it, escaped for a JSON

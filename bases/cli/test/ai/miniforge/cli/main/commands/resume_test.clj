@@ -352,7 +352,75 @@
   "The spec's example pipeline: explore, plan, implement, verify, release."
   (mapv #(hash-map :phase %) [:explore :plan :implement :verify :release]))
 
+(defn- ^{:stratum 0} marked-history [id field]
+  (let [local {:machine-snapshot {:execution/id id :execution/mode :local}}
+        started {:event/type :workflow/started :workflow/id id}]
+    [[(assoc local :manifest {field nil}) [started]]
+     [(assoc-in local [:machine-snapshot field] nil) [started]]
+     [local [(assoc started field nil)]]
+     [local [started {field nil}]]]))
+
+(defn- ^{:stratum 0} attempt-host-resume [id opts]
+  (try+ (sut/resume-workflow id opts)
+        (catch map? a (:anomaly/category a))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} local-mode-cannot-downgrade-attested-history
+  (let [effects (atom [])
+        id (random-uuid)
+        opts {:quiet true :pin true :force true :execution-mode "local"}]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (doseq [field [:record/binding :workflow/identity-digest :workflow/attempt-id :authority/fence-generation]
+              [checkpoint events] (marked-history id field)]
+        (with-redefs [checkpoints/load-checkpoint-data (constantly checkpoint)
+                      es/read-workflow-events-by-id (constantly events)]
+          (is (true? (:resume/requires-controller? (wr/reconstruct-context "events" (str id)))))
+          (is (= :anomalies/forbidden (attempt-host-resume id opts)))
+          (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
+    (is (empty? @effects))))
+
+(deftest ^{:stratum 1} resume-checks-spec-drift-under-the-reconstructed-root
+  (let [id (random-uuid)
+        expected {:checkpoint/root "/recorded"}
+        manifest {:workflow/spec-path "edited" :workflow/spec-hash "old"}
+        reads (atom [])
+        pins (atom [])]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/recorded")
+                  checkpoints/load-checkpoint-data
+                  (fn [_ opts]
+                    (is (= expected opts))
+                    {:machine-snapshot {:execution/id id :execution/mode :local} :manifest manifest})
+                  es/read-workflow-events-by-id (constantly [])
+                  workflow/read-checkpoint-manifest
+                  (fn [_ opts] (swap! reads conj opts) manifest)
+                  workflow/spec-drift (fn [value] (assoc value :spec/expected-hash "old" :spec/actual-hash "new"))
+                  workflow/pin-checkpoint! (fn [_ opts] (swap! pins conj opts))]
+      (is (= :anomalies/conflict (attempt-host-resume id {:quiet true :pin true})))
+      (is (= [expected] @pins @reads)))))
+
+(deftest ^{:stratum 1} partial-event-history-blocks-a-local-default-checkpoint
+  (let [effects (atom [])
+        id (random-uuid)
+        local {:machine-snapshot {:execution/id id :execution/mode :local} :manifest {}}
+        events (with-meta [{:event/type :workflow/started :workflow/id id}]
+                 {:event-stream/unreadable-files ["truncated.json"]})]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/default")
+                  checkpoints/load-checkpoint-data (constantly local)
+                  es/read-workflow-events-by-id (constantly events)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (let [recorded (wr/reconstruct-context "events" (str id))]
+        (is (= 1 (:event-count recorded)))
+        (is (true? (:resume/requires-controller? recorded))))
+      (is (= :anomalies/forbidden (attempt-host-resume id {:quiet true :pin true :force true})))
+      (is (empty? @effects)))))
 
 (deftest ^{:stratum 1} resume-requires-a-recorded-local-mode
   (with-redefs [config/user-config-requires-governed? (constantly false)]
@@ -479,7 +547,7 @@
                                             :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}
                                            {}))))
       (is (false? @ran))))
-  (testing "a root that cannot be looked up refuses the resume; --force checks the default root"
+  (testing "an unknown root refuses resume even with --force"
     (let [roots (atom [])
           unknown (anomaly/anomaly :unavailable "events unreadable" {})
           recorded {:completed-phases [:plan] :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}]
@@ -487,8 +555,8 @@
                     workflow/run-owner (fn [_ root] (swap! roots conj root) nil)]
         (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {})))
         (is (= [] @roots) "no lock is looked up under an unknown root")
-        (is (map? (resume-with recorded {:force true})))
-        (is (= [nil] @roots) "with --force the default root is checked")))))
+        (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {:force true})))
+        (is (empty? @roots) "force cannot substitute the default root")))))
 
 (deftest ^{:stratum 1} new-attempt-keeps-the-run-lineage-test
   (let [snapshot-id (random-uuid)

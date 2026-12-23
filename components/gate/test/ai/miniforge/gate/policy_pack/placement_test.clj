@@ -26,6 +26,12 @@
    the same `(def c 3)`."
   ["(def a 1)" "" "(def b 2)" "" "(def c 3)" "" "(def c 3)" "(def d 4)"])
 
+(deftest ^{:stratum 0} span-covers-a-line-of-the-set-test
+  (is (true? (placement/span-covers? #{4 9} [3 5])))
+  (is (true? (placement/span-covers? #{5} [5 5])) "a one-line span")
+  (is (false? (placement/span-covers? #{2 6} [3 5])) "lines on either side")
+  (is (false? (placement/span-covers? #{nil} [3 5])) "no line"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} placed
@@ -33,6 +39,25 @@
    CURRENT on in `lines`."
   [line current]
   (placement/placed-line lines {:line line :current current}))
+
+(deftest ^{:stratum 1} quote-spans-are-every-run-holding-the-quote-test
+  (testing "one line, held twice"
+    (is (= [[5 5] [7 7]] (placement/quote-spans lines {:current "(def c 3)"}))))
+  (testing "several lines, held in order, trimmed and with a trailing elision dropped"
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3)\n(def d 4)"})))
+    (is (= [[7 8]] (placement/quote-spans lines {:current "  (def c 3)\n  (def d …"}))))
+  (testing "several lines quoted on one line, as a judge may quote a form"
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3) (def d 4)"})))
+    (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
+    (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
+        "across a blank line"))
+  (testing "nothing held, or nothing quoted"
+    (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
+    (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))
+    (is (empty? (placement/quote-spans lines {})))
+    (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
+    (is (empty? (placement/quote-spans lines {:current "\n"})))
+    (is (empty? (placement/quote-spans lines {:current "…"})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

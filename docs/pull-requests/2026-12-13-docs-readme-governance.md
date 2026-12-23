@@ -79,8 +79,10 @@ from the container prerequisite and the wording of the `mf doctor` sentence.
 ## Testing Plan
 
 1. Each claim in the new text was traced to source on `ccf7eb81c`, and the
-   governed mode claims on `39f2b0012`. After merging `main` at `722c1b8dc` and
-   again at `f16ac2d7d`, the claims its changes touch were traced again. That
+   governed mode claims on `39f2b0012`. After merging `main` at `722c1b8dc`,
+   `f16ac2d7d` and `57632f325`, the claims its changes touch were traced again.
+   On `57632f325` the release sentence follows miniforge-ai/miniforge#3132, and
+   the lines on a plan's tasks follow miniforge-ai/miniforge#3206 and #3220. That
    is a reading of the code; no workflow was run.
 2. `markdownlint` passes on every changed file.
 3. Every relative link resolves, and every external link returns 200. The one

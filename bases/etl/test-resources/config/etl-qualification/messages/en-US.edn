@@ -40,4 +40,49 @@
   "A shipped pack did not validate."
 
   :reason/stage-docs
-  "The user guide is missing a section or a problem kind."}}
+  "The user guide is missing a section or a problem kind."
+
+  :gate/admitted-plan-title
+  "Admitted plans and bounded stage execution"
+
+  :criterion/stable-admission
+  "Admission gives a versioned plan that matches its schema. The same request gives the same plan, the same request key with other inputs is refused as a conflict. Altered JSON does not decode, and code placed in it does not run."
+
+  :criterion/fresh-jvm
+  "A new JVM given only the plan's JSON decodes the same plan and runs it to the same ids, outcomes, records and file. The JSON holds no credential. The new JVM, which has the variable, resolves it when it connects, and this one does not."
+
+  :criterion/stage-outcomes
+  "One stage runs on its own, and its result tells apart a rejected record, a transient failure, a permanent failure and a cancellation, and references the records it produced."
+
+  :criterion/stable-children
+  "Children spawned during a run are part of the stage's result, with ids derived from the parent's id and their names. Running the stage again, resubmitting the plan or running it in another process gives the same children."
+
+  :criterion/parity
+  "The local API and the recording backend complete the same plan, stage by stage, with the same record keys, quality result, delivery, graph and file hash. Submitting the plan twice runs it once."
+
+  :criterion/refused-before-effect
+  "A plan naming behavior the worker lacks is refused before any connector call, and the ETL entry point refuses an execution backend it does not have instead of using the local one."
+
+  :criterion/temporal-free
+  "The plan and stage interfaces, the bricks they are built on and the Babashka entry points do not name the Temporal SDK."
+
+  :reason/stable-admission
+  "The plan was not valid or not the same when admitted again, a conflicting request was accepted, altered JSON decoded, or code in it ran."
+
+  :reason/fresh-jvm
+  "The new JVM did not finish, decoded or ran something else, or the credential was in the JSON, resolved here or not resolved there."
+
+  :reason/stage-outcomes
+  "A single-stage case ended differently from its fixture."
+
+  :reason/stable-children
+  "A repeated attempt or a run named other children, or the graph left one out."
+
+  :reason/parity
+  "The two runs differ, the run did not have the plan's stages and dependencies, it or one of its stages did not complete, the plan ran more than once, or the records published are not the ones that pass the quality rule."
+
+  :reason/refused-before-effect
+  "A refused plan reached a connector or ran a stage, or a backend that does not exist was not refused."
+
+  :reason/temporal-free
+  "A generic path was not read, or names the Temporal SDK."}}
