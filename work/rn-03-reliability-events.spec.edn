@@ -50,7 +50,10 @@
      entry, message key and default-event-privacy entry.
 
   6. N3 Annex A.1 has two repo-index rows for the quality-measured and
-     coverage-changed divergences. Remove both.
+     coverage-changed divergences. Remove both. Nothing emits
+     quality-computed or canary-failed until RN-16, so add both to Annex
+     A.2, which lists the event types with no emission site, and set
+     Annex A's as-of date to the date of the change.
 
   scope_catalog.clj already maps quality-computed and canary-failed to the
   :repo scope. Emitting the repo-index events is RN-16's work."
@@ -87,8 +90,8 @@
   "The error-budget-update schema rejects a :budget/tier outside :standard and :critical"
   "The degradation-mode-changed schema rejects a :degradation/from or :degradation/to outside :nominal, :degraded and :safe-mode"
   "reliability_schema_test.clj builds its sli-computed, error-budget-update and degradation-mode-changed events with N3 §3.17 window, tier and mode values only"
-  "The sli-computed, slo-breach and error-budget-update schemas each reject a long in a field N3 §3.17 types as double"
-  "The sli-computed, slo-breach and error-budget-update constructors, each given a long for a field N3 §3.17 types as double, return an event that validates against its schema"
+  "The sli-computed, slo-breach and error-budget-update schemas each reject a long in each field N3 §3.17 types as double"
+  "The sli-computed, slo-breach and error-budget-update constructors, each given a long for each field N3 §3.17 types as double, return an event that validates against its schema"
   "The repo-index/quality-computed schema validates an event with string :repo/id and :revision/commit-sha, a long :quality/freshness-lag-ms and a double :quality/coverage-score from 0.0 to 1.0"
   "The repo-index/quality-computed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :quality/freshness-lag-ms and :quality/coverage-score"
   "The repo-index/quality-computed schema rejects a :quality/coverage-score below 0.0 or above 1.0"
@@ -100,7 +103,8 @@
   "The repo-index event types in event-type-registry.edn are exactly repo-index/quality-computed and repo-index/canary-failed"
   "default-event-privacy maps repo-index/quality-computed and repo-index/canary-failed to :internal, as main maps the events they replace"
   "No schema, constructor, interface re-export, message key or default-event-privacy entry for repo-index/quality-measured or repo-index/coverage-changed remains"
-  "N3 Annex A.1 lists no repo-index row"]
+  "N3 Annex A.1 lists no repo-index row"
+  "N3 Annex A.2 lists repo-index/quality-computed and repo-index/canary-failed (§3.18)"]
 
  :spec/priority
  {:tier :medium

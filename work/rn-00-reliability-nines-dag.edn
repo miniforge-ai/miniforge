@@ -13,7 +13,7 @@
 ;; Tier 4 (Execution):       RN-12..RN-14          — depend on Tier 1-3
 ;; Tier 5 (Eval/Intel):      RN-15, RN-16          — depend on Tier 1-4
 ;;
-;; Total: 17 specs, ~12 weeks, 5 new components, 12 components modified
+;; Total: 17 specs, ~12 weeks, 4 new components, 14 components extended
 ;;
 ;; Visual DAG:
 ;;
@@ -22,7 +22,7 @@
 ;;   RN-02 ──┤           │           ├── RN-10
 ;;            │           │           │
 ;;   RN-03 ──┘           ├── RN-06 ──┴── RN-13
-;;     └── RN-03b (deployment id)
+;;     └── RN-03b         │
 ;;                        │
 ;;                        ├── RN-15 ── RN-16(index)
 ;;                        │
@@ -193,11 +193,11 @@
 
  :dag/summary
  {:total-specs 17
-  :new-components [:reliability-metrics :autonomy :evaluation :index-quality :canary]
+  :new-components [:autonomy :evaluation :index-quality :canary]
   :effort-breakdown {:S 5 :M 10 :L 2}
   :estimated-weeks 12
   :tiers
-  [{:tier 1 :name "Foundations" :specs 4 :effort "~1 week" :parallel? true :note "RN-03b starts after RN-03"}
+  [{:tier 1 :name "Foundations" :specs 4 :effort "~1 week" :note "RN-03b starts after RN-03"}
    {:tier 2 :name "Core Reliability" :specs 3 :effort "~2 weeks"}
    {:tier 3 :name "Governance" :specs 5 :effort "~4 weeks" :note "RN-09, RN-11 can start early"}
    {:tier 4 :name "Execution Contracts" :specs 3 :effort "~2 weeks"}

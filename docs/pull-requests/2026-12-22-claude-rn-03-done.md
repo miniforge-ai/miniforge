@@ -18,8 +18,8 @@ spec moved earlier.
 
 ## Motivation
 
-A miniforge dogfood run on rn-03 planned no tasks and reported the spec already
-satisfied, and its verify and review phases passed. Its three acceptance
+A miniforge dogfood run on rn-03 reported the spec already satisfied, and its
+verify and review phases passed. Its three acceptance
 criteria are met on main by count: `reliability_schema_test.clj` has a schema
 test and a constructor test for each of six events, and every constructor
 asserts the envelope fields. The first version of this PR moved the spec to
@@ -45,7 +45,7 @@ reliability engine's `compute-cycle!` publishes three of the reliability events
 and the degradation manager's `publish-transition!` the fourth, the agent's
 meta loop creates both, the CLI creates the meta loop once per process, and
 nothing on main produces a deployment id. So that work is its own spec,
-rn-03b. It decides two things N3 leaves open:
+rn-03b. It decides three things N3 leaves open:
 
 - Where the id comes from: `deployment.edn` in the miniforge home that the
   config component's `miniforge-home` names, the home the event stream's
@@ -59,15 +59,25 @@ rn-03b. It decides two things N3 leaves open:
 - What happens without one: `create-engine` and `create-degradation-manager`
   return an `:invalid-input` anomaly, so no reliability event goes out without
   an id. The CLI does not cache a meta-loop context that failed this way, and
-  the functions that use the context skip their meta-loop step for it. Every
-  caller that passes none on main is listed, tests included.
-- Tests and the developer's home: three CLI tests run the real meta-loop
+  each function that uses the context has a stated result for it:
+  - a workflow run fails with the anomaly's message, as it does when the
+    operator consumer cannot start;
+  - `mf operator serve` prints the message instead of its ready line and
+    exits 1;
+  - OPSV run control returns the anomaly, as it does for an unavailable
+    supervisor;
+  - the two meta-loop feed steps do nothing.
+
+  Every caller that passes no id on main is listed, tests included.
+- Tests and the developer's home: tests in three files run the real meta-loop
   context creation. `operator_wiring_test.clj` and `operator_serve_test.clj`
   must point `miniforge-home` at a temporary directory; the projects
   integration test already does through its `with-throwaway-host` helper.
 
 `repo-index/coverage-changed` has no emitter and no N3 contract, so rn-03
 removes it rather than leaving an unrecorded event once its Annex A.1 row goes.
+The two §3.18 events still have no emitter until rn-16, so rn-03 lists them in
+Annex A.2.
 
 The rewritten acceptance criteria name the N3 fields, types and value sets, so
 the next already-done check has to find them.
@@ -76,10 +86,10 @@ the next already-done check has to find them.
 
 | File | Change |
 |------|--------|
-| `work/rn-03-reliability-events.spec.edn` | Rewritten to the value sets, double types, `quality-computed` and `canary-failed`, the `coverage-changed` removal and the Annex A.1 cleanup; scope is event-stream and N3 only; adds `:spec/priority` (medium, `reliability-taxonomy`) in place of the legacy `:priority :critical`, which the queue does not read; `:dag/blocks` drops the finished rn-04 and adds rn-03b and rn-16; `:workflow/type` becomes `:spec/workflow-type`, the key `work-spec-authoring` requires |
-| `work/rn-03b-reliability-deployment-id.spec.edn` | New: `:deployment/id` on the four reliability events, the engine and degradation manager that put it on them (with catalog messages for their anomalies), the meta-loop context that passes it, the CLI file it comes from and its failure cases, and the tests that must keep that file out of the developer's home |
+| `work/rn-03-reliability-events.spec.edn` | Rewritten to the value sets, double types, `quality-computed` and `canary-failed`, the `coverage-changed` removal, the Annex A.1 cleanup and the Annex A.2 entries; scope is event-stream and N3 only; adds `:spec/priority` (medium, `reliability-taxonomy`) in place of the legacy `:priority :critical`, which the queue does not read; `:dag/blocks` drops the finished rn-04 and adds rn-03b and rn-16; `:workflow/type` becomes `:spec/workflow-type`, the key `work-spec-authoring` requires |
+| `work/rn-03b-reliability-deployment-id.spec.edn` | New: `:deployment/id` on the four reliability events, the engine and degradation manager that put it on them (with reliability catalog messages for their anomalies), the meta-loop context that passes it, the CLI file it comes from and its failure cases (with CLI catalog messages), each caller's result when the context cannot be built, and the tests that must keep that file out of the developer's home |
 | `work/QUEUE.md` | Regenerated with `bb work:queue`; rn-03 and rn-03b are listed under the reliability-taxonomy theme |
-| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown and tier-1 count recounted from the nodes; the tier-1 summary notes that rn-03b starts after rn-03 |
+| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown, tier-1 count and new and extended component counts recounted from the nodes; the tier-1 summary notes that rn-03b starts after rn-03 and no longer marks the tier parallel |
 | `docs/pull-requests/2026-12-22-claude-rn-03-done.md` | This doc |
 
 ## Testing Plan
@@ -100,7 +110,11 @@ the next already-done check has to find them.
 - Checked that every path in both specs' `:spec/intent :scope` and every name
   they cite exists on main, apart from the new `deployment_id.clj` rn-03b adds.
 - Every `:spec` path in `work/rn-00-reliability-nines-dag.edn` resolves to a
-  file, and its effort breakdown matches its nodes.
+  file, and its effort breakdown and component counts match its nodes.
+- Read `serve-cmd`, `register-workflow-control!`, `register-opsv-run-control!`
+  and `opsv-control/register!` on main to confirm what each does with a
+  context it cannot use today: serve prints ready whatever its start step
+  returns, and OPSV register calls through a missing supervisor.
 - `bb work:queue` regenerated the queue; markdownlint passes on the changed
   Markdown.
 
