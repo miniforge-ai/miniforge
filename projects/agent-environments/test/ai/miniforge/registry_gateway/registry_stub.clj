@@ -54,10 +54,10 @@
   {:status 201})
 
 (defn- ^{:stratum 0} held-answer
-  "The answer for what is kept at `path`."
+  "The answer for what is kept at `path`, typed as it was put, or as bytes."
   [held path]
   (let [content (get @held path)
-        content-type (get @held (str path " type") "application/octet-stream")]
+        content-type (or (get @held (str path " type")) "application/octet-stream")]
     {:status 200 :content content :headers {"Content-Type" content-type}}))
 
 (defn- ^{:stratum 0} stop-serving!

@@ -12,8 +12,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} image
-  "The one layer and the manifest of the image `push!` pushes."
-  {:layer (.getBytes "layer" "UTF-8") :manifest (.getBytes "{}" "UTF-8")})
+  "The one layer, the manifest and its type, of the image `push!` pushes."
+  {:layer (.getBytes "layer" "UTF-8") :manifest (.getBytes "{}" "UTF-8")
+   :manifest-type "application/vnd.oci.image.manifest.v1+json"})
 
 (defn ^{:stratum 0} upload!
   "Upload `content` to `repository`. Returns the last answer, which is the
@@ -40,5 +41,6 @@
   [credential repository]
   (let [uploaded (http/outcome (upload! credential repository (:layer image)))]
     (if (= registry-scope/access-granted uploaded)
-      (http/outcome (http/send! credential "PUT" (str (http/uri-of repository) "/manifests/latest") (:manifest image)))
+      (http/outcome (http/send! credential "PUT" (str (http/uri-of repository) "/manifests/latest") (:manifest image)
+                                [["Content-Type" (:manifest-type image)]]))
       uploaded)))
