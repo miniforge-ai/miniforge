@@ -36,20 +36,17 @@
   {:registry/url (:url registry) :registry/authorization stub/password})
 
 (defn- ^{:stratum 0} await-expiry!
-  "Move the clock `later` counts, in seconds ahead, to when `credential`
-   expires."
+  "Set `later`, the clock's seconds ahead, to when `credential` expires."
   [later {:credential/keys [expires-at]}]
   (reset! later (- (.getEpochSecond ^Instant expires-at) (.getEpochSecond (Instant/now)))))
 
 (defn- ^{:stratum 0} seed!
-  "Push an image to `repository` as its registry's owner, past the gateway
-   whose host it names: `behind` gives the registry behind each."
+  "Push an image to `repository` as its owner, at the registry `behind` names for its host."
   [behind repository]
   (let [[host path] (str/split repository #"/" 2)]
     (image/push! stub/owner (str (behind host) "/" path))))
 
 (defn- ^{:stratum 0} token-refused
-  "Ask the gateway for a token, as a client with no credential would."
   [host scope]
   (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
@@ -82,13 +79,11 @@
      :issue-as-other! (partial token-refused (:host gateway))}))
 
 (defn- ^{:stratum 1} stopped
-  "The options of `registry`, once it has stopped."
   [registry]
   ((:stop! registry))
   (options registry))
 
 (defn- ^{:stratum 1} taking-another-password
-  "The options of `registry`, with a password it does not take."
   [registry]
   (assoc (options registry) :registry/authorization "Basic b3RoZXI="))
 

@@ -19,13 +19,11 @@
   0)
 
 (defn- ^{:stratum 0} stop-serving!
-  "Stop `server` at once, and the threads of its requests."
   [^HttpServer server ^ExecutorService executor]
   (.stop server 0)
   (.shutdownNow executor))
 
 (defn- ^{:stratum 0} asked
-  "What the client's request holds that decides whether it is admitted."
   [^HttpExchange exchange]
   (let [^URI uri (.getRequestURI exchange)]
     {:request/method (.getRequestMethod exchange)

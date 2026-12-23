@@ -52,7 +52,6 @@
       {:status 202 :headers {"Location" (str here path "?_state=s%3D")}})))
 
 (defn- ^{:stratum 0} stored!
-  "Keep `content` at `path`, with its type."
   [held path content content-type]
   (swap! held assoc path content (str path " type") content-type)
   {:status 201})
@@ -65,7 +64,6 @@
     {:status 200 :content content :headers {"Content-Type" content-type}}))
 
 (defn- ^{:stratum 0} stop-serving!
-  "Stop `server` at once, and the threads of its requests."
   [^HttpServer server ^ExecutorService executor]
   (.stop server 0)
   (.shutdownNow executor))

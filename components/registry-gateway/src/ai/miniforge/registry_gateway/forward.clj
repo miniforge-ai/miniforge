@@ -63,7 +63,6 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} forwarded
-  "The client's `headers` that reach the registry, as pairs."
   [^Headers headers]
   (vec (for [header request-headers, value (.get headers header)] [header value])))
 

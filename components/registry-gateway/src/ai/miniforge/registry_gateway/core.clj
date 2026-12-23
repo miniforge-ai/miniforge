@@ -22,12 +22,10 @@
   (anomaly/anomaly :unavailable (msg/t :registry/unreachable) {:registry/host host}))
 
 (defn- ^{:stratum 0} version-request
-  "The request that asks the registry which API it speaks."
   [registry]
   (forward/request-to registry "GET" admission/version-path (HttpRequest$BodyPublishers/noBody) []))
 
 (defn- ^{:stratum 0} stop-all!
-  "Stop serving with `stop-server!`, then end `client`'s connections."
   [stop-server! ^HttpClient client]
   (stop-server!)
   (.shutdownNow client))

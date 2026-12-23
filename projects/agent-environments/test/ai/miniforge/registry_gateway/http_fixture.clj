@@ -16,7 +16,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} digest-of
-  "The OCI digest of `content`, bytes."
   [^bytes content]
   (str "sha256:" (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") content))))
 
@@ -36,7 +35,6 @@
     :else (HttpRequest$BodyPublishers/ofInputStream (reify Supplier (get [_] content)))))
 
 (defn ^{:stratum 0} outcome
-  "What an answer's status says about the attempt."
   [^HttpResponse answer]
   (let [status (.statusCode answer)]
     (cond

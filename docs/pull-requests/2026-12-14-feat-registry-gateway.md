@@ -63,13 +63,6 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    4. An answer that breaks off, a registry that is down, a registry that takes another
       password, an address in use, and a stopped gateway.
 
-## Size
-
-MINIFORGE_PR_BUDGET_OVERRIDE: 613 of 600 reportable lines. The 13 over are the hook that
-lets the port's last two conformance checks run: names no run owns, and another registry.
-Without them the gateway's refusals at those names go untested; the rest of the diff is
-the component and the tests of what it does.
-
 ## Deployment Plan
 
 Merge to main. Nothing starts a gateway by itself.
