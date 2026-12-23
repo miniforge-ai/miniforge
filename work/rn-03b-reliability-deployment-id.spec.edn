@@ -24,12 +24,13 @@
      anomaly that names :deployment/id instead of an engine or manager.
 
   3. The meta-loop context. The agent's meta/loop.clj
-     create-meta-loop-context takes a top-level :deployment/id in its config
-     and passes it to both constructors, and returns their anomaly when
-     either returns one. The CLI's workflow_runner/control.clj
-     create-meta-loop-ctx! resolves the id and passes it to
-     opsv_control.clj context, which passes it to create-meta-loop-context
-     and returns that function's anomaly unchanged.
+     create-meta-loop-context, given an event stream, takes a top-level
+     :deployment/id in its config, passes it to both constructors, and
+     returns their anomaly when either returns one. Its map arity, which
+     takes an engine and manager built by the caller, is unchanged. The
+     CLI's workflow_runner/control.clj create-meta-loop-ctx! resolves the id
+     and passes it to opsv_control.clj context, which passes it to
+     create-meta-loop-context and returns that function's anomaly unchanged.
 
   4. Where the id comes from. A new CLI namespace,
      ai.miniforge.cli.deployment-id, keeps the id in deployment.edn in the
@@ -82,8 +83,7 @@
  ["No reliability event is emitted without a non-blank string :deployment/id (N3 §2.3)"
   "The resolving function creates deployment.edn with an exclusive create; when another process created it first, it returns the id in that file"
   "No test reads or writes deployment.edn in the developer's miniforge home: a test that reaches the resolving function gives it a path in a temporary directory"
-  "Tests build engines, managers and meta-loop contexts with an id from a test factory function"
-  "The meta-loop context keeps reading every other setting where it reads it on main"]
+  "Tests build engines, managers and meta-loop contexts with an id from a test factory function"]
 
  :spec/acceptance-criteria
  ["Each of the four reliability event schemas rejects an event without :deployment/id"
@@ -93,7 +93,7 @@
   "create-degradation-manager with no :deployment/id in its config returns an :invalid-input anomaly that names :deployment/id"
   "An engine created with a :deployment/id emits sli-computed, slo-breach and error-budget-update events that carry that id and validate against their schemas"
   "A degradation manager created with a :deployment/id emits degradation-mode-changed events that carry that id and validate against their schema"
-  "create-meta-loop-context with no :deployment/id in its config returns an :invalid-input anomaly"
+  "create-meta-loop-context, given an event stream and a config with no :deployment/id, returns an :invalid-input anomaly"
   "Given a path with no file, the resolving function creates the file and returns the UUID string it wrote"
   "Given a path to an existing deployment.edn, the resolving function returns the id in it and leaves the file unchanged"
   "The CLI meta-loop context emits reliability events that carry the id in deployment.edn"]

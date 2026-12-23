@@ -84,7 +84,7 @@
   "The error-budget-update schema rejects a :budget/window outside :1h, :7d and :30d"
   "The error-budget-update schema rejects a :budget/tier outside :standard and :critical"
   "The degradation-mode-changed schema rejects a :degradation/from or :degradation/to outside :nominal, :degraded and :safe-mode"
-  "reliability_schema_test.clj builds no event with :rolling-1h, :rolling-5m, :rolling-30d or :normal"
+  "reliability_schema_test.clj builds its sli-computed, error-budget-update and degradation-mode-changed events with N3 §3.17 window, tier and mode values only"
   "The sli-computed, slo-breach and error-budget-update schemas each reject a long in a field N3 §3.17 types as double"
   "The sli-computed, slo-breach and error-budget-update constructors, each given a long for a field N3 §3.17 types as double, return an event that validates against its schema"
   "The repo-index/quality-computed schema validates an event with string :repo/id and :revision/commit-sha, a long :quality/freshness-lag-ms and a double :quality/coverage-score from 0.0 to 1.0"
@@ -93,7 +93,7 @@
   "The repo-index/canary-failed schema validates an event with string :repo/id and :revision/commit-sha and double :canary/expected-recall and :canary/actual-recall"
   "The repo-index/canary-failed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :canary/expected-recall and :canary/actual-recall"
   "repo-index-canary-failed, called through the event-stream interface with :canary/failed-queries, returns an event that carries them and validates against its schema"
-  "The events repo-index-quality-computed and repo-index-canary-failed return carry a non-blank :message from the event-stream message catalog"
+  "The events that repo-index-quality-computed and repo-index-canary-failed return carry a non-blank :message from the event-stream message catalog"
   "The repo-index event types in event-type-registry.edn are exactly repo-index/quality-computed and repo-index/canary-failed"
   "No schema, constructor, interface re-export, message key or default-event-privacy entry for repo-index/quality-measured or repo-index/coverage-changed remains"
   "N3 Annex A.1 lists no repo-index row"]
