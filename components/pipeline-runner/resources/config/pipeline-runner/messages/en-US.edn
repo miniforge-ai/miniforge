@@ -21,6 +21,14 @@
   :run/quality-rule-unresolved "Stage {name} has a quality rule with no check fn"
   :run/publish-incomplete
   "Stage {name} did not deliver all {records} records: {delivered} delivered, {failed} failed, {unknown} unknown"
+  :run/record-id-missing
+  "Stage {name}: {count} record(s) have no value for the pipeline's record id, {field}"
+  :run/record-id-repeated
+  "Stage {name}: {count} value(s) of the pipeline's record id, {field}, name more than one record"
+  :run/nothing-left-to-publish
+  "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
+  :run/publication-refused
+  "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"
 
   ;; Spawn decisions (spawn.clj)
@@ -28,6 +36,7 @@
   :run/spawn-result-invalid  "Stage {name}: its spawn function returned something other than nil or a collection of requests"
   :run/spawn-unnamed         "Stage {name}: its spawn function returned a request without a non-blank :spawn/name"
   :run/spawn-duplicate       "Stage {name}: its spawn function returned two requests named {child}; a child's name is its key"
+  :run/spawn-publish-name-taken "Stage {name}: its spawn function returned a publish stage named {child}, as another publish stage is; a record's deliveries are listed by that name"
   :run/spawn-not-plain-data  "Stage {name}: its spawn function returned a request that is not plain data, such as one holding a function; spawned children are recorded as data"
 
   ;; Execution backends (backend.clj)

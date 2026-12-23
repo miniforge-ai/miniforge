@@ -122,9 +122,10 @@ receipt for each id:
 `ai.miniforge.connector.interface` has `receipt` and `publish-result` to build
 the answer, and `acknowledge-all` for a sink that writes every record or none.
 
-The stage completes only when every record is acknowledged. Otherwise it
-fails, and so does the run. Its stage run lists every record under
-`:publish/deliveries` as `:delivered`, `:failed` or `:unknown`:
+The stage completes only when every record is acknowledged, unless the
+pipeline allows partial publication. Otherwise it fails, and so does the run.
+Its stage run lists every record under `:publish/deliveries` as `:delivered`,
+`:failed` or `:unknown`:
 
 1. With one receipt per record, each delivery follows its receipt, and the
    stage's `:error-kind` is `:delivery`.
@@ -150,3 +151,101 @@ stage fails with `:error-kind :execution` and lists the failures under
 `:quality/rule-errors`. A rule that fails to run is never counted as a pass,
 and never as a record the rule rejected. Records a rule ran on and rejected
 are domain violations, reported in the stage's quality report.
+
+## Naming records and accounting for them
+
+A pipeline may declare how its records are named: one field, or a vector of
+fields. The values, taken together, must differ from record to record:
+
+```clojure
+{:pipeline/name      "Risk Data Pipeline"
+ :pipeline/record-id [:series :date]
+ ...}
+```
+
+A record's id is the field's value as a string, or the fields' values joined
+with `/`. A `/` inside a joined value is written `%2F`, and a `%` is written
+`%25`, so two records with different values never get one id. Three rules
+follow from the declaration:
+
+1. A stage that produces a record without a value in a declared field fails
+   with `:error-kind :record-identity`.
+2. A validate or publish stage given two records with one id fails the same
+   way, before its rules or its sink see any record. `:record/repeated-ids`
+   on the stage run lists the ids.
+3. A transform that changes a declared field has made a new record.
+
+A validate stage's run lists the records it kept out under
+`:quality/rejections`, each with its id and the rules that kept it out.
+
+The finished run lists one outcome per record under
+`:pipeline-run/record-outcomes`, with three separate answers:
+
+| Key | Values |
+|-----|--------|
+| `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
+| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids`; `:unchecked` when none ran on it |
+| `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+
+Deliveries are listed by stage name, so with a declaration each publish stage
+needs a name of its own. A pipeline in which two share one is refused, and a
+stage that spawns a publish stage with a taken name fails.
+
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
+
+`:delivery/errors` adds what a sink said of a record it did not take.
+
+Without a declaration each stage names its records by position. A position does
+not hold from one stage to the next, so the run lists no outcomes.
+
+## Publishing while records are left out
+
+`:pipeline/publication` says whether a run may publish while it leaves records
+out:
+
+| Policy | A rule rejected a record | Some records were not delivered |
+|--------|--------------------------|---------------------------------|
+| `:require-complete`, the default | The publish stages after that rule fail before they open their sink | The run fails |
+| `:allow-partial` | The accepted records are published and the run ends `:partial`. With none left to publish, the stage fails and its sink is not opened | The run ends `:partial`, or fails when nothing was delivered |
+
+`:allow-partial` needs a `:pipeline/record-id`. The run's record outcomes then
+name each record that was left out, and why.
+
+An incremental pipeline keeps its previous cursor when a delivery failed or is
+unknown, so the next run reads those records again. It also publishes again
+the records that were delivered, so its sink should overwrite by id. A run
+that rejected some records and delivered the rest moves its cursor on.
+
+## What a run leaves on disk
+
+When a pipeline declares a record id, `mf etl run` writes each run's record
+outcomes to a file of its own:
+
+```text
+<pipeline-dir>/.outcomes/<pipeline-filename>/<run-id>.edn
+```
+
+The file holds:
+
+1. The run's id, mode, status and times.
+2. Every record outcome, under `:pipeline-run/record-outcomes`.
+3. Their totals, under `:pipeline-run/record-counts`.
+4. The stages that did not complete, with their errors, under
+   `:pipeline-run/unfinished-stages`.
+
+A failed run leaves the file too. When the file cannot be written the run
+fails, and an incremental pipeline keeps its previous cursor. The command
+never deletes these files, and they hold your record ids, so remove old ones
+yourself. Git ignores them in this repository.
+
+The command prints the totals and the file's path. Its exit code says how the
+run ended:
+
+| Code | Meaning |
+|------|---------|
+| 0 | The run completed |
+| 1 | The run failed, or the command could not run it |
+| 2 | The command printed its help |
+| 3 | The run ended `:partial`: it published, and left records out |
