@@ -3,6 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.effect-transaction.current-commit-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
             [ai.miniforge.effect-transaction.record :as record]
@@ -64,13 +65,19 @@
         opts {:effect-id id :effect-class (:effect/class t) :grant-id (:grant/id g)
               :envelope-id (:effect/envelope-id t) :envelope (:effect/envelope t)
               :proposal (:effect/proposal t)}
-        outage (anomaly/anomaly :unavailable "fixture key outage" {})
+        not-a-directory (File. ^String dir "not-a-directory")
+        out-of-reach (signing/file-custody (File. not-a-directory "runtime-signing.key"))
+        outage? #(= :unavailable (:anomaly/type %))
         admit! (fn [claim!] (claim! g (constantly true)))
         clock (constantly fixture/now)]
-    (with-redefs [signing/load-or-create-key! (constantly outage)]
-      (is (= outage (fx/save-signed-proposal! dir nil opts fixture/now)))
+    (spit not-a-directory "")
+    (with-redefs [signing/runtime-custody (constantly out-of-reach)]
+      (is (outage? (grant/check-signature g)))
+      (is (outage? (envelope-signature/check-binding t)))
+      (is (outage? (envelope-signature/bind t true)))
+      (is (outage? (fx/save-signed-proposal! dir nil opts fixture/now)))
       (is (nil? (fx/read-record dir id)))
-      (is (= outage (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!)))))
+      (is (outage? (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!)))))
       (is (= t (fx/read-record dir (:effect/id t)))))
     (is (= :succeeded (:effect/state (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!))))))))
 

@@ -126,8 +126,12 @@
   (let [dir (temp-dir)
         s (env/journal-ledger dir)]
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
-    (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
+    (is (= [:history/invalid-record (.getPath (chain-files/chain-file dir k 1))]
+           ((juxt :ledger/detail :ledger/path) (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
     (is (nil? (get-in (store/write-entry! s k nil {:entry/handle (Object.)}) [:anomaly/data :ledger/undo])))
+    (is (= [:encode :encode]
+           (mapv #(get-in (store/write-entry! s k nil {:entry/handle %}) [:anomaly/data :ledger/operation])
+                 [(Object.) ##NaN])))
     (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 1} test-a-read-returns-the-stored-entry-not-a-shared-object
@@ -402,6 +406,16 @@
       (io/delete-file (chain-files/chain-file dir k revisions))
       (is (= {:ledger/detail :history/missing-record :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
       (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9))))))))
+
+(deftest ^{:stratum 2} test-a-refused-record-is-named-by-its-file
+  (doseq [[why damage! refused] [["deleted" #(io/delete-file (chain-files/chain-file % k 2)) 2]
+                                 ["changed" #(rewrite! % 2 (fn [record] (assoc record :ledger/entry (entry-at 9)))) 3]]]
+    (testing (str "given a record " why " → the path of the one that no longer fits")
+      (let [dir (written-chain)]
+        (damage! dir)
+        (is (= (repeat 2 (.getPath (chain-files/chain-file dir k refused)))
+               (mapv (comp :ledger/path :anomaly/data)
+                     [(store/read-entry (env/journal-ledger dir) k) (env/ledger-history dir k)])))))))
 
 (deftest ^{:stratum 2} test-a-file-that-is-not-a-record-is-refused
   (let [dir (written-chain)]

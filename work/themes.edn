@@ -362,4 +362,35 @@
   :theme/completed #inst "2026-11-15"
   :theme/completion-note
   "The last two unmeasured slots landed: the consultation match rate
-   (#2519) and learning latency from miss to harvest decision (#2520)."}}
+   (#2519) and learning latency from miss to harvest decision (#2520)."}
+
+ :git-providers
+ {:theme/id :git-providers
+  :theme/title "Git provider support"
+  :theme/description
+  "The PR lifecycle (create, CI status, reviews, merge) runs against
+   GitHub only: pr-lifecycle calls the gh CLI directly. N1 and N9 require
+   at least one provider, which GitHub meets, and their data contracts
+   already name more than one (:pr/provider :github, :gitlab). This theme
+   puts the PR lifecycle behind a provider protocol so GitLab-hosted repos
+   can use it."
+  :theme/informative-spec nil
+  :theme/normative-refs
+  [{:doc "specs/normative/N9-external-pr-integration.md"
+    :section "§3.1 Provider Model"
+    :relation :primary}
+   {:doc "specs/normative/N1-architecture.md"
+    :section "§2.20 Provider (N9)"
+    :relation :supporting}
+   {:doc "specs/normative/N9-external-pr-integration.md"
+    :section "§2.2 Readiness"
+    :relation :supporting}
+   {:doc "specs/normative/N2-workflows.md"
+    :section "§3.2.6 Release Phase (OPTIONAL)"
+    :relation :supporting}]
+  :theme/completion-criteria
+  ["pr-lifecycle reaches its provider only through the git-provider protocol"
+   "GitHub and GitLab adapters implement the protocol, and GitHub behavior is unchanged"
+   "A GitLab-hosted repo completes the release phase: merge request created, CI status and reviews read, merged"]
+  :theme/status :planned
+  :theme/owner :christopher}}

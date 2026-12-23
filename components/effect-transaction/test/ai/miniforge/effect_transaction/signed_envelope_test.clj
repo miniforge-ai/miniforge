@@ -8,6 +8,7 @@
    [ai.miniforge.effect-transaction.fixtures :as fixture]
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.runtime-signing.interface :as signing]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -66,6 +67,39 @@
         [done calls] (commit-calls dir (propose-with! dir g (:envelope/id envelope) envelope) g)]
     (is (= :succeeded (:effect/state done)) "the positive control for the refusals above")
     (is (= 1 calls))))
+
+(deftest ^{:stratum 1} a-record-stored-before-signatures-named-their-key-commits-test
+  (let [dir (fixture/tmp-dir)
+        g (fixture/merge-grant)
+        envelope (update (fx/sign-envelope allowing) :envelope/signature :signature/value)
+        t (propose-with! dir g (:envelope/id envelope) envelope)
+        _ (store/transition! dir t (update t :effect/signature :signature/value))
+        stored (fx/read-record dir (:effect/id t))
+        [done calls] (commit-calls dir stored g)]
+    (is (every? string? [(:effect/signature stored) (get-in stored [:effect/envelope :envelope/signature])]))
+    (is (= :succeeded (:effect/state done)))
+    (is (= 1 calls))))
+
+(deftest ^{:stratum 1} a-custody-that-cannot-sign-lets-no-effect-run-test
+  (testing "given a directory where the key file should be → the envelope and the record stay unsigned, and commit refuses"
+    (let [dir (fixture/tmp-dir)
+          g (fixture/merge-grant)
+          down (constantly (signing/file-custody dir))
+          envelope (with-redefs [signing/runtime-custody down] (fx/sign-envelope allowing))
+          t (with-redefs [signing/runtime-custody down]
+              (propose-with! dir g (:envelope/id allowing) (fx/sign-envelope allowing)))]
+      (is (= allowing envelope))
+      (is (= :proposed (:effect/state t)))
+      (is (not (contains? t :effect/signature)))
+      (is (= [:failed 0] (update (commit-calls dir t g) 0 :effect/state))))))
+
+(deftest ^{:stratum 1} a-record-signed-under-another-key-never-runs-test
+  (let [dir (fixture/tmp-dir)
+        g (fixture/merge-grant)
+        t (with-redefs [signing/runtime-custody (constantly (signing/memory-custody))]
+            (propose-with! dir g (:envelope/id allowing) (fx/sign-envelope allowing)))]
+    (is (map? (:effect/signature t)))
+    (is (= [:failed 0] (update (commit-calls dir t g) 0 :effect/state)))))
 
 (deftest ^{:stratum 1} a-record-changed-in-the-store-never-runs-test
   (doseq [[label change]
