@@ -100,6 +100,48 @@ A stage that depends on the spawning stage also waits for its children. Each
 stage run lists the stages it waited for, children included, under
 `:stage/dependencies`.
 
+## Publishing: one receipt per record
+
+A publish stage gives its sink the records and, under `:publish/record-ids`
+in the options, one id per record in the same order. The sink returns one
+receipt for each id:
+
+```clojure
+{:publish/receipts
+ [{:receipt/record-id "0" :receipt/status :acknowledged}
+  {:receipt/record-id "1" :receipt/status :failed :receipt/error "quota exceeded"}
+  {:receipt/record-id "2" :receipt/status :unknown}]}
+```
+
+| Status | Meaning |
+|--------|---------|
+| `:acknowledged` | The sink holds the record |
+| `:failed` | The sink does not hold the record |
+| `:unknown` | The sink cannot say, for example because its own call timed out |
+
+`ai.miniforge.connector.interface` has `receipt` and `publish-result` to build
+the answer, and `acknowledge-all` for a sink that writes every record or none.
+
+The stage completes only when every record is acknowledged. Otherwise it
+fails, and so does the run. Its stage run lists every record under
+`:publish/deliveries` as `:delivered`, `:failed` or `:unknown`:
+
+1. With one receipt per record, each delivery follows its receipt, and the
+   stage's `:error-kind` is `:delivery`.
+2. A receipt that is missing, malformed, repeated, contradicted by another or
+   for a record the sink was not given means the answer cannot be trusted.
+   Every delivery is `:unknown`, and `:error-kind` is `:receipts`. A result
+   holding only counts has every receipt missing. One that holds something
+   other than a list under `:publish/receipts` is malformed, even with no
+   records.
+3. When the sink throws or returns an anomaly, every delivery is `:unknown`:
+   it may have written some records first.
+4. When the connector does not connect, no record was sent and there are no
+   deliveries.
+
+A failed publish stage whose records went to the sink is never
+`:transient-failure`, because running it again could write records twice.
+
 ## Rules that fail to run
 
 A quality rule's check fn must return a map with a boolean `:valid?`. If it

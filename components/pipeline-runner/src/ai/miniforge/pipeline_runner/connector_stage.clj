@@ -19,11 +19,12 @@
   "Ingest and publish stage executors: open the stage's connector, extract or
    publish through it, and close it. Also builds the cursor entries the
    scheduler records for ingest stages."
-  (:require [ai.miniforge.connector.interface :as conn]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.connector.interface :as conn]
+            [ai.miniforge.pipeline-runner.delivery :as delivery]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.stage-result
-             :refer [stage-result timestamps exception-context anomaly-context]]
-            [ai.miniforge.response.interface :as response])
+             :refer [stage-result timestamps exception-context anomaly-context]])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -115,7 +116,7 @@
                                               :stage/config config}
                                              context)
                 connect-result (conn/connect connector (or config {}) auth)]
-            (if (response/anomaly-map? connect-result)
+            (if (anomaly/any-anomaly? connect-result)
               (stage-result id name :failed (anomaly-context connect-result))
               (do
                 (reset! handle (:connection/handle connect-result))
@@ -123,7 +124,7 @@
                                            (cond-> {:extract/batch-size (get config :connector/page-size
                                                                              (:connector/page-size default-config))}
                                              cursor (assoc :extract/cursor cursor)))]
-                  (if (response/anomaly-map? result)
+                  (if (anomaly/any-anomaly? result)
                     (stage-result id name :failed (anomaly-context result))
                     (stage-result id name :completed
                                   (merge (timestamps (get context :started-at))
@@ -136,7 +137,10 @@
             (close-handle! connector @handle)))))))
 
 (defn ^{:stratum 2} execute-publish-stage
-  "Execute a publish stage using the connector's publish method."
+  "Execute a publish stage using the connector's publish method. The stage
+   completes only when the sink acknowledges every record; its result lists
+   each record's delivery under :publish/deliveries. A stage whose connector
+   is missing or does not connect has no deliveries: no record was sent."
   [{:stage/keys [id name connector-ref config]} connectors context input-records]
   (let [connector (get connectors connector-ref)]
     (if (nil? connector)
@@ -146,17 +150,19 @@
         (try
           (let [auth           (or (extract-auth config) (:auth context {}))
                 connect-result (conn/connect connector (or config {}) auth)]
-            (if (response/anomaly-map? connect-result)
+            (if (anomaly/any-anomaly? connect-result)
               (stage-result id name :failed (anomaly-context connect-result))
               (do
                 (reset! handle (:connection/handle connect-result))
-                (let [result (conn/publish connector @handle name input-records
-                                           {:publish/mode     (get config :publish-mode
-                                                                  (:publish/default-mode default-config))
-                                            :publish/datasets (:publish/datasets context)})]
-                  (if (response/anomaly-map? result)
-                    (stage-result id name :failed (anomaly-context result))
-                    (stage-result id name :completed {:completed-at (Instant/now)}))))))
+                (let [ids     (delivery/record-ids input-records)
+                      opts    {:publish/mode       (get config :publish-mode
+                                                        (:publish/default-mode default-config))
+                               :publish/datasets   (:publish/datasets context)
+                               :publish/record-ids ids}
+                      outcome (delivery/publish-outcome
+                               name ids #(conn/publish connector @handle name input-records opts))]
+                  (stage-result id name (:status outcome)
+                                (assoc outcome :completed-at (Instant/now)))))))
           (catch Exception e
             (stage-result id name :failed (exception-context e)))
           (finally

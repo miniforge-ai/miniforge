@@ -62,13 +62,15 @@
 
 (defn- ^{:stratum 0} outcome-kind
   "How a stage ended. A failure is transient only when its anomaly category
-   says a retry may succeed; any other failure is permanent, so a stage with
-   effects is not retried on a guess."
+   says a retry may succeed and no record went to a sink; any other failure
+   is permanent, so a stage with effects is not retried on a guess."
   [result]
-  (case (:status result)
-    :completed :succeeded
-    :cancelled :cancelled
-    (if (response/retryable? (:anomaly/category result)) :transient-failure :permanent-failure)))
+  (let [retryable? (and (response/retryable? (:anomaly/category result))
+                        (empty? (:publish/deliveries result)))]
+    (case (:status result)
+      :completed :succeeded
+      :cancelled :cancelled
+      (if retryable? :transient-failure :permanent-failure))))
 
 (defn- ^{:stratum 0} rejected-count
   "Records the stage's quality pack filtered out because an error-severity
@@ -104,12 +106,11 @@
       :else                (run-stage stage-def connectors context inputs))))
 
 (defn- ^{:stratum 1} outcome
-  "The typed outcome of a stage result. Records a domain rule rejected are
-   counted under :stage.outcome/rejected; a rejection is a record's outcome,
-   not a stage failure."
-  [result]
+  "The typed outcome of a stage result. The number of records a domain rule
+   rejected is kept under :stage.outcome/rejected; a rejection is a record's
+   outcome, not a stage failure."
+  [result rejected]
   (let [kind      (outcome-kind result)
-        rejected  (rejected-count result)
         artifacts (record-artifacts result)]
     {:stage.outcome/kind      kind
      :stage.outcome/rejected  rejected
@@ -131,9 +132,10 @@
    missing, throws or returns a malformed answer fails the stage; the
    requests must be plain data, as a plan's stages are."
   [stage-def connectors context inputs]
-  (let [result (->> (attempt-stage stage-def connectors context inputs)
-                    (with-spawns stage-def context))]
-    (assoc result :stage/outcome (outcome result))))
+  (let [ran    (attempt-stage stage-def connectors context inputs)
+        result (with-spawns stage-def context ran)]
+    ;; Counted before the spawn: one that fails takes the records away.
+    (assoc result :stage/outcome (outcome result (rejected-count ran)))))
 
 (comment
   (execute-stage {:stage/id (random-uuid) :stage/name "N" :stage/family :normalize

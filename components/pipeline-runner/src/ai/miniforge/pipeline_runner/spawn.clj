@@ -24,8 +24,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-plan.interface :as plan]
             [ai.miniforge.pipeline-runner.messages :as msg]
-            [ai.miniforge.pipeline-runner.stage-result
-             :refer [exception-context stage-result]]
+            [ai.miniforge.pipeline-runner.stage-result :refer [exception-context]]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -68,12 +67,14 @@
      :stage/output-datasets (or (:spawn/output-datasets spawn) [])}))
 
 (defn- ^{:stratum 0} spawn-failure
-  "The failed result of a stage whose spawning went wrong. It keeps the
-   stage's time window but not its records or cursor: the children were
-   never wired in, so a rerun must read the stage's input again."
-  [{:stage/keys [id name]} result extras]
-  (stage-result id name :failed (merge (select-keys result [:started-at :completed-at])
-                                       extras)))
+  "`result`, of a stage whose spawning went wrong, as a failure. What the
+   stage did still holds, so a publish stage keeps its deliveries. Its
+   records and cursor go: the children were never wired in, so a rerun must
+   read the stage's input again."
+  [result extras]
+  (-> (dissoc result :records :cursor)
+      (assoc :status :failed)
+      (merge extras)))
 
 (defn- ^{:stratum 0} depends-on?
   "True when a stage-def's dependencies include the given parent-id."
@@ -124,7 +125,7 @@
       result
 
       (nil? spawn-fn)
-      (spawn-failure stage-def result
+      (spawn-failure result
                      {:error-message (msg/t :run/spawn-fn-unresolved {:name (:stage/name stage-def)
                                                                       :ref  spawn-key})
                       :error-kind    :configuration})
@@ -132,7 +133,7 @@
       :else
       (let [{:keys [children failure]} (decide-children spawn-fn stage-def (:records result))]
         (if failure
-          (spawn-failure stage-def result failure)
+          (spawn-failure result failure)
           (assoc result :stage/spawns children))))))
 
 (defn ^{:stratum 2} inject-spawned-stages!
