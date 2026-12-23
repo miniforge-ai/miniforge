@@ -41,13 +41,13 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout]]
+    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
             workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
-            exec-in-container inspect-container remove-container stop-container]]
+            exec-in-container inspect-container remove-attempt-containers remove-container stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
@@ -138,8 +138,17 @@
                   ;; immutable image reference, the plan itself as the
                   ;; execution plan — what runs is what was checked.
                   launch-plan (get-in gate-result [:data :launch-plan])
-                  ;; A create that throws removes the directory too, so a
-                  ;; later acquire of this name can claim it.
+                  ;; A create that fails or throws, an interrupted one
+                  ;; included, can leave the container it made. This
+                  ;; attempt's containers are removed, out of reach of an
+                  ;; interrupt, and once none is left the directory is too,
+                  ;; so a later acquire of this name can claim it.
+                  attempt (str (random-uuid))
+                  release-attempt! (fn []
+                                     (without-interrupt
+                                      #(when (get-in (remove-attempt-containers descriptor attempt)
+                                                     [:data :released?])
+                                         (some-> session-dir session-files/delete-tree!))))
                   create-result (try+ (create-container descriptor
                                                         container-name
                                                         (:image-digest launch-plan)
@@ -147,9 +156,10 @@
                                                         (:env env-config)
                                                         (:resources env-config)
                                                         network
+                                                        :attempt attempt
                                                         :execution-plan launch-plan)
                                       (catch Object _
-                                        (some-> session-dir session-files/delete-tree!)
+                                        (release-attempt!)
                                         (throw+)))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
@@ -187,7 +197,7 @@
                                      (cond-> (assoc env-config :metadata metadata)
                                        remote (assoc :repo-url (:repo-url remote))))))
                        bootstrap-result))))
-                (do (some-> session-dir session-files/delete-tree!)
+                (do (release-attempt!)
                     create-result))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
