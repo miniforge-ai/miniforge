@@ -523,6 +523,14 @@
    and reads its output, and the CLI runs in the capsule."
   impl/capsule-stream-exec-fn)
 
+(def ^{:stratum 0} capsule-client
+  "`client` for a governed run whose task capsule is `capsule` (the map
+   `capsule-exec-fn` and `capsule-stream-exec-fn` take): marked governed,
+   its buffered and streaming calls run in the capsule, each with a new
+   HOME. A role's client derived from it keeps both. A value that is not a
+   map is returned unchanged."
+  governed/capsule-client)
+
 ;; Cost estimation — single source of truth for token → USD pricing.
 ;; See ai.miniforge.llm.cost for the table and the arithmetic; this
 ;; re-export lets agent / workflow callers reach pricing without

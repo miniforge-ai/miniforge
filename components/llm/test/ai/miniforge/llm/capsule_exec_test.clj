@@ -70,6 +70,38 @@
         (.delete prompt))
       (.delete dir))))
 
+(deftest ^{:stratum 0} test-each-call-gets-a-new-empty-home
+  ;; A stand-in mktemp first on PATH records its arguments and makes each
+  ;; HOME under `homes`, so every directory a call makes can be checked gone.
+  (let [dir    (.toFile (java.nio.file.Files/createTempDirectory "capsule-home-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+        homes  (doto (io/file dir "homes") .mkdir)
+        bin    (doto (io/file dir "bin") .mkdir)
+        args   (io/file dir "mktemp-args")
+        prompt (io/file dir "prompt.txt")
+        path   (System/getenv "PATH")
+        env    {"PATH" (str bin ":" path) "REAL_PATH" path "HOMES" (str homes) "ARGS" (str args)}
+        run    (fn [workdir prompt-path]
+                 (when prompt-path (spit prompt "p"))
+                 (apply shell/sh (concat (sut/capsule-command workdir prompt-path
+                                                              ["sh" "-c" "printf '%s\\n' \"$HOME\"; ls -A \"$HOME\" | wc -l; touch \"$HOME/.codex\"; exit 7"])
+                                         [:env env])))]
+    (spit (io/file bin "mktemp") "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$ARGS\"\nPATH=$REAL_PATH exec mktemp -d \"$HOMES/home.XXXXXX\"\n")
+    (.setExecutable (io/file bin "mktemp") true)
+    (testing "given three calls, with and without a prompt file → each HOME new and empty, the argv's exit kept"
+      (let [results (mapv #(run (str dir) %) [nil (str prompt) nil])
+            lines   (map (comp str/split-lines :out) results)]
+        (is (= [7 7 7] (map :exit results)) (pr-str results))
+        (is (= 3 (count (set (map first lines)))))
+        (is (every? #(str/starts-with? % (str homes "/home.")) (map first lines)))
+        (is (= ["0" "0" "0"] (map (comp str/trim second) lines)) "nothing one call wrote is in the next HOME")))
+    (testing "given a workdir that does not exist → the HOME it made is removed too"
+      (doseq [p [nil (str prompt)]]
+        (is (= 1 (:exit (run (str dir "/missing") p))))))
+    (testing "→ every HOME was asked for under /tmp, and none is left"
+      (is (= (repeat 5 "-d /tmp/miniforge-home.XXXXXX") (str/split-lines (slurp args))))
+      (is (empty? (.list homes))))
+    (run! io/delete-file (reverse (file-seq dir)))))
+
 (deftest ^{:stratum 0} test-the-capsule-deadline-is-never-unbounded
   (testing "given no monitor, or a monitor made with a nil, zero or negative :max-total-ms → the default most total time"
     (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil}) (pm/create-progress-monitor {:max-total-ms 0})
