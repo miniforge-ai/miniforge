@@ -769,9 +769,11 @@
   ;; regression in prompt loading or create-planner-progress-monitor
   ;; would otherwise let :max-total-ms silently drift back to a
   ;; too-tight default. Asserts the loaded :progress-monitor opt carries
-  ;; the resources/prompts/planner.edn value.
+  ;; the resources/prompts/planner.edn value on the streamed call, the only
+  ;; call that applies it (a buffered call has its own exec timeout).
   (testing "given planner.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
+          buffered (atom nil)
           fake-llm-client {:type :fake}
           fake-plan {:plan/id (random-uuid)
                      :plan/name "stub"
@@ -785,7 +787,7 @@
                                                      (pr-str fake-plan)
                                                      "\n```"))
                     llm/chat (fn [_client _prompt opts]
-                               (reset! captured opts)
+                               (reset! buffered opts)
                                {:status :success})
                     llm/chat-stream (fn [_client _prompt _on-chunk opts]
                                       (reset! captured opts)
@@ -811,9 +813,11 @@
             (core/invoke agent {:llm-backend fake-llm-client
                                 :title "t"
                                 :description "t"
-                                :intent "t"}
+                                :intent "t"
+                                :on-chunk (fn [_chunk])}
                          "build a thing")
             (catch Exception _))
+          (is (nil? @buffered) "A planner given :on-chunk streams its call")
           (is (some? @captured) "LLM client should have been called")
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)

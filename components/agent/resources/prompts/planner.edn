@@ -18,6 +18,8 @@
  ;; Main-turn progress monitor. :max-total-ms is a backstop for a planner
  ;; that keeps writing but never finishes; a silent CLI is caught by the
  ;; stream line timeout (client-defaults.edn :stream :line-timeout-ms).
+ ;; Only a streamed call applies this monitor; a buffered call (no chunk
+ ;; callback) is bounded by client-defaults.edn :exec :default-timeout-ms.
  ;; Over 106 dogfood planner turns the 101 that completed took up to 588s
  ;; (p95 540s), and the two that reached a 600s ceiling were both still
  ;; writing, one in the middle of its plan.edn Write. 1200s leaves room

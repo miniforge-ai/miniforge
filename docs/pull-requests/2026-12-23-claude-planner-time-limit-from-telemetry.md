@@ -9,7 +9,10 @@
 ## Overview
 
 The planner's main-turn progress monitor now allows 1200s instead of 600s.
-The stream line timeout (420s with no output line) is unchanged; it catches
+The monitor applies to a streamed call, which every dogfood plan phase makes;
+a buffered call, made with no chunk callback, is bounded by
+`:exec :default-timeout-ms` (600s), which this PR does not change. The stream
+line timeout (420s with no output line) is unchanged; it catches
 a planner whose CLI goes silent. The ceiling is a backstop for a planner
 that keeps writing but never finishes. The reviewer's ceiling was raised to
 1200s on the same evidence; this applies the change to the planner.
@@ -45,24 +48,30 @@ session data says it did not.
 
 1. `components/agent/resources/prompts/planner.edn`: the main-turn
    `:max-total-ms` goes from 600000 to 1200000. The comment says which
-   timer catches a silent planner and what the session data showed. A
+   timer catches a silent planner, that only a streamed call applies the
+   monitor, and what the session data showed. A
    later comment that called 600s the current limit now says it was the
    limit at the time.
 2. `components/agent/test/ai/miniforge/agent/planner_test.clj`: the floor
    `min-total-budget-ms` goes from 600000 to 1200000, so the test fails if
-   the ceiling drops back to 600s.
+   the ceiling drops back to 600s. The test now passes `:on-chunk`, so it
+   checks the options of the streamed call, the one that applies the
+   monitor, and fails if the planner makes a buffered call instead.
 
 ## Testing Plan
 
-1. `ai.miniforge.agent.planner-test`: 22 tests, 145 assertions, all pass.
+1. `ai.miniforge.agent.planner-test`: 22 tests, 146 assertions, all pass.
 2. With the main-turn `:max-total-ms` set back to 600000, the test
    `planner-progress-monitor-thresholds-loaded-test` fails.
+3. With `:on-chunk` taken out of that test's context, the planner makes the
+   buffered call and the test fails.
 
 ## Deployment Plan
 
-None. A planner that runs past 600s now finishes instead of being cut. At
-most, a planner that keeps writing and never finishes now runs 10 more
-minutes before it is cut.
+None. A streamed planner that runs past 600s now has until 1200s instead of
+being cut at 600s; one still writing at 1200s is cut there. A buffered
+planner call keeps its 600s exec timeout. At most, a planner that keeps
+writing and never finishes now runs 10 more minutes before it is cut.
 
 ## Related Issues/PRs
 
