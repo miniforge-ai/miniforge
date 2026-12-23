@@ -39,7 +39,8 @@
 (defn- ^{:stratum 0} combine-parsed-reviews
   [reviews]
   (let [multiple? (> (count reviews) 1)
-        summaries (seq (keep :review/summary reviews))]
+        summaries (seq (keep :review/summary reviews))
+        named-blockers (seq (mapcat :review/blocking-issues reviews))]
     (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
@@ -56,7 +57,8 @@
                                  "Split reviewer sessions completed.")
                                (or (first summaries) "Review completed."))}
       (not multiple?) (assoc :review/summary (or (first summaries)
-                                                 "Review completed.")))))
+                                                 "Review completed."))
+      named-blockers (assoc :review/blocking-issues (vec named-blockers)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

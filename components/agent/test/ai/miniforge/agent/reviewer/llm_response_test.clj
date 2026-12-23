@@ -257,28 +257,61 @@
                             [:parsed-content :tokens])))))))
 
 ;------------------------------------------------------------------------------ supported-decision
-(deftest ^{:stratum 0} supported-decision-test
+(defn- ^{:stratum 0} supported
+  "supported-decision for a review whose own decision is DECISION and
+   whose enumeration retry, if any, returned."
+  [decision issues other-blocking]
+  (llm-response/supported-decision {:llm-decision    decision
+                                    :review-decision decision
+                                    :llm-issues      issues
+                                    :other-blocking  other-blocking}))
+
+(deftest ^{:stratum 0} only-well-formed-keeps-named-blockers-test
+  (testing "given a malformed retry review that names blocker strings → no review, its strings kept"
+    (is (= {:parsed-content nil :named-blockers ["real blocker"]}
+           (select-keys (llm-response/only-well-formed
+                         {:parsed-content {:review/decision :rejected
+                                           :review/blocking-issues ["real blocker"]}})
+                        [:parsed-content :named-blockers]))))
+  (testing "given a retry with no parsed review → no strings"
+    (is (= [] (:named-blockers (llm-response/only-well-formed {:parsed-content nil}))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} supported-decision-test
   (testing "given a rejection with warnings and nits only and no gate blocker → :conditionally-approved"
     (is (= :conditionally-approved
-           (llm-response/supported-decision :changes-requested
-                                            [{:severity :warning :description "w"}
-                                             {:severity :nit :description "n"}]
-                                            [])))
-    (is (= :conditionally-approved (llm-response/supported-decision :rejected [] []))))
+           (supported :changes-requested
+                      [{:severity :warning :description "w"}
+                       {:severity :nit :description "n"}]
+                      [])))
+    (is (= :conditionally-approved (supported :rejected [] []))))
 
   (testing "given a :blocking issue or a gate blocker → the rejection stands"
     (is (= :changes-requested
-           (llm-response/supported-decision :changes-requested
-                                            [{:severity :blocking :description "b"}]
-                                            [])))
-    (is (= :rejected (llm-response/supported-decision :rejected [] ["gate blocker"])))
-    (is (= :rejected (llm-response/supported-decision :rejected [] ["blocker the review names as a string"]))))
+           (supported :changes-requested [{:severity :blocking :description "b"}] [])))
+    (is (= :rejected (supported :rejected [] ["gate blocker"])))
+    (is (= :rejected (supported :rejected [] ["blocker the review names as a string"]))))
 
   (testing "given an approval → it stands"
-    (is (= :approved
-           (llm-response/supported-decision :approved [{:severity :warning :description "w"}] [])))))
+    (is (= :approved (supported :approved [{:severity :warning :description "w"}] []))))
 
-;------------------------------------------------------------------------------ Layer 1
+  (testing "given a review with no ReviewArtifact decision → the rejection it normalized to stands"
+    (doseq [review-decision [nil :approve]]
+      (is (= :changes-requested
+             (llm-response/supported-decision {:llm-decision    :changes-requested
+                                               :review-decision review-decision
+                                               :llm-issues      []
+                                               :other-blocking  []}))
+          (pr-str review-decision))))
+
+  (testing "given a failed enumeration retry → the rejection stands"
+    (is (= :changes-requested
+           (llm-response/supported-decision {:llm-decision    :changes-requested
+                                             :review-decision :changes-requested
+                                             :llm-issues      [{:severity :warning :description "w"}]
+                                             :other-blocking  []
+                                             :retry-failed?   true})))))
 
 ;------------------------------------------------------------------------------ parse-review-response
 (deftest ^{:stratum 1} parse-review-response-test

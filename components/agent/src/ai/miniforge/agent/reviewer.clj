@@ -389,8 +389,8 @@
                     ;; review-redirect churn. Re-run the reviewer ONCE with an
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
-                    ;; Otherwise the initial review stands, and with no
-                    ;; blocker it is a conditional approval (supported-decision).
+                    ;; Otherwise the initial review stands; `supported-decision`
+                    ;; makes it a conditional approval when nothing blocks it.
                     enumeration-retry (when (llm-response/enumeration-retry?
                                              initial-llm-decision initial-llm-issues
                                              (:blocking-issues gate-result))
@@ -447,13 +447,18 @@
 
                     ;; Only a :blocking issue blocks: a rejection with
                     ;; warnings and nits alone is a conditional approval.
-                    ;; Blocker strings the review names itself, a timed-out
-                    ;; reviewer's included, keep the rejection.
+                    ;; Blocker strings the review or its retry names, a
+                    ;; timed-out reviewer's included, keep the rejection.
                     supported-decision (when llm-decision
                                          (llm-response/supported-decision
-                                          llm-decision llm-issues
-                                          (into (vec (:blocking-issues gate-result))
-                                                (:review/blocking-issues (or recovered-review llm-review)))))
+                                          {:llm-decision    llm-decision
+                                           :review-decision (:review/decision (or recovered-review llm-review))
+                                           :llm-issues      llm-issues
+                                           :other-blocking  (-> (vec (:blocking-issues gate-result))
+                                                                (into (:review/blocking-issues llm-review))
+                                                                (into (:named-blockers enumeration-retry)))
+                                           :retry-failed?   (and enumeration-retry
+                                                                 (not (:response-success? enumeration-retry)))}))
 
                     ;; Merge decisions: gates can override LLM
                     final-decision (if supported-decision
