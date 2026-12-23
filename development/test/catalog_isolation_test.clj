@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns catalog-isolation-test
   (:require [babashka.fs :as fs]
+            [babashka.process :as p]
             [catalog-isolation :as isolation]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
@@ -40,6 +41,37 @@
         (is (= (if (= task "catalog:worker")
                  #{"GH_TOKEN" "OPENROUTER_API_KEY" "MINIFORGE_LLM_MODEL" "OSS_RETRY_ID" "OSS_RETRY_PROPOSAL"}
                  #{}) (env-names cmd)))))))
+
+(deftest ^{:stratum 0} parser-has-only-the-tool-and-an-empty-socket-directory
+  (with-redefs [fs/which #(str "/bin/" %) fs/canonicalize identity]
+    (let [cmd (isolation/inspector {:bridge "/bridge" :uid "1001"} "/lint/src")]
+      (is (every? (set cmd) ["--network=none" "--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges"
+                             "--pids-limit=96" "--memory=768m" "--cpus=1" "1001:1001"]))
+      (is (= ["HOME=/tmp"] (for [[flag value] (partition 2 1 (take-while #(not= isolation/image %) cmd))
+                                 :when (#{"-e" "--env" "--env-file"} flag)] value)))
+      (is (= ["type=bind,src=/bin/bb,dst=/usr/local/bin/bb,readonly"
+              "type=bind,src=/bridge/catalog_lint.clj,dst=/client/catalog_lint.clj,readonly"
+              "type=bind,src=/lint/src,dst=/tool,readonly"
+              "type=bind,src=/bridge/ipc,dst=/ipc"]
+             (filter #(str/starts-with? % "type=bind") cmd)))
+      (is (thrown? Exception (isolation/inspector {:uid "0"} "/lint/src"))))))
+
+(deftest ^{:stratum 0} inspector-removed-on-startup-and-worker-failure
+  (fs/with-temp-dir [bridge {:prefix "sidecar-"}]
+    (doseq [failure [:startup :worker]]
+      (let [calls (atom [])
+            id (apply str (repeat 64 "d"))]
+        (with-redefs [fs/which (constantly "/bin/bb") fs/canonicalize identity fs/regular-file? (constantly true)
+                      isolation/paths (constantly {:bridge bridge :uid "1001"})
+                      isolation/initialize! (constantly nil)
+                      isolation/wait-for-socket! (fn [_] (when (= failure :startup)
+                                                           (throw (ex-info "startup" {}))))
+                      isolation/container (fn [& _] (throw (ex-info "worker" {})))
+                      p/shell (fn [& args] (swap! calls conj args) {:out (str id "\n")})]
+          (is (thrown-with-msg? Exception (re-pattern (name failure)) (isolation/isolated! ["prepare"]))))
+        (is (= 2 (count @calls)))
+        (is (= ["docker" "rm" "--force" id] (last @calls)))
+        (is (not (fs/exists? (fs/path bridge "ipc"))))))))
 
 (deftest ^{:stratum 0} artifact-export-rejects-worker-links
   (fs/with-temp-dir [root {}]

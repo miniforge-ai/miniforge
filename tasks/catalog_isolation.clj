@@ -65,7 +65,29 @@
     (lint/check! (and (fs/regular-file? file {:nofollow-links true}) (<= (fs/size file) 10485760)))
     (fs/copy file (fs/path output name))))
 
+(defn ^{:stratum 0} wait-for-socket! [socket]
+  (loop [remaining 200]
+    (when-not (fs/exists? socket {:nofollow-links true})
+      (lint/check! (pos? remaining))
+      (Thread/sleep 100)
+      (recur (dec remaining)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} inspector [{:keys [bridge uid]} tool]
+  ;; The host never parses worker messages or reads the linter's scratch files.
+  (lint/check! (re-matches #"[1-9][0-9]*" uid))
+  (concat ["docker" "run" "--detach" "--init" "--network=none" "--read-only"
+           "--cap-drop=ALL" "--security-opt=no-new-privileges" "--log-driver=none"
+           "--pids-limit=96" "--memory=768m" "--cpus=1" "--user" (str uid ":" uid)
+           "--tmpfs" "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777" "--workdir" "/tmp"
+           "-e" "HOME=/tmp" "--entrypoint" "/usr/local/bin/bb"]
+          (mount (fs/canonicalize (fs/which "bb")) "/usr/local/bin/bb" false)
+          (mount (fs/path bridge "catalog_lint.clj") "/client/catalog_lint.clj" false)
+          (mount tool "/tool" false)
+          (mount (fs/path bridge "ipc") "/ipc" true)
+          [image "-cp" "/client" "-e"
+           "(require 'catalog-lint) (catalog-lint/serve! \"/ipc/lint.sock\" \"/tool\" (fn [] @(promise)))"]))
 
 (defn ^{:stratum 1} container [{:keys [job bridge uid cli jdk]} task args]
   (lint/check! (and (re-matches #"[1-9][0-9]*" uid) (str/ends-with? cli "/ClojureTools")
@@ -91,22 +113,30 @@
 (defn ^{:stratum 2} isolated! [[mode task & args]]
   (let [{:keys [job bridge] :as settings} (paths)
         tool (str (fs/canonicalize "../lint/clojure/src"))
-        socket (fs/path bridge "lint.sock")
+        ipc (fs/path bridge "ipc")
+        socket (fs/path ipc "lint.sock")
         marker (str (random-uuid))]
     (lint/check! (fs/regular-file? (fs/path tool "stratum_lint" "interface.clj")))
     (when (= mode "prepare") (initialize! settings))
     (println (str "::stop-commands::" marker))
     (flush)
     (try
-      (lint/serve! socket tool
-                   (fn []
-                     (case mode
-                       "prepare" (doseq [t ["catalog:setup-factory" "test:stratum-lint-files"]]
-                                   (apply p/shell (container settings t [])))
-                       "execute" (do (fs/copy "../request/request.json" (fs/path job "request.json"))
-                                     (apply p/shell (container settings task args)))
-                       "verify" (do (apply p/shell (container settings task args))
-                                    (export! job "../implementation")))))
+      (if (= mode "verify")
+        (do (apply p/shell (container settings task args))
+            (export! job "../implementation"))
+        (let [_ (fs/create-dir ipc)
+              id (str/trim (:out (apply p/shell {:out :string} (inspector settings tool))))]
+          (lint/check! (re-matches #"[0-9a-f]{64}" id))
+          (try
+            (wait-for-socket! socket)
+            (case mode
+              "prepare" (doseq [t ["catalog:setup-factory" "test:stratum-lint-files"]]
+                          (apply p/shell (container settings t [])))
+              "execute" (do (fs/copy "../request/request.json" (fs/path job "request.json"))
+                            (apply p/shell (container settings task args))))
+            (finally
+              (p/shell "docker" "rm" "--force" id)
+              (fs/delete-if-exists socket)
+              (fs/delete ipc)))))
       (finally
-        (fs/delete-if-exists socket)
         (println (str "::" marker "::"))))))

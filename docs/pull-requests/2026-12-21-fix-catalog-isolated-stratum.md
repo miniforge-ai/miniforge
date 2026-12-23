@@ -9,7 +9,7 @@
 ## Overview
 
 Run the existing catalog factory inside a disposable container. Keep the pinned
-private linter on the Actions host and expose one operation over a local socket.
+private linter in a separate offline container and expose one operation over a local socket.
 Run the repository's lint integration tests before supplying the model key.
 
 ## Motivation
@@ -33,10 +33,15 @@ its existing tool command.
   dependency map and retain both autofix and plain checks. Leave all other
   invocations alone. The server accepts up to 64 file bodies per request and
   limits messages to 4 MiB. The client splits larger file lists into batches.
-  Any failed exchange blocks the command. The server chooses fresh names, runs only the pinned
-  linter with an empty home and returns rule codes, positions and fixed text.
+  Any failed exchange blocks the command. The server chooses fresh names, runs
+  only the pinned linter with an empty home and returns rule codes, positions and fixed text.
   Caller paths, flags and environment stay outside the linter. A failed
   request cannot count as a pass.
+- Run the parser without network access, credentials, repository or factory
+  mounts. Give it a read-only root, limited memory, processes and CPU, and
+  disposable scratch space. Only the socket directory is writable on the
+  host. Tear down this container even if the worker fails. Signature
+  verification runs without a linter.
 - Copy only regular, bounded result and bundle files after the container
   exits. Preserve the publisher, independent comparisons and merge criteria.
 
@@ -52,8 +57,8 @@ its existing tool command.
 
 ## Deployment plan
 
-Keep recurring implementation off. Confirm the probe, then retry the original
-unpublished attempt with its signed proposal while still eligible. Verify
+Keep recurring implementation off. Confirm the probe, then start a fresh
+eligible attempt after the previous unpublished attempt expired. Verify
 hosted comparison, review, CI, merge and signed adoption before enabling
 the schedule. Revert this change to restore the prior worker setup if needed.
 

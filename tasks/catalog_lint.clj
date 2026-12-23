@@ -165,4 +165,4 @@
       (fn [_] (run)))))
 
 (defn ^{:stratum 2} -main [& args]
-  (System/exit (client-status #(run-client! (partial connect! "/bridge/lint.sock") args))))
+  (System/exit (client-status #(run-client! (partial connect! "/bridge/ipc/lint.sock") args))))
