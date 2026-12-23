@@ -26,14 +26,18 @@ printed line and the Changes line come from the bb task message catalog (rule 05
 
 ## Changes in Detail
 
-1. New `release:notes-fit` task (`tasks/release_notes.clj`). It measures the generated notes for `TAG`, reads the
-   latest published release's tag, and appends `fits` and `changes` (the release body's Changes line) to
-   `GITHUB_OUTPUT`. The limit (120000 characters), the comparison link and the commit-list link are as in #3056.
+1. New `release:notes-fit` task (`tasks/release_notes.clj`). It measures the generated notes for `TAG` and appends
+   `fits` and `changes` (the release body's Changes line) to `GITHUB_OUTPUT`. Only when the notes do not fit does it
+   read the latest published release's tag, for the Changes line's link, so a lookup that stalls cannot hold back
+   notes that fit. The limit (120000 characters), the comparison link and the commit-list link are as in PR #3056.
 2. A failed measurement counts as "does not fit", and a failed lookup of the last release counts as none, as in #3056.
    A last release that is the tag itself (a rerun after the tag was published) also counts as none, so the link is the
    tag's commits and not an empty `tag...tag` comparison.
-3. The `release` job gains two steps, as the build jobs have: read `.github/tool-versions.json`, then install the pinned
-   bb. `Check the generated notes fit` runs `bb release:notes-fit`. The tag is pushed before these steps, so none of the
+3. The `release` job gains two steps: read `.github/tool-versions.json`, then install the pinned bb. The install is a
+   `run:` step that downloads the pinned archive from babashka's release and checks its sha256, as the Windows build
+   does, not `setup-clojure`: the runner downloads a job's actions before any step runs, where `continue-on-error`
+   cannot catch a failure. `Check the generated notes fit` runs `bb release:notes-fit`. The tag is pushed before these
+   steps, so none of the
    three may stop the job: each has `continue-on-error`, the install and the task have a 5-minute timeout, the install
    runs only when the versions were read, and the task only when bb installed. When any of them fails or times out, the
    outputs are empty, the notes are left out, and the Changes line links the tag's commits.
@@ -46,30 +50,37 @@ printed line and the Changes line come from the bb task message catalog (rule 05
 
 ## Behavior Changes
 
-1. None when the task runs: the same outputs and Changes text as #3056's step. When bb cannot be installed or the task
-   fails, the release goes out without the notes, linking the tag's commits.
+1. None when the task runs: the same outputs and Changes text as the step PR #3056 added. When bb cannot be installed
+   or the task fails, the release goes out without the notes, linking the tag's commits.
+2. The step's log line gives the last release as "not looked up" when the notes fit.
 
 ## Known Limits
 
 1. The release job now installs bb and resolves `bb.edn`'s dependencies on its first run. If that fails, the release
    goes out without notes even when they would fit (point 1 above).
 2. Generate-notes is still called twice when the notes fit: once to measure and once by the release action.
-3. The job's other `run:` steps (asset preparation, the tag pin) are still inline shell. Moving them is a separate
+3. The bb archive's sha256 is read from the same release as the archive, so it checks the download, not who published
+   it, as in the Windows build.
+4. The job's other `run:` steps (asset preparation, the tag pin) are still inline shell. Moving them is a separate
    change.
 
 ## Testing Plan
 
-1. `release-notes-test` and `task-messages-test` under babashka: 8 tests, 45 assertions, 0 failures. Mutants, each
+1. `release-notes-test` and `task-messages-test` under babashka: 9 tests, 54 assertions, 0 failures. Mutants, each
    failing them: the limit compared with `<`, an unmeasured length counted as fitting, the comparison link replaced by
    the commit list, the count left unparsed, the release text read with `msg/t`, `user-t` reading the system catalog,
-   and a rerun's tag compared with itself.
+   a rerun's tag compared with itself, and the last release looked up when the notes fit.
 2. `bb release:notes-fit` against the real API, `GITHUB_OUTPUT` pointed at a temporary file:
-   1. `TAG=v2026.12.20.1`: 4744 characters, `fits=true`, `changes=See the release notes below for details.`
+   1. `TAG=v2026.12.20.1` (2026-12-21): 4744 characters, `fits=true`, last release not looked up,
+      `changes=See the release notes below for details.`
    2. `TAG=v2026.12.14.1`, run on 2026-12-14, when v2026.04.26.1 was the last release: 286619 characters,
       `fits=false`, a comparison link from v2026.04.26.1.
    3. A repository that does not exist (2026-12-14): both calls fail, the task exits 0 with `fits=false` and the
      commit-list link.
-3. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
+3. The install step's script, run locally with its URL pointed at a local fake archive and its `.sha256`: it puts the
+   archive's `bb` on `GITHUB_PATH`. With the archive changed after its checksum was taken, `sha256sum -c` fails, the
+   script exits 1, and nothing is written to `GITHUB_PATH`. The real archive was not downloaded.
+4. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
 
 Not tested: the three steps' `continue-on-error`, `if` and `timeout-minutes`, and the action's use of the outputs,
 which only a release run exercises. The workflow was parsed to check each step's settings.

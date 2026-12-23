@@ -504,14 +504,27 @@ jobs:
         continue-on-error: true
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
+      # A run: step, not setup-clojure: the runner downloads a job's actions
+      # before any step runs, where continue-on-error cannot catch a failure.
       - name: Install bb
         id: bb
         if: steps.tools.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
-        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
-        with:
-          bb: ${{ steps.tools.outputs.babashka }}
+        env:
+          BB_VERSION: ${{ steps.tools.outputs.babashka }}
+        run: |
+          set -euo pipefail
+          asset="babashka-${BB_VERSION}-linux-amd64-static.tar.gz"
+          url="https://github.com/babashka/babashka/releases/download/v${BB_VERSION}/${asset}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 45 "$url" -o "$asset"
+          curl -fsSL --retry 2 --max-time 45 "$url.sha256" -o "$asset.sha256"
+          echo "$(awk '{print $1}' "$asset.sha256")  $asset" | sha256sum -c -
+          mkdir -p bb-bin
+          tar -xzf "$asset" -C bb-bin
+          test -x bb-bin/bb
+          echo "$RUNNER_TEMP/bb-bin" >> "$GITHUB_PATH"
 
       - name: Check the generated notes fit
         id: notes

@@ -42,6 +42,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} run-check
+  "`check!` for v2 with the notes measured at `length` and the last release
+   v1: what it printed, what it wrote to its output file, and how many
+   times it looked up the last release."
+  [length]
+  (let [file      (doto (java.io.File/createTempFile "release-notes" ".out") .deleteOnExit)
+        looked-up (atom 0)
+        out       (with-redefs [sut/notes-length (fn [_ _] length)
+                                sut/latest-tag   (fn [_] (swap! looked-up inc) "v1")]
+                    (with-out-str (sut/check! {:repo repo :tag "v2" :output (str file)})))]
+    {:out out :output (slurp file) :looked-up @looked-up}))
+
 (deftest ^{:stratum 1} changes-line-test
   (testing "notes that fit are announced, with no link"
     (is (not (str/includes? (sut/changes-line repo "v2" "v1" true) "https://"))))
@@ -61,3 +73,19 @@
     (doseq [out [nil "{\"message\":\"Bad Gateway\"}"]]
       (with-redefs [sut/gh-api (fn [& _] out)]
         (is (nil? (sut/notes-length repo "v2")))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check!-test
+  (testing "notes that fit: the last release is not looked up"
+    (let [{:keys [out output looked-up]} (run-check 4744)]
+      (is (zero? looked-up))
+      (is (str/starts-with? output "fits=true\n"))
+      (is (not (str/includes? output "https://")))
+      (is (str/includes? out "last release: not looked up"))))
+  (testing "notes that do not fit: the last release is looked up for the link"
+    (let [{:keys [out output looked-up]} (run-check 286619)]
+      (is (= 1 looked-up))
+      (is (str/starts-with? output "fits=false\n"))
+      (is (str/includes? output "https://github.com/miniforge-ai/miniforge/compare/v1...v2"))
+      (is (str/includes? out "last release: v1")))))

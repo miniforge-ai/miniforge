@@ -87,18 +87,23 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check!
-  "Measure the notes GitHub would generate for TAG in GITHUB_REPOSITORY,
-   print the result, and append the step's outputs to GITHUB_OUTPUT."
-  []
-  (let [repo     (System/getenv "GITHUB_REPOSITORY")
-        tag      (System/getenv "TAG")
-        length   (notes-length repo tag)
-        previous (latest-tag repo)
-        fits     (fits? length)]
-    (println (msg/t :release-notes/measured
-                    {:length (if length (str length) (msg/t :release-notes/unknown))
-                     :fits fits
-                     :previous (or previous (msg/t :release-notes/none))}))
-    (spit (System/getenv "GITHUB_OUTPUT")
-          (output-lines fits (changes-line repo tag previous fits))
-          :append true)))
+  "Measure the notes GitHub would generate for `tag` in `repo`, print the
+   result, and append the step's outputs to the file `output`; with no
+   arguments, for TAG in GITHUB_REPOSITORY, to GITHUB_OUTPUT. The last
+   release is looked up only when the notes do not fit, for the Changes
+   line's link, so a lookup that stalls cannot hold back notes that fit."
+  ([]
+   (check! {:repo   (System/getenv "GITHUB_REPOSITORY")
+            :tag    (System/getenv "TAG")
+            :output (System/getenv "GITHUB_OUTPUT")}))
+  ([{:keys [repo tag output]}]
+   (let [length   (notes-length repo tag)
+         fits     (fits? length)
+         previous (when-not fits (latest-tag repo))]
+     (println (msg/t :release-notes/measured
+                     {:length   (if length (str length) (msg/t :release-notes/unknown))
+                      :fits     fits
+                      :previous (cond fits     (msg/t :release-notes/not-looked-up)
+                                      previous previous
+                                      :else    (msg/t :release-notes/none))}))
+     (spit output (output-lines fits (changes-line repo tag previous fits)) :append true))))

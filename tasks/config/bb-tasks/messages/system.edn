@@ -15,4 +15,5 @@
   :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"
   :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
   :release-notes/unknown "unknown"
-  :release-notes/none "none"}}
+  :release-notes/none "none"
+  :release-notes/not-looked-up "not looked up"}}
