@@ -28,6 +28,7 @@
    The canonical job configuration is documented in:
    resources/executor/kubernetes/job-template.yaml"
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-admission :as admission]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
@@ -64,8 +65,12 @@
 (defn ^{:stratum 0} build-job-spec
   "Build a Kubernetes Job spec for task execution.
 
-   Creates a Job with a single container that runs 'sleep infinity' to keep
-   the pod alive for interactive command execution.
+   The `task` container runs 'sleep infinity' to keep the pod alive for
+   interactive command execution, as uid 1000 on a read-only root with
+   writable /workspace, /tmp and HOME. Its emptyDir volumes are root's, so
+   its env marks the workdir safe for git (`workspace/safe-workdir-env`).
+   The `session-writer` container writes the session files `task` mounts
+   read-only.
 
    The spec matches the canonical template at:
    resources/executor/kubernetes/job-template.yaml"
@@ -87,26 +92,45 @@
           :template
           {:metadata {:labels {:app "miniforge"
                                :component "task-executor"
-                               :job-name job-name}}
+                               :job-name job-name}
+                      ;; kubectl exec and cp reach the task container.
+                      :annotations {"kubectl.kubernetes.io/default-container" "task"}}
            :spec {:restartPolicy "Never"
                   :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10
+                  :securityContext {:runAsUser resources/capsule-uid
+                                    :runAsGroup resources/capsule-uid
+                                    :fsGroup resources/capsule-uid
+                                    :runAsNonRoot true}
                   :containers
                   [{:name "task"
                     :image image
                     :imagePullPolicy "IfNotPresent"
                     :workingDir (or workdir (resources/default-workdir))
-                    :command ["sh" "-c" "trap 'exit 0' TERM; sleep infinity & wait"]
-                    :env (resources/build-env-vars env-map)
+                    :command resources/keep-alive
+                    :env (resources/build-env-vars
+                          (-> (update-keys env-map name)
+                              (assoc "HOME" capsule-paths/home)
+                              (workspace/safe-workdir-env {} (or workdir (resources/default-workdir)))))
                     :resources (resources/build-resource-spec resources)
-                    :securityContext {:runAsNonRoot false
-                                      :readOnlyRootFilesystem false
-                                      :allowPrivilegeEscalation false
-                                      :capabilities {:drop ["ALL"]}}
-                    :volumeMounts [{:name "workspace"
-                                    :mountPath "/workspace"}]}]
-                  :volumes [{:name "workspace"
-                             :emptyDir {:sizeLimit "1Gi"}}]}}}})
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "workspace" :mountPath "/workspace"}
+                                   {:name "tmp" :mountPath "/tmp"}
+                                   {:name "home" :mountPath capsule-paths/home}
+                                   {:name "session" :mountPath capsule-paths/session-mount
+                                    :readOnly true}]}
+                   {:name resources/session-writer
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command resources/keep-alive
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "session" :mountPath capsule-paths/session-mount}]}]
+                  :volumes [{:name "workspace" :emptyDir {:sizeLimit "1Gi"}}
+                            {:name "tmp" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "home" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "session" :emptyDir {:sizeLimit "16Mi"}}]}}}})
 
 ;; ============================================================================
 ;; Kubernetes Operations
@@ -114,7 +138,7 @@
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
-  (let [result (client/run-kubectl kubectl-path "cp" local-path
+  (let [result (client/run-kubectl kubectl-path "cp" "-c" "task" local-path
                             (str namespace "/" pod-name ":" remote-path))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
@@ -123,7 +147,7 @@
 (defn ^{:stratum 0} copy-from-pod
   "Copy files from pod to host."
   [kubectl-path namespace pod-name remote-path local-path]
-  (let [result (client/run-kubectl kubectl-path "cp"
+  (let [result (client/run-kubectl kubectl-path "cp" "-c" "task"
                             (str namespace "/" pod-name ":" remote-path)
                             local-path)]
     (if (zero? (:exit result))

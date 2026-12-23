@@ -78,10 +78,10 @@
 
 (deftest ^{:stratum 1} exec-argv-test
   (testing "no deadline: kubectl runs the command as it is"
-    (is (= ["k" "exec" "p" "-n" "ns" "--" "sh" "-c" "ls"]
+    (is (= ["k" "exec" "p" "-n" "ns" "-c" "task" "--" "sh" "-c" "ls"]
            (kubernetes-exec/exec-argv "k" "ns" "p" nil "ls"))))
   (testing "a deadline: kubectl passes its stdin to the supervisor, which runs the command"
-    (is (= (concat ["k" "exec" "p" "-n" "ns" "-i" "--" "sh" "-c" sut/supervisor-script "sh"]
+    (is (= (concat ["k" "exec" "p" "-n" "ns" "-c" "task" "-i" "--" "sh" "-c" sut/supervisor-script "sh"]
                    deadline-args ["true"])
            (kubernetes-exec/exec-argv "k" "ns" "p" deadline-ms ["true"])))))
 

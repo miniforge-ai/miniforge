@@ -2,10 +2,32 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources
-  "Project legacy resource and environment values without dispatching provider requests."
+  "Project legacy resource and environment values without dispatching provider requests,
+   and the values every capsule Pod's containers share."
   (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} capsule-uid
+  "The user and group every capsule container runs as."
+  1000)
+
+(def ^{:stratum 0} container-security
+  "Each capsule container's securityContext: not root, a read-only root
+   filesystem, no privilege escalation, no capabilities."
+  {:runAsNonRoot true
+   :readOnlyRootFilesystem true
+   :allowPrivilegeEscalation false
+   :capabilities {:drop ["ALL"]}})
+
+(def ^{:stratum 0} keep-alive
+  "Keeps a capsule container running until it is told to stop."
+  ["sh" "-c" "trap 'exit 0' TERM; sleep infinity & wait"])
+
+(def ^{:stratum 0} session-writer
+  "The container that writes the session files the task container mounts
+   read-only (`write-session-files!`)."
+  "session-writer")
 
 (defn ^{:stratum 0} default-workdir
   "Preserve the legacy working directory from packaged defaults."
