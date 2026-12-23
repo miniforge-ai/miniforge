@@ -22,6 +22,19 @@
       (when interrupted? (.interrupt (Thread/currentThread)))
       (recur true))))
 
+(defn- ^{:stratum 0} timed
+  "Call `f`: its value, with the `System/nanoTime` reading of when it
+   returned."
+  [f]
+  (let [value (f)] [value (System/nanoTime)]))
+
+(defn- ^{:stratum 0} in-time
+  "The value of `answer`, a caller's `[value returned-at]`, if it returned by
+   `deadline`; nil if it returned later or not at all. A collector that runs
+   late, descheduled say, so takes no answer given after the deadline."
+  [deadline [value returned-at]]
+  (when (and returned-at (<= returned-at deadline)) value))
+
 (defn ^{:stratum 0} ms-left
   "Milliseconds from `now` to `deadline`, both `System/nanoTime` readings,
    rounded up so a wait that long does not end before the deadline; 0 once
@@ -38,14 +51,14 @@
   [fs timeout-ms]
   (let [ready (CountDownLatch. (count fs))
         go (CountDownLatch. 1)
-        calls (mapv #(future (.countDown ready) (await-through-interrupts! go) (%)) fs)]
+        calls (mapv #(future (.countDown ready) (await-through-interrupts! go) (timed %)) fs)]
     (try
       (.await ready)
       ;; The deadline is set before the gate opens, so no caller runs
       ;; before its time has started.
       (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS timeout-ms))]
         (.countDown go)
-        (mapv #(deref % (ms-left (System/nanoTime) deadline) nil) calls))
+        (mapv #(in-time deadline (deref % (ms-left (System/nanoTime) deadline) nil)) calls))
       (finally
         (.countDown go)
         (run! future-cancel calls)))))

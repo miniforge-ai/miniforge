@@ -27,7 +27,8 @@
   "Call each of `fs`, functions of no arguments, on a thread of its own,
    all let go at once when every thread has started. Their results in
    order. The `timeout-ms` limit starts just before they are let go: one
-   that has not returned by its end is interrupted and gives nil. One that
+   that has not returned by its end gives nil, even if it returns before it
+   is collected, and one still running is interrupted. One that
    throws makes this throw, wrapped in an `ExecutionException`, once the
    callers before it have answered. For a check that races callers."
   [fs timeout-ms]

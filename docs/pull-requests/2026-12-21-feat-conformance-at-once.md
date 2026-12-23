@@ -29,8 +29,10 @@ uses. Nothing calls it yet.
 
 1. `core.clj`: `at-once`. Each caller counts down a start latch, then
    waits on a gate. Once every caller has started, the one deadline for
-   all the results is set, then the gate opens. The callers are cancelled when
-   it returns, which interrupts any still running.
+   all the results is set, then the gate opens. Each caller records when
+   it returned, and a result that came after the deadline is nil, even
+   when the collecting thread reaches it late. The callers are cancelled
+   when it returns, which interrupts any still running.
 2. `interface.clj`: `at-once`, with its docstring.
 
 ### Decisions
@@ -51,7 +53,7 @@ uses. Nothing calls it yet.
 
 ## Testing Plan
 
-1. Four tests in `interface_test.clj`:
+1. Five tests in `interface_test.clj`:
    1. Callers that each wait for all the others all see the others, and
       their results keep their order.
    2. A caller that never returns gives nil after the deadline and is
@@ -59,8 +61,11 @@ uses. Nothing calls it yet.
    3. A caller that throws makes `at-once` throw an `ExecutionException`.
    4. The time left is rounded up: 1 ns gives 1 ms, and 1 ms plus 1 ns
       gives 2 ms.
+   5. A collector held back until a caller has answered past the deadline
+      gives nil for it. The test replaces `ms-left` to hold it back.
 2. Dropping the cancel fails test 1.2. Not opening the gate fails test
-   1.1. Rounding down fails test 1.4. No test pins the order of setting
+   1.1. Rounding down fails test 1.4. Taking every answer, as the code did
+   before, fails test 1.5. No test pins the order of setting
    the deadline and opening the gate, the start latch, the wait through
    interrupts, or the monotonic clock: each only removes a timing window.
    Neither does any test pin that the callers share one deadline rather

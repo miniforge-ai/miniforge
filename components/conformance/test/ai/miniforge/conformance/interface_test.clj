@@ -58,6 +58,14 @@
   (testing "given nanoseconds left → enough whole milliseconds to reach the deadline"
     (is (= [0 0 1 1 2 20] (mapv (partial core/ms-left 0) [-5 0 1 1000000 1000001 20000000])))))
 
+(deftest ^{:stratum 0} an-answer-after-the-deadline-is-not-taken-test
+  (testing "given a collector that runs late, after a caller answered past the deadline → nil"
+    (let [answered (promise)
+          late (fn [] (Thread/sleep 5) (deliver answered true) :late)
+          late-collector (fn [_ _] (deref answered 2000 nil) (Thread/sleep 5) 0)]
+      (with-redefs [core/ms-left late-collector]
+        (is (= [nil] (sut/at-once [late] 1)))))))
+
 (deftest ^{:stratum 0} a-caller-that-throws-makes-the-race-throw-test
   (is (thrown? java.util.concurrent.ExecutionException
                (sut/at-once [(constantly :answer) #(throw (ex-info "down" {}))] 1000))))
