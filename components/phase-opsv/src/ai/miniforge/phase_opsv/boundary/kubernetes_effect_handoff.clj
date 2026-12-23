@@ -15,17 +15,20 @@
   (when (Thread/interrupted) (vreset! interrupted? true))
   @interrupted?)
 
-(defn- ^{:stratum 0} admit! [stage dispatch launch!]
+(defn- ^{:stratum 0} admit! [stage defer! dispatch launch!]
   (try+ (dispatch launch!)
     (catch Error error
-      (swap! stage #(if (#{::admitting ::not-submitted} %) error %))
+      (case @stage
+        ::submitted (defer! error)
+        ::starting nil
+        (reset! stage error))
       (throw+ error))))
 
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
   (let [owned (volatile! nil)
         submit! #(when (compare-and-set! stage ::admitting ::starting)
                    (let [handle (http/start! prepared)]
-                     (when (nil? handle) (reset! stage ::not-submitted))
+                     (reset! stage (if handle ::submitted ::not-submitted))
                      (vreset! owned handle)))]
     (try+
       (permit! submit!)
@@ -44,15 +47,15 @@
       (with-permit! stage prepared permit!))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
-      (when (= ::starting @stage) (throw+ e)))
+      (when (#{::starting ::submitted} @stage) (throw+ e)))
     (catch exceptions/nonfatal? _
-      (when (= ::starting @stage) (throw+)))))
+      (when (#{::starting ::submitted} @stage) (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit!]
+(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit! defer!]
   (let [stage (atom ::admitting)
-        admission (partial admit! stage dispatch)
+        admission (partial admit! stage defer! dispatch)
         start! (partial launch! stage settings record permit!)
         result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))

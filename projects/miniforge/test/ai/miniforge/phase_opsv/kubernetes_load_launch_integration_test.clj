@@ -2,12 +2,15 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test
-  (:require [ai.miniforge.effect-transaction.interface :as effect]
+  (:require [ai.miniforge.config.interface :as config]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-wire-fixtures :as wire]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
@@ -55,6 +58,27 @@
             (is (.isCancelled pending))
             (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
 
+(deftest ^{:stratum 0} test-fatal-release-escapes-after-disposal-audit-and-revocation
+  (creation/with-creatable
+    (fn [{:keys [host/runtime] :as fixture}]
+      (let [pending (java.util.concurrent.CompletableFuture.)
+            permit! dispatch/launch-if-current!
+            fatal (AssertionError.)
+            fail! (fn [& args] (apply permit! args) (throw fatal))
+            capture (fn [invoke!] (try (invoke!) (catch AssertionError error error)))]
+        (with-redefs [dispatch/launch-if-current! fail!]
+          (let [[error calls] (wire/with-response phase/execute-kubernetes-load-creation!
+                                                 fixture pending (constantly nil) capture)
+                events (forward/dispositions fixture)
+                id (get-in fixture [:input :load :limits :effect/id])
+                record (effect/read-record (:effects-directory runtime) id)]
+            (is (identical? fatal error))
+            (is (= 1 (count (creation/posts calls))))
+            (is (.isCancelled pending))
+            (is (= [:proposed :committing :unknown-outcome] (mapv :opsv/effect-state events)))
+            (is (= :unknown-outcome (:effect/state record)))
+            (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))))))
+
 (deftest ^{:stratum 0} test-expired-start-stays-unsubmitted-when-permit-release-fails
   (creation/with-creatable
     (fn [{:keys [host/runtime] :as fixture}]
@@ -87,12 +111,16 @@
           (is (= 1 @starts)))))))
 
 (deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
-  (let [rejected (constantly (admission/admit nil nil nil))
-        unavailable (fn [& _] (throw (java.io.IOException.)))]
-    (doseq [[admit reason] [[rejected :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
+  (let [prepare! provider/prepare-handoff
+        rejected (constantly (admission/admit nil nil nil))
+        unavailable (fn [runtime record dispatch]
+                      (with-redefs [config/load-config-resource (fn [& _] (throw (java.io.IOException.)))]
+                        (is (= :invalid-input (:anomaly/type (provider/submit! nil runtime record dispatch))))
+                        (prepare! runtime record dispatch)))]
+    (doseq [[prepare reason] [[rejected :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
       (creation/with-creatable
         (fn [{:keys [host/runtime] :as fixture}]
-          (with-redefs [admission/admit admit]
+          (with-redefs [provider/prepare-handoff prepare]
             (let [[result calls] (creation/execute fixture)
                   record (get-in result [:anomaly/data :effect/transaction])]
               (is (empty? (creation/posts calls)))

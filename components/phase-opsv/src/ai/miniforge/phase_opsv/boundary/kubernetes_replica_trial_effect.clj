@@ -34,14 +34,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} patch! [interrupted? permit! ctx input record dispatch]
+(defn ^{:stratum 2} patch! [interrupted? permit! defer! ctx input record dispatch]
   (let [launch! (preflight! interrupted? ctx input record dispatch)]
     ;; Preserve the signal across the refusal journal and grant cleanup. Never
     ;; catch a transport exception here or reinterpret a launch as a refusal.
     (cond
       (handoff/defer-interruption! interrupted?) (outcome/trial-refused :replicas/preflight-interrupted)
       (keyword? launch!) (outcome/trial-refused launch!)
-      :else (try+ (launch! (partial permit! ctx record))
+      :else (try+ (launch! (partial permit! ctx record) defer!)
               (finally (handoff/defer-interruption! interrupted?))))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)

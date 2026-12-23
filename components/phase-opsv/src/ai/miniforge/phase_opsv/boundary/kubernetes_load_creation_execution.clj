@@ -4,7 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-execution
   "API surface class 1: governed inert Pod creation, never gate release or whole-trial success."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-handoff :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-creation-admission :as admission]
@@ -37,23 +37,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} create-pod! [interrupted? permit! ctx input record dispatch]
+(defn- ^{:stratum 1} create-pod! [interrupted? permit! defer! ctx input record dispatch]
   (let [launch! (preflight! interrupted? input record dispatch)]
     (cond
       (handoff/defer-interruption! interrupted?) (outcome/refused :load/preflight-interrupted)
       (keyword? launch!) (outcome/refused launch!)
-      :else (try+ (launch! (partial permit! ctx record))
+      :else (try+ (launch! (partial permit! ctx record) defer!)
               (finally (handoff/defer-interruption! interrupted?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create! [runtime input]
-  (let [interrupted? (volatile! false)
-        permit! (partial dispatch/launch-if-current! runtime)
-        creation (assoc operation :native (partial create-pod! interrupted? permit!))]
-    (try+
-      (execution/execute-forward! creation runtime input)
-      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+  (execution/execute! operation create-pod! runtime input))
 
 (comment
   (create! {} {}))

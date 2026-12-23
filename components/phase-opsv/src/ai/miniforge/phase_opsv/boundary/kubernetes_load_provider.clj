@@ -7,6 +7,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-settings :as settings]
             [ai.miniforge.phase-opsv.kubernetes-load-outcome :as outcome]
             [ai.miniforge.phase-opsv.messages :as msg]))
 
@@ -24,7 +25,7 @@
            outcome/report outcome/refused (diagnostics))))
 
 (defn ^{:stratum 1} prepare-handoff [runtime record dispatch]
-  (anomaly/let-ok [configured (admission/admit runtime record dispatch)]
+  (anomaly/let-ok [configured (admission/admit runtime record dispatch settings/defaults!)]
     (partial handoff/call! configured record dispatch
              #(outcome/report record (http/observe! configured % #{transport/created-status}))
              (diagnostics))))

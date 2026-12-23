@@ -3,15 +3,14 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-execution
   "API surface class 1: one governed staging candidate effect, not whole-trial success."
-  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-handoff :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-effect :as native]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,11 +34,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} apply! [runtime input]
-  (let [interrupted? (volatile! false)
-        permit! (partial dispatch/launch-if-current! runtime)
-        trial (assoc operation :native (partial native/patch! interrupted? permit!))]
-    (try+ (execution/execute-forward! trial runtime input)
-      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+  (execution/execute! operation native/patch! runtime input))
 
 (comment
   (apply! {} {}))

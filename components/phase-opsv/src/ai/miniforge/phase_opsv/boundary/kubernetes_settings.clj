@@ -24,6 +24,15 @@
   (let [scheme (.getScheme (URI. url))]
     (str "https" (subs url (count scheme)))))
 
+(defn ^{:stratum 0} defaults! []
+  (try+ (config/load-config-resource "config/phase-opsv/kubernetes.edn")
+    (catch Object _ (cleanup/after-failure! (:throwable &throw-context) (constantly nil)))))
+
+(defn- ^{:stratum 0} failed! [failure fallback]
+  (if (cleanup/fatal-cause failure)
+    (cleanup/after-failure! failure (constantly nil))
+    (fallback)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} endpoint? [url]
@@ -35,23 +44,24 @@
          (#{"" "/"} (.getRawPath uri))
          (nil? (.getRawUserInfo uri)) (nil? (.getRawQuery uri)) (nil? (.getRawFragment uri)))))
 
-(defn- ^{:stratum 1} failed! [failure]
-  (if (cleanup/fatal-cause failure)
-    (cleanup/after-failure! failure (constantly nil))
-    (invalid)))
+(defn ^{:stratum 1} safe-defaults []
+  (try+ (defaults!)
+    (catch Object _ (failed! (:throwable &throw-context) invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} load-settings
   ([overrides] (load-settings overrides schema/Settings []))
   ([overrides settings-schema excluded-defaults]
-   (try+
-     (let [defaults (config/load-config-resource "config/phase-opsv/kubernetes.edn")
-           settings (merge (apply dissoc defaults excluded-defaults) overrides)]
-       (if (and (map? overrides) (m/validate settings-schema settings)
-                (endpoint? (:kubernetes/base-url settings)))
-         (update settings :kubernetes/base-url canonical-endpoint)
-         (invalid)))
-     (catch Object _ (failed! (:throwable &throw-context))))))
+   (load-settings overrides settings-schema excluded-defaults safe-defaults))
+  ([overrides settings-schema excluded-defaults read-defaults!]
+   (anomaly/let-ok [defaults (read-defaults!)]
+     (try+
+       (let [settings (merge (apply dissoc defaults excluded-defaults) overrides)]
+         (if (and (map? overrides) (m/validate settings-schema settings)
+                  (endpoint? (:kubernetes/base-url settings)))
+           (update settings :kubernetes/base-url canonical-endpoint)
+           (invalid)))
+       (catch Object _ (failed! (:throwable &throw-context) invalid))))))
 
 (comment ::credential-safe-kubernetes-target)

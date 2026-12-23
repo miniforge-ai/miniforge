@@ -24,19 +24,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} settings-for [runtime record dispatch]
+(defn- ^{:stratum 1} settings-for [runtime record dispatch read-defaults!]
   (anomaly/let-ok [_bounded (reporting/admit [runtime record])]
     (if (valid-arguments? [runtime record dispatch])
-      (settings/load-settings runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources])
+      (settings/load-settings runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources] read-defaults!)
       (invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} admit [runtime record dispatch]
-  (anomaly/let-ok [configured (settings-for runtime record dispatch)]
-    (let [input (binding/input record)]
-      (if (and (valid-load? [(:limits input) (:runtime input)]) (binding/matches? configured record input))
-        configured
-        (invalid)))))
+(defn ^{:stratum 2} admit
+  ([runtime record dispatch] (admit runtime record dispatch settings/safe-defaults))
+  ([runtime record dispatch read-defaults!]
+   (anomaly/let-ok [configured (settings-for runtime record dispatch read-defaults!)]
+     (let [input (binding/input record)]
+       (if (and (valid-load? [(:limits input) (:runtime input)]) (binding/matches? configured record input))
+         configured
+         (invalid))))))
 
 (comment ::canonical-bounded-inert-load-only)
