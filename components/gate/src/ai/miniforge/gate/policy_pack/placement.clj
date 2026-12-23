@@ -57,16 +57,18 @@
   (str/join " " (map second numbered)))
 
 (defn- ^{:stratum 0} line-starts
-  "[offset line-number] for each of NUMBERED, [line-number text] pairs:
-   where its text starts in their `joined` text."
+  "A sorted map from the offset where each of NUMBERED, [line-number text]
+   pairs, starts in their `joined` text to its line number."
   [numbered]
-  (map vector (reductions #(+ %1 (count (second %2)) 1) 0 numbered) (map first numbered)))
+  (into (sorted-map)
+        (map vector (reductions #(+ %1 (count (second %2)) 1) 0 numbered) (map first numbered))))
 
 (defn- ^{:stratum 0} line-at
   "The line number whose text holds offset POS of the joined text that
-   STARTS (from `line-starts`) describes."
+   STARTS (from `line-starts`) describes: the line starting at the greatest
+   offset not past POS."
   [starts pos]
-  (second (last (take-while #(<= (first %) pos) starts))))
+  (some-> (first (rsubseq starts <= pos)) val))
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,

@@ -51,6 +51,11 @@ fallback. A finding is demoted only when every place the file holds its quote
 is untouched. If the change adds a copy of base code in a different layout,
 only the collapsed match finds the copy, and the finding must still block.
 
+`line-starts` keeps the offset where each line starts in a sorted map, and
+`line-at` takes the greatest start not past an offset (`rsubseq`), so a
+quote that recurs on most lines of a long file costs a lookup per match
+rather than a scan of every earlier line.
+
 Blank lines are left out of the joined text. A judge that collapses a quote
 also collapses the blank lines inside it, so a collapsed quote can span a
 blank line.
