@@ -50,6 +50,11 @@
 
 (def ^{:private true :stratum 0} an-account "system:serviceaccount:tenant:worker")
 
+(def ^{:private true :stratum 0} one-level
+  "The fixture's settings with one isolation level. The check of others asks
+   the same at each level, so one is enough, at half the cost."
+  (update (fx/settings) :kubernetes/runtimes select-keys [:isolation/shared-kernel]))
+
 (defn- ^{:stratum 0} of-kind [kind] (comp #{kind} :kind :manifest))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -82,7 +87,7 @@
            (select-keys (result-for {"tenant" refused-all "other" refused-all}) [:check/outcome :check/detail])))))
 
 (deftest ^{:stratum 2} what-a-principal-may-do-is-named-test
-  (doseq [[what allowed? wrong]
+  (let [cases
           [["create pods"
             (of-kind "Pod")
             #{["create" "environment" "Pod"] ["create" "account" "Pod"]}]
@@ -121,12 +126,14 @@
             #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
            ["change roles by permission, which admission refuses"
             #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
-            #{}]]]
-    (testing (str "given a principal that may " what " → the check names that, for it alone")
-      (is (= (set (map (partial into ["tenant"]) wrong))
-             (set (keys (get-in (result-for {"other" (principal "other" (constantly false))
-                                             "tenant" (principal an-account allowed?)})
-                                [:check/detail :wrong-answers]))))))))
+            #{}]]
+        ;; One run asks as every principal: the provider's own checks then
+        ;; run once, and each principal's answers must still be its own.
+        principals (into {} (map (fn [[what allowed?]] [what (principal an-account allowed?)])) cases)
+        named (group-by first (keys (get-in (result-for principals (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))]
+    (doseq [[what _ wrong] cases]
+      (testing (str "given principals that may each do one thing, one that may " what " → the check names that, for it alone")
+        (is (= (set (map (partial into [what]) wrong)) (set (get named what))))))))
 
 (deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
   (doseq [[who user] [["without credentials" "system:anonymous"] ["that is the provider" cluster/provider-user] ["that gives no name" ""]]]
@@ -151,7 +158,6 @@
         recording (fn [settings args stdin]
                     (swap! calls conj (assoc (call-of args stdin) :server (:kubernetes/server settings)))
                     (admitted settings args stdin))
-        one-level (update (fx/settings) :kubernetes/runtimes select-keys [:isolation/shared-kernel])
         found (map rest (keys (get-in (result-for {"tenant" recording} (fn [_ answer] answer) one-level)
                                       [:check/detail :wrong-answers])))
         account "miniforge-agent-environment"

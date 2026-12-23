@@ -72,6 +72,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    1. Grants that name the provider's pod, a Deployment and a Secret are tried by those
       names.
    2. Grants that cannot all be listed leave the check unrun, unless a pod was admitted.
+   3. The table of what a principal may do asks as all its principals in one run, at one
+      isolation level, so it stays a fast component test (rule 310). Each principal's
+      wrong answers must still be its own.
 2. On a kind cluster (Kubernetes 1.37):
    1. An account granted nothing passes.
    2. An account with the built-in `edit` role, granted cluster-wide, fails with 32 wrong
