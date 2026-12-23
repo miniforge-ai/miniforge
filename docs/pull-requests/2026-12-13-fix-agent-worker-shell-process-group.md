@@ -34,7 +34,9 @@ kernel. The local `miniforge/task-runner` and `miniforge/task-runner-clojure` im
    `/proc/<pid>/stat`, in clock ticks since boot. The wrapper records it before it runs the harness
    and prints it to the launch call through its stdout. It ignores PIPE until then, so a launch call
    that died does not stop it. The call keeps the turn's claim when it got the identity, even if the
-   harness has deleted the record since, or when the record exists without it.
+   harness has deleted the record since, or when the record exists without it. A launch that carries
+   a credential, as the governed Codex worker's does, keeps main's path for it: the wrapper reads it
+   from its input before it records its identity, and only the harness receives it.
 2. The launch line exports the turn's mark, `MINIFORGE_WORKER_TURN=<turn directory>`, and the harness
    and its tools inherit it. The directory is URL-encoded, so the mark holds no whitespace and the
    check can compare environments line by line.
@@ -60,6 +62,8 @@ kernel. The local `miniforge/task-runner` and `miniforge/task-runner-clojure` im
 5. Preflight checks for `setsid` instead of running the Python probe.
 6. `process_group.py` is removed. `launch/pid` and the session's process reference hold the new
    identity; one in the old format is refused as `launch-failed`, marked `:call/may-still-run?`.
+   The fake environments in the `job-runner-environment` and `agent-environments` tests now answer
+   with that identity, and those in `job-runner-environment` recognise the shell status line.
 
 ## What this gives up
 
@@ -76,21 +80,25 @@ mark. With the Python helper it was reported as gone and could not be cancelled.
 
 ## Testing Plan
 
-1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 18 tests,
-   93 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
+1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 19 tests,
+   97 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
    without the mark, look-alikes of the mark, a turn directory that holds a newline and a space,
-   a launch call killed before its wrapper reports, a record the harness deletes, threads that outlive
-   their leading thread, names that hold a newline, and tasks and stats that cannot be read.
+   a launch call killed before its wrapper reports, a record the harness deletes, a launch that
+   carries a credential, threads that outlive their leading thread, names that hold a newline, and
+   tasks and stats that cannot be read.
 2. Each of fourteen changes to the shell lines makes those tests fail: ignoring the start time, ignoring
    the mark, matching it anywhere in an environment, not telling a newline from a NUL, counting an
    unmarked member as none, skipping tasks that cannot be listed, skipping a stat that cannot be read,
    counting a zombie as live, cancelling without the check, not exporting the mark, not encoding it,
-   not ignoring PIPE, and keeping the claim by only the identity or only the record.
-3. The generated lines also ran in busybox and Alpine containers as uid 1000: a completed turn, a
+   not ignoring PIPE, and keeping the claim by only the identity or only the record. After the merge
+   with main's credential path, seven changes to the launch line were run again, among them not
+   giving the wrapper the credential, not passing it to the harness and not opening its descriptor.
+   Each makes a test fail.
+3. Before that merge, the generated lines also ran in busybox and Alpine containers as uid 1000: a completed turn, a
    cancel, a marked and an unmarked survivor, and a reused number. A cancel sent as soon as the
    launch returned ended the turn with 143 in 150 of 150 runs, under busybox and under dash.
-4. `native_test.clj` covers the launch output, recorded identities and preflight through the fake
-   provider.
+4. `native_test.clj` covers the launch output, recorded identities, preflight and the governed
+   Codex launch through the fake provider.
 
 Not tested: a real Claude or Codex harness, and a Kubernetes environment.
 
