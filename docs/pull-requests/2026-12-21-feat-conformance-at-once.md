@@ -61,8 +61,9 @@ uses. Nothing calls it yet.
    3. A caller that throws makes `at-once` throw an `ExecutionException`.
    4. The time left is rounded up: 1 ns gives 1 ms, and 1 ms plus 1 ns
       gives 2 ms.
-   5. A collector held back until a caller has answered past the deadline
-      gives nil for it. The test replaces `ms-left` to hold it back.
+   5. An answer the collector reaches in time, recorded as returned after
+      the deadline, gives nil. The test replaces `timed` to record it so,
+      and so does not depend on when threads run.
 2. Dropping the cancel fails test 1.2. Not opening the gate fails test
    1.1. Rounding down fails test 1.4. Taking every answer, as the code did
    before, fails test 1.5. No test pins the order of setting
