@@ -26,7 +26,9 @@
    This subsumes N10 §6's `:capability/*` model — same object, Ariadne
    vocabulary. N10's spec text is rewritten as a profile of this
    interface in adoption step 4; it is not a second mechanism."
-  (:require [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]))
+  (:require
+   [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
+   [ai.miniforge.runtime-signing.interface :as signing]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -126,7 +128,7 @@
    [:grant/expires-at inst?]
    [:grant/revoked-at [:maybe inst?]]
    [:grant/revocation-reason [:maybe (into [:enum] revocation-reasons)]]
-   [:grant/signature {:optional true} [:re #"\A[0-9a-f]{64}\z"]]])
+   [:grant/signature {:optional true} signing/Signature]])
 
 (def ^{:stratum 1} Breach
   "CLOSED record of one ceiling a principal exceeded (Ariadne 2e)."

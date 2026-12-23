@@ -7,6 +7,7 @@
    [ai.miniforge.runtime-signing.fixtures :as fixtures]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
+   [ai.miniforge.runtime-signing.key-file :as key-file]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
@@ -25,7 +26,7 @@
 (deftest ^{:stratum 1} a-known-key-gives-known-signatures-test
   (testing "given a key of 32 zero bytes → the HMAC-SHA256 and key id another implementation computes"
     (let [file (fixtures/key-file)]
-      (signing/load-or-create-key! file)
+      (key-file/load-or-create! file)
       (spit file zero-key-text)
       (let [custody (signing/file-custody file)]
         (is (= {:signature/key-id "000daba35e4821689081bedfcf540a90"

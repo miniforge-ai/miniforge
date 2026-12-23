@@ -52,11 +52,11 @@
   (and (some? (:run-id a))
        (= (dissoc a :credentials) (dissoc b :credentials))))
 
-(defn- ^{:stratum 0} completed?
-  "The run and every stage of it completed. Two runs can agree on anything
-   else."
+(defn- ^{:stratum 0} ended-partial?
+  "Every stage completed and the run ended :partial, for the record the
+   quality rule rejects. Two runs can agree on anything else."
   [{:keys [status stages]}]
-  (and (= :completed status)
+  (and (= :partial status)
        (every? #(= [:completed :succeeded] ((juxt :status :outcome) %)) (vals stages))))
 
 (defn- ^{:stratum 0} planned
@@ -155,8 +155,8 @@
   "The recording backend gave the local API's result: records, quality,
    delivery, graph and file. Submitted twice, the plan ran once. The run
    had the plan's stages and the children they name, each after the stages
-   it depends on. It completed, as did every stage, and it published
-   exactly the records that pass the quality rule."
+   it depends on. Every stage completed, and the run ended :partial after
+   it published exactly the records that pass the quality rule."
   [{:keys [admission local backend]}]
   (let [{:keys [published artifact]} local
         run-id     (:run-id local)
@@ -171,7 +171,7 @@
                         (= 1 (:live-runs backend))
                         (= run-id (:execution-id backend))
                         (= [:submit :submit :await-result] (:operations backend)))
-        pass?      (and (same-run? local (:run backend)) planned? (completed? local) delivered? once?)]
+        pass?      (and (same-run? local (:run backend)) planned? (ended-partial? local) delivered? once?)]
     (result :admitted-plan/parity (boolean pass?) :reason/parity []
             {:local local :backend (dissoc backend :json)})))
 

@@ -214,8 +214,9 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 Where the key that signs miniforge's runtime authority lives.
 
 1. Port: `KeyCustody` (`runtime-signing`, `interface/protocol.clj`), with
-   an in-memory fake. Exists. Grants and effect envelopes do not sign
-   through it yet: they still load the key file themselves.
+   an in-memory fake. Exists. Grants, effect envelopes and effect records
+   sign through `runtime-custody`, which is the local adapter today.
+   Choosing another by configuration is planned with the suite command.
 2. Operations: `sign` (bytes to a signature and the id of the key that
    made it), `verify`, and `key-id`. Key material never leaves the
    custody. A key id is public, and one key keeps one id across restarts.
@@ -372,8 +373,8 @@ configuration outside the repository and use synthetic names in public evidence.
 4. `RegistryScope` local adapter: in-cluster registry and token service.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
    publication port over `artifact/publish!`, with its fixture.
-6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture.
-   Then grants and effect envelopes sign through it.
+6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture,
+   and the runtime's signatures made through it.
 7. Cluster refusal checks: each forbidden workload and verb, submitted
    through the provider account, is refused.
 8. The suite command and its report.

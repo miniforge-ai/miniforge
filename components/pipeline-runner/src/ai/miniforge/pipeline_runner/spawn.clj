@@ -24,8 +24,8 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-plan.interface :as plan]
             [ai.miniforge.pipeline-runner.messages :as msg]
-            [ai.miniforge.pipeline-runner.stage-result
-             :refer [exception-context stage-result]]
+            [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
+            [ai.miniforge.pipeline-runner.stage-result :refer [exception-context]]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,6 +51,16 @@
       duplicate                          [:run/spawn-duplicate {:child duplicate}]
       (not (plan/plain-value? requests)) [:run/spawn-not-plain-data {}])))
 
+(defn- ^{:stratum 0} name-problem
+  "The message key and params for the first publish stage in `requests`
+   with one of the names `taken`, or nil. A record's deliveries are listed
+   by the publish stage's name, so it stands for one stage."
+  [taken requests]
+  (some (fn [{:spawn/keys [name family]}]
+          (when (and (= :publish family) (contains? taken name))
+            [:run/spawn-publish-name-taken {:child name}]))
+        requests))
+
 (defn- ^{:stratum 0} child-stage-def
   "The stage def for one spawn request: its id derived from the parent's id
    and the child's name, depending on the parent only. Inherits
@@ -68,12 +78,16 @@
      :stage/output-datasets (or (:spawn/output-datasets spawn) [])}))
 
 (defn- ^{:stratum 0} spawn-failure
-  "The failed result of a stage whose spawning went wrong. It keeps the
-   stage's time window but not its records or cursor: the children were
-   never wired in, so a rerun must read the stage's input again."
-  [{:stage/keys [id name]} result extras]
-  (stage-result id name :failed (merge (select-keys result [:started-at :completed-at])
-                                       extras)))
+  "`result`, of a stage whose spawning went wrong, as a failure. What the
+   stage did still holds, so a publish stage keeps its deliveries. Its
+   records and cursor go: the children were never wired in, so a rerun must
+   read the stage's input again. The ids of those records stay, under
+   :stage/read-ids, when the pipeline declares a `record-id`."
+  [record-id result extras]
+  (cond-> (-> (dissoc result :records :cursor)
+              (assoc :status :failed)
+              (merge extras))
+    record-id (assoc :stage/read-ids (record-ids record-id (:records result)))))
 
 (defn- ^{:stratum 0} depends-on?
   "True when a stage-def's dependencies include the given parent-id."
@@ -87,12 +101,13 @@
    order it returned the requests, or {:failure <failed-result extras>}. The
    requests are realized inside the catch, so a lazy seq that throws fails
    the stage, and so does an AssertionError (a failed `assert` in the spawn
-   fn); other JVM errors stay fatal. Plain try: pipeline-runner has no
-   slingshot dependency (rule 211)."
-  [spawn-fn stage-def records]
+   fn); other JVM errors stay fatal. `taken` are the names no publish stage
+   among them may have. Plain try: pipeline-runner has no slingshot
+   dependency (rule 211)."
+  [spawn-fn stage-def taken records]
   (try
     (let [answer (spawn-fn records (:stage/config stage-def))]
-      (if-let [[problem-key params] (request-problem answer)]
+      (if-let [[problem-key params] (or (request-problem answer) (name-problem taken answer))]
         {:failure {:error-message (msg/t problem-key (assoc params :name (:stage/name stage-def)))
                    :error-kind    :execution}}
         {:children (mapv (partial child-stage-def stage-def) answer)}))
@@ -114,25 +129,27 @@
    :stage/spawn-fn, is returned as it is. The stage fails instead when its
    spawn fn is not in the context's :spawn-fns, throws, or returns
    something other than a collection of requests, a request without a name
-   or with another request's name, or a request that is not plain data."
+   or with another request's name, or a request that is not plain data. It
+   also fails when a publish request has a name in the context's
+   :pipeline/publish-names, those of the run's publish stages."
   [stage-def context result]
   (let [spawn-key  (get-in stage-def [:stage/config :stage/spawn-fn])
         spawn-fn   (get-in context [:spawn-fns spawn-key])
+        failed     (partial spawn-failure (:pipeline/record-id context) result)
         completed? (= :completed (:status result))]
     (cond
       (not (and spawn-key completed?))
       result
 
       (nil? spawn-fn)
-      (spawn-failure stage-def result
-                     {:error-message (msg/t :run/spawn-fn-unresolved {:name (:stage/name stage-def)
-                                                                      :ref  spawn-key})
-                      :error-kind    :configuration})
+      (failed {:error-message (msg/t :run/spawn-fn-unresolved {:name (:stage/name stage-def) :ref spawn-key})
+               :error-kind    :configuration})
 
       :else
-      (let [{:keys [children failure]} (decide-children spawn-fn stage-def (:records result))]
+      (let [{:keys [children failure]} (decide-children spawn-fn stage-def (:pipeline/publish-names context)
+                                                        (:records result))]
         (if failure
-          (spawn-failure stage-def result failure)
+          (failed failure)
           (assoc result :stage/spawns children))))))
 
 (defn ^{:stratum 2} inject-spawned-stages!

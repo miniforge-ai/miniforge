@@ -27,7 +27,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
-   [ai.miniforge.pipeline-run-store.refusal :refer [refusal]]
+   [ai.miniforge.pipeline-run-store.refusal :refer [explained refusal]]
    [babashka.fs :as fs]
    [clojure.java.io :as io])
   (:import
@@ -67,27 +67,35 @@
   [dir state {stage-id :stage/id :attempt/keys [number]} result]
   (let [directory (execution-directory dir state)
         results   (ledger-store/journal-ledger directory)
-        k         [stage-id number]]
-    (anomaly/let-ok [earlier (ledger/read-entry results k)]
+        k         [stage-id number]
+        about     {:stage stage-id :attempt number}]
+    (anomaly/let-ok [earlier (explained :result/not-written about (ledger/read-entry results k))]
       (let [written (ledger/write-entry! results k (:ledger/revision earlier) result)]
         (if (= :encode (get-in written [:anomaly/data :ledger/operation]))
-          (refusal :invalid-input :result/not-storable {:stage stage-id :attempt number})
-          (anomaly/let-ok [_       written
-                           records (ledger-store/ledger-history directory k)]
+          (refusal :invalid-input :result/not-storable about)
+          (anomaly/let-ok [_       (explained :result/not-written about written)
+                           records (explained :result/unreadable about (ledger-store/ledger-history directory k))]
             (:history/hash (peek records))))))))
 
 (defn ^{:stratum 2} stored
   "The result of the last attempt at stage `stage-id`, or nil when `state`
    records none. An anomaly when it cannot be read, or is not the one that
-   `state` recorded."
+   `state` recorded. That one names the directory of the execution's
+   results as its :file, and the newest record of the attempt that is
+   there, if any, as its :newest-revision."
   [dir state stage-id]
-  (let [{:attempt/keys [number result-hash]} (peek (get-in state [:run/stages stage-id :stage/attempts]))]
+  (let [{:attempt/keys [number result-hash]} (peek (get-in state [:run/stages stage-id :stage/attempts]))
+        about {:stage stage-id :attempt number}]
     (when result-hash
-      (anomaly/let-ok [records (ledger-store/ledger-history (execution-directory dir state) [stage-id number])]
+      (anomaly/let-ok [records (explained :result/unreadable about
+                                          (ledger-store/ledger-history (execution-directory dir state)
+                                                                       [stage-id number]))]
         (let [found (first (filter #(= result-hash (:history/hash %)) records))]
           (if found
             (:ledger/entry found)
-            (refusal :unavailable :result/not-as-recorded {:stage stage-id :attempt number})))))))
+            (refusal :unavailable :result/not-as-recorded
+                     (cond-> (assoc about :file (.getPath (execution-directory dir state)))
+                       (seq records) (assoc :newest-revision (:ledger/revision (peek records)))))))))))
 
 (comment
   (stored (io/file "/tmp/results") {:run/stages {}} (random-uuid)))

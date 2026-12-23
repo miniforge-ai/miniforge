@@ -97,7 +97,8 @@
    image's content-addressed digest via `digest-fn` (injected for testing),
    builds the launch plan the gate inspects via `build-launch-plan`, and
    applies `plan-security/check-plan-security`. The host-path allowlist is the
-   sandbox workdir (the only host path a well-formed plan mounts today).
+   sandbox workdir and the capsule's session directory (:session-host-dir,
+   mounted read-only by `session-files/with-session-mount`).
 
    Returns `result/ok` carrying the gate decision when the launch may proceed
    (a passing gate may still carry non-blocking :security/warnings — e.g. a
@@ -122,7 +123,9 @@
   (let [digest          (digest-fn descriptor image)
         image-env       (when digest (image-env-fn descriptor digest))
         plan            (build-launch-plan digest env-config image-env)
-        security-config {:host-path-allowlist #{(get env-config :workdir default-workdir)}
+        security-config {:host-path-allowlist (cond-> #{(get env-config :workdir default-workdir)}
+                                                (:session-host-dir env-config)
+                                                (conj (:session-host-dir env-config)))
                          :rootless-action     plan-security/default-rootless-action}
         decision        (plan-security/check-plan-security plan descriptor security-config)
         bad-names       (filter refused-env-name? (keys (:env plan)))]
