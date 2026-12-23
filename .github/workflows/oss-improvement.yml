@@ -31,7 +31,7 @@ jobs:
       github.repository == 'miniforge-ai/miniforge' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'H31MDALLR' && github.ref == 'refs/heads/test/catalog-isolated-stratum-preview'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       # The two pinned actions fetch only the tool. Revoke before checking out Miniforge.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
@@ -67,6 +67,45 @@ jobs:
       - name: Test the pinned linter from a credential-free worker
         working-directory: source
         run: bb catalog:isolated prepare
+      - name: Exercise signing and real commit hooks without a model or repository token
+        working-directory: source
+        run: |
+          mkdir ../request
+          echo '{"preview_only":true}' > ../request/request.json
+          cat > "$RUNNER_TEMP/catalog-isolation/job/fixture.clj" <<'FIXTURE'
+          (require '[babashka.fs :as fs] '[babashka.process :as p]
+                   '[cheshire.core :as json] '[clojure.string :as str])
+          (assert (every? nil? (map #(System/getenv %) ["OPENROUTER_API_KEY" "GH_TOKEN" "GITHUB_TOKEN" "MINIFORGE_CI_BOT_KEY"])))
+          (assert (not-any? fs/exists? ["/tool" "/lint" "/var/run/docker.sock" "/job/catalog-worker"]))
+          (assert (fs/exists? "/bridge/ipc/lint.sock"))
+          (assert (true? (:preview_only (json/parse-string (slurp "/job/request.json") true))))
+          (p/shell "bb" "catalog:configure" "--source" "/job/source" "--worker")
+          (assert (not (fs/exists? "/job/catalog-worker")))
+          (p/shell "gh" "--version")
+          (p/shell "opencode" "--version")
+          (p/shell "clojure" "-Sdescribe")
+          (let [file "components/event-stream/src/ai/miniforge/event_stream/sinks/fleet.clj"
+                revision (fn [ref] (str/trim (:out (p/shell {:out :string} "git" "rev-parse" ref))))
+                base (revision "HEAD")]
+            (spit file "\n;; Disposable signing preview.\n" :append true)
+            (p/shell "git" "add" "--" file)
+            (p/shell {:extra-env {"SSH_AUTH_SOCK" "/job/catalog-worker.sock"}}
+                     "git" "-c" "core.hooksPath=.githooks" "commit" "-S" "-m" "test(catalog): exercise the signing fixture")
+            (assert (= base (revision "HEAD^")))
+            (p/shell "git" "bundle" "create" "/job/change.bundle" "HEAD" (str "^" base))
+            (p/shell "git" "bundle" "verify" "/job/change.bundle")
+            (spit "/job/result.json" (json/generate-string {:preview_only true :status "prepared"
+                                                          :prepared {:commit-sha (revision "HEAD")}})))
+          FIXTURE
+          bb catalog:isolated execute /job/fixture.clj
+      - name: Check signature in a new worker and compare the two exported files
+        working-directory: source
+        run: |
+          bb catalog:isolated verify catalog:verify-worker /job/result.json
+          for file in result.json change.bundle; do
+            test -s "../implementation/$file"
+            cmp "$RUNNER_TEMP/catalog-isolation/job/$file" "../implementation/$file"
+          done
       - name: Confirm the private service and socket have been retired
         run: |
           test ! -e "$RUNNER_TEMP/catalog-isolation/bridge/ipc"
