@@ -88,4 +88,12 @@
       (is (= 1 looked-up))
       (is (str/starts-with? output "fits=false\n"))
       (is (str/includes? output "https://github.com/miniforge-ai/miniforge/compare/v1...v2"))
-      (is (str/includes? out "last release: v1")))))
+      (is (str/includes? out "last release: v1"))))
+  (testing "a check stopped before its write (the lookup throws): nothing is written, so the release leaves the
+            notes out and its Changes line links the tag's commits"
+    (let [file (doto (java.io.File/createTempFile "release-notes" ".out") .deleteOnExit)]
+      (with-redefs [sut/notes-length (fn [_ _] 286619)
+                    sut/latest-tag   (fn [_] (throw (ex-info "stalled" {})))]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (with-out-str (sut/check! {:repo repo :tag "v2" :output (str file)})))))
+      (is (= "" (slurp file))))))

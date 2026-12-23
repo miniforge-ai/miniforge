@@ -69,10 +69,13 @@ printed line and the Changes line come from the bb task message catalog (rule 05
 
 ## Testing Plan
 
-1. `release-notes-test` and `task-messages-test` under babashka: 9 tests, 54 assertions, 0 failures. Mutants, each
+1. `release-notes-test` and `task-messages-test` under babashka: 9 tests, 56 assertions, 0 failures. Mutants, each
    failing them: the limit compared with `<`, an unmeasured length counted as fitting, the comparison link replaced by
    the commit list, the count left unparsed, the release text read with `msg/t`, `user-t` reading the system catalog,
-   a rerun's tag compared with itself, and the last release looked up when the notes fit.
+   a rerun's tag compared with itself, the last release looked up when the notes fit, and `fits` written before the
+   lookup. `check!` writes both outputs in one append, its last step, so a task that throws or is stopped before then
+   leaves them empty, and the release falls back to no notes and the commit-list link. The test has the lookup throw
+   and checks the output file is empty.
 2. `bb release:notes-fit` against the real API, `GITHUB_OUTPUT` pointed at a temporary file:
    1. `TAG=v2026.12.20.1` (2026-12-21): 4744 characters, `fits=true`, last release not looked up,
       `changes=See the release notes below for details.`
