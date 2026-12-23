@@ -21,7 +21,9 @@ diff and a rule for using it.
   file. The exception is a change that made it worse: one that added or
   edited those lines, added another copy of the problem, or added code that
   relies on them. Such a finding goes in `:review/issues`, and its
-  description says what the change did.
+  description says what the change did. So does a finding on lines the
+  task's description or acceptance criteria ask to change: leaving them as
+  they were is the finding.
 
 ## Motivation
 
@@ -36,24 +38,35 @@ separately.
 
 | File | Change |
 |------|--------|
-| `phase-software-factory/task_base.clj` (new) | `worktree-path` and `base-refs`, moved out of `resolve-implement-artifact` unchanged, and `base-diff`: the diff of the changed files against the first base ref git can diff against. |
+| `gate/git_change.clj` | `base-diff`: the checkout's diff of the given paths against the base the gates measure from, for files that base already had. |
+| `gate/interface.clj` | `change-diff` exposes it. |
+| `phase-software-factory/deps.edn` | Depends on `gate`, which it already reached through `workflow`. |
+| `phase-software-factory/task_base.clj` (new) | `worktree-path` and `base-refs`, moved out of `resolve-implement-artifact` unchanged, and `base-diff`, which calls `gate/change-diff` with the implement phase's recorded base refs and a git environment without the repository variables. |
 | `phase-software-factory/review_task.clj` | `resolve-implement-artifact` calls `task-base`; `build-review-task` adds `:task/base-diff` when there is one. |
 | `agent/reviewer/prompts.clj` | `build-review-prompt` renders `has_base_diff` and `base_diff`. |
 | `agent/resources/prompts/reviewer.edn` | The `## Changes from Base` section in the user template, and the base-code rule in the Scope Boundary. |
 | `agent/reviewer.clj` | The shed prompt leaves out `:task/base-diff`. |
 
-The diff runs `git diff --diff-filter=M` against the base ref, so it covers
+The diff runs `git diff --diff-filter=M` against the base, so it covers
 only files the base already had. A file the change created is all the
-change's, and the prompt already shows it whole. Paths are matched literally
-(`--literal-pathspecs`), so a path such as `src/[id].clj` does not also match
-`src/i.clj`. A base ref that starts with `-` is never passed to git.
+change's, and the prompt already shows it whole.
 
-The base refs are the ones review already used to collect the worktree's
-files: the task's base commit, then `origin/<base-branch>`, then the base
-branch. When the base commit is missing and the branch has moved on, the diff
-also shows the branch's later changes as changes to those files. The
-reviewer then treats more lines as the change's, which matches what it did
-before this PR.
+It is read the way the gates read the change, through `git-change`:
+
+- The base is the first of the gates' candidates that resolves: the
+  artifact's `:code/base-refs`, then the refs the implement phase recorded
+  (`:execution/task-base-refs`, or `:code/base-refs` on an implement
+  result), then the environment's base commit. A resumed run's environment
+  base can be its restored checkpoint, so the recorded refs come first, and
+  a recorded `A...B` range resolves to its merge base.
+- A governed run's git runs in the capsule through the executor, since the
+  capsule holds the implementation and the host worktree may not.
+- A host git runs with `release-executor/local-git-env`, this process's
+  environment without the variables (`GIT_DIR`, `GIT_WORK_TREE`,
+  `GIT_INDEX_FILE` and the others git lists) that a git hook exports and
+  that would point git at another repository.
+- `git-argv`'s defaults apply: literal pathspecs, so `src/[id].clj` does not
+  also match `src/i.clj`; no hooks, fsmonitor, external diff or textconv.
 
 When the full prompt would overflow the model's window, the reviewer already
 sheds file bodies to a manifest. The diff grows with the change in the same
@@ -75,17 +88,29 @@ task has no `:task/base-diff`, and the prompt has no section.
 
 - `task_base_test`: against a real repo, `base-diff` returns the modified
   file's diff and leaves out a created file and a file not asked for. A path
-  with glob characters returns that file alone. A base commit git cannot find
-  falls back to the base branch. A change to created files only, no usable
+  with glob characters returns that file alone. A recorded ref git cannot
+  find falls back to the next. A change to created files only, no usable
   ref, or no worktree gives nil. `build-review-task` carries the diff.
+- `task_base_test`, the three review findings:
+  - a resumed run whose environment base is its checkpoint diffs from the
+    recorded base, so the task's earlier edits stay in the diff;
+  - a governed run whose host worktree holds no change gets the capsule's
+    diff;
+  - inside a git hook's environment for another repository, the diff is the
+    worktree's, while a git that inherits those variables finds nothing.
 - `reviewer/prompts_test`: the section renders the diff in a `diff` fence
   before `## Code to Review`, and is absent for no diff or a blank one. The
-  system prompt names the section.
+  system prompt names the section and keeps a finding the task's
+  requirements ask to fix.
 - `reviewer_test`: the full prompt carries the diff, and the shed prompt
   does not.
-- Mutations: dropping `--diff-filter=M` fails two `task_base_test`
-  assertions, dropping `--literal-pathspecs` fails the glob case, and keeping
-  the diff in the shed prompt fails the `reviewer_test` case.
+- Mutations, each failing a test: dropping `--diff-filter=M`; dropping the
+  recorded refs; dropping `local-git-env`; running the diff on the host in
+  a governed run; keeping the diff in the shed prompt.
+- `task_base_test` builds real git repos, like the gate's `git_change_test`
+  and the release git-env tests beside it, so it sits with the component's
+  other git tests rather than under `projects/` (dewey 310 places tests
+  over 100 ms there).
 
 ## Deployment Plan
 

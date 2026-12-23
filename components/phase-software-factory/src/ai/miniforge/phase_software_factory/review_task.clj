@@ -153,7 +153,7 @@
         codex-outcome (codex-pin/landings-outcome :review (get-in ctx [:execution/logger]))
         codex-landings (:text codex-outcome)
         changed-paths (changed-file-paths artifact)
-        diff (task-base/base-diff ctx changed-paths)
+        diff (task-base/base-diff artifact ctx changed-paths)
         behavior-addendum (phase/load-and-filter-behaviors
                             :review {:task     {:task/intent (:intent input)}
                                      :artifact {:artifact/paths changed-paths}})

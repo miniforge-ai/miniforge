@@ -280,7 +280,10 @@
       (is (not (str/includes? (prompt-with " \n") "## Changes from Base"))))
     (testing "the system prompt tells the reviewer what the section means for a finding"
       (is (str/includes? @reviewer-prompts/reviewer-system-prompt
-                         "`## Changes from Base`")))))
+                         "`## Changes from Base`")))
+    (testing "the system prompt keeps a finding the task's requirements ask to fix"
+      (is (str/includes? @reviewer-prompts/reviewer-system-prompt
+                         "description or acceptance criteria ask for those lines to change")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

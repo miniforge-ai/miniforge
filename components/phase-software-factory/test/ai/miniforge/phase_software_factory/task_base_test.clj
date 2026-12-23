@@ -24,9 +24,11 @@
    [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
-   [ai.miniforge.phase-software-factory.task-base :as task-base]))
+   [ai.miniforge.phase-software-factory.task-base :as task-base]
+   [ai.miniforge.release-executor.interface :as release-executor]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,10 +48,12 @@
    "src/new.clj"  "(ns new)\n"})
 
 (defn- ^{:stratum 0} git!
-  "Trimmed output of git in DIR; throws when git fails."
+  "Trimmed output of git in DIR, run without the repository variables;
+   throws when git fails."
   [dir & args]
-  (let [{:keys [exit out err]} (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@t"
-                                      "-c" "commit.gpgsign=false" (concat args [:dir dir]))]
+  (let [env                    (release-executor/without-repository-env (System/getenv))
+        {:keys [exit out err]} (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@t"
+                                      "-c" "commit.gpgsign=false" (concat args [:dir dir :env env]))]
     (when-not (zero? exit)
       (throw (ex-info "git failed in test fixture" {:args args :exit exit :err err})))
     (str/trim out)))
@@ -70,6 +74,27 @@
    :execution/worktree-path dir
    :execution/environment-metadata metadata
    :execution/phase-results {:implement {:artifact {:code/files files}}}})
+
+(defn- ^{:stratum 0} capsule-ctx
+  "A governed run's context: git runs through the executor in CAPSULE,
+   while the host worktree is HOST."
+  [host capsule base-sha]
+  {:execution/worktree-path         host
+   :execution/environment-metadata  {:base-sha base-sha}
+   :execution/executor              ::capsule
+   :execution/environment-id        "env-1"
+   :execution/capsule-workdir       "/workspace"
+   :execution/execute-fn            (fn [_executor _env-id command _opts]
+                                      (let [r (shell/sh "sh" "-c" command :dir capsule)]
+                                        {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}}))})
+
+(defn- ^{:stratum 0} hook-env
+  "This process's environment as a git hook running in OTHER leaves it."
+  [other]
+  (assoc (release-executor/without-repository-env (System/getenv))
+         "GIT_DIR"        (str (fs/path other ".git"))
+         "GIT_WORK_TREE"  (str other)
+         "GIT_INDEX_FILE" (str (fs/path other ".git" "index"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -93,29 +118,73 @@
 
 (deftest ^{:stratum 2} base-diff-is-the-change-to-files-the-base-had-test
   (let [{:keys [dir base-sha]} (task-repo)
-        diff-of (fn [metadata paths]
-                  (task-base/base-diff (worktree-ctx dir metadata []) paths))]
+        diff-of (fn [ctx paths] (task-base/base-diff nil ctx paths))
+        ctx     (worktree-ctx dir {:base-sha base-sha} [])]
     (try
       (testing "given a modified file and a created one → the modified file's diff alone"
-        (let [diff (diff-of {:base-sha base-sha} ["src/a.clj" "src/new.clj"])]
+        (let [diff (diff-of ctx ["src/a.clj" "src/new.clj"])]
           (is (str/includes? diff "-(def x 1)"))
           (is (str/includes? diff "+(def x 2)"))
           (is (not (str/includes? diff "src/new.clj")))
           (is (not (str/includes? diff "src/i.clj")) "a path not asked for is left out")))
       (testing "given a path with glob characters → that file alone"
-        (let [diff (diff-of {:base-sha base-sha} ["src/[id].clj"])]
+        (let [diff (diff-of ctx ["src/[id].clj"])]
           (is (str/includes? diff "+(def y 2)"))
           (is (not (str/includes? diff "src/i.clj")))))
-      (testing "given a base commit git cannot find → the diff against the base branch"
-        (is (str/includes? (diff-of {:base-sha missing-sha :base-branch "base"} ["src/a.clj"])
+      (testing "given recorded base refs whose first names no commit → the diff against the next"
+        (is (str/includes? (diff-of (assoc (worktree-ctx dir {} []) :execution/task-base-refs [missing-sha "base"])
+                                    ["src/a.clj"])
                            "+(def x 2)")))
       (testing "given only a created file, no ref git can use, or no worktree → nil"
-        (is (nil? (diff-of {:base-sha base-sha} ["src/new.clj"])))
-        (is (nil? (diff-of {:base-branch "no-such-branch"} ["src/a.clj"])))
-        (is (nil? (task-base/base-diff (worktree-ctx nil {:base-sha base-sha} [])
-                                       ["src/a.clj"]))))
+        (is (nil? (diff-of ctx ["src/new.clj"])))
+        (is (nil? (diff-of (assoc (worktree-ctx dir {} []) :execution/task-base-refs ["no-such-branch"])
+                           ["src/a.clj"])))
+        (is (nil? (diff-of (worktree-ctx nil {:base-sha base-sha} []) ["src/a.clj"]))))
       (finally
         (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} a-resumed-run-diffs-from-the-recorded-base-test
+  (let [{:keys [dir base-sha]} (task-repo)
+        checkpoint (git! dir "rev-parse" "HEAD")
+        _          (spit (str (fs/path dir "src/a.clj")) "(ns a)\n(def x 2)\n(def v 3)\n")
+        ctx        (assoc (worktree-ctx dir {:base-sha checkpoint} []) :execution/task-base-refs [base-sha])
+        diff       (str (task-base/base-diff nil ctx ["src/a.clj"]))]
+    (try
+      (testing "given a resumed run whose environment base is its restored checkpoint → earlier edits stay in the diff"
+        (is (str/includes? diff "+(def x 2)"))
+        (is (str/includes? diff "+(def v 3)")))
+      (finally
+        (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} a-governed-run-diffs-in-the-capsule-test
+  (let [{:keys [dir base-sha]} (task-repo)
+        host (str (fs/create-temp-dir {:prefix "task-base-host-"}))]
+    (try
+      (testing "given a governed run whose host worktree holds no change → the capsule's diff"
+        (is (str/includes? (str (task-base/base-diff nil (capsule-ctx host dir base-sha) ["src/a.clj"]))
+                           "+(def x 2)")))
+      (finally
+        (fs/delete-tree dir)
+        (fs/delete-tree host)))))
+
+(deftest ^{:stratum 2} a-git-hook-environment-does-not-redirect-the-diff-test
+  (let [{:keys [dir base-sha]} (task-repo)
+        other (str (fs/create-temp-dir {:prefix "task-base-hook-"}))
+        env   (hook-env other)
+        sh    shell/sh
+        ctx   (worktree-ctx dir {:base-sha base-sha} [])]
+    (try
+      (git! other "init" "-q")
+      (with-redefs [shell/sh (fn [& args]
+                               (if (some #{:env} args) (apply sh args) (apply sh (concat args [:env env]))))
+                    release-executor/local-git-env (fn [] (release-executor/without-repository-env env))]
+        (testing "given this process runs inside a git hook of another repository → the worktree's diff"
+          (is (str/includes? (str (task-base/base-diff nil ctx ["src/a.clj"])) "+(def x 2)")))
+        (testing "a git that inherits the hook's variables reads the other repository instead"
+          (is (nil? (gate/change-diff nil ctx ["src/a.clj"])))))
+      (finally
+        (fs/delete-tree dir)
+        (fs/delete-tree other)))))
 
 (deftest ^{:stratum 2} review-task-carries-the-base-diff-test
   (let [{:keys [dir base-sha]} (task-repo)

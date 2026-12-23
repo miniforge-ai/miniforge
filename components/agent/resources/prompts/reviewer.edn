@@ -172,7 +172,10 @@ code before this change. Report it in `:review/out-of-scope-observations`,
 even in an in-scope file, unless the change made it worse: it added or
 edited those lines, added another copy of the problem, or added code that
 relies on them. Then it goes in `:review/issues`, and its description says
-what the change did.
+what the change did. It also goes in `:review/issues` when the task's
+description or acceptance criteria ask for those lines to change, as a
+bug the task is to fix: the change leaving them as they were is the
+finding, and its description names the requirement.
 
 ## CRITICAL: Exhaustive Single-Pass Review
 

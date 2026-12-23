@@ -17,22 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.task-base
   "What a task's change is measured against: the task's worktree, the refs
-   that name the commit it started from, and the change's diff against that
-   commit."
+   that name the commit it started from, and the change's diff against the
+   base every gate measures from."
   (:require
-   [clojure.java.shell :as shell]
-   [clojure.string :as str]))
+   [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.phase.interface.task-base :as recorded]
+   [ai.miniforge.release-executor.interface :as release-executor]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} ^:private modified-files-diff-args
-  "git arguments, ahead of the base ref, for the diff the reviewer sees.
-   Paths match literally, so a name such as `[id].clj` is not read as a
-   glob. Color and external diff drivers are off, so the output is plain
-   unified diff. `--diff-filter=M` keeps only files the base already had:
-   a file the change created or deleted is all the change's, and the
-   artifact already shows a created one whole."
-  ["--literal-pathspecs" "diff" "--no-color" "--no-ext-diff" "--diff-filter=M"])
 
 (defn ^{:stratum 0} worktree-path
   [ctx]
@@ -53,23 +45,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} diff-against
-  "\"\" when no path changed, nil when git cannot diff against REF. A REF
-   starting with \"-\" would be read as an option, so it is never run."
-  [worktree-path paths ref]
-  (when-not (str/starts-with? (str ref) "-")
-    (let [{:keys [exit out]} (apply shell/sh "git" "-C" worktree-path
-                                    (concat modified-files-diff-args [ref "--"] paths))]
-      (when (zero? exit) out))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} base-diff
-  "The worktree's diff of PATHS against the first base ref git can use,
-   for files that ref already had. Nil when there is no worktree, no ref
-   works, or no such file changed."
-  [ctx paths]
-  (when-let [dir (and (seq paths) (worktree-path ctx))]
-    (some-> (some (partial diff-against dir paths) (base-refs ctx))
-            str/trim-newline
-            not-empty)))
+(defn ^{:stratum 1} base-diff
+  "ARTIFACT's change to PATHS, as `gate/change-diff` reads it: from the
+   base the gates measure from, the refs the implement phase recorded
+   before a resumed run's restored checkpoint, and in the capsule for a
+   governed run. A host git runs without the repository variables a git
+   hook exports, which would point it at another repository."
+  [artifact ctx paths]
+  (let [dir  (worktree-path ctx)
+        refs (recorded/recorded-refs ctx)
+        env  (or (get ctx :execution/git-env) (release-executor/local-git-env))]
+    (gate/change-diff artifact
+                      (assoc ctx
+                             :execution/worktree-path dir
+                             :execution/task-base-refs refs
+                             :execution/git-env env)
+                      paths)))
