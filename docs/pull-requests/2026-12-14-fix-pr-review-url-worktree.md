@@ -50,6 +50,10 @@ depends on (`with-pr-worktree` runs no hook). Base branch: `main`.
    `worktree remove`) gets `-c core.hooksPath=/dev/null` (`policy-eval.git-dir/hooks-disabled-args`). On git
    2.48.1, `worktree add` ran a `post-checkout` hook from the operator's checkout under a relative
    `core.hooksPath`, and `fetch` ran a `reference-transaction` hook from it. `pr review-monitor` gets the same.
+5. `review_scheduler.clj`, `with-pr-worktree`: each call's worktree is `mf-review-<sha>-<uuid>` under the temp
+   directory, not `mf-review-<sha>`, and the step that first removed a worktree at that path is gone. The URL
+   flow shares the helper with `pr review-monitor`, so on one SHA the start or the cleanup of either removed
+   the other's checkout (Copilot's review of 238e64c39).
 
 ## Behavior Changes
 
@@ -60,6 +64,8 @@ depends on (`with-pr-worktree` runs no hook). Base branch: `main`.
 3. The URL flow needs `origin` to serve `refs/pull/<n>/head`, as GitHub does. A failure exits 1 with
    `:pr/review-worktree-failed`.
 4. No git hook runs while `pr review <url>` or `pr review-monitor` fetches and checks out a PR.
+5. Two reviews of one SHA at once, as `pr review <url>` during `pr review-monitor`, each keep their own
+   worktree.
 
 ## Known Limits
 
@@ -76,6 +82,8 @@ depends on (`with-pr-worktree` runs no hook). Base branch: `main`.
 5. `pr review-monitor` does not pass `:rules-repo`, so its rules, read from the operator's checkout, are not
    checked against the base. That predates this PR.
 6. `pr respond` and `pr policy-respond` still run `gh pr checkout`, which runs the repo's hooks (#3059).
+7. A review killed before its cleanup leaves its worktree directory and the repository's entry for it. No
+   later run removes them, as the next run of the same SHA used to.
 
 ## Testing Plan
 
@@ -88,9 +96,13 @@ scan stubbed, git run):
 2. From a checkout on the PR's head, whose rules the PR changed, the review is refused and nothing is
    scanned.
 
-`pr_worktree_hooks_test.clj`, on a real repository whose `core.hooksPath` is `.githooks`: the operator's
-checkout and the PR's head each hold a `post-checkout` that writes a marker. `with-pr-worktree` checks the head
-out, the PR's hook included, and the marker is never written.
+`pr_worktree_hooks_test.clj`, on a real repository with a bare `origin` holding `refs/pull/7/head`:
+
+1. With `core.hooksPath` set to `.githooks`, the operator's checkout and the PR's head each hold a
+   `post-checkout` that writes a marker. `with-pr-worktree` checks the head out, the PR's hook included, and
+   the marker is never written.
+2. A review of the PR's head run inside another of the same head gets its own worktree: the outer one is still
+   there when the inner ends, and both are removed afterwards.
 
 `pr_review_test.clj`, with the worktree stubbed (`rule-source-fixtures/url-flow`):
 
@@ -102,12 +114,16 @@ out, the PR's hook included, and the marker is never written.
 ### Results
 
 The full `cli` test suite (118 namespaces), plus `pr-lifecycle`'s `review-scheduler-test` and
-`pr-worktree-hooks-test`: 789 tests, 3222 assertions, 0 failures, 0 errors.
+`pr-worktree-hooks-test`: 790 tests, 3236 assertions, 1 failure, 0 errors. The failure was
+`serve-consumes-with-its-real-consumer-test` in `operator-serve-test`: the serve's consumer did not start within the
+test's 30-second wait while other JVM jobs shared the machine. That namespace runs no code this PR changes (the PR
+only adds two keys to the message catalog it reads), and it passed when run alone on the same head: 10 tests, 57
+assertions, 0 failures.
 
 ### Mutants
 
 Each mutant was applied in memory and `pr-review-url-test`, `pr-review-test`, `rule-source-test`,
-`default-standards-test` and `pr-worktree-hooks-test` were run (baseline: 35 tests, 222 assertions, all passing). Each
+`default-standards-test` and `pr-worktree-hooks-test` were run (baseline: 36 tests, 236 assertions, all passing). Each
 was killed:
 
 1. W1, the review runs in the working directory, not the worktree: 1 failure.
@@ -117,6 +133,7 @@ was killed:
 5. W5, a refused review in the worktree exits 0: 3 failures.
 6. W6, the rules repo has no default: 9 failures, 17 errors.
 7. W7, with-pr-worktree runs git with the repo hooks: 1 failure.
+8. W8, two reviews of one SHA share one worktree path: 2 failures.
 
 ## Deployment Plan
 
