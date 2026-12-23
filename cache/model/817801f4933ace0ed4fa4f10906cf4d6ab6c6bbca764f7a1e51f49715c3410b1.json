@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+      "components/agent/src/ai/miniforge/agent/gate_findings.clj",
+      "components/agent/src/ai/miniforge/agent/implementer/prompt.clj"
+    ],
+    "why": "Inspect the apparent lint-repair path together with the connected finding-to-text and prompt-formatting definitions. This can establish whether contextual lint feedback is already available or offers an integration opportunity. The supplied matches identify symbols, not verified behavior; lint run-error handling remains outside this selection."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057781-NFxK5nqDq9gz1XNVfKJZ",
+  "usage": {
+    "input_tokens": 13931,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13928,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 13928
+      }
+    },
+    "output_tokens": 393,
+    "output_tokens_details": {
+      "reasoning_tokens": 260
+    },
+    "total_tokens": 14324,
+    "cost": 0.019378,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.019378,
+      "upstream_inference_input_cost": 0.017413,
+      "upstream_inference_output_cost": 0.001965
+    }
+  },
+  "request_sha256": "817801f4933ace0ed4fa4f10906cf4d6ab6c6bbca764f7a1e51f49715c3410b1"
+}

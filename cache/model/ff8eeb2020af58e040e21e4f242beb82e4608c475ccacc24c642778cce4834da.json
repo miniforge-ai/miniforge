@@ -1,0 +1,130 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "pantsbuild-pants-session-graph-polling",
+        "repo": "pantsbuild/pants",
+        "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
+        "title": "Session-based polling of graph roots",
+        "mechanism": "A scheduler pairs requested roots with their session's last-observed values, polls or creates each root, waits for all results, and records the observations. It also exposes path-based graph invalidation.",
+        "benefit": "Provides a reusable basis for watch-driven workflow recomputation without requiring callers to repeatedly request unchanged results.",
+        "conditions": [
+          "Requires a graph implementation with root polling, observation tracking, and invalidation, plus a session shared across requests.",
+          "Polling waits for all requested roots; an unchanged root can delay the whole response.",
+          "The execution API supports an optional poll delay and request timeout."
+        ],
+        "baggage": [
+          "Apache-2.0 licensed source.",
+          "Tied to Pants graph, session, Python value conversion, Tokio, and futures abstractions."
+        ],
+        "uncertainties": [
+          "The supplied file does not show graph polling or invalidation internals.",
+          "A source comment says timed-out work continues in the background; the supplied code does not establish the lifecycle of all underlying work.",
+          "A failed node value conversion can panic as an ambiguous node implementation."
+        ],
+        "evidence": [
+          {
+            "path": "src/rust/engine/src/scheduler.rs",
+            "anchor": "let roots = session.roots_zip_last_observed(&request.roots);",
+            "claim": "Execution pairs roots with previously observed session values.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/engine/src/scheduler.rs",
+            "anchor": ".poll(root.into(), last_observed, poll_delay, context)",
+            "claim": "Polling passes the previous observation and optional delay to the graph.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/engine/src/scheduler.rs",
+            "anchor": "session.roots_extend(\n            results",
+            "claim": "Completed results are used to extend session root observations.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/engine/src/scheduler.rs",
+            "anchor": ".invalidate(paths, InvalidateCaller::External)",
+            "claim": "The scheduler delegates external path invalidation to the graph.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "pantsbuild-pants-delayed-remote-cache-speculation",
+        "repo": "pantsbuild/pants",
+        "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
+        "title": "Delayed speculative execution against a remote cache",
+        "mechanism": "A command runner starts a remote cache lookup and, after a configurable delay, races it against an execution future. A usable cache hit is returned; a miss or read error falls back to execution. A flag indicates whether the cache result was used.",
+        "benefit": "Can reduce sensitivity to slow remote cache lookups while still using cached results when they arrive in time.",
+        "conditions": [
+          "Requires a compatible Action Cache provider, store, process runner, and action digest.",
+          "Cache hits with nonzero exit codes are accepted only when failures are configured to be cached.",
+          "Speculation may duplicate work, so execution should tolerate overlap with a cache lookup."
+        ],
+        "baggage": [
+          "Apache-2.0 licensed source.",
+          "Depends on Pants process execution and store abstractions, a Remote Execution API Action Cache provider, Tokio, and futures."
+        ],
+        "uncertainties": [
+          "The supplied remote cache file is truncated; complete write behavior and cache-scope selection are not visible.",
+          "The lifecycle of underlying work after the losing future is dropped is not established by the supplied excerpt.",
+          "Cache lookup errors are logged and treated as misses; execution can still fail."
+        ],
+        "evidence": [
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "_ = tokio::time::sleep(request.remote_cache_speculation_delay) => {",
+            "claim": "The runner waits for a configured speculation delay before racing local execution with the cache lookup.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "Some(cached_response) if cached_response.exit_code == 0 || failures_cached => {",
+            "claim": "The runner accepts a cached failure only when failure caching is enabled.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
+            "claim": "A cache read error is logged and converted to a miss.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "local_execution_future.await.map(|res| (res, false))",
+            "claim": "When no cached response is available, the runner awaits execution and marks the result as not from cache.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057740-2Eg6NegtV4rh7Xoqx2Qz",
+  "usage": {
+    "input_tokens": 10597,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 10594,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 10594
+      }
+    },
+    "output_tokens": 1300,
+    "output_tokens_details": {
+      "reasoning_tokens": 105
+    },
+    "total_tokens": 11897,
+    "cost": 0.0197455,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0197455,
+      "upstream_inference_input_cost": 0.0132455,
+      "upstream_inference_output_cost": 0.0065
+    }
+  },
+  "request_sha256": "ff8eeb2020af58e040e21e4f242beb82e4608c475ccacc24c642778cce4834da"
+}

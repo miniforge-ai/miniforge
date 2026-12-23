@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "src/runtime/activity_results.rs",
+      "src/runtime/history_waits.rs",
+      "src/runtime/execution.rs"
+    ],
+    "why": "Candidates for inspecting durable activity results, waits, and workflow execution. The README claims completed steps are recorded and work resumes after interruption; these paths are suggested by their names only. Their implementation and relationship to those claims have not been inspected."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057668-Zsovgy5MAfYYpscQ263R",
+  "usage": {
+    "input_tokens": 7966,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7963,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 7963
+      }
+    },
+    "output_tokens": 190,
+    "output_tokens_details": {
+      "reasoning_tokens": 106
+    },
+    "total_tokens": 8156,
+    "cost": 0.01090675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01090675,
+      "upstream_inference_input_cost": 0.00995675,
+      "upstream_inference_output_cost": 0.00095
+    }
+  },
+  "request_sha256": "1c66b5d4e9c2f6fb13252ff313197bf61bb17dfa09c2a7656441aad17d4993d6"
+}

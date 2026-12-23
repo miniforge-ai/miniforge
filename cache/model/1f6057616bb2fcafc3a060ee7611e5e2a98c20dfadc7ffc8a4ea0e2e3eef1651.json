@@ -1,0 +1,128 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "dagster-io-dagster-quickstart-scheduled-asset-etl",
+        "repo": "dagster-io/dagster",
+        "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+        "title": "Scheduled asset ETL with materialization previews",
+        "mechanism": "A daily asset job chains Hacker News ID retrieval, story retrieval, and word-frequency plotting through declared asset dependencies. Intermediate data is written to local JSON and CSV files; materialization metadata includes a record count, table preview, and embedded plot.",
+        "benefit": "Provides a reusable pattern for scheduled, dependency-linked ETL with inspectable output metadata.",
+        "conditions": [
+          "Requires Dagster, network access to the Hacker News API, and a shared working directory containing the intermediate files.",
+          "The schedule must be registered and enabled in a Dagster deployment; the supplied files do not show deployment configuration."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0; third-party dependency licenses and versions are not supplied.",
+          "Uses requests, pandas, and matplotlib, plus Markdown table support for pandas."
+        ],
+        "uncertainties": [
+          "HTTP requests have no explicit timeout, retry, or status check; network errors or unexpected responses can fail the pipeline.",
+          "Concurrent runs or workers without shared storage may conflict over or fail to find the fixed relative file paths.",
+          "Schedule timezone and deployment behavior are not established by the supplied files."
+        ],
+        "evidence": [
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "@asset(deps=[topstory_ids], group_name=\"hackernews\", compute_kind=\"HackerNews API\")",
+            "claim": "The story asset declares a dependency on the ID asset.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "\"preview\": MetadataValue.md(str(df.head().to_markdown()))",
+            "claim": "The story materialization includes a Markdown table preview.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "return MaterializeResult(metadata={\"plot\": MetadataValue.md(md_content)})",
+            "claim": "The word-frequency asset attaches a plot as Markdown metadata.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
+            "anchor": "job=define_asset_job(name=\"all_assets_job\"), cron_schedule=\"0 0 * * *\"",
+            "claim": "The schedule defines an asset job with a daily midnight cron expression.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "dagster-io-dagster-python-asset-quality-checks",
+        "repo": "dagster-io/dagster",
+        "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+        "title": "Asset-bound quality checks with diagnostic metadata",
+        "mechanism": "Python asset checks evaluate customer and order DataFrames for conditions including completeness, duplicate IDs, and cross-asset customer references. Failed checks return severity and diagnostic metadata such as rates, counts, or example IDs.",
+        "benefit": "Provides a reusable pattern for reporting data quality findings alongside assets with actionable diagnostics.",
+        "conditions": [
+          "Requires Dagster, pandas, the referenced raw assets, and the project's quality metric and validator modules.",
+          "Checks require the expected DataFrame columns and compatible value types."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0; dependency licenses and versions are not supplied.",
+          "Some results include customer IDs or email examples, so metadata access and retention may need review."
+        ],
+        "uncertainties": [
+          "Implementations of the imported metrics and validators, including their behavior on empty data, are not supplied.",
+          "The supplied code does not establish that failed checks block downstream processing.",
+          "The suspicious-name check uppercases names but includes mixed-case patterns, so those patterns will not match as written."
+        ],
+        "evidence": [
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+            "anchor": "completeness_rate = calculate_completeness(raw_customers, \"email\")\n    threshold = 0.95",
+            "claim": "The customer email completeness check uses a 95% threshold.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+            "anchor": "duplicate_records, errors = check_uniqueness(raw_customers, [\"customer_id\"])",
+            "claim": "The customer ID check calls a uniqueness validator.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+            "anchor": "additional_ins={\"raw_customers\": dg.AssetIn(\"raw_customers\")}",
+            "claim": "The order integrity check declares customers as an additional asset input.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+            "anchor": "\"invalid_customer_ids\": list(invalid_refs)[:10],\n                \"invalid_order_count\": int(invalid_count)",
+            "claim": "Failed referential-integrity checks report example invalid IDs and an affected-order count.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057755-8hnIXfPWxaqsxUTx6gCd",
+  "usage": {
+    "input_tokens": 4977,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 4974,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 4974
+      }
+    },
+    "output_tokens": 1349,
+    "output_tokens_details": {
+      "reasoning_tokens": 72
+    },
+    "total_tokens": 6326,
+    "cost": 0.0129655,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0129655,
+      "upstream_inference_input_cost": 0.0062205,
+      "upstream_inference_output_cost": 0.006745
+    }
+  },
+  "request_sha256": "1f6057616bb2fcafc3a060ee7611e5e2a98c20dfadc7ffc8a4ea0e2e3eef1651"
+}

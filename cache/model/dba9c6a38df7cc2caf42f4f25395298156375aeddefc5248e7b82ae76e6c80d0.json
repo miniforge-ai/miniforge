@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "src/rust/engine/src/scheduler.rs",
+      "src/rust/process_execution/remote/src/remote_cache.rs",
+      "src/python/pants/backend/codegen/protobuf/python/rules.py"
+    ],
+    "why": "Candidates for inspection: the scheduler and remote-cache paths may inform workflow execution and result reuse; the Protobuf rules path may offer an SDLC code-generation integration. The README claims concurrent execution, shared caching, and extensibility, but no source contents were supplied, so these files\u2019 behavior and reusability are unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057676-oBLo77eBEdGEiPGiOnn8",
+  "usage": {
+    "input_tokens": 7932,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7929,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 7929
+      }
+    },
+    "output_tokens": 199,
+    "output_tokens_details": {
+      "reasoning_tokens": 66
+    },
+    "total_tokens": 8131,
+    "cost": 0.01090925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01090925,
+      "upstream_inference_input_cost": 0.00991425,
+      "upstream_inference_output_cost": 0.000995
+    }
+  },
+  "request_sha256": "dba9c6a38df7cc2caf42f4f25395298156375aeddefc5248e7b82ae76e6c80d0"
+}

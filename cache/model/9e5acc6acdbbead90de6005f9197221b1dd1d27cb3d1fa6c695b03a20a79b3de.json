@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "durable-workflow-server-activity-result-projection-8ee5caf4",
+        "repo": "durable-workflow/server",
+        "commit": "8ee5caf44054cd850ff984fc85951b1a44ca8bfe",
+        "title": "Targeted, validated activity-result inspection",
+        "mechanism": "Look up a run and its activity history event, validate durable identities, and project the event into an explicit result state. Completed results are exposed as validated Avro envelopes rather than decoded values.",
+        "benefit": "Provides a targeted inspection capability that distinguishes an available result from pending, failed, pruned, unavailable, and unsupported outcomes.",
+        "conditions": [
+          "The workflow, run, activity and namespace identities must match.",
+          "An available result requires a completed activity event and a supported Avro envelope."
+        ],
+        "baggage": [
+          "Supplied repository license: MIT.",
+          "The implementation depends on the repository's backend, store and wire abstractions, SQLx, Serde JSON and Axum HTTP types."
+        ],
+        "uncertainties": [
+          "The backend-specific event query and wire conversion are not supplied, so their selection and conversion behavior cannot be independently checked.",
+          "No performance measurements or executed test results were supplied."
+        ],
+        "evidence": [
+          {
+            "path": "src/runtime/activity_results.rs",
+            "anchor": "Self::query(DB::ACTIVITY_RESULT_EVENT_SQL)",
+            "claim": "The lookup uses a backend-specific activity-result event query.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/activity_results.rs",
+            "anchor": "activity_result_history_identity_mismatch",
+            "claim": "A mismatch between the requested activity and history identity is reported as unsupported.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/activity_results.rs",
+            "anchor": "local_activity_result_inspection_unsupported",
+            "claim": "Local activity result inspection is explicitly unsupported.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/activity_results.rs",
+            "anchor": "activity_result_history_value_mismatch",
+            "claim": "Conflicting history result representations are rejected.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "durable-workflow-server-history-wakes-8ee5caf4",
+        "repo": "durable-workflow/server",
+        "commit": "8ee5caf44054cd850ff984fc85951b1a44ca8bfe",
+        "title": "Per-run history wake registry with shared-read coordination",
+        "mechanism": "Track active readers by run, publish local commits to that run's waiters, and maintain a monotonic observed committed sequence. The registry exposes waited runs and a serialized timed-read lock for cross-node observation, and removes a run when its last reader leaves.",
+        "benefit": "Enables targeted reader wakeups and a shared cross-node polling design instead of requiring every reader to poll independently.",
+        "conditions": [
+          "Callers must subscribe readers, publish committed changes, perform the shared database read and pass observations back to the registry.",
+          "Cross-node visibility depends on the timed read; local notifications alone are process-local."
+        ],
+        "baggage": [
+          "Supplied repository license: MIT.",
+          "The implementation uses Tokio notification and mutex primitives and in-process state."
+        ],
+        "uncertainties": [
+          "The supplied file documents shared timed reads but does not show the database read or long-poll orchestration; cadence and missed-wakeup handling cannot be verified here.",
+          "No performance measurements or executed test results were supplied."
+        ],
+        "evidence": [
+          {
+            "path": "src/runtime/history_waits.rs",
+            "anchor": "state.committed = state.committed.max(Some(*sequence));",
+            "claim": "Published local commit sequences never decrease the known sequence.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/history_waits.rs",
+            "anchor": "pub(super) fn waited_runs(&self) -> Vec<String>",
+            "claim": "The registry exposes the active run IDs for a shared read.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/history_waits.rs",
+            "anchor": "pub(super) async fn timed(&self) -> tokio::sync::MutexGuard<'_, Option<Instant>>",
+            "claim": "The registry provides a serialized timed-read lock.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/runtime/history_waits.rs",
+            "anchor": "if waiters.count == 0 {\n            runs.remove(self.run_id);",
+            "claim": "Dropping the last waiter removes the run's registry entry.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057698-8S9dJo6AjvvEH6POhV9g",
+  "usage": {
+    "input_tokens": 11229,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 11226,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 11226
+      }
+    },
+    "output_tokens": 1142,
+    "output_tokens_details": {
+      "reasoning_tokens": 80
+    },
+    "total_tokens": 12371,
+    "cost": 0.0197455,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0197455,
+      "upstream_inference_input_cost": 0.0140355,
+      "upstream_inference_output_cost": 0.00571
+    }
+  },
+  "request_sha256": "9e5acc6acdbbead90de6005f9197221b1dd1d27cb3d1fa6c695b03a20a79b3de"
+}

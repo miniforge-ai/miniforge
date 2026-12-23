@@ -1,0 +1,130 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "otterolie-shipcard-baseline-regression-gate",
+        "repo": "otterolie/shipcard",
+        "commit": "647ae768f287c8314b782eaf048c52ae24d95fd5",
+        "title": "Baseline-relative audit regression gate",
+        "mechanism": "Compare saved and current full or brief reports, calculate score and page deltas, identify fixed and new issues, and return a pass/fail result with reasons for new issues or score drops.",
+        "benefit": "Supports incremental CI adoption by allowing existing issues while identifying newly introduced regressions.",
+        "conditions": [
+          "Persist a baseline and provide both reports with summary and pages fields.",
+          "Reports must use comparable page paths, issue codes and scoring conventions."
+        ],
+        "baggage": [
+          "Supplied repository metadata identifies the license as MIT.",
+          "The TypeScript module depends on project report and warning types."
+        ],
+        "uncertainties": [
+          "Validation checks only the top-level summary and pages shape; malformed nested data may produce errors or invalid comparisons.",
+          "Page issues are matched by path and code, so changes in severity or message alone are not new issues; info findings are ignored.",
+          "Page score comparisons skip pages marked noindex in either report; removed pages are reported but are not independently a failure reason.",
+          "CI wiring, baseline storage and behavior across differing report versions are not established by the supplied source."
+        ],
+        "evidence": [
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "const beforePages = new Map(before.pages.map((p) => [p.path, p]));",
+            "claim": "Pages are indexed by path for comparison.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "if (diff.regressedPages.length > 0) {",
+            "claim": "A page score regression contributes a baseline failure reason.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "const key = `${page.path}\\0${w.code}`;",
+            "claim": "Page issue identity uses path and warning code.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/audit/compare.ts",
+            "anchor": "if (diff.minScore.delta < 0) {",
+            "claim": "A drop in minimum score contributes a failure reason.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "otterolie-shipcard-ci-finding-renderers",
+        "repo": "otterolie/shipcard",
+        "commit": "647ae768f287c8314b782eaf048c52ae24d95fd5",
+        "title": "Audit findings rendered for CI and pull requests",
+        "mechanism": "Collect audit findings, map them to source files where possible, and render SARIF, GitHub Actions annotations, or a Markdown pull-request summary with optional baseline deltas and fixes.",
+        "benefit": "Makes the same audit findings available in machine-readable and reviewer-facing formats.",
+        "conditions": [
+          "Provide a full AuditReport and the project's supporting code for finding collection, file mapping and fix suggestions.",
+          "An external workflow must publish SARIF, emit annotations or post the rendered comment."
+        ],
+        "baggage": [
+          "Supplied repository metadata identifies the license as MIT.",
+          "The renderer imports Node path utilities and project-specific codes, fix suggestions, framework detection, types and URL utilities."
+        ],
+        "uncertainties": [
+          "The supplied renderer generates comment text but does not establish how a comment is created or updated.",
+          "Informational findings are omitted; SARIF locations use line 1 rather than an identified source line.",
+          "File mapping can fall back to the page path or report target, so locations may not identify the precise source.",
+          "Interoperability and runtime behavior are not verified by the supplied evidence."
+        ],
+        "evidence": [
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "export function renderSarif(report: AuditReport, options: CiRenderOptions = {}): SarifLog {",
+            "claim": "The module exposes a SARIF renderer.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "region: { startLine: 1 },",
+            "claim": "SARIF result locations use line 1.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "export function renderGithubAnnotations(",
+            "claim": "The module exposes a GitHub Actions annotation renderer.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/render/ci.ts",
+            "anchor": "const diff = options.diff ?? options.baseline?.diff;",
+            "claim": "The pull-request renderer can use a supplied diff or a baseline result's diff.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057711-kPV3zojZdsduAUyNtk2c",
+  "usage": {
+    "input_tokens": 7590,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7587,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 7587
+      }
+    },
+    "output_tokens": 1215,
+    "output_tokens_details": {
+      "reasoning_tokens": 93
+    },
+    "total_tokens": 8805,
+    "cost": 0.01556175,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01556175,
+      "upstream_inference_input_cost": 0.00948675,
+      "upstream_inference_output_cost": 0.006075
+    }
+  },
+  "request_sha256": "14e6ae6e775ab0811058ddfd5c8c82176450ef907d1eb1a59ec4584e0428b7b5"
+}

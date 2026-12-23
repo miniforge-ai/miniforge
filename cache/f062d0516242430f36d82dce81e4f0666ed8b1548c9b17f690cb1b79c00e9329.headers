@@ -1,0 +1,28 @@
+HTTP/2 200 
+date: Wed, 23 Dec 2026 20:27:41 GMT
+content-type: application/json; charset=utf-8
+content-length: 5162087
+cache-control: private, max-age=86400, s-maxage=86400
+vary: Accept, Authorization, Cookie, X-GitHub-OTP,Accept-Encoding, Accept, X-Requested-With
+etag: "e22d1d3532676dc3ce670c47b51fe41c46e7de6b4673a919109754faa8c7e208"
+last-modified: Wed, 23 Dec 2026 18:08:07 GMT
+x-github-media-type: github.v3; format=json
+x-accepted-github-permissions: contents=read
+x-github-api-version-selected: 2022-11-28
+access-control-expose-headers: ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning
+access-control-allow-origin: *
+strict-transport-security: max-age=31536000; includeSubdomains; preload
+x-frame-options: deny
+x-content-type-options: nosniff
+x-xss-protection: 0
+referrer-policy: origin-when-cross-origin, strict-origin-when-cross-origin
+content-security-policy: default-src 'none'
+server: github.com
+x-ratelimit-limit: 5000
+x-ratelimit-remaining: 4986
+x-ratelimit-reset: 1798061218
+x-ratelimit-used: 14
+x-ratelimit-resource: core
+x-github-request-id: 7040:14FB2D:13A6B79:1628020:6B2C2EBC
+x-github-edge-region: eastus
+

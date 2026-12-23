@@ -1,0 +1,59 @@
+{
+  "result": {
+    "matches": [
+      {
+        "id": "stanfordnlp-dspy-module-parallel-batch",
+        "existing_key": "7c2b89638fff84e86edcca1a",
+        "reason": "Same Module.batch conversion and delegation to Parallel with the same execution controls."
+      },
+      {
+        "id": "pantsbuild-pants-session-graph-polling",
+        "existing_key": "",
+        "reason": "Session-based root polling is distinct from the persisted graph invalidation mechanism."
+      },
+      {
+        "id": "pantsbuild-pants-delayed-remote-cache-speculation",
+        "existing_key": "6544d47df775fc053e1ad6f4",
+        "reason": "Same delayed race between remote cache lookup and execution, with fallback on a miss or read error."
+      },
+      {
+        "id": "dagster-io-dagster-quickstart-scheduled-asset-etl",
+        "existing_key": "7a83627ff18f695a99c715e8",
+        "reason": "Same scheduled, file-staged story and word-frequency asset pipeline with materialization previews."
+      },
+      {
+        "id": "dagster-io-dagster-python-asset-quality-checks",
+        "existing_key": "",
+        "reason": "DataFrame quality checks are distinct from the persisted freshness policies."
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798057771-vPHL8wqJPaBn52CcTcTi",
+  "usage": {
+    "input_tokens": 1394,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1391,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 1391
+      }
+    },
+    "output_tokens": 273,
+    "output_tokens_details": {
+      "reasoning_tokens": 30
+    },
+    "total_tokens": 1667,
+    "cost": 0.00310675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00310675,
+      "upstream_inference_input_cost": 0.00174175,
+      "upstream_inference_output_cost": 0.001365
+    }
+  },
+  "request_sha256": "c288d8c4903aeaa23ede716c5909eb527dd145d239ff5f060d214206a86d6ac1"
+}
