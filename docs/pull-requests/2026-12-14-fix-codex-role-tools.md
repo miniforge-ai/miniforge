@@ -44,11 +44,15 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
    5. Image generation is its own switch, and no tool grants it. Codex turns it on by
       default, and turning off image viewing leaves it on. Its tool sends the image files
       the model names to the provider, and writes the images it makes to disk.
+   6. Apps are their own switch too, and no tool grants them. Codex turns them on by
+      default and adds a hosted MCP server whose tools reach the apps connected to a
+      ChatGPT sign-in.
 5. The native Codex worker builds its launch from the same function, so it now names what
    it wants:
    1. Without a gateway it keeps every ability, as its environment confines it.
    2. The governed profile names a shell and writing. It turned sub-agents off with
       `--disable multi_agent`, which has no effect for `gpt-5.6-luna`. They are now off.
+      Its own `--disable apps` is gone: that switch now comes from the shared function.
 
 ### Decisions
 
@@ -82,14 +86,17 @@ before. Closes [issue 2969](https://github.com/miniforge-ai/miniforge/issues/296
 7. Image generation: Codex 0.177.3 lists `image_generation` as on by default. Its tool
    gate returns false first when the feature is off. The installed 0.179.0 accepts
    `--disable image_generation`; it exits on a feature it does not know.
+8. Apps: Codex 0.177.3 lists `apps` as on by default, and its MCP extension removes the
+   hosted `codex_apps` server when the feature is off. The installed 0.179.0 accepts
+   `--disable apps`.
 
 ## Known Limits
 
 1. Claude's hook also checks each command and path against the policy. Codex has no such
    check: the implementer and the tester can run any command that the sandbox allows.
 2. With a shell, those two can still read files past the context cache.
-3. The image tool was not run. Codex offers it only through an OpenAI sign-in that is not
-   on the free plan, and the fake model's provider has none.
+3. The image tool and the apps were not run. Codex offers them only through a ChatGPT
+   sign-in, the image tool only on a paid plan, and the fake model's provider has none.
 4. Miniforge still writes `.codex/config.toml`, which Codex still skips. Removing that
    touches files that PR 3033 changes, so it follows separately.
 

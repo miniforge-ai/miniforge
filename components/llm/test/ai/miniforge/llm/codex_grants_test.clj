@@ -37,6 +37,7 @@
   {:shell "shell_tool"
    :image "view_image"
    :image-generation "image_generation"
+   :apps "apps"
    :web "web_search=\"disabled\""
    :sub-agents "agents.enabled=false"
    :write "--sandbox=read-only"})

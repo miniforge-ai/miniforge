@@ -85,10 +85,13 @@
    ability. Writing has none: it is the sandbox mode (`codex-grant-args`).
    Image generation is a feature of its own, on by default and left on when
    viewing images is off. Its tool sends the image files the model names to
-   the provider, and writes the images it makes to disk."
+   the provider, and writes the images it makes to disk. Apps, also on by
+   default, add a hosted MCP server whose tools reach the apps connected to
+   a ChatGPT sign-in."
   (array-map :shell            ["--disable" "shell_tool"]
              :image            ["--disable" "view_image"]
              :image-generation ["--disable" "image_generation"]
+             :apps             ["--disable" "apps"]
              :web              ["-c" "web_search=\"disabled\""]
              :sub-agents       ["-c" "agents.enabled=false"]))
 

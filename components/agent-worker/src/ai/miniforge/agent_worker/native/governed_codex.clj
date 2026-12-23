@@ -49,7 +49,8 @@
 
 (def ^{:stratum 0} abilities
   "What the profile lets Codex do (`llm/codex-abilities`): no web search or
-   image generation, which the model provider would run, and no sub-agents."
+   image generation, which the model provider would run, no apps, and no
+   sub-agents."
   #{:shell :write})
 
 (defn ^{:stratum 0} base-url? [url]
@@ -68,7 +69,7 @@
 
 (defn ^{:stratum 1} args [url]
   (into ["--ignore-rules"
-         "--disable" "goals" "--disable" "apps" "--disable" "plugins"]
+         "--disable" "goals" "--disable" "plugins"]
         (mapcat (fn [[k v]] ["-c" (str k "=" (json/generate-string v))]))
         {"model_provider" "miniforge"
          "analytics.enabled" false
