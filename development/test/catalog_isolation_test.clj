@@ -24,6 +24,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(deftest ^{:stratum 0} resolve-system-ancestors-and-nonroot-worker
+  (is (= ["root:!:0:0:root:/root:/usr/sbin/nologin"
+          "worker:x:1001:1001:factory:/job/home:/bin/sh"]
+         (str/split-lines (isolation/accounts "1001"))))
+  (is (thrown? Exception (isolation/accounts "0"))))
+
 (deftest ^{:stratum 0} only-worker-gets-model-and-read-token
   (let [config {:job "/scratch/job" :bridge "/scratch/bridge" :uid "1001"
                 :cli "/tmp/usr/local/opt/ClojureTools" :jdk "/opt/hostedtoolcache/Java_Temurin/21"}

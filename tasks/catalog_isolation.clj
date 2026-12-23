@@ -40,20 +40,12 @@
      :jdk (System/getenv "JAVA_HOME")
      :cli (-> (fs/which "clojure") fs/canonicalize fs/parent fs/parent str)}))
 
-(defn ^{:stratum 0} initialize! [{:keys [job bridge uid]}]
-  (fs/create-dirs (fs/path job "home"))
-  (fs/create-dirs bridge)
-  (p/shell "cp" "-a" "." (str (fs/path job "source")))
-  (fs/copy "tasks/catalog_lint.clj" bridge)
-  (spit (str (fs/path bridge "passwd")) (str "worker:x:" uid ":" uid ":factory:/job/home:/bin/sh\n"))
-  ;; The frozen checkout uses bb -Sdeps for lint in both its gate and hooks.
-  ;; Route that exact command through the client. All other bb calls stay native.
-  (let [shim (str (fs/path bridge "bb"))]
-    (spit shim (str "#!/bin/sh\n"
-                    "if [ \"$1\" = -Sdeps ] && [ \"$4\" = stratum-lint.interface ]; then\n"
-                    "  exec /usr/local/bin/bb -cp /bridge -m catalog-lint \"$@\"\n"
-                    "fi\nexec /usr/local/bin/bb \"$@\"\n"))
-    (fs/set-posix-file-permissions shim "r-xr-xr-x")))
+(defn ^{:stratum 0} accounts [uid]
+  ;; Checkpoint protection checks ancestor ownership by name. Retain the
+  ;; identity of / and /tmp without importing any runner accounts.
+  (lint/check! (re-matches #"[1-9][0-9]*" uid))
+  (str "root:!:0:0:root:/root:/usr/sbin/nologin\n"
+       "worker:x:" uid ":" uid ":factory:/job/home:/bin/sh\n"))
 
 (defn ^{:stratum 0} export! [job output]
   ;; Containers have exited. Accept direct regular files only, never a worker
@@ -73,6 +65,22 @@
       (recur (dec remaining)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} initialize! [{:keys [job bridge uid]}]
+  (fs/create-dirs (fs/path job "home"))
+  (doseq [dir [job (fs/path job "home")]] (fs/set-posix-file-permissions dir "rwx------"))
+  (fs/create-dirs bridge)
+  (p/shell "cp" "-a" "." (str (fs/path job "source")))
+  (fs/copy "tasks/catalog_lint.clj" bridge)
+  (spit (str (fs/path bridge "passwd")) (accounts uid))
+  ;; The frozen checkout uses bb -Sdeps for lint in both its gate and hooks.
+  ;; Route that exact command through the client. All other bb calls stay native.
+  (let [shim (str (fs/path bridge "bb"))]
+    (spit shim (str "#!/bin/sh\n"
+                    "if [ \"$1\" = -Sdeps ] && [ \"$4\" = stratum-lint.interface ]; then\n"
+                    "  exec /usr/local/bin/bb -cp /bridge -m catalog-lint \"$@\"\n"
+                    "fi\nexec /usr/local/bin/bb \"$@\"\n"))
+    (fs/set-posix-file-permissions shim "r-xr-xr-x")))
 
 (defn ^{:stratum 1} inspector [{:keys [bridge uid]} tool]
   ;; The host never parses worker messages or reads the linter's scratch files.

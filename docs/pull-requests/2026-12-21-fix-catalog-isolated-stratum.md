@@ -34,6 +34,11 @@ its existing tool command.
   reached the commit hook but Java could not find trusted roots in the
   container. Run the workspace check before supplying model credentials so
   dependency resolution also exercises Java's TLS configuration.
+- Keep a locked root entry in the worker's account file so the existing
+  checkpoint checks can identify system directories. The [next signing
+  preview](https://github.com/miniforge-ai/miniforge/actions/runs/51463264285)
+  passed the Java check but rejected the owner of `/`. The worker still runs
+  under its own nonzero ID. Its job and home directories are owner-only.
 - Route the pinned `bb -Sdeps` lint invocation through a client. Check the
   dependency map and retain both autofix and plain checks. Leave all other
   invocations alone. The server accepts up to 64 file bodies per request and
