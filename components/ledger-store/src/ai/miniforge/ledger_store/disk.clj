@@ -95,13 +95,17 @@
     (catch NoSuchFileException _ nil)))
 
 (defn ^{:stratum 0} missing?
-  "Whether `file` is known not to exist. False when the lookup fails, so a
-   store that cannot be reached is never taken for an empty one. The stores
-   remove a record only to undo a key's first write, and replace one in a
-   single move. A missing record therefore means that no acknowledged write
-   exists, and a read can say so without the key's lock."
+  "Whether `file` is known not to exist. False when the lookup fails or a
+   file stands where one of its directories should, so a store that cannot
+   be reached is never taken for an empty one. (Java 25 calls a path under
+   a file missing; Java 21 does not.) The stores remove a record only to
+   undo a key's first write, and replace one in a single move. A missing
+   record therefore means that no acknowledged write exists, and a read can
+   say so without the key's lock."
   [^File file]
-  (Files/notExists (.toPath file) (into-array LinkOption [])))
+  (let [parent (.getParentFile file)]
+    (and (Files/notExists (.toPath file) (into-array LinkOption []))
+         (or (nil? parent) (.isDirectory parent) (recur parent)))))
 
 (defn- ^{:stratum 0} directory-files
   "The files in `dir`, or none only when it does not exist; a directory
@@ -380,11 +384,13 @@
   [^File file value]
   (let [target (.getAbsoluteFile file)
         placed? (volatile! false)
-        published (with-io-failure :write target
-                    #(if-let [bytes (lossless-bytes value)]
-                       (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes)
-                                          (partial linked-noting! placed?))
-                       (unavailable :encode target :ledger/round-trip-mismatch)))]
+        encoded (with-io-failure :encode target
+                  #(or (lossless-bytes value) (unavailable :encode target :ledger/round-trip-mismatch)))
+        published (if (anomaly/anomaly? encoded)
+                    encoded
+                    (with-io-failure :write target
+                      #(written-via-temp! (.getParentFile target) target encoded (bytes-digest encoded)
+                                          (partial linked-noting! placed?))))]
     (if (and (anomaly/anomaly? published) @placed?)
       (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target)))
       published)))

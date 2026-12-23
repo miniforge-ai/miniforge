@@ -94,12 +94,12 @@ function postWorkflowCommand(workflowId, command) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command: command })
   })
-  .then(r => r.json().then(data => {
-    if (!r.ok) {
-      throw new Error(apiErrorMessage(data, 'HTTP ' + r.status));
+  .then(r => signInOr(r, (res) => res.json().then(data => {
+    if (!res.ok) {
+      throw new Error(apiErrorMessage(data, 'HTTP ' + res.status));
     }
     return data;
-  }))
+  })))
   .then(data => {
     showToast(t('toast/intervention-requested', { command }), 'info', 3000);
     console.log('Intervention requested:', data);
@@ -110,10 +110,10 @@ function postWorkflowCommand(workflowId, command) {
   });
 }
 
+// Every refreshing panel listens with `hx-trigger="refresh from:body"`, so
+// one event on body reaches them all. A second one queues a second request
+// per panel behind the first.
 function dispatchRefresh() {
-  if (window.htmx && typeof window.htmx.trigger === 'function') {
-    window.htmx.trigger(document.body, 'refresh');
-  }
   document.body.dispatchEvent(new CustomEvent('refresh'));
 }
 
@@ -185,8 +185,23 @@ function scheduleWorkflowRefresh(workflowId, delay = 200) {
   }, delay));
 }
 
+// With operator login on, a request whose session has expired gets a 401
+// naming the login page in HX-Redirect. htmx follows it for its own
+// requests; follow it for fetch too, and leave the request unsettled while
+// the page navigates. Only a same-origin target is followed. Any other
+// response goes to `read`.
+function signInOr(response, read) {
+  const target = response.status === 401 && response.headers.get('HX-Redirect');
+  const url = target && new URL(target, window.location.href);
+  if (url && url.origin === window.location.origin) {
+    window.location.assign(url.href);
+    return new Promise(() => {});
+  }
+  return read(response);
+}
+
 function postJson(url) {
-  return fetch(url, { method: 'POST' }).then((r) => r.json());
+  return fetch(url, { method: 'POST' }).then((r) => signInOr(r, (res) => res.json()));
 }
 
 // Error bodies come in three shapes: an anomaly, {error: {message}}; the
@@ -435,6 +450,20 @@ function dispatchAction(actions, event) {
 
 document.addEventListener('click', (event) => dispatchAction(clickActions, event));
 document.addEventListener('change', (event) => dispatchAction(changeActions, event));
+
+// A panel marked data-hold-refresh skips its request while one of its
+// data-refresh-holder elements is open: swapping the panel would close the
+// card the operator is reading.
+function holdsRefresh(panel) {
+  return panel.matches('[data-hold-refresh]')
+    && panel.querySelector('[data-refresh-holder][open]') !== null;
+}
+
+document.addEventListener('htmx:beforeRequest', (event) => {
+  if (holdsRefresh(event.detail.elt)) {
+    event.preventDefault();
+  }
+});
 
 // WebSocket connection management
 let ws = null;

@@ -110,8 +110,9 @@
         criteria (:task/acceptance-criteria input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
-               ;; review scopes to the same files. A non-empty collection
+               ;; (its spec's scope when the task lists none) and acceptance
+               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
+               ;; to the same files. A non-empty collection
                ;; (or, for criteria, a lone string) is passed as given: the
                ;; implementer prompt cleans both before rendering them. A
                ;; hand-written plan's scalar, such as a keyword, is not
@@ -167,7 +168,7 @@
         network-dropped? (and (= :error agent-status)
                               (implement-result/network-drop-in-result? result))
         ;; PR-C of phase-timeout stack: companion to network-dropped?.
-        ;; Stream-idle / stagnation / hard-limit timeouts from the
+        ;; Stream-idle / hard-limit timeouts from the
         ;; implementer LLM call. Retriable from the persisted
         ;; checkpoint up to the iteration budget (same recovery shape
         ;; as network-dropped); after budget exhaustion the verdict
@@ -177,9 +178,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
-        ;; A turn cut before the agent finished (--max-turns or the
-        ;; :max-total ceiling). enter-implement did not curate it, so
-        ;; nothing was promoted; the turn is retried like a stall.
+        ;; A turn cut before the agent finished (--max-turns, the
+        ;; :max-total ceiling, or an exception). enter-implement did not
+        ;; curate it, so nothing was promoted; the turn is retried like a
+        ;; stall.
         turn-cut? (implement-result/turn-cut-in-result? result)
         ;; Curator's empty-diff verdict: the implementer wrote no files to the
         ;; environment. Retrying with the same prompt won't change that — the
@@ -272,7 +274,7 @@
                   ;; Backend timeout (PR-C of phase-timeout stack):
                   ;; companion to network-dropped — same iteration-
                   ;; budget retry shape, fires when the implementer's
-                  ;; LLM call hit stream-idle / stagnation / hard-limit
+                  ;; LLM call hit stream-idle / hard-limit
                   ;; for max-iterations consecutive cycles. Terminal:
                   ;; retrying would just hit the same slow provider
                   ;; on the next pass. The FSM's `:verdict/terminal?`
@@ -292,12 +294,17 @@
 
                   :else
                   :exhausted)
+        termination (phase-terminal/derive-termination-reason
+                      result (merge watchdog-state {:rate-limited? rate-limited?}))
         updated-ctx (cond-> ctx
                       true
                       (-> (assoc-in [:phase :ended-at] end-time)
                           (assoc-in [:phase :duration-ms] duration-ms)
                           (assoc-in [:phase :status] phase-status)
-                          (assoc-in [:phase :metrics] metrics))
+                          (assoc-in [:phase :metrics] metrics)
+                          ;; The runner's :workflow/phase-completed reads the
+                          ;; termination reason from the phase map.
+                          (update :phase merge termination))
                       verdict
                       (-> (assoc-in [:phase :verdict] verdict)
                           (assoc-in [:phase :result :output :phase/verdict] verdict)))
@@ -342,14 +349,12 @@
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
             (assoc-in [:phase :skipped-reason] :already-implemented))]
-      ;; Emit phase-completed telemetry with termination reason
-      (phase/emit-phase-completed! final-ctx :implement
+      (phase/emit-phase-milestone! final-ctx :implement
         (merge {:outcome     (phase/outcome result
                                             (contains? #{:completed :already-implemented} phase-status))
                 :duration-ms duration-ms
                 :tokens      (get metrics :tokens 0)}
-               (phase-terminal/derive-termination-reason
-                 result (merge watchdog-state {:rate-limited? rate-limited?}))))
+               termination))
       final-ctx)))
 
 (defn ^{:stratum 1} enter-implement
@@ -431,13 +436,20 @@
         _ (when stalled? (Thread/interrupted))
         ;; A cancelled agent turn gets no curator; a turn that succeeded keeps its work.
         cancelled-turn? (and (run-control/run-stopped? ctx) (response/error? impl-result))
-        ;; A turn cut before the agent finished (--max-turns or the
-        ;; :max-total ceiling) gets no curator either: it would collect the
-        ;; partial files and promote them. The implementer's error stands,
+        ;; A turn cut before the agent finished (--max-turns, the
+        ;; :max-total ceiling, or an exception) gets no curator either: it
+        ;; would collect the partial files and promote them, with earlier
+        ;; rounds' files. The implementer's error stands,
         ;; and leave-implement retries the turn within the iteration budget.
         turn-cut? (implement-result/turn-cut-in-result? impl-result)
         ;; Nor a network drop or backend timeout: its files may be mid-write.
         infra-timeout? (implement-result/infra-timeout-in-result? impl-result)
+        ;; Nor a turn the session check stopped: its curator would run git
+        ;; on what the session left.
+        session-stopped? (implement-result/session-stopped-in-result? impl-result)
+        ;; Nor a failed call that wrote nothing: the curator would promote
+        ;; the task's tree, which holds only earlier rounds' files.
+        wrote-nothing? (implement-result/wrote-nothing-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -446,7 +458,7 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (if (or cancelled-turn? turn-cut? infra-timeout?)
+        (if (or cancelled-turn? turn-cut? infra-timeout? session-stopped? wrote-nothing?)
           impl-result
           (try
             (agent/curate-implement-output
@@ -525,8 +537,9 @@
                  ;; gates treat it as RETRIABLE rather than terminal.
                  stalled?
                  (assoc-in impl-result [:error :data :code] :agent-stalled)
-                 ;; Cut turn or infra timeout: not curated, so the agent's error stands.
-                 (or turn-cut? infra-timeout?)
+                 ;; Cut turn, infra timeout, or a failed call that wrote
+                 ;; nothing: not curated, so the agent's error stands.
+                 (or turn-cut? infra-timeout? wrote-nothing?)
                  impl-result
                  ;; Curator found files — use its artifact, even if the
                  ;; implementer reported error. Merge implementer metrics through.

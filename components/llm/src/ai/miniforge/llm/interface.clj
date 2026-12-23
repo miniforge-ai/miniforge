@@ -168,9 +168,10 @@
               (backend-where :provider (keyword prefix)))))))
 
 (defn ^{:stratum 0} client-backend
-  "Return the backend keyword configured for an LLM client."
+  "Return the backend keyword configured for an LLM client, or nil when
+   `client` is not an LLMClient."
   [client]
-  (when client
+  (when (satisfies? p/LLMClient client)
     (-> client
         p/get-config
         :backend)))
@@ -225,8 +226,11 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
-   Each output reaches the client as the Claude CLI's result object, the
-   way a buffered call reads it.
+   Each output reaches the client as the Claude CLI's result object: a
+   buffered call reads it as its output, a streamed call as its one stream
+   line, and both take the outputs in turn. A mock client starts no
+   process on either path, so it does not carry the mark a config that
+   requires governed execution gives `create-client`'s clients.
 
    Example:
      (mock-client {:output \"Hello!\"})
@@ -236,7 +240,10 @@
                   (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
                   (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
                                      :exit exit))]
-    (records/create-client {:backend :claude :exec-fn exec-fn})))
+    (update (records/create-client {:backend :claude
+                                    :exec-fn exec-fn
+                                    :stream-exec-fn (completion/mock-stream-exec-fn exec-fn)})
+            :config dissoc :require-governed?)))
 
 ;; Completion API
 (defn ^{:stratum 0} complete
@@ -249,6 +256,9 @@
      - :messages  - Vector of message maps [{:role \"user\" :content \"...\"}]
      - :system    - Optional system prompt string
      - :max-tokens - Optional max tokens (claude backend only)
+     - :effort  - Optional reasoning effort (:low, :medium, :high, ...);
+                  the claude and codex backends pass it to their CLI,
+                  other backends ignore it
 
    Returns:
    - On success: {:success true :content \"...\" :usage {...}}
@@ -324,15 +334,13 @@
   "Create a progress monitor for tracking workflow activity.
 
    Options:
-   - :stagnation-threshold-ms - Time without progress before stagnation (default: 120000ms)
    - :max-total-ms - Hard timeout limit (default: 600000ms)
    - :min-activity-interval-ms - Minimum time between activities (default: 5000ms)
 
    Returns: Atom containing monitor state.
 
    Example:
-     (create-progress-monitor {:stagnation-threshold-ms 60000
-                               :max-total-ms 300000})"
+     (create-progress-monitor {:max-total-ms 300000})"
   [opts]
   (pm/create-progress-monitor opts))
 
@@ -369,8 +377,8 @@
    - monitor - Progress monitor atom
 
    Returns:
-   - nil if still making progress
-   - {:type :stagnation|:hard-limit
+   - nil while within the hard limit (:max-total-ms)
+   - {:type :hard-limit
       :message \"...\"
       :elapsed-ms ...
       :stats {...}} if timed out
@@ -500,11 +508,20 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors.
-   A client built with it keeps the system prompt in argv, not in a temp
-   file the capsule need not see. Its metadata marks it as a capsule exec
-   function, so a caller that wraps it must keep that metadata."
+  "An exec function that runs each buffered agent CLI call in a task
+   capsule, given a capsule map {:executor :env-id :workdir :execute!
+   :copy-to!} (the executor's own functions, passed in). A client built
+   with it keeps the system prompt in argv, not in a temp file the capsule
+   need not see. Its metadata marks it as a capsule exec function, so a
+   caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "The streaming counterpart of `capsule-exec-fn`, for a client's
+   :stream-exec-fn. Its capsule map carries :exec-argv and :copy-to!: the
+   host runs only the executor's exec argv (`podman exec`, `kubectl exec`)
+   and reads its output, and the CLI runs in the capsule."
+  impl/capsule-stream-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.
 ;; See ai.miniforge.llm.cost for the table and the arithmetic; this

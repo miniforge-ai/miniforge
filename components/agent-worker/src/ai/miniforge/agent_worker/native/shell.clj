@@ -198,25 +198,34 @@
    The wrapper ignores TERM until its identity is recorded and sent, so no
    cancel can stop it unrecorded. It sends the identity itself, since the
    harness can write or delete the file, and ignores PIPE so a dead call
-   cannot stop it."
-  [workdir dir staging argv]
-  (let [pid-file (turn-file dir launch-pid)
-        mark (quote-arg (turn-file dir cancel-mark))
-        wrapper (str "c=0; trap \"\" TERM PIPE; read -r t < /proc/$$/stat && r=$(set -- ${t##*) }; echo \"$$.${20}\") || exit 1; "
-                     "echo \"$r\" > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
-                     " " (quote-arg pid-file) " || exit 1; echo \"$r\"; exec > /dev/null; trap c=1 TERM; trap - PIPE; "
-                     "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
-                     "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
-                     " > " (quote-arg (turn-file dir "out.jsonl"))
-                     " 2> " (quote-arg (turn-file dir "err.log"))
-                     "; echo $? > " (quote-arg (turn-file dir "exit")))
-        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
-        release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
-    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
-         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then export " (quote-arg (turn-mark dir)) "; p=$("
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null &); if [ -n \"$p\" ] || [ -e "
-         (quote-arg pid-file) " ]; then echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
-         discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
-         " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))
+   cannot stop it.
+   With `credential-env`, the line's input is a credential on one line. Only
+   the harness gets it, as that environment variable; every other command
+   runs with the descriptor that carries it closed."
+  ([workdir dir staging argv] (launch-script workdir dir staging argv nil))
+  ([workdir dir staging argv credential-env]
+   (let [close-secret (when credential-env " 3<&-")
+         pid-file (turn-file dir launch-pid)
+         mark (quote-arg (turn-file dir cancel-mark))
+         wrapper (str (when credential-env "unset mf_model_token; IFS= read -r mf_model_token || exit 1; exec </dev/null; ")
+                      "c=0; trap \"\" TERM PIPE; read -r t < /proc/$$/stat && r=$(set -- ${t##*) }; echo \"$$.${20}\") || exit 1; "
+                      "echo \"$r\" > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
+                      " " (quote-arg pid-file) " || exit 1; echo \"$r\"; exec > /dev/null; trap c=1 TERM; trap - PIPE; "
+                      "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
+                      "[ \"$c\" = 1 ] && exit " sigterm-exit "; " (when credential-env (str credential-env "=\"$mf_model_token\" "))
+                      "exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
+                      " > " (quote-arg (turn-file dir "out.jsonl"))
+                      " 2> " (quote-arg (turn-file dir "err.log"))
+                      "; result=$?; " (when credential-env "unset mf_model_token; ")
+                      "echo \"$result\" > " (quote-arg (turn-file dir "exit")))
+         discard (str "rm -f " (quote-arg staging) "/*" close-secret "; rmdir " (quote-arg staging) " 2>/dev/null" close-secret "; ")
+         release (str "rmdir " (quote-arg (turn-file dir "launch")) close-secret "; exit 1")]
+     (str (when credential-env (str "exec 3<&0 0</dev/null; unset " credential-env " mf_model_token; "))
+          "export " (quote-arg (turn-mark dir)) "; cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null" close-secret "; then if mv "
+          (quote-arg staging) "/* " (quote-arg dir) close-secret " && rmdir " (quote-arg staging) close-secret "; then p=$("
+          (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null " (when credential-env "<&3 3<&- ")
+          "&); if [ -n \"$p\" ] || [ -e " (quote-arg pid-file) " ]; then echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new"))
+          close-secret "; " release "; fi; else " discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
+          " 2>/dev/null" close-secret ") || exit " claimed-exit "; echo \"$p claimed\"; fi"))))
 
 (comment (status-script "/work/.miniforge/worker/1-1" "4242.100"))

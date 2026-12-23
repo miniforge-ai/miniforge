@@ -5,7 +5,7 @@
   "Helpers for the runtime signing key: generation, parsing, and the
    ownership and permissions that keep it owner-only."
   (:require
-   [ai.miniforge.runtime-signing.hmac :as hmac]
+   [ai.miniforge.runtime-signing.mac :as mac]
    [clojure.string :as str])
   (:import
    [java.io File]
@@ -99,7 +99,7 @@
   []
   (let [key-bytes (byte-array key-length)]
     (.nextBytes (SecureRandom.) key-bytes)
-    (hmac/hex key-bytes)))
+    (mac/hex key-bytes)))
 
 (defn ^{:stratum 1} exposed?
   "True when someone other than `owner` owns the file at `path`, or

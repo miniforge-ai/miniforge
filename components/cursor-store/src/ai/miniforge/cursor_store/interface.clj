@@ -5,9 +5,8 @@
      <pipeline-dir>/.cursors/<pipeline-filename>
 
    The on-disk map is keyed by [stage-name schema-name] — the only
-   identity a cursor entry carries that survives between runs. Both
-   `:stage/id` and `:stage/connector-ref` are freshly generated UUIDs
-   on every run (see `store/normalize-for-storage`).
+   identity of a stage that a cursor entry carries and that depends on
+   the pipeline alone (see `store/normalize-for-storage`).
 
    That key is this store's own; nothing downstream reads it directly.
    `pipeline-runner`'s prior-cursor resolves a stage's cursor by the

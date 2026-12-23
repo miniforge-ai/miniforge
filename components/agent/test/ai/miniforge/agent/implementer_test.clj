@@ -91,6 +91,42 @@
    :artifact-path "/tmp/miniforge-artifact-test/artifact.edn"
    :pre-session-snapshot pre-session-snapshot})
 
+(defn- ^{:stratum 0} llm-error-response
+  "Create a mock failed LLM response carrying `error`."
+  [error]
+  {:success false
+   :error error})
+
+(defn- ^{:stratum 0} created-file
+  [path content]
+  {:path path :content content :action :create})
+
+(defn- ^{:stratum 0} collected-artifact
+  "The artifact shape `file-artifacts/synthetic-artifact` builds from `files`."
+  [files]
+  {:code/files files
+   :code/summary "files collected from agent working directory (no MCP submit)"
+   :code/language "clojure"
+   :code/tests-needed? true})
+
+(defn- ^{:stratum 0} invoke-with-collected-files
+  "Run `invoke-with-llm` in `session` with `chat-fn` as the LLM call.
+   `written` is what the session-scoped collector returns (the files this
+   session wrote); `task-change` is what the promoted collector returns
+   (every file changed since the task base)."
+  [session logger chat-fn written task-change]
+  (with-redefs [artifact-session/create-session! (constantly session)
+                artifact-session/write-mcp-config! identity
+                artifact-session/read-artifact (constantly nil)
+                artifact-session/read-context-misses (constantly nil)
+                artifact-session/cleanup-session! (constantly nil)
+                budget/resolve-cost-budget-usd (constantly 1.0)
+                llm/chat chat-fn
+                file-artifacts/collect-written-files (constantly written)
+                file-artifacts/collect-worktree-files (constantly task-change)]
+    (@#'implementer/invoke-with-llm
+     nil "prompt" "system" {} {} nil logger [] {})))
+
 (defn- ^{:stratum 0} find-log-entry
   "Find a specific event in collected log entries."
   [entries event]
@@ -115,7 +151,6 @@
           agent (implementer/create-implementer {:logger logger})]
       (is (some? (:logger agent))))))
 
-;------------------------------------------------------------------------------ Layer 3b
 ;; Session checkpoint — iter-24 regression
 (deftest ^{:stratum 0} session-checkpoint-is-stored-under-gitignored-directory
   (testing "the checkpoint lives under .miniforge/, not at the worktree root"
@@ -627,6 +662,63 @@
                :action :create}]
              (get-in result [:output :code/files])))))
 
+  (testing "a failed call that wrote nothing is not promoted with earlier rounds' files"
+    ;; A refused redirect-round call; the task's tree still holds earlier rounds' files.
+    (let [[logger entries] (log/collecting-logger {:min-level :trace})
+          earlier-file (created-file "src/earlier_round.clj" "(ns earlier-round)")
+          earlier-rounds (collected-artifact [earlier-file])
+          refused (llm-error-response {:type "cli_error"
+                                       :message "usage limit notice"
+                                       :stdout "usage limit notice"})
+          chat-calls (atom 0)
+          refuse-call (fn [& _] (swap! chat-calls inc) refused)
+          result (invoke-with-collected-files (session-map) logger refuse-call
+                                              nil earlier-rounds)]
+      (is (response/error? result))
+      (is (true? (get-in result [:error :data :implementer/wrote-nothing?]))
+          "the phase's curator must not promote the task's tree either")
+      (is (nil? (get-in result [:output :code/files])))
+      (is (= 2 @chat-calls) "the submission-recovery turn ran and was refused too")
+      (is (nil? (find-log-entry entries :implementer/file-artifact-fallback)))))
+
+  (testing "a failed call whose recovery turn throws keeps the exception's class"
+    ;; The recovery turn stops before it finishes (an interrupt, a read
+    ;; failure). The phase reads `:exception/class` as a cut turn, which
+    ;; keeps its curator off the task's tree.
+    (let [[logger _] (log/collecting-logger {:min-level :trace})
+          earlier-rounds (collected-artifact
+                          [(created-file "src/earlier_round.clj" "(ns earlier-round)")])
+          refused (llm-error-response {:type "cli_error"
+                                       :message "usage limit notice"
+                                       :stdout "usage limit notice"})
+          chat-calls (atom 0)
+          refuse-then-throw (fn [& _]
+                              (if (= 1 (swap! chat-calls inc))
+                                refused
+                                (throw (ex-info "recovery interrupted" {}))))
+          result (invoke-with-collected-files (session-map) logger refuse-then-throw
+                                              nil earlier-rounds)]
+      (is (response/error? result))
+      (is (= 2 @chat-calls) "the submission-recovery turn ran and threw")
+      (is (= "clojure.lang.ExceptionInfo" (get-in result [:error :data :exception/class]))
+          "the phase's curator must not promote the task's tree")
+      (is (nil? (get-in result [:output :code/files])))))
+
+  (testing "a failed call that wrote files is promoted with the task's whole change"
+    (let [[logger _] (log/collecting-logger {:min-level :trace})
+          earlier-file (created-file "src/earlier_round.clj" "(ns earlier-round)")
+          this-file (created-file "src/this_round.clj" "(ns this-round)")
+          written (collected-artifact [this-file])
+          task-change (collected-artifact [earlier-file this-file])
+          timed-out (llm-error-response {:type "adaptive_timeout"
+                                         :message "Adaptive timeout: stream-idle"
+                                         :timeout {:type :stream-idle}})
+          result (invoke-with-collected-files (session-map) logger (constantly timed-out)
+                                              written task-change)]
+      (is (response/success? result))
+      (is (= ["src/earlier_round.clj" "src/this_round.clj"]
+             (mapv :path (get-in result [:output :code/files]))))))
+
   (testing "LLM error preserves :type + timeout shape in :data for diagnostics"
     ;; Iter 20 parity: the planner error path forwards llm-error as
     ;; :data. Same here so mf events show names the real failure
@@ -1069,8 +1161,8 @@
 (deftest ^{:stratum 1} implementer-stream-idle-cut-keeps-file-promotion-test
   (testing "a stream-idle after successful writes still promotes the files (iter-20 precedence)"
     ;; Only :max-total refuses promotion: there the client cut a turn that
-    ;; was still writing. Stream-idle / stagnation mean the model finished
-    ;; and hung, so the work on disk is the work.
+    ;; was still writing. Stream-idle means the model finished and hung,
+    ;; so the work on disk is the work.
     (let [[logger _] (log/collecting-logger {:min-level :trace})
           fallback-artifact {:code/files [{:path "src/done.clj"
                                            :content "(ns done)"

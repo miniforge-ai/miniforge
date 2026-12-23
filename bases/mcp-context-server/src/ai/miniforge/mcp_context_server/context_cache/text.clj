@@ -29,11 +29,17 @@
 
 (defn ^{:stratum 0} apply-offset-limit
   "Apply line-based offset and limit to content string.
-   offset is 0-based line index; limit is max lines to return."
+   offset is the 1-based number of the first line to return, as in the Read
+   tool context_read replaces; nil, 0 and 1 all start at the first line.
+   limit is max lines to return.
+
+   An agent passes offset 1 to read a file from its top. Read as a 0-based
+   index, that dropped the file's first line, and an agent that wrote the
+   file back from that read deleted the line."
   [content offset limit]
-  (let [lines (str/split-lines (or content ""))
-        offset (or offset 0)
-        sliced (drop offset lines)
+  (let [lines   (str/split-lines (or content ""))
+        skipped (max 0 (dec (or offset 0)))
+        sliced  (drop skipped lines)
         limited (if limit (take limit sliced) sliced)]
     (str/join "\n" limited)))
 

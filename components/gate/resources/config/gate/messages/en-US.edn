@@ -107,6 +107,14 @@
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
 
+  ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
+  :lint/base-findings
+  "The repository's {linter} check reports findings on files this change touches, but the task's base commit reports each of them at least as often, so they do not block this change:\n{output}"
+
+  ;; Lint gate — the base's own findings, after the ones it lacks
+  :lint/base-had
+  "The task's base commit already reports these on the same files. They do not block; only the findings above, which the base lacks, do:\n{output}"
+
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
   "Review not approved (decision={decision})"
@@ -180,6 +188,10 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings on code the change left as the base had it
+  :policy-pack/pre-existing
+  "Already in the base, on lines this change leaves alone, so not blocking: {message} ({sites})"
+
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor
   "Graded minor by the judge, so not blocking: {message} ({sites})"
@@ -222,6 +234,10 @@
 
   ;; Tests-pass gate — the change-aware test runner reported nothing to test
   :tests-pass/nothing-to-test "The test runner reported nothing to test for this change; no test ran"
+
+  ;; Tests-pass gate — the task was reported already done and no test ran
+  :tests-pass/claim-untested
+  "The task was reported already done, but the test runner ran no test for it. Add tests that show each acceptance criterion holds; another already-done report is not accepted"
 
   ;; Format capability — artifact content differs from its formatted form
   :format/not-formatted

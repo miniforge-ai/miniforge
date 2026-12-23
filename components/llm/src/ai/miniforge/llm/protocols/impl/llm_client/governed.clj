@@ -26,6 +26,14 @@
   [client]
   (true? (get-in client [:config :governed?])))
 
+(defn ^{:stratum 0} config-requires-governed?
+  "True when `client` was made under a user config that requires governed
+   execution ([:execution :require-governed?]). Such a client refuses to
+   start its agent CLI on the host, as a governed one does, also for a
+   command that is not a run (`mf tui`, `mf web`, `mf scan --semantic`)."
+  [client]
+  (true? (get-in client [:config :require-governed?])))
+
 (defn- ^{:stratum 0} cli-backend?
   "True when `backend` runs an agent CLI; an HTTP backend starts no process."
   [backend]
@@ -50,20 +58,24 @@
   "The failed response for a call a governed client must not make, or nil.
    A governed client's call on a CLI backend is refused when any exec
    function it may use (`exec-paths`) is not a task-capsule one
-   (`completion/capsule-exec?`); `exec-paths` says why each counts. nil
-   for a client that is not governed, an HTTP backend, or a call whose
-   every exec function runs in the capsule.
+   (`completion/capsule-exec?`); `exec-paths` says why each counts. A
+   client made under a config that requires governed execution
+   (`config-requires-governed?`) is refused the same way, with a message
+   naming the config. nil for a client that is neither, an HTTP backend,
+   or a call whose every exec function runs in the capsule.
    Callers check before the call, so a refused call starts no process,
    writes no system-prompt file and adds nothing to the usage ledger."
   [client streaming?]
-  (let [backend (get-in client [:config :backend])]
-    (when (and (governed? client)
+  (let [backend     (get-in client [:config :backend])
+        message-key (cond
+                      (governed? client)                  :client.system/host-exec-refused
+                      (config-requires-governed? client) :client.system/host-cli-config-refused)]
+    (when (and message-key
                (cli-backend? backend)
                (not-every? completion/capsule-exec? (exec-paths client streaming?)))
       (responses/llm-error :anomalies.llm/host-exec-refused
                            "host_exec_refused"
-                           (msg/t :client.system/host-exec-refused
-                                  {:backend (name backend)})))))
+                           (msg/t message-key {:backend (name backend)})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

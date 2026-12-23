@@ -93,9 +93,15 @@
         _ (state/verify-source! root config)
         ledger (:ledger (state/snapshot root config))
         record (state/checked [:map [:id :string]] (first (filter #(= (:id opts) (:id %)) (:attempts ledger))))
-        outcome (if (= "running" (:status record))
-                  (publisher/publish! config source record (state/json-file (:result opts) nil) (:bundle opts))
-                  record)]
+        signed (volatile! (:signed_head record))
+        checkpoint! (fn [sha]
+                      ;; The remote can accept a checkpoint even if its response never arrives.
+                      (vreset! signed sha)
+                      (state/persist! root config (attempt/record-attempt ledger (assoc record :signed_head sha))))
+        observed (if (= "running" (:status record))
+                   (publisher/publish! config source record (state/json-file (:result opts) nil) (:bundle opts) checkpoint!)
+                   record)
+        outcome (cond-> observed @signed (assoc :signed_head @signed))]
     (runtime/save! root config (attempt/record-attempt ledger outcome) outcome)
     (when (and (= "pr_open" (:status outcome)) (not= "pr_open" (:status record)))
       (published! root source config outcome))
@@ -112,8 +118,9 @@
         snapshot (state/snapshot root config)
         operations (effects root source config (:request opts))
         replay-opts (assoc opts :run-url (get (System/getenv) "OSS_RUN_URL" ""))
-        record (if (str/blank? (:retry-id opts))
-                 (cycle/turn! operations config snapshot)
-                 (retry/retry! operations config snapshot replay-opts))]
+        record (cond
+                 (not (str/blank? (:fresh-after-id opts))) (retry/fresh! operations config snapshot replay-opts)
+                 (not (str/blank? (:retry-id opts))) (retry/retry! operations config snapshot replay-opts)
+                 :else (cycle/turn! operations config snapshot))]
     (write-outputs! record)
     (println (json/generate-string record))))

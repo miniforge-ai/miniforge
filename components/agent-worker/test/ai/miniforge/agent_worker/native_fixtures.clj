@@ -50,10 +50,6 @@
   "The identity `launched!` records."
   "4343.100")
 
-(def ^{:stratum 0} launch-line
-  "What only a launch line holds: the wrapper started in the background."
-  "2>/dev/null &); if [ ")
-
 (def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
 
 (def ^{:stratum 0} second-turn-dir "/work/.miniforge/worker/1-2")
@@ -98,7 +94,7 @@
     (cond
       (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir
                        :start-uncleared turn-dir :launch-uncleared second-turn-dir} missing)]
-        (and (str/includes? script launch-line) (str/includes? script (str dir "/launch"))))
+        (and (str/includes? script "; then p=$(") (str/includes? script (str dir "/launch"))))
       (cond
         (< 1 (swap! launches inc)) (assoc ok :exec/exit shell/claimed-exit)
         (#{:start-uncleared :launch-uncleared} missing) (anomaly/anomaly :fault "admission not cleared" {})
@@ -108,7 +104,7 @@
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (and (= :owner-unreadable missing) (str/includes? script "/owner'; while [ ! -e")) (assoc ok :exec/exit 1)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
-      (str/includes? script launch-line) (case missing
+      (str/includes? script "; then p=$(") (case missing
                                         :pid ok
                                         :pid-exit (assoc ok :exec/exit 137)
                                         :claimed (assoc ok :exec/stdout (str harness-pid " claimed\n"))
@@ -121,7 +117,7 @@
 
 (defn ^{:stratum 1} launched-scripts
   [w]
-  (filterv #(str/includes? % launch-line) (map script-of (env/fake-commands (:provider w) (:namespace w)))))
+  (filterv #(str/includes? % "; then p=$(") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

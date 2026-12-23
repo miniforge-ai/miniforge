@@ -21,8 +21,8 @@
    layers, max 3).
 
    Layer 0: per-rule result printing, sorting rules by the files they
-            select, a judged rule's refusal, the bundled pack, the
-            unavailable notice
+            select, a judged rule's refusal, the refusal of a rule or a
+            pass not judged, the bundled pack, the unavailable notice
    Layer 1: judging the runnable rules
    Layer 2: the pass over every behavioral rule"
   (:require
@@ -40,21 +40,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} print-rule-result
-  "Print a single rule's analysis result."
+  "Print a judged rule's findings line."
   [result]
-  (let [rule-name (name (get result :rule/id :unknown))
-        status    (get result :status :completed)]
-    (case status
-      :timeout  (display/print-info (messages/t :scan/rule-timeout {:rule rule-name}))
-      :error    (display/print-info (messages/t :scan/rule-error
-                                                {:rule rule-name
-                                                 :message (get result :error)}))
-      (display/print-info
-       (messages/t :scan/rule-findings
-                   {:rule        rule-name
-                    :count       (count (:violations result))
-                    :files       (:files-analyzed result)
-                    :duration-ms (:duration-ms result)})))))
+  (display/print-info
+   (messages/t :scan/rule-findings
+               {:rule        (name (get result :rule/id :unknown))
+                :count       (count (:violations result))
+                :files       (:files-analyzed result)
+                :duration-ms (:duration-ms result)})))
 
 (defn- ^{:stratum 0} sort-rule
   "`sorted` with `rule` added by what `select-files-for-rule` finds for it
@@ -72,12 +65,37 @@
       :else sorted)))
 
 (defn- ^{:stratum 0} judged-refusal
-  "The refusal for a judged rule whose own file selection failed, as when
-   git could not list the tracked files after `sort-rule` had: the anomaly
-   `analyze-rule` returned under `:anomaly`, with the rule's id added. Nil
-   for any other result."
-  [result]
-  (some-> (:anomaly result) (assoc-in [:anomaly/data :rule/id] (:rule/id result))))
+  "The refusal for a rule the judge did not complete, nil for one it did. A
+   rule whose own file selection failed, as when git could not list the
+   tracked files after `sort-rule` had, gets the anomaly `analyze-rule`
+   returned under `:anomaly`. A rule that timed out gets a `:timeout`
+   anomaly, and one that failed otherwise an `:unavailable` anomaly giving
+   its error. Each carries the rule's id, so a scan whose judge could not
+   judge a rule is incomplete, not clean."
+  [{:keys [status] :as result}]
+  (let [rule-id (:rule/id result)]
+    (cond
+      (= :completed status) nil
+      (:anomaly result)     (assoc-in (:anomaly result) [:anomaly/data :rule/id] rule-id)
+      (= :timeout status)   (anomaly/anomaly :timeout (messages/t :scan/judge-timeout)
+                                             {:rule/id rule-id :status status})
+      :else                 (anomaly/anomaly :unavailable
+                                             (messages/t :scan/judge-failed
+                                                         {:message (get result :error (name (or status :unknown)))})
+                                             {:rule/id rule-id :status status}))))
+
+(defn- ^{:stratum 0} not-judged
+  "The result for `rule` when judging threw `message` before any result
+   came back: an `:error` result, which `judged-refusal` refuses."
+  [message rule]
+  {:rule/id (:rule/id rule) :violations [] :status :error :error message})
+
+(defn- ^{:stratum 0} pass-refusal
+  "The refusal when the pass could not load or select its rules, so it
+   judged none, with the cause's `message`."
+  [message]
+  (anomaly/anomaly :unavailable (messages/t :scan/semantic-not-run {:message message})
+                   {:rule/id :semantic-pass}))
 
 (defn- ^{:stratum 0} bundled-pack
   "The bundled standards pack, judged when the standards do not compile, or
@@ -97,8 +115,8 @@
   "Each rule in `rules` judged under `repo-path`, its result printed unless
    it is a refusal, which the scan reports with the others; [] when there is
    no rule. When judging throws, as when no LLM client is configured, it
-   prints that semantic analysis is unavailable and returns [], so the
-   refusals found before judging still reach the scan."
+   prints that semantic analysis is unavailable and returns a `not-judged`
+   result per rule, so each is refused and the scan is incomplete."
   [repo-path rules]
   (if (seq rules)
     (try+
@@ -114,8 +132,9 @@
        (throw interrupted))
      (catch Error fatal (throw fatal))
      (catch Object failure
-       (print-unavailable! (util/caught-message failure (:throwable &throw-context)))
-       []))
+       (let [message (util/caught-message failure (:throwable &throw-context))]
+         (print-unavailable! message)
+         (mapv (partial not-judged message) rules))))
     []))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -129,14 +148,14 @@
    or of the standards directory when it did not compile as a whole: the
    pass has no rule for those, so it cannot judge them. It also holds the
    refusal of each rule whose files could not be selected, as when git
-   cannot list the tracked files, before judging or during it, so such a
-   scan is incomplete rather than clean. When the standards do not compile
-   it judges the bundled pack's rules. Returns nil when
-   neither loads and nothing was refused. When judging throws it prints
-   that semantic analysis is unavailable, judges no rule, and still returns
-   every refusal, those of rules whose files could not be selected among
-   them. When loading the pack or selecting the files throws it prints the
-   same and returns the standards' refusals."
+   cannot list the tracked files, before judging or during it, and of each
+   rule the judge did not complete (`judged-refusal`), so such a scan is
+   incomplete rather than clean. When the standards do not compile it
+   judges the bundled pack's rules. Returns nil when neither loads and
+   nothing was refused. When judging throws it prints that semantic
+   analysis is unavailable and refuses every rule it would have judged.
+   When loading the pack or selecting the files throws it prints the same
+   and returns the standards' refusals with the `pass-refusal`."
   [repo-path standards-path]
   (let [compiled (policy-pack/compile-standards-pack standards-path)
         refused  (policy-pack/standards-refusals compiled)]
@@ -154,4 +173,4 @@
         (when (seq refused) {:violations [] :rules-refused refused}))
       (catch Exception e
         (print-unavailable! (.getMessage e))
-        {:violations [] :rules-refused refused}))))
+        {:violations [] :rules-refused (conj (vec refused) (pass-refusal (.getMessage e)))}))))

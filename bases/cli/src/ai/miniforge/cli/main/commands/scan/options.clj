@@ -25,8 +25,10 @@
 
    Layer 0: file and EDN reading, the pack shape check, the rules
             selector, the `--standards` check, the name of a pack with no
-            rules, the text of a rule-source refusal
-   Layer 1: one pack by name or path, the repo config
+            rules, the text of a rule-source refusal, a bundled pack's URL
+   Layer 1: one pack by name or path, the file it is read from, the repo
+            config, the check of the standards directory a scan with no
+            pack compiles
    Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
    [babashka.fs :as fs]
@@ -35,6 +37,7 @@
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.policy-pack.interface :as policy-pack]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -98,14 +101,23 @@
   "An `:invalid-input` anomaly (subtype `:anomalies.scan/standards-not-found`)
    naming the path when `opts` names a `:standards` path that is not a
    directory: the user asked for rules that would never run. Nil when the
-   path is a directory or `opts` names none, so a missing default stays
-   silent."
+   path is a directory or `opts` names none; `standards-dir-refusal`
+   checks the directory a scan with no pack compiles, the default
+   included."
   [opts]
   (let [path (get opts :standards)]
     (when (and (some? path) (not (fs/directory? path)))
       (anomaly/sub-anomaly :invalid-input :anomalies.scan/standards-not-found
                            (messages/t :scan/standards-not-found {:path path})
                            {:standards path}))))
+
+(defn- ^{:stratum 0} compiled-nothing?
+  "True when `compiled`, a `compile-standards-pack` result, is a pack with
+   no rule and no refused file."
+  [compiled]
+  (and (not (anomaly/anomaly? compiled))
+       (empty? (get-in compiled [:pack :pack/rules]))
+       (empty? (get compiled :rules-refused))))
 
 (defn ^{:stratum 0} empty-pack-name
   "The name to report for `pack`, the pack a scan will run, when it has no
@@ -129,6 +141,11 @@
                                        :message (get refusal :anomaly/message)})
     (get refusal :anomaly/message)))
 
+(defn ^{:stratum 0} bundled-pack-url
+  "The classpath URL of the bundled pack named `pack-ref`, or nil."
+  [pack-ref]
+  (io/resource (str "policy_pack/packs/" pack-ref ".pack.edn")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-pack
@@ -148,11 +165,46 @@
 
     :else
     (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (if-let [url (io/resource resource-path)]
+      (if-let [url (bundled-pack-url pack-ref)]
         (pack-or-refusal pack-ref (safe-read-edn resource-path (read-source resource-path url)))
         (anomaly/sub-anomaly :not-found :anomalies.scan/pack-not-found
                              (messages/t :scan/pack-not-found {:pack pack-ref})
                              {:pack pack-ref})))))
+
+(defn ^{:stratum 1} pack-source
+  "The file `resolve-pack` reads for `pack-ref`: the path when it exists,
+   else the bundled pack's file when that lies on the filesystem, as it
+   does when the CLI runs from source, or the jar that holds it, which
+   may lie in the repo under review too. Nil for a bundled pack with no
+   local file, or for a reference that resolves to nothing."
+  [pack-ref]
+  (if (fs/exists? pack-ref)
+    (str pack-ref)
+    (when-let [^java.net.URL url (bundled-pack-url pack-ref)]
+      (let [file (case (.getProtocol url)
+                   "file" url
+                   "jar"  (.getJarFileURL ^java.net.JarURLConnection (.openConnection url))
+                   nil)]
+        (when (= "file" (some-> ^java.net.URL file .getProtocol))
+          (str (io/file file)))))))
+
+(defn ^{:stratum 1} standards-dir-refusal
+  "The anomaly when `path`, the standards directory a scan with no pack
+   compiles, would leave the scan with no rule to run and none refused:
+   `standards-refusal`'s when it is not a directory, the default included,
+   and the `:invalid-input` anomaly (subtype `:anomalies.scan/standards-empty`)
+   when it compiles to no rule and refuses none, as a directory with no
+   `.mdc` file does. Nil otherwise. Without this a scan or review that
+   names no pack, run where the standards are missing, reports no findings
+   with no rule run. A directory whose files all fail to compile, or that
+   fails as a whole, is left to the scan, which refuses it and names each
+   failure."
+  [path]
+  (or (standards-refusal {:standards path})
+      (when (compiled-nothing? (policy-pack/compile-standards-pack path))
+        (anomaly/sub-anomaly :invalid-input :anomalies.scan/standards-empty
+                             (messages/t :scan/standards-empty {:path path})
+                             {:standards path}))))
 
 (defn ^{:stratum 1} load-repo-config
   "Load .miniforge/config.edn from the repo root. Returns nil if absent,

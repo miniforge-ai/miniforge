@@ -236,6 +236,31 @@
         (is (= expected (status-over dir {"proc/41/task/41/stat" (stat-line "S" 9) "proc/41/task/41/environ" "A=1\u0000"}))
             "an unmarked member beside it is in the same session, so in the turn's group")))))
 
+(deftest ^{:stratum 1} test-hosted-launch-keeps-bearer-and-prompt-on-separate-channels
+  (when (linux?)
+    (let [root (str (Files/createTempDirectory "hosted-launch" (make-array FileAttribute 0)))
+          dir (str root "/1-1")
+          staging (str dir "/inputs-1")
+          exit (io/file dir "exit")
+          token (apply str (repeat 43 "x"))]
+      (try
+        (.mkdirs (io/file staging))
+        (spit (io/file staging "prompt.txt") "fixture prompt")
+        (let [script (shell/launch-script root dir staging
+                                          ["sh" "-c" "printf '%s\n' \"$MINIFORGE_MODEL_TOKEN\"; cat"] "MINIFORGE_MODEL_TOKEN")
+              launched (sh/sh "sh" "-c" script :in (str token "\n")
+                              :env (assoc (into {} (System/getenv)) "MINIFORGE_MODEL_TOKEN" "inherited"))]
+          (is (zero? (:exit launched)))
+          (is (re-matches shell/process-identity (str/trim (:out launched)))))
+        (loop [n 0]
+          (when (and (< n 100) (not (.exists exit)))
+            (Thread/sleep 20)
+            (recur (inc n))))
+        (is (= "0" (str/trim (slurp exit))))
+        (is (= (str token "\nfixture prompt") (slurp (io/file dir "out.jsonl")))
+            "the harness reads the credential from its environment and the prompt from its input, and an inherited value of the same name never reaches it")
+        (finally (doseq [file (reverse (file-seq (io/file root)))] (io/delete-file file true)))))))
+
 (deftest ^{:stratum 1} test-status-stays-running-while-a-thread-outlives-its-leading-thread
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "threads" (make-array FileAttribute 0)))

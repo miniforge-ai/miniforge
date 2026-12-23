@@ -16,16 +16,7 @@
  ;; on the 2026-05-04 event-log-tool-visibility dogfood.
  :prompt/max-turns 20
 
- ;; Review progress monitor. The reviewer sees the full implement
- ;; artifact (often 8+ files of newly-created or modified source) plus
- ;; the spec; on real planner-decomposed tasks that's typically a 50-
- ;; 100k-token first turn. Opus then does heavy Read/Grep before
- ;; emitting structured EDN. The framework's 120s default was firing
- ;; mid-think on the 2026-05-04 event-log-tool-visibility dogfood
- ;; (review #1: 4/4 gates passed but :rejected with the only blocking
- ;; issue being "Stagnation timeout: no progress for 120119ms"). 180s
- ;; matches the planner threshold.
- ;;
+ ;; Review progress monitor.
  ;; :max-total-ms bounds a whole review: the monitor is built once per
  ;; review, so split sessions and the enumeration retry share its clock.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
@@ -34,8 +25,7 @@
  ;; 32,000-token output cap takes about 540s, so a 600s ceiling cut reviews
  ;; that were still writing. 1200s fits two such turns.
  :prompt/progress-monitor
- {:stagnation-threshold-ms     180000
-  :max-total-ms                1200000
+ {:max-total-ms                1200000
   :min-activity-interval-ms    3000}
 
  ;; Headroom reserved below the model's context window when deciding whether
@@ -176,6 +166,17 @@ it changed outside them. When that section is present:
 When the `## Scope` section is absent or empty, review every file in
 the artifact (legacy behavior).
 
+When the user prompt has a `## Changes from Base` section, a finding on
+lines of a modified file that the diff there leaves unchanged was in the
+code before this change. Report it in `:review/out-of-scope-observations`,
+even in an in-scope file, unless the change made it worse: it added or
+edited those lines, added another copy of the problem, or added code that
+relies on them. Then it goes in `:review/issues`, and its description says
+what the change did. It also goes in `:review/issues` when the task's
+description or acceptance criteria ask for those lines to change, as a
+bug the task is to fix: the change leaving them as they were is the
+finding, and its description names the requirement.
+
 ## CRITICAL: Exhaustive Single-Pass Review
 
 You MUST identify ALL issues across ALL files in a single review pass.
@@ -259,6 +260,13 @@ only `:blocking` issues actually block the verdict.
 Findings outside the scope are out-of-scope — report them in
 `:review/out-of-scope-observations`, NOT in `:review/issues`.
 
+Code to Review shows only the files this change touched. A file under
+these paths that is not shown was left unchanged. That is not a finding
+unless the task requires a change in that file; then name the
+requirement. To check an unchanged file, read it with `context_read`.
+Do not ask for a file to be changed only so that it appears in the
+review.
+
 {% for path in review_scope %}- {{path|safe}}
 {% endfor %}
 {% endif %}{% if has_constraints %}## Constraints
@@ -277,6 +285,17 @@ warning does not block. Check each one against the code: report it in
 problem itself has.
 
 {{gate_warnings|safe}}
+
+{% endif %}{% if has_base_diff %}## Changes from Base
+
+How this change modified each file that the commit the task started from
+already had. Unchanged context lines, and lines the diff does not show,
+are as that commit had them. A file the change created is new in full and
+is not listed here.
+
+```diff
+{{base_diff|safe}}
+```
 
 {% endif %}## Code to Review
 

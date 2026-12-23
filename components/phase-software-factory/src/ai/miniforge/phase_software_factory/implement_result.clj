@@ -90,8 +90,8 @@
 
 (defn ^{:stratum 0} backend-timeout-in-result?
   "True when the agent result carries an adaptive-timeout signal that
-   is NOT `:network-drop` — i.e. the LLM call hit a stream-idle,
-   stagnation, or hard-limit timeout. Mirrors
+   is NOT `:network-drop` — i.e. the LLM call hit a stream-idle or
+   hard-limit timeout. Mirrors
    `network-drop-in-result?`'s three-location path priority so the
    two timeout families stay symmetrically shaped (matching the
    2026-06-06 phase-timeout PR-A primitives in result-boundary).
@@ -112,21 +112,40 @@
    emitted 429/quota messages; this keys off the LLM client's own
    adaptive-timeout taxonomy."
   [result]
-  (let [timeout-types #{:stream-idle :stagnation :hard-limit}
+  (let [timeout-types #{:stream-idle :hard-limit}
         boundary-type (or (get-in result [:error :data :timeout :type])
                           (get-in result [:timeout :type]))]
     (or (contains? timeout-types boundary-type)
         (let [msg (get-in result [:error :message])]
           (and (string? msg)
-               (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
+               (re-find #"(?i)type:\s*(stream-idle|hard-limit)" msg))))))
 
 (defn ^{:stratum 0} turn-cut-in-result?
-  "True when the implementer refused a turn that was cut before the agent
-   finished: the CLI's --max-turns budget or the client's `:max-total`
-   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
-   partial work, so the curator must not promote them."
+  "True when the implementer's turn stopped before the agent finished: cut
+   by the CLI's --max-turns budget or the client's `:max-total` ceiling
+   (`:implementer/cut-by`), or ended by an exception, in the primary turn
+   or the submission-recovery turn (`:exception/class`, which the response
+   builder records on an error built from a throwable). The files on disk
+   are the turn's partial work, so the curator must not promote them."
   [result]
-  (some? (get-in result [:error :data :implementer/cut-by])))
+  (let [data (get-in result [:error :data])]
+    (or (some? (:implementer/cut-by data))
+        (some? (:exception/class data)))))
+
+(defn ^{:stratum 0} wrote-nothing-in-result?
+  "True when the implementer's call failed and its session wrote nothing
+   (`:implementer/wrote-nothing?`). The task's tree then holds only
+   earlier rounds' files, so the curator must not promote them."
+  [result]
+  (true? (get-in result [:error :data :implementer/wrote-nothing?])))
+
+(defn ^{:stratum 0} session-stopped-in-result?
+  "True when the implementer stopped a turn because the context's session
+   check stopped it (`:implementer/stopped-by`). The working tree holds
+   what the stopped session left, so the curator must not read or
+   promote it."
+  [result]
+  (some? (get-in result [:error :data :implementer/stopped-by])))
 
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
@@ -238,7 +257,7 @@
 
 (defn ^{:stratum 1} infra-timeout-in-result?
   "True when an error agent result carries a network drop or a backend
-   timeout (stream-idle, stagnation, hard-limit)."
+   timeout (stream-idle, hard-limit)."
   [result]
   (and (response/error? result)
        (or (network-drop-in-result? result)

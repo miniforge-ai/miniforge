@@ -20,6 +20,7 @@
 
    CLIClient - LLM client using CLI backends (claude, cursor, etc.)"
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
@@ -97,6 +98,11 @@
    - :logger  - Optional logger for request/response logging
    - :exec-fn - Optional execution function override (for testing)
 
+   When the user config requires governed execution
+   ([:execution :require-governed?]), the client is marked with
+   :require-governed? and refuses any call that would start its agent CLI
+   on this host (`governed/host-exec-refusal`), whatever command made it.
+
    Example:
      (create-client)  ; uses codex CLI
      (create-client {:backend :opencode})
@@ -126,7 +132,8 @@
                   num-ctx (assoc :num-ctx num-ctx)
                   base-url (assoc :base-url base-url)
                   isolated? (assoc :isolated? true)
-                  network-access? (assoc :network-access? true))
+                  network-access? (assoc :network-access? true)
+                  (config/user-config-requires-governed?) (assoc :require-governed? true))
                 logger
                 ;; Normalize so 1-arity user-supplied exec-fns keep
                 ;; working when the impl invokes 2-arity (the

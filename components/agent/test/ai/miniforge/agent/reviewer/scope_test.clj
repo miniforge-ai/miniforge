@@ -111,6 +111,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;------------------------------------------------------------------------------ declared-scope
+(deftest ^{:stratum 1} declared-scope-is-nil-exactly-when-review-refuses-test
+  (testing "given a task with no usable scope → nil, and the review refuses it"
+    (doseq [task [{} {:task/intent {:type :feature}} {:task/scope ["" "   " nil]}]]
+      (is (nil? (scope/declared-scope task)))
+      (is (thrown? IllegalArgumentException (scope/effective-review-scope task)))))
+  (testing "given a declared scope → its most specific level, without changed paths"
+    (is (= ["dag/per-task.clj"]
+           (scope/declared-scope
+            {:task/files-in-scope ["dag/per-task.clj"]
+             :task/intent {:scope ["broad/spec-level.clj"]}
+             :task/artifact (artifact-changing unplanned-files)})))))
+
 ;------------------------------------------------------------------------------ in-scope-issue?
 (deftest ^{:stratum 1} in-scope-issue?-test
   (testing "directory prefix match"

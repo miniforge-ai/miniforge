@@ -140,6 +140,35 @@
                                  {:workflow/run-id workflow-id}
                                  e))))
 
+(defn ^{:stratum 0} resume-checkpoint-root
+  "Resolve the recorded location for execution. A populated default cannot override an announcement."
+  [workflow-id events-dir]
+  (try+
+    (let [location (announcements/latest events-dir workflow-id)
+          announced (:checkpoint/root location)
+          local (when (checkpoint-store/checkpoint-present? workflow-id)
+                  (str (directory/existing! (checkpoint-paths/resolve-checkpoint-root {}))))
+          root (or announced local)
+          run-dir (when root (checkpoint-paths/workflow-checkpoint-dir root workflow-id))
+          resolved (fn [path]
+                     (if (fs/exists? path {:nofollow-links true}) (str (directory/existing! path)) path))
+          physical-run (when run-dir (resolved run-dir))]
+      (if (or (= :unknown location)
+              (and announced local (not= announced local))
+              (and announced (not= announced (resolved announced)))
+              (and announced (not= (:checkpoint/run-directory location) physical-run)))
+        (anomaly/anomaly :unavailable
+                         (messages/t :checkpoint/root-unknown {:run-id (str workflow-id)})
+                         {:workflow/run-id workflow-id})
+        (or announced local)))
+    (catch Exception e
+      (anomaly/exception-anomaly :unavailable
+                                 (messages/t :checkpoint/root-lookup-failed
+                                             {:run-id (str workflow-id)
+                                              :error (or (ex-message e) (.getName (class e)))})
+                                 {:workflow/run-id workflow-id}
+                                 e))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} delete-run!

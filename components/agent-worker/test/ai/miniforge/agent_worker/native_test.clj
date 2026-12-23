@@ -149,6 +149,26 @@
     (is (= :anomalies.agent-worker/steering-unsupported
            (reason (worker/send-input! (:wc w) (:acting w) (:spend w) session "More."))))))
 
+(deftest ^{:stratum 1} test-governed-codex-launch-pins-the-gateway
+  (let [url "https://model.fixture.invalid/v1"
+        governed (worker/governed-codex-worker url)
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex :config/model "fixture-model") 1 prompt)
+        scripts (map nf/script-of (env/fake-commands (:provider w) (:namespace w)))
+        launch (first (nf/launched-scripts w))]
+    (is (str/ends-with? (:session/process-ref session) (str "#" nf/harness-pid)))
+    (is (some #(str/includes? % "codex-cli 0.177.3") scripts))
+    (is (some #(str/starts-with? % "test -n \"${MINIFORGE_MODEL_TOKEN:-}") scripts))
+    (is (str/includes? launch (str "model_providers.miniforge.base_url=\"" url "\"")))
+    (is (str/includes? launch "model_providers.miniforge.supports_websockets=false"))
+    (is (str/includes? launch "model_providers.miniforge.request_max_retries=0"))
+    (is (str/includes? launch "model_providers.miniforge.stream_max_retries=0"))
+    (is (str/includes? launch "shell_environment_policy.exclude=[\"MINIFORGE_MODEL_TOKEN\"]"))
+    (is (str/includes? launch "'--sandbox=workspace-write'"))
+    (doseq [bad ["http://other.invalid/v1" "https://user@model.invalid/v1"
+                 "https://model.invalid/v1?target=x" "https://model.invalid/v1#fragment"]]
+      (is (= :invalid-input (:anomaly/type (worker/governed-codex-worker bad)))))))
+
 (deftest ^{:stratum 1} test-read-and-status-failures-are-returned-not-masked
   (testing "given a status line that times out → inspect returns that failure, not an unknown state"
     (let [w (nf/native-world :worker/claude :status)
@@ -366,6 +386,33 @@
       (is (= :anomalies.agent-worker/native-session-unknown
              (reason (steered (str (str/replace claude-init "\"native-9\"" "\"\"") "\n"
                                    (str/replace claude-result "\"native-7\"" "7") "\n"))))))))
+
+(deftest ^{:stratum 1} test-governed-usage-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "A"))]
+    (nf/write-stream! w (str secret "\n"))
+    (let [result (worker/usage (:wc w) (:acting w) session)]
+      (is (= :anomalies.agent-worker/stream-unparseable (reason result)))
+      (is (= {:stream/line 1} (:anomaly/data result)))
+      (is (not (str/includes? (pr-str result) secret))))
+    (with-redefs [turn/read-stream (fn [& _] (anomaly/anomaly :fault secret {:output secret}))]
+      (let [result (worker/usage (:wc w) (:acting w) session)]
+        (is (= :fault (:anomaly/type result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
+
+(deftest ^{:stratum 1} test-governed-inspection-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "B"))]
+    (with-redefs [turn/status (fn [& _] (anomaly/sub-anomaly :fault :anomalies.agent-worker/status-failed
+                                                             secret {:exec/stderr secret}))]
+      (let [result (worker/inspect (:wc w) (:acting w) session)]
+        (is (= :anomalies.agent-worker/status-failed (reason result)))
+        (is (= {} (:anomaly/data result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

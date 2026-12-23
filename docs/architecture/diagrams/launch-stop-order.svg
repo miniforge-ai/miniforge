@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 884" width="1440" height="884" role="img" aria-labelledby="title desc">
+  <!-- Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0. -->
+  <title id="title">What if STOP and SEND arrive together?</title>
+  <desc id="desc">Three ordered traces: a durable stop prevents dispatch, an earlier submission cannot be recalled, and a storage failure requires local fencing and verified containment without a false success.</desc>
+  <defs>
+    <style>
+      text{font-family:Helvetica,Arial,sans-serif;fill:#19334c;font-size:19px}
+      .headline{font-size:35px;font-weight:700;fill:white;letter-spacing:-.6px}
+      .sub{font-size:19px;fill:#e0efff}.k{font-size:15px;font-weight:700;letter-spacing:1.7px;fill:#215c90}
+      .h{font-size:23px;font-weight:bold}.s{font-size:17px}.b{font-weight:bold}
+      .blue{fill:#245e96}.red{fill:#9d362e}.green{fill:#155f4c}.violet{fill:#684785}.muted{fill:#476078}
+      .box{stroke-width:2;stroke-dasharray:2 6;stroke-linecap:round}
+      .flow{stroke-width:2.8;fill:none;stroke-linejoin:round;stroke-linecap:round}
+    </style>
+    <marker id="a0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#2668a3"/></marker>
+    <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#b1483c"/></marker>
+    <marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#23775f"/></marker>
+    <marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#775493"/></marker>
+  </defs>
+  <rect width="1440" height="884" fill="white"/>
+  <rect width="1440" height="116" fill="#1e5f96"/>
+  <text x="46" y="51" class="headline">What if STOP and SEND arrive together?</text>
+  <text x="47" y="88" class="sub">Read each row from left to right. A stop closes local admission immediately; the durable record orders other processes.</text>
+  <text x="1394" y="49" text-anchor="end" class="k" style="fill:#deefff">MINIFORGE  /  PROPOSAL  02 / 02</text>
+  <text x="46" y="163" class="k">REQUIRED OUTCOMES</text>
+  <path d="M257 157H1385" stroke="#2668a3" class="flow" marker-end="url(#a0)"/>
+  <rect x="754" y="135" width="143" height="43" fill="white"/>
+  <text x="825" y="163" text-anchor="middle" class="k">TIME</text>
+  <g transform="translate(0 191)">
+    <rect x="32" y="0" width="1376" height="164" rx="13" fill="#f8fafb"/>
+    <text x="55" y="43" class="k">CASE A</text>
+    <text x="55" y="83" class="h">Stop wins</text>
+    <rect x="257" y="23" width="257" height="69" rx="10" fill="#e7f1fe" stroke="#2668a3" class="box"/>
+    <text x="385.5" y="64" text-anchor="middle" class="b blue">Ticket waiting</text>
+    <path d="M516 57h22" class="flow" stroke="#2668a3" marker-end="url(#a0)"/>
+    <rect x="546" y="23" width="257" height="69" rx="10" fill="#ffebe5" stroke="#b1483c" class="box"/>
+    <text x="674.5" y="64" text-anchor="middle" class="b red">STOP committed</text>
+    <path d="M805 57h22" class="flow" stroke="#b1483c" marker-end="url(#a1)"/>
+    <rect x="835" y="23" width="257" height="69" rx="10" fill="#f1ebfa" stroke="#775493" class="box"/>
+    <text x="963.5" y="64" text-anchor="middle" class="b violet">Sender reads STOP</text>
+    <path d="M1094 57h22" class="flow" stroke="#775493" marker-end="url(#a3)"/>
+    <rect x="1124" y="23" width="257" height="69" rx="10" fill="#def3ea" stroke="#23775f" class="box"/>
+    <text x="1252.5" y="64" text-anchor="middle" class="b green">No request sent</text>
+    <text x="257" y="133" class="muted">A ticket, old pass or checkpoint cannot reopen a stopped run.</text>
+  </g>
+  <g transform="translate(0 375)">
+    <rect x="32" y="0" width="1376" height="164" rx="13" fill="#f5f8fc"/>
+    <text x="55" y="43" class="k">CASE B</text>
+    <text x="55" y="83" class="h">Send wins</text>
+    <rect x="257" y="23" width="257" height="69" rx="10" fill="#f1ebfa" stroke="#775493" class="box"/>
+    <text x="385.5" y="64" text-anchor="middle" class="b violet">Check and claim</text>
+    <path d="M516 57h22" class="flow" stroke="#775493" marker-end="url(#a3)"/>
+    <rect x="546" y="23" width="257" height="69" rx="10" fill="#f1ebfa" stroke="#775493" class="box"/>
+    <text x="674.5" y="64" text-anchor="middle" class="b violet">Hand off once</text>
+    <path d="M805 57h22" class="flow" stroke="#775493" marker-end="url(#a3)"/>
+    <rect x="835" y="23" width="257" height="69" rx="10" fill="#ffebe5" stroke="#b1483c" class="box"/>
+    <text x="963.5" y="64" text-anchor="middle" class="b red">Unlock; record STOP</text>
+    <path d="M1094 57h22" class="flow" stroke="#b1483c" marker-end="url(#a1)"/>
+    <rect x="1124" y="23" width="257" height="69" rx="10" fill="#def3ea" stroke="#23775f" class="box"/>
+    <text x="1252.5" y="64" text-anchor="middle" class="b green">Contain the run</text>
+    <text x="257" y="133" class="muted">The provider may still be working. Record any uncertain effect and never resubmit it automatically.</text>
+  </g>
+  <g transform="translate(0 559)">
+    <rect x="32" y="0" width="1376" height="164" rx="13" fill="#f8fafb"/>
+    <text x="55" y="43" class="k">CASE C</text>
+    <text x="55" y="83" class="h">Storage fails</text>
+    <rect x="257" y="23" width="257" height="69" rx="10" fill="#ffebe5" stroke="#b1483c" class="box"/>
+    <text x="385.5" y="64" text-anchor="middle" class="b red">Stop locally</text>
+    <path d="M516 57h22" class="flow" stroke="#b1483c" marker-end="url(#a1)"/>
+    <rect x="546" y="23" width="257" height="69" rx="10" fill="#ffebe5" stroke="#b1483c" class="box"/>
+    <text x="674.5" y="64" text-anchor="middle" class="b red">Write unconfirmed</text>
+    <path d="M805 57h22" class="flow" stroke="#b1483c" marker-end="url(#a1)"/>
+    <rect x="835" y="23" width="257" height="69" rx="10" fill="#def3ea" stroke="#23775f" class="box"/>
+    <text x="963.5" y="64" text-anchor="middle" class="b green">Attempt containment</text>
+    <path d="M1094 57h22" class="flow" stroke="#23775f" marker-end="url(#a2)"/>
+    <rect x="1124" y="23" width="257" height="69" rx="10" fill="#ffebe5" stroke="#b1483c" class="box"/>
+    <text x="1252.5" y="64" text-anchor="middle" class="b red">Report incomplete</text>
+    <text x="257" y="133" class="muted">Keep the local fence. Confirm the target before acting. Reconcile the record before claiming a restart-safe stop.</text>
+  </g>
+  <rect x="32" y="755" width="1376" height="106" rx="12" fill="#e8f2fb"/>
+  <text x="55" y="796" class="h blue">Where does a timeout land?</text>
+  <text x="55" y="831">Before claim: withdraw the ticket, send nothing. After claim: the request may have left. Check the evidence before acting.</text>
+</svg>
