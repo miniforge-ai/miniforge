@@ -107,6 +107,14 @@
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
 
+  ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
+  :lint/base-findings
+  "The repository's {linter} check reports findings on files this change touches, but the task's base commit reports each of them at least as often, so they do not block this change:\n{output}"
+
+  ;; Lint gate — the base's own findings, after the ones it lacks
+  :lint/base-had
+  "The task's base commit already reports these on the same files. They do not block; only the findings above, which the base lacks, do:\n{output}"
+
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
   "Review not approved (decision={decision})"
