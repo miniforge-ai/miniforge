@@ -33,8 +33,7 @@ request and merge it.
    task in a container is called governed mode, and it is not finished.
 4. **With what evidence.** Each run writes its phases, gate results and
    failures to an event record on your machine. Secrets are redacted before an
-   event is written. `mf events list` and `mf events show <workflow-id>` read
-   the record.
+   event is written. `mf events show <workflow-id>` reads the record.
 
 The [governance page](https://miniforge.ai/governance) links each control to
 the pull request that added it, and lists the work in progress.
