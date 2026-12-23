@@ -41,6 +41,15 @@ A plan from the scan itself does not name untracked files. Content-scan rules re
 `repo-index/build-index` lists from `git ls-tree -r HEAD`, and the exceptions-as-data walk is never
 auto-fixable.
 
+The run now reads the files it writes back exactly. Before, a file whose bytes are not UTF-8 was read
+with each bad byte replaced, and the patch, or a restore after a failed commit, wrote the replacements
+back. Now such a PR doc refuses its rule before any write, and such a file to patch is refused and not
+written, as a linked file is.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fix for a Copilot finding from the
+merge-gate review of 2bbf73a41: the files execute writes back were read with a lenient UTF-8 decode.
+The fix changes the restore paths this PR adds and cannot land apart from them.
+
 ## Motivation
 
 Issue #2963, found while tracing #2943's dirty-tree check. It was left out of #2943 to keep that PR
@@ -83,14 +92,23 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    or deletes the doc when the path held nothing; it writes rather than checks out, so the index does
    not affect it. `restore-doc!` also runs after a failed doc write, which can leave a truncated doc,
    and deletes only when `symlink/create-refusal` finds no link on the path, since a delete follows a
-   linked `docs` or `docs/pull-requests`. A file or doc not restored, or `:index-left`, adds the
+   linked `docs` or `docs/pull-requests`, and a file is there: `deleteIfExists` raises for a path
+   under a file named `docs`. A file or doc not restored, or `:index-left`, adds the
    `rollback-refusal` on which `execute!` stops (`halts?`). When git does not check out origin/main
    or the rule's branch, `checkout-refusal` is the rule's only refusal and nothing is patched;
    `:reset-failed`, for origin/main, ends the run too. The `dirty-refusal` and `execute!` docstrings
    name untracked files.
-3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
+3. `symlink.clj`: `read-exact-in-repo` is new. It reads as `read-in-repo` does, through no link, but
+   with a UTF-8 decoder that reports malformed or unmappable bytes, which give a `:fault` with
+   `{:reason :not-utf8}` (`io-anomaly`, `not-utf8-fault`).
+   `read-in-repo` still replaces such bytes, for the scan and the semantic judge, which write nothing
+   back. In `execute.clj`, `doc-before` and the `:original` read in `patch-tasks!` use
+   `read-exact-in-repo`. A PR doc that is not UTF-8 refuses the rule before any write; a file to patch
+   that is not UTF-8 is refused and not written, and the rule's other files are fixed.
+4. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
    `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
-   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed` is new.
+   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed` and
+   `:file/not-utf8` are new.
 
 ## Behavior Changes
 
@@ -106,7 +124,11 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 5. A file the start branch ignores, at a path origin/main tracks, ends the run with a `:reset-failed`
    refusal before any file is patched, where git overwrote it before. Move the file first.
 6. A PR doc write refused because a link appeared on its path after the check ends the run with a
-   `:rollback-failed` refusal: the doc path cannot be restored through that link.
+   `:rollback-failed` refusal: the doc path cannot be restored through that link. `:files-refused`
+   names the doc's `:symlink` refusal twice, once for the write and once for the restore.
+7. A PR doc at the rule's path whose bytes are not UTF-8 is a `:not-utf8` refusal, and no file is
+   patched. A file to patch whose bytes are not UTF-8 is a `:not-utf8` refusal and is not written.
+   Before, a patched file was written back and committed with each bad byte replaced by U+FFFD.
 
 ## Known Limits
 
@@ -115,6 +137,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    where before its other files were. A plan from the scan names only tracked files.
 2. Untracked files under `.miniforge/` and `docs/compliance/` are not checked. Neither directory holds a
    file the scan fixes, and the run writes no PR doc there.
+3. The scan and the semantic judge read a file that is not UTF-8 with each bad byte replaced, so a
+   content rule can match or miss text next to one. Neither writes the text back.
 
 ## Testing Plan
 
@@ -176,16 +200,22 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 11. `execute_repo_config_test.clj`, `test-execute-keeps-an-ignored-file-origin-main-tracks`, on a real
     repository whose `work` branch ignores a doc that origin/main tracks: the run is refused as
     `:reset-failed`, the ignored doc keeps its text, and the repo stays on `work`, unpatched.
+12. `pr_doc_refusal_test.clj`, `a-file-that-is-not-utf-8-is-refused-with-its-bytes-test`, with `git add`
+    failing: a Latin-1 PR doc that HEAD tracks, then a Latin-1 file to patch, are each refused as
+    `:not-utf8` and keep their bytes.
+13. `pr_doc_refusal_test.clj`, `a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test`: with a
+    file at `docs`, each rule's doc write is one `:io-error` refusal, its patched file is restored, and
+    the run goes on to the next rule.
 
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
-and `scan-execute-test`, and the semantic analyzer's `judge-test`: 224 tests, 994 assertions, 0 failures, 0 errors.
+and `scan-execute-test`, and the semantic analyzer's `judge-test`: 226 tests, 1001 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 22 tests,
-130 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 24 tests,
+137 assertions, all passing). Each was killed:
 
 1. D1, tracked changes filtered with the plan outputs: 6 failures.
 2. D2, untracked files not counted: 7 failures, 1 error.
@@ -199,7 +229,7 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 10. E2, a doc HEAD tracks deleted, not written back: 1 failure, 2 errors.
 11. E3, an index git did not reset taken as reset: 1 failure.
 12. E4, a doc not put back does not end the run: 2 failures.
-13. E5, an unreadable doc path not refused: 1 failure.
+13. E5, an unreadable doc path not refused: 1 failure, 2 errors.
 14. P2, a failed push taken as done: 4 failures.
 15. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
 16. L1, the add reads names as patterns: 1 failure.
@@ -212,6 +242,11 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 23. K2, a failed reset not refused: 3 failures, 1 error.
 24. K3, a failed reset does not end the run: 1 failure.
 25. K4, a failed branch checkout not refused: 1 failure.
+26. U1, the exact read replaces bytes that are not UTF-8: 4 failures.
+27. U2, bytes that are not UTF-8 reported as an I/O error: 2 failures.
+28. U3, the PR doc read for its restore replaces bytes: 2 failures.
+29. U4, a file read for its restore replaces bytes: 2 failures.
+30. U5, the delete runs where no file is: 1 failure.
 
 ## Deployment Plan
 
@@ -232,4 +267,6 @@ None.
 - [x] A rule's file names reach git as literal paths, never as options or patterns
 - [x] A file HEAD does not track at the PR doc path is refused before any write
 - [x] A failed commit puts the PR doc path back as it was, and a failed restore or index reset ends the run
+- [x] A checkout that git refuses, as over an ignored file, patches nothing
+- [x] A file the run writes back that is not UTF-8 is refused, with its bytes kept
 - [x] One mutant per change, each killed
