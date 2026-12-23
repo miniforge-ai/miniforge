@@ -1,0 +1,109 @@
+;; Reliability Nines — RN-03b: Deployment identity on reliability events
+;; Tier 1 (Foundation) — depends on RN-03
+
+{:spec/title "RN-03b: Every reliability event carries its deployment's :deployment/id"
+ :version "1.0.0"
+ :type :enhancement
+
+ :spec/description
+ "N3 §3.17 marks :deployment/id (string) REQUIRED on the four reliability
+  events, and N3 §2.3 makes it their scope key. No reliability event schema
+  has it, and nothing on main produces a deployment id.
+
+  1. Schemas and constructors. The sli-computed, slo-breach,
+     error-budget-update and degradation-mode-changed schemas require a
+     string :deployment/id, and their constructors in core.clj, exposed
+     through interface.clj and interface/events.clj, take it.
+
+  2. Emitters. reliability engine.clj compute-cycle! publishes sli-computed,
+     slo-breach and error-budget-update, and degradation.clj
+     publish-transition! publishes degradation-mode-changed.
+     reliability/create-engine and reliability/create-degradation-manager
+     take :deployment/id in their config and put it on every event they
+     emit. Without a non-blank string id, each returns an :invalid-input
+     anomaly that names :deployment/id instead of an engine or manager.
+
+  3. The meta-loop context. The agent's meta/loop.clj
+     create-meta-loop-context takes a top-level :deployment/id in its config
+     and passes it to both constructors, and returns their anomaly when
+     either returns one. The CLI's workflow_runner/control.clj
+     create-meta-loop-ctx! resolves the id and passes it to
+     opsv_control.clj context, which passes it to create-meta-loop-context
+     and returns that function's anomaly unchanged.
+
+  4. Where the id comes from. A new CLI namespace,
+     ai.miniforge.cli.deployment-id, keeps the id in deployment.edn in the
+     miniforge home (app-config paths home-dir, which MINIFORGE_HOME
+     overrides), as {:deployment/id \"<uuid>\"}. Its resolving function takes
+     the file path. When the file is absent, it creates it with a random UUID
+     string and returns that id; when the file exists, it returns the id in
+     it. The id is not a user config key, so config.edn, its schema and the
+     mf config commands are unchanged, and mf config reset does not change a
+     deployment's id.
+
+  5. Callers. These pass no id on main and must pass one:
+     - reliability tests: engine_test.clj, degradation_test.clj, sli_test.clj,
+       safe_mode_boundary_test.clj, safe_mode_exit_test.clj;
+     - agent tests: meta/context_cycle_test.clj, meta/loop_test.clj;
+     - CLI tests: workflow_runner/spec_run_harness.clj, and the tests that
+       reach create-meta-loop-ctx! through register-workflow-control! without
+       replacing it, such as operator_wiring_test.clj;
+     - operator application_test.clj, and development opsv_safe_mode_test.clj,
+       which calls opsv_control.clj context directly."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/event-stream/src/ai/miniforge/event_stream/schema.clj"
+          "components/event-stream/src/ai/miniforge/event_stream/core.clj"
+          "components/event-stream/src/ai/miniforge/event_stream/interface.clj"
+          "components/event-stream/src/ai/miniforge/event_stream/interface/events.clj"
+          "components/event-stream/test/ai/miniforge/event_stream/"
+          "components/reliability/src/ai/miniforge/reliability/"
+          "components/reliability/test/ai/miniforge/reliability/"
+          "components/agent/src/ai/miniforge/agent/meta/loop.clj"
+          "components/agent/test/ai/miniforge/agent/meta/"
+          "bases/cli/src/ai/miniforge/cli/deployment_id.clj"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner/control.clj"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner/opsv_control.clj"
+          "bases/cli/test/ai/miniforge/cli/"
+          "components/operator/test/ai/miniforge/operator/application_test.clj"
+          "development/test/ai/miniforge/opsv_safe_mode_test.clj"]}
+
+ :normative-refs
+ {:primary "N3 §3.17 — Reliability Metric Events"
+  :secondary ["N3 §2.3 — Scope keys"]}
+
+ :gap-analysis-ref "gap-analysis-reliability-nines.md #11"
+ :dag/id :rn-03b
+ :dag/depends-on [:rn-03]
+ :dag/blocks []
+
+ :spec/constraints
+ ["No reliability event is emitted without a non-blank string :deployment/id (N3 §2.3)"
+  "The resolving function creates deployment.edn with an exclusive create; when another process created it first, it returns the id in that file"
+  "No test reads or writes deployment.edn in the developer's miniforge home: a test that reaches the resolving function gives it a path in a temporary directory"
+  "Tests build engines, managers and meta-loop contexts with an id from a test factory function"
+  "The meta-loop context keeps reading every other setting where it reads it on main"]
+
+ :spec/acceptance-criteria
+ ["Each of the four reliability event schemas rejects an event without :deployment/id"
+  "Each of the four reliability event schemas accepts an event with a string :deployment/id"
+  "Each of the four reliability event constructors puts the :deployment/id it is given on the event it returns"
+  "create-engine with no :deployment/id in its config returns an :invalid-input anomaly that names :deployment/id"
+  "create-degradation-manager with no :deployment/id in its config returns an :invalid-input anomaly that names :deployment/id"
+  "An engine created with a :deployment/id emits sli-computed, slo-breach and error-budget-update events that carry that id and validate against their schemas"
+  "A degradation manager created with a :deployment/id emits degradation-mode-changed events that carry that id and validate against their schema"
+  "create-meta-loop-context with no :deployment/id in its config returns an :invalid-input anomaly"
+  "Given a path with no file, the resolving function creates the file and returns the UUID string it wrote"
+  "Given a path to an existing deployment.edn, the resolving function returns the id in it and leaves the file unchanged"
+  "The CLI meta-loop context emits reliability events that carry the id in deployment.edn"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness}
+  :theme :reliability-taxonomy
+  :rationale "The reliability engine emits all four reliability events without the :deployment/id N3 requires, so no consumer can scope them to a deployment."
+  :blocks []
+  :blocked-by ["rn-03-reliability-events.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
