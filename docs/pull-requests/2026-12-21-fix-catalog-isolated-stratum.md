@@ -29,6 +29,11 @@ its existing tool command.
   and the socket directory read-only. Drop capabilities and prohibit new
   privileges. Keep disposable signing inside the worker. Verify its commit in
   a separate invocation without the model key.
+- Mount Java's resolved certificate store read-only. A [hosted signing
+  preview](https://github.com/miniforge-ai/miniforge/actions/runs/51457976181)
+  reached the commit hook but Java could not find trusted roots in the
+  container. Run the workspace check before supplying model credentials so
+  dependency resolution also exercises Java's TLS configuration.
 - Route the pinned `bb -Sdeps` lint invocation through a client. Check the
   dependency map and retain both autofix and plain checks. Leave all other
   invocations alone. The server accepts up to 64 file bodies per request and

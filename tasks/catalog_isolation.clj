@@ -95,6 +95,7 @@
   (concat ["docker" "run" "--rm" "--init" "--cap-drop=ALL" "--security-opt=no-new-privileges"
            "--user" (str uid ":" uid) "--workdir" "/job/source"
            "-e" "HOME=/job/home" "-e" "NPM_CONFIG_PREFIX=/job/home/npm" "-e" "JAVA_HOME=/jdk"
+           "-e" "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"
            "-e" "RUNNER_TEMP=/job" "-e" "GITHUB_ENV=/job/env" "-e" "MINIFORGE_HOME=/job/home/miniforge"
            "-e" "MINIFORGE_LLM_BACKEND=opencode"
            "-e" (str "PATH=/bridge:/job/home/npm/bin:/jdk/bin:" cli "/bin:/usr/local/bin:/usr/bin:/bin")]
@@ -103,6 +104,9 @@
           (mount (fs/path bridge "passwd") "/etc/passwd" false)
           (mount cli cli false)
           (mount jdk "/jdk" false)
+          ;; Hosted Java may link outside JAVA_HOME. Resolve on the runner and
+          ;; share just the public trust store, never the runner's /etc tree.
+          (mount (fs/canonicalize (fs/path jdk "lib" "security" "cacerts")) "/trust/cacerts" false)
           (mapcat #(mount (fs/canonicalize (fs/which %)) (str "/usr/local/bin/" %) false)
                   ["bb" "clj-kondo" "gh"])
           (when (= "catalog:worker" task) (mapcat #(vector "-e" %) model-env))
@@ -130,7 +134,7 @@
           (try
             (wait-for-socket! socket)
             (case mode
-              "prepare" (doseq [t ["catalog:setup-factory" "test:stratum-lint-files"]]
+              "prepare" (doseq [t ["catalog:setup-factory" "test:stratum-lint-files" "poly:check"]]
                           (apply p/shell (container settings t [])))
               "execute" (do (fs/copy "../request/request.json" (fs/path job "request.json"))
                             (apply p/shell (container settings task args))))

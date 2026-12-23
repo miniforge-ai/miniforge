@@ -31,12 +31,14 @@
         env-names #(set (for [[flag value] (partition 2 1 %) :when (and (= "-e" flag) (not (str/includes? value "=")))]
                           value))]
     (with-redefs [fs/which #(str "/bin/" %) fs/canonicalize identity]
-      (doseq [task ["catalog:setup-factory" "test:stratum-lint-files" "catalog:worker" "catalog:verify-worker"]
+      (doseq [task ["catalog:setup-factory" "test:stratum-lint-files" "poly:check" "catalog:worker" "catalog:verify-worker"]
               :let [cmd (args task)
                     mounts (filter #(str/starts-with? % "type=bind") cmd)]]
         (is (every? (set cmd) ["--cap-drop=ALL" "--security-opt=no-new-privileges" "1001:1001"]))
         (is (= ["type=bind,src=/scratch/job,dst=/job"] (remove #(str/ends-with? % ",readonly") mounts)))
-        (is (= 8 (count mounts)))
+        (is (= 9 (count mounts)))
+        (is (some #{"JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"} cmd))
+        (is (some #{(str "type=bind,src=" (:jdk config) "/lib/security/cacerts,dst=/trust/cacerts,readonly")} mounts))
         (is (not-any? #(re-find #"docker\.sock|/lint|\.gitlibs|/home/runner" %) mounts))
         (is (= (if (= task "catalog:worker")
                  #{"GH_TOKEN" "OPENROUTER_API_KEY" "MINIFORGE_LLM_MODEL" "OSS_RETRY_ID" "OSS_RETRY_PROPOSAL"}
