@@ -80,38 +80,36 @@
    to text-on-stdin input mode."
   "text")
 
-(defn ^{:stratum 0} codex-args
-  "Build CLI arguments for the Codex backend.
+(def ^{:stratum 0} ^:private codex-ability-off
+  "The `codex exec` arguments that take an ability away from a session, by
+   ability. Writing has none: it is the sandbox mode (`codex-grant-args`).
+   Image generation is a feature of its own, on by default and left on when
+   viewing images is off. Its tool sends the image files the model names to
+   the provider, and writes the images it makes to disk. Apps, also on by
+   default, add a hosted MCP server whose tools reach the apps connected to
+   a ChatGPT sign-in."
+  (array-map :shell            ["--disable" "shell_tool"]
+             :image            ["--disable" "view_image"]
+             :image-generation ["--disable" "image_generation"]
+             :apps             ["--disable" "apps"]
+             :web              ["-c" "web_search=\"disabled\""]
+             :sub-agents       ["-c" "agents.enabled=false"]))
 
-   The sandbox stays `workspace-write` and approvals stay off. A request
-   with `:network-access? true`, which only a client created with it sets
-   (see `completion/with-client-config`), also gets
-   `-c sandbox_workspace_write.network_access=true`: commands the agent
-   runs inside that sandbox may then reach the network. Without it
-   Codex's default applies, and those commands have no network.
-
-   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
-   `-c model_reasoning_effort=<level>`, which bounds how long the model
-   reasons before it answers.
-
-   The system prompt goes in `developer_instructions`, which Codex sends
-   as a developer message after its own instructions. Codex exits at once
-   on a `-c` setting it does not know."
-  [{:keys [prompt model system prompt-via network-access? effort]
-    :or {prompt-via :stdin}}]
-  (let [stdin? (= prompt-via :stdin)]
-    (cond-> ["exec"
-             "--json"
-             "--ignore-user-config"
-             "--sandbox=workspace-write"
-             "--skip-git-repo-check"]
-      true   (into ["-c" "approval_policy=never"])
-      (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
-      model  (into ["-m" model])
-      effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
-      system (into ["-c" (str "developer_instructions=" (json/generate-string system))])
-      stdin? (conj "-")
-      (not stdin?) (conj prompt))))
+(defn- ^{:stratum 0} codex-context-server-args
+  "The `-c` overrides that give a Codex session miniforge's context server
+   (`:command`, `:args`, `:env-vars`), offering only `tools`, each call
+   approved. `required` ends the session at its start when the server
+   cannot run, so no session goes on without its context tools. A JSON
+   string or array is also the TOML that `-c` reads."
+  [{:keys [command args env-vars]} tools]
+  (mapcat (fn [[setting value]]
+            ["-c" (str "mcp_servers.context." setting "=" (json/generate-string value))])
+          [["command" command]
+           ["args" args]
+           ["env_vars" env-vars]
+           ["enabled_tools" tools]
+           ["default_tools_approval_mode" "approve"]
+           ["required" true]]))
 
 (defn ^{:stratum 0} cursor-args
   "Build CLI arguments for the Cursor backend (binary `agent`).
@@ -201,6 +199,25 @@
   (settings/client-default [:claude-cli :default-budget-usd]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} codex-abilities
+  "Everything a Codex call can be granted."
+  (into #{:write} (keys codex-ability-off)))
+
+(defn- ^{:stratum 1} codex-grant-args
+  "The arguments that hold a Codex call to what it was granted: the
+   `:codex` grants an artifact session puts under `:supervision`
+   (`:abilities`, `:context-server`, `:context-tools`). The sandbox is
+   `workspace-write` only with the `:write` ability, else `read-only`; an
+   MCP server runs outside the sandbox, so the context server still writes
+   its own session files. A call outside an artifact session, or one that
+   asks to be `:isolated?`, was granted nothing: it answers from its
+   prompt, as on the other backends."
+  [{:keys [supervision isolated?]}]
+  (let [{:keys [abilities context-server context-tools]} (when-not isolated? (:codex supervision))]
+    (concat [(if (contains? abilities :write) "--sandbox=workspace-write" "--sandbox=read-only")]
+            (mapcat val (apply dissoc codex-ability-off abilities))
+            (when context-server (codex-context-server-args context-server context-tools)))))
 
 (defn ^{:stratum 1} opencode-args
   "Build CLI arguments for the OpenCode backend.
@@ -347,3 +364,39 @@
       effort                       (into ["--effort" (name effort)])
       resume                       (into ["--resume" resume])
       (not stdin?)                 (conj prompt))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} codex-args
+  "Build CLI arguments for the Codex backend.
+
+   Approvals stay off, and the call gets only what its role was granted
+   (`codex-grant-args`). A request with `:network-access? true`, which only
+   a client created with it sets (see `completion/with-client-config`),
+   also gets `-c sandbox_workspace_write.network_access=true`: commands the
+   agent runs inside a `workspace-write` sandbox may then reach the
+   network. Without it Codex's default applies, and those commands have no
+   network.
+
+   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
+   `-c model_reasoning_effort=<level>`, which bounds how long the model
+   reasons before it answers.
+
+   The system prompt goes in `developer_instructions`, which Codex sends
+   as a developer message after its own instructions. Codex exits at once
+   on a `-c` setting it does not know."
+  [{:keys [prompt model system prompt-via network-access? effort]
+    :or {prompt-via :stdin} :as request}]
+  (let [stdin? (= prompt-via :stdin)]
+    (cond-> ["exec"
+             "--json"
+             "--ignore-user-config"
+             "--skip-git-repo-check"
+             "-c" "approval_policy=never"]
+      true   (into (codex-grant-args request))
+      (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
+      model  (into ["-m" model])
+      effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
+      system (into ["-c" (str "developer_instructions=" (json/generate-string system))])
+      stdin? (conj "-")
+      (not stdin?) (conj prompt))))

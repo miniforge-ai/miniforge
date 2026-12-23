@@ -23,6 +23,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]
    [malli.core :as m]
    [malli.error :as me]))
@@ -41,6 +42,7 @@
    [:tool/managed-config-paths [:vector :string]]
    [:bash/max-command-length [:int {:min 1}]]
    [:bash/deny-patterns [:vector :string]]
+   [:codex/abilities [:map-of :string (into [:enum] llm/codex-abilities)]]
    [:opencode/tool-permissions [:map-of :string [:vector :string]]]
    [:opencode/edit-deny [:vector :string]]
    [:opencode/bash-deny [:vector :string]]])
@@ -125,6 +127,10 @@
                           "allow")])
                    allowed))))
 
+(def ^{:stratum 0} ^:private context-tool-prefix
+  "How the policy names a tool of miniforge's context server."
+  "mcp__context__")
+
 (defn ^{:stratum 0} follow-links
   "`rel` (`/`-separated) under `root`, with each symlink on it replaced by
    its target, hop by hop, whether the target exists or not.
@@ -183,6 +189,19 @@
                  (some #{".."} (str/split p #"[/\\\\]"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} codex-grants
+  "What a Codex session of `role` gets under `policy`: `:abilities`, the
+   set of :codex/abilities the role's tools (:common plus its :roles set)
+   give, and `:context-tools`, the sorted names of the context server's
+   tools it may call. A role the policy does not list gets neither."
+  [policy role]
+  (let [tools (when-let [own (get-in policy [:roles role])]
+                (into (get policy :common #{}) own))]
+    {:abilities     (into #{} (keep (get policy :codex/abilities)) tools)
+     :context-tools (vec (sort (keep #(when (str/starts-with? % context-tool-prefix)
+                                        (subs % (count context-tool-prefix)))
+                                     tools)))}))
 
 (defn ^{:stratum 1} managed-config-aliases
   "The names `path` has under the `managed` config paths once each is
