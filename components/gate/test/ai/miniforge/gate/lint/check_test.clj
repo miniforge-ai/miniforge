@@ -46,6 +46,21 @@
                                   :command    command}
                                  extra)]}))
 
+(def ^{:stratum 0} debt-finding
+  "The stand-in's finding for a line holding `bad`, after its path and
+   position."
+  "KD001 bad form")
+
+(def ^{:stratum 0} debt-src
+  "A namespace with one line the stand-in reports."
+  "(ns debt)\nbad\n")
+
+(defn ^{:stratum 0} private-tmp-env
+  "This process's environment with TMPDIR set to DIR: as
+   :execution/git-env, it makes the base export land in DIR."
+  [dir]
+  (assoc (into {} (System/getenv)) "TMPDIR" dir))
+
 (def ^{:stratum 0} wide-src
   "A namespace the stand-in reports over budget (by its name)."
   "(ns wide)\n")
@@ -160,9 +175,11 @@
 
 (def ^{:stratum 1} declared-base
   "Base-commit files of a repo that declares a stratum-lint stand-in,
-   lint.sh: an SL003 line for each file named *wide*, a refusal for any
-   file it should never be given (not Clojure), and, as a real linter does
-   for `--version`, a clean exit on any option."
+   lint.sh: an SL003 line for each file named *wide*, a finding for each
+   line holding `bad` in a file named *debt* and, when such a file holds
+   `stray`, one on a path it was not given, a refusal for any file it
+   should never be given (not Clojure), and, as a real linter does for
+   `--version`, a clean exit on any option."
   {".miniforge/config.edn" (declaration-edn ["sh" "lint.sh"])
    "lint.sh"               (str "status=0\n"
                                "for f in \"$@\"; do\n"
@@ -170,6 +187,9 @@
                                "    -*) exit 0;;\n"
                                "    *.md) echo \"$f: not a Clojure file\"; status=2;;\n"
                                "    *wide*) echo \"$f:40:1: " sl003-finding "\"; status=1;;\n"
+                               "    *debt*) for n in $(grep -n bad \"$f\" | cut -d: -f1); do\n"
+                               "      echo \"$f:$n:1: " debt-finding "\"; status=1; done\n"
+                               "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi;;\n"
                                "  esac\n"
                                "done\n"
                                "exit $status\n")
@@ -271,7 +291,7 @@
         _     (write! dir {"src/wide.clj" wide-src})
         result (check dir base {:execution/execute-fn      (host-executor dir calls)
                                 :execution/capsule-workdir dir})
-        [command opts] (last @calls)]
+        [command opts] (last (filter #(str/starts-with? (first %) "'sh' 'lint.sh'") @calls))]
     (testing "given an executor → the linter runs through it, in the capsule workdir"
       (is (false? (:passed? result)))
       (is (= "'sh' 'lint.sh' 'src/wide.clj'" command))
@@ -299,3 +319,48 @@
       (is (= :lint-declaration (-> (via "cat-file") :errors first :type))))
     (testing "given git cannot list the changed files → denied"
       (is (= :lint-unlisted-changes (-> (via "diff") :errors first :type))))))
+
+(deftest ^{:stratum 2} test-findings-the-base-already-has-warn
+  (let [dir    (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base   (git-fixture/head-of dir)
+        tmp    (str (Files/createTempDirectory "lint-export" (make-array FileAttribute 0)))
+        _      (write! dir {"src/debt.clj" "(ns debt)\n;; a line above it\nbad\n"})
+        result (check dir base {:execution/git-env (private-tmp-env tmp)})]
+    (testing "given a change that moves a finding the base has → passes with a warning"
+      (is (= [true nil :lint-base-findings] (outcome result)))
+      (is (str/includes? (-> result :warnings first :message) (str "src/debt.clj:3:1: " debt-finding))))
+    (testing "the base export is removed once the check ends"
+      (is (empty? (.list (File. ^String tmp)))))))
+
+(deftest ^{:stratum 2} test-a-finding-the-base-lacks-denies
+  (let [dir     (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base    (git-fixture/head-of dir)
+        _       (write! dir {"src/debt.clj" "(ns debt)\nbad\nbad\n" "src/new_debt.clj" "bad\n"})
+        message (-> (check dir base) :errors first :message)
+        [shown noted] (str/split message #"The task's base commit already reports")]
+    (testing "given one more of a finding the base has, and a new file with one → denied"
+      (is (str/includes? shown (str "src/debt.clj:3:1: " debt-finding)))
+      (is (str/includes? shown (str "src/new_debt.clj:1:1: " debt-finding))))
+    (testing "the finding the base has is left out of the output, and shown as the base's"
+      (is (not (str/includes? shown (str "src/debt.clj:2:1: " debt-finding))))
+      (is (str/includes? noted (str "src/debt.clj:2:1: " debt-finding))))))
+
+(deftest ^{:stratum 2} test-a-finding-on-a-path-not-linted-denies
+  (let [dir    (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base   (git-fixture/head-of dir)
+        _      (write! dir {"src/debt.clj" "(ns debt)\n;; stray\nbad\n"})
+        result (check dir base)]
+    (testing "given every finding on the linted file is the base's, but one more names another path → denied"
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) (str "elsewhere.clj:1:1: " debt-finding))))))
+
+(deftest ^{:stratum 2} test-a-governed-run-compares-with-the-base-through-the-executor
+  (let [dir   (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base  (git-fixture/head-of dir)
+        calls (atom [])
+        _     (write! dir {"src/debt.clj" "(ns debt)\n\nbad\n"})
+        result (check dir base {:execution/execute-fn      (host-executor dir calls)
+                                :execution/capsule-workdir dir})]
+    (testing "given an executor → the base's linter runs through it, in the exported tree"
+      (is (= [true nil :lint-base-findings] (outcome result)))
+      (is (some (fn [[_ opts]] (str/ends-with? (str (:workdir opts)) "/tree")) @calls)))))
