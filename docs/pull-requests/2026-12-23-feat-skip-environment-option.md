@@ -18,6 +18,8 @@ A run that skips its environment but also needs one is refused with
 
 - `:execution-mode :governed`;
 - an `:executor` or `:environment-id` the caller acquired;
+- a `:worktree-path` or `:sandbox-workdir`, which would hand phases a workspace
+  whose work is never persisted;
 - a `:resume-workspace` to restore;
 - an `:expected-start-commit` to check.
 
@@ -68,7 +70,7 @@ which inherit the chain's options. DAG child tasks build their own options
 - `runner_environment_skip_test`:
   - a skipped run acquires nothing and returns its opts unchanged;
   - a run without the option still acquires its worktree;
-  - each of the five options is refused with `:anomalies/incorrect`, names
+  - each of the seven options is refused with `:anomalies/incorrect`, names
     the option, and acquires nothing;
   - a skipped run's persist logs `:environment-skipped` at info.
 - The neighbouring environment tests pass: `runner-preparation-test`,

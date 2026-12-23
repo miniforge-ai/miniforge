@@ -154,9 +154,9 @@ contract for anyone embedding the runtime:
   checkout and its phases see no `:execution/worktree-path`. It is meant for
   workflows whose phases only read and write data. It is off by default.
   A run that also needs an environment is refused with `:anomalies/incorrect`.
-  These options need one: governed mode, an `:executor` or `:environment-id`
-  from the caller, a `:resume-workspace` to restore and an
-  `:expected-start-commit` to check. DAG child tasks build their own options,
+  These options need one: governed mode; an `:executor`, `:environment-id`,
+  `:worktree-path` or `:sandbox-workdir` from the caller; a
+  `:resume-workspace` to restore; and an `:expected-start-commit` to check. DAG child tasks build their own options,
   so they still acquire worktrees.
 
 Options copied onto the context are listed in

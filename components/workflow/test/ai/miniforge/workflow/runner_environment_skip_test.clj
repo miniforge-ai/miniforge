@@ -50,6 +50,8 @@
   (doseq [[option value] [[:execution-mode :governed]
                           [:executor ::executor]
                           [:environment-id "env-1"]
+                          [:worktree-path "/checkout"]
+                          [:sandbox-workdir "/workspace"]
                           [:resume-workspace {:branch "task"}]
                           [:expected-start-commit "abc123"]]]
     (let [calls (atom 0)

@@ -255,8 +255,8 @@
      environment: no worktree is acquired, so the run needs no git
      checkout. For workflows whose phases only read and write data. Off by
      default. A run that also needs an environment (governed mode, an
-     :executor or :environment-id, a :resume-workspace or an
-     :expected-start-commit) is refused."
+     :executor, :environment-id, :worktree-path or :sandbox-workdir, a
+     :resume-workspace or an :expected-start-commit) is refused."
   pipeline/run-pipeline)
 
 (def ^{:stratum 0} build-pipeline

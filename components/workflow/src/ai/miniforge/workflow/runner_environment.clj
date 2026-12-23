@@ -232,6 +232,8 @@
   [[:execution-mode #{:governed}]
    [:executor some?]
    [:environment-id some?]
+   [:worktree-path some?]
+   [:sandbox-workdir some?]
    [:resume-workspace some?]
    [:expected-start-commit some?]])
 
@@ -302,9 +304,10 @@
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
    environment (`:skip-environment?`) and also carry an option that needs
-   one (`environment-options`): a governed run, an executor or environment
-   the caller acquired, a workspace to restore or a start commit to check. Running
-   would ignore one of the two."
+   one (`environment-options`): a governed run, an executor, environment or
+   workspace path the caller supplied, a workspace to restore or a start
+   commit to check. Running would ignore one of the two, or hand phases a
+   workspace whose work is never persisted."
   [workflow-id opts]
   (when-let [option (when (:skip-environment? opts)
                       (some (fn [[k needs?]] (when (needs? (get opts k)) k)) environment-options))]
