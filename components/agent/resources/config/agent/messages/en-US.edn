@@ -1,5 +1,16 @@
 {:agent/messages
- {;; Reviewer scope-bound verdict — missing scope at dispatch time.
+ {;; Governed capsule sessions (artifact_session.clj). The agent CLI must
+  ;; not start without its hook settings and MCP config in place.
+  :artifact-session/session-files-fn-missing
+  "A governed agent session needs the executor's session-file writer (:execution/write-session-files-fn); the agent CLI was not started."
+
+  :artifact-session/session-files-failed
+  "Could not write the agent session's config files into the task capsule, so the agent CLI was not started: {reason}"
+
+  :artifact-session/session-files-in-checkout
+  "the executor put them in the checkout ({dir}), which the agent can change"
+
+  ;; Reviewer scope-bound verdict — missing scope at dispatch time.
   ;; Raised when no scope signal can be resolved from the review task; spec
   ;; authors must declare `:spec/intent {:scope [...]}` or callers must
   ;; supply per-task scope. See PR #1039 + reviewer/scope.clj.

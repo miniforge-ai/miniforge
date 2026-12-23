@@ -39,6 +39,43 @@
   [lines text n]
   (str/includes? (get lines (dec n) "") text))
 
+(defn- ^{:stratum 0} collapsed
+  "TEXT with each run of whitespace made one space, and trimmed."
+  [text]
+  (str/trim (str/replace (str text) #"\s+" " ")))
+
+(defn- ^{:stratum 0} occurrences
+  "Each index at which TEXT holds PART, in order, overlapping ones
+   included."
+  [text part]
+  (take-while some? (iterate #(some->> % inc (str/index-of text part)) (str/index-of text part))))
+
+(defn- ^{:stratum 0} joined
+  "The texts of NUMBERED, [line-number text] pairs, joined by single
+   spaces."
+  [numbered]
+  (str/join " " (map second numbered)))
+
+(defn- ^{:stratum 0} line-starts
+  "A sorted map from the offset where each of NUMBERED, [line-number text]
+   pairs, starts in their `joined` text to its line number."
+  [numbered]
+  (into (sorted-map)
+        (map vector (reductions #(+ %1 (count (second %2)) 1) 0 numbered) (map first numbered))))
+
+(defn- ^{:stratum 0} line-at
+  "The line number whose text holds offset POS of the joined text that
+   STARTS (from `line-starts`) describes: the line starting at the greatest
+   offset not past POS."
+  [starts pos]
+  (some-> (first (rsubseq starts <= pos)) val))
+
+(defn ^{:stratum 0} span-covers?
+  "True when SPAN, [first last] line numbers as `quote-spans` gives them,
+   covers a line number in LINE-SET."
+  [line-set [from to]]
+  (boolean (some line-set (range from (inc to)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} quote-text
@@ -53,6 +90,46 @@
   [lines line]
   (when (pos-int? line)
     (filter #(<= 1 % (count lines)) (map (partial + line) citation-drift))))
+
+(defn- ^{:stratum 1} quote-lines
+  "QUOTE's lines, each trimmed and without a trailing elision, less blank
+   lines at either end; nil when none are left."
+  [quote]
+  (->> (str/split-lines (str quote))
+       (map #(str/trim (str/replace % trailing-elision "")))
+       (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
+
+(defn- ^{:stratum 1} collapsed-quote
+  "QUOTE on one line: its whitespace collapsed (`collapsed`) and a trailing
+   elision dropped; nil when nothing is left."
+  [quote]
+  (-> (collapsed quote) (str/replace trailing-elision "") collapsed not-empty))
+
+(defn- ^{:stratum 1} line-runs
+  "[first last] for each run of consecutive LINES that holds TEXT, a
+   quote's lines as `quote-lines` reads them, line for line."
+  [lines text]
+  (let [n (count text)]
+    (for [start (range 1 (+ (- (count lines) n) 2))
+          :when (every? #(holds? lines (nth text %) (+ start %)) (range n))]
+      [start (+ start n -1)])))
+
+(defn- ^{:stratum 1} collapsed-lines
+  "[line-number text] for each line of LINES that is not blank, its text
+   collapsed (`collapsed`)."
+  [lines]
+  (->> (map vector (iterate inc 1) (map collapsed lines))
+       (remove (comp empty? second))))
+
+(defn- ^{:stratum 1} joined-spans
+  "[first last] for each place the `joined` text of NUMBERED (from
+   `collapsed-lines`) holds TEXT, a quote on one line as `collapsed-quote`
+   gives it: the lines the place starts and ends on."
+  [numbered text]
+  (let [starts      (line-starts numbered)
+        last-offset (dec (count text))]
+    (for [at (occurrences (joined numbered) text)]
+      [(line-at starts at) (line-at starts (+ at last-offset))])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -69,6 +146,20 @@
     (if (and (seq hits) (not= (first gaps) (second gaps)))
       (first hits)
       line)))
+
+(defn ^{:stratum 2} quote-spans
+  "[first last] for each place in LINES (a file's content split into lines)
+   that holds judge FINDING's quote (:current), in order: every place in the
+   file the quote can be about. A place is a run of consecutive lines that
+   holds the quote line for line (`line-runs`), or lines that hold it once
+   whitespace is collapsed (`joined-spans`), since a judge may quote a form
+   that spans lines on one line. None when it has no quote or nothing holds
+   it."
+  [lines {:keys [current]}]
+  (->> (concat (some->> (quote-lines current) (line-runs lines))
+               (some->> (collapsed-quote current) (joined-spans (collapsed-lines lines))))
+       distinct
+       sort))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

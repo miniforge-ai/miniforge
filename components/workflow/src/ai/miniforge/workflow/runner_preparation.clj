@@ -76,6 +76,19 @@
     input
     (apply dissoc input (mapcat :owned-input-keys pipeline))))
 
+(defn ^{:stratum 0} input-refusal
+  "The anomaly the first pipeline phase to refuse a fresh run's admitted
+   `input` gives through its interceptor's `:refuse-input`, or nil when
+   none refuses. A phase refuses input it cannot work on, such as a review
+   with no declared scope, so the run fails before earlier phases spend
+   work the refusing phase would throw away. A resume is not checked: it continues
+   a checkpointed run, and a refusal would be persisted over that run's
+   checkpoint."
+  [pipeline input opts]
+  (when-not (or (:resume-machine-snapshot opts) (:resume-phase-results opts))
+    (some (fn [{:keys [refuse-input]}] (when refuse-input (refuse-input input)))
+          pipeline)))
+
 (defn- ^{:stratum 0} with-governed-client
   "`opts` with a governed run's LLM client marked governed
    (`llm/governed-client`), so no call through it starts the agent CLI as

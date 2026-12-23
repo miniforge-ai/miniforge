@@ -24,6 +24,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-combined-output :as dag-combined]
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
@@ -295,10 +296,12 @@
           (cancelled-dag-result tasks-map completed-ids all-failed all-results
                                 sub-workflow-ids iteration logger)
 
-          ;; No more work — finalize
+          ;; No more work — finalize, with what the tasks built together
           (empty? ready-tasks)
-          (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
-                                     sub-workflow-ids iteration logger)
+          (dag-combined/with-combined-output
+           (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
+                                      sub-workflow-ids iteration logger)
+           context tasks-map completed-ids)
 
           ;; Safety valve
           (> iteration 100)

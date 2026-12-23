@@ -23,6 +23,7 @@
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
             [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+            [ai.miniforge.agent.capsule-session-support :as support]
             [ai.miniforge.agent.implementer.session :as implementer-session]
             [ai.miniforge.agent.planner.session :as planner-session]
             [ai.miniforge.agent.releaser :as releaser]
@@ -1246,10 +1247,11 @@
                   (pr-str [(context-miss-record "src/x.clj")])
                   (pr-str [(context-read-record "src/x.clj" :absent)])
                   (pr-str (code-artifact)))
-          ctx    {:execution/mode           :governed
-                  :execution/executor       :fake-executor
-                  :execution/environment-id "env-1"
-                  :execution/execute-fn     (capsule-exec-stub calls stdout)}
+          ctx    (merge {:execution/mode           :governed
+                         :execution/executor       :fake-executor
+                         :execution/environment-id "env-1"
+                         :execution/execute-fn     (capsule-exec-stub calls stdout)}
+                        (support/session-files-context (atom [])))
           result (session/with-session ctx (constantly :llm-done))]
       (is (= :capsule (:session-mode result)))
       (is (= :llm-done (:llm-result result)))

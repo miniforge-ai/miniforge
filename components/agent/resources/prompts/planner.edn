@@ -15,10 +15,18 @@
  ;; work/n07-opsv-agent-budgets.spec.edn.
  :prompt/max-turns 80
 
- ;; Main-turn progress monitor. 600s overall covers the longest
- ;; historical successful planner run (6.6m).
+ ;; Main-turn progress monitor. :max-total-ms is a backstop for a planner
+ ;; that keeps writing but never finishes; a silent CLI is caught by the
+ ;; stream line timeout (client-defaults.edn :stream :line-timeout-ms).
+ ;; Only a streamed call to a streaming CLI backend applies this monitor;
+ ;; a buffered CLI call (no chunk callback) is bounded by client-defaults.edn
+ ;; :exec :default-timeout-ms and an HTTP backend by :http :idle-timeout-ms.
+ ;; Over 106 dogfood planner turns the 101 that completed took up to 588s
+ ;; (p95 540s), and the two that reached a 600s ceiling were both still
+ ;; writing, one in the middle of its plan.edn Write. 1200s leaves room
+ ;; for that tail, as the reviewer's ceiling does.
  :prompt/progress-monitor
- {:max-total-ms                600000
+ {:max-total-ms                1200000
   :min-activity-interval-ms    3000}
 
  ;; Headroom reserved below the model's context window when deciding whether
@@ -34,7 +42,7 @@
  ;; Ceiling on eagerly-inlined file bodies as a fraction of the effective
  ;; window. Window-FIT is not enough: 2026-07-21 dogfood sent a 148,803-token
  ;; planner prompt that "fit" a 150k effective window by 0.8% — the turn could
- ;; not finish inside the 600s phase timeout and the phase was killed mid-turn.
+ ;; not finish inside the 600s limit then in force and was killed mid-turn.
  ;; Above this fraction the bodies shed to a manifest (still reachable via
  ;; context_read), keeping prompts small enough to complete a turn.
  :prompt/max-inline-window-fraction 0.5

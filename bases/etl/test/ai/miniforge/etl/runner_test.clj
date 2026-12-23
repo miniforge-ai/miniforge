@@ -68,10 +68,10 @@
       (is (string? (:error result))))))
 
 (def ^{:stratum 0} ^:private ratio-input-records
-  "Numerator and denominator for one date, plus a record with no date."
+  "Numerator and denominator for one date, plus a record with no value."
   [{:date "2024-01" :series_id "NUM" :value "10"}
    {:date "2024-01" :series_id "DEN" :value "100"}
-   {:date nil :series_id "NUM" :value "5"}])
+   {:date "2024-02" :series_id "NUM" :value nil}])
 
 (defn- ^{:stratum 0} file-env
   "An env reading `input` and writing `output`, both local EDN files."
@@ -200,9 +200,11 @@
    :pipeline/output-datasets []})
 
 (def ^{:stratum 1} ^:private ratio-pipeline
-  {:pipeline/name    "Ratio"
-   :pipeline/version "0.1.0"
-   :pipeline/mode    :full-refresh
+  {:pipeline/name        "Ratio"
+   :pipeline/version     "0.1.0"
+   :pipeline/mode        :full-refresh
+   :pipeline/record-id   [:series_id :date]
+   :pipeline/publication :allow-partial
    :pipeline/stages
    [(pack-stage "Ingest" :ingest [] [:ds/raw] [] {:stage/connector-ref :conn/in})
     (pack-stage "Derive" :transform [:ds/raw] [:ds/derived] ["Ingest"]
@@ -212,8 +214,8 @@
                                                   :transform/output-scale       100.0
                                                   :transform/output-series      "RATIO"}}})
     (pack-stage "Validate" :validate [:ds/derived] [:ds/checked] ["Derive"]
-                {:stage/config {:stage/quality-pack {:pack/id    :dated
-                                                     :pack/rules [{:rule/type :required :rule/field :date}]}}})
+                {:stage/config {:stage/quality-pack {:pack/id    :valued
+                                                     :pack/rules [{:rule/type :required :rule/field :value}]}}})
     (pack-stage "Publish" :publish [:ds/checked] [] ["Validate"] {:stage/connector-ref :conn/out})]
    :pipeline/input-datasets  []
    :pipeline/output-datasets []})
@@ -240,7 +242,7 @@
             (run! io/delete-file (reverse (file-seq dir)))))))))
 
 (deftest ^{:stratum 2} test-run-pack-runs-built-in-transforms-and-rules
-  (testing "given a file-to-file pack → the built-in ratio reaches the sink, the rule drops the undated record, and a caller transform overrides the built-in"
+  (testing "given a file-to-file pack → the built-in ratio reaches the sink, the rule leaves out the record with no value, and a caller transform overrides the built-in"
     (doseq [[context present absent] [[{} "RATIO" "OVERRIDE"]
                                       [{:transforms {:derived-ratio override-ratio}} "OVERRIDE" "RATIO"]]]
       (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
@@ -255,7 +257,8 @@
             (is (schema/succeeded? result) (pr-str (:error result)))
             (is (contains? (series-ids published) present))
             (is (not (contains? (series-ids published) absent)))
-            (is (every? :date published)))
+            (is (every? :value published))
+            (is (= :partial (get-in result [:pipeline-run :pipeline-run/status]))))
           (finally
             (run! io/delete-file (reverse (file-seq dir)))))))))
 
