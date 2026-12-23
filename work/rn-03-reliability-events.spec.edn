@@ -3,7 +3,7 @@
 ;; Blocks: RN-03b, RN-05, RN-07, RN-16
 
 {:spec/title "RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18"
- :version "2.2.0"
+ :version "2.3.0"
  :type :enhancement
 
  :spec/description
@@ -27,7 +27,9 @@
      :budget/remaining and :budget/burn-rate as double; main's schemas take
      any number. The schemas take doubles only, and the constructors coerce
      these fields with double, so a caller that passes a long still emits a
-     valid event.
+     valid event. reliability_schema_test.clj range-bounds-rejection-test
+     validates an error-budget-update with :budget/burn-rate 0, a long;
+     change it to 0.0.
 
   3. repo-index/quality-computed (N3 §3.18) replaces main's
      repo-index/quality-measured, which has :index/id and :index/* fields
@@ -89,12 +91,14 @@
   "The sli-computed, slo-breach and error-budget-update constructors, each given a long for a field N3 §3.17 types as double, return an event that validates against its schema"
   "The repo-index/quality-computed schema validates an event with string :repo/id and :revision/commit-sha, a long :quality/freshness-lag-ms and a double :quality/coverage-score from 0.0 to 1.0"
   "The repo-index/quality-computed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :quality/freshness-lag-ms and :quality/coverage-score"
+  "The repo-index/quality-computed schema rejects a :quality/coverage-score below 0.0 or above 1.0"
   "repo-index-quality-computed, called through the event-stream interface with :quality/symbol-coverage and :quality/search-recall, returns an event that carries both and validates against its schema"
   "The repo-index/canary-failed schema validates an event with string :repo/id and :revision/commit-sha and double :canary/expected-recall and :canary/actual-recall"
   "The repo-index/canary-failed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :canary/expected-recall and :canary/actual-recall"
   "repo-index-canary-failed, called through the event-stream interface with :canary/failed-queries, returns an event that carries them and validates against its schema"
   "The events that repo-index-quality-computed and repo-index-canary-failed return carry a non-blank :message from the event-stream message catalog"
   "The repo-index event types in event-type-registry.edn are exactly repo-index/quality-computed and repo-index/canary-failed"
+  "default-event-privacy maps repo-index/quality-computed and repo-index/canary-failed to :internal, as main maps the events they replace"
   "No schema, constructor, interface re-export, message key or default-event-privacy entry for repo-index/quality-measured or repo-index/coverage-changed remains"
   "N3 Annex A.1 lists no repo-index row"]
 

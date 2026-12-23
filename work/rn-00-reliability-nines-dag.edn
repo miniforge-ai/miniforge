@@ -197,7 +197,7 @@
   :effort-breakdown {:S 5 :M 10 :L 2}
   :estimated-weeks 12
   :tiers
-  [{:tier 1 :name "Foundations" :specs 4 :effort "~1 week" :parallel? true}
+  [{:tier 1 :name "Foundations" :specs 4 :effort "~1 week" :parallel? true :note "RN-03b starts after RN-03"}
    {:tier 2 :name "Core Reliability" :specs 3 :effort "~2 weeks"}
    {:tier 3 :name "Governance" :specs 5 :effort "~4 weeks" :note "RN-09, RN-11 can start early"}
    {:tier 4 :name "Execution Contracts" :specs 3 :effort "~2 weeks"}

@@ -47,13 +47,24 @@ meta loop creates both, the CLI creates the meta loop once per process, and
 nothing on main produces a deployment id. So that work is its own spec,
 rn-03b. It decides two things N3 leaves open:
 
-- Where the id comes from: `deployment.edn` in the miniforge home, created
-  with a random UUID on first use and read after. It is not a user config
-  key, so `config.edn`, its schema and the `mf config` commands do not change,
-  and `mf config reset` does not change the id.
+- Where the id comes from: `deployment.edn` in the miniforge home that the
+  config component's `miniforge-home` names, the home the event stream's
+  default events directory is already under. It is created with a random UUID
+  on first use and read after. Creation writes a temporary file and hard-links
+  it into place, so two processes starting at once agree on one id and
+  neither reads a half-written file. A file that does not parse, or holds no
+  usable id, is reported as an anomaly and left alone. The id is not a user
+  config key, so `config.edn`, its schema and the `mf config` commands do not
+  change; `mf config reset` rewrites only `config.edn`.
 - What happens without one: `create-engine` and `create-degradation-manager`
   return an `:invalid-input` anomaly, so no reliability event goes out without
-  an id. Every caller that passes none on main is listed, tests included.
+  an id. The CLI does not cache a meta-loop context that failed this way, and
+  the functions that use the context skip their meta-loop step for it. Every
+  caller that passes none on main is listed, tests included.
+- Tests and the developer's home: three CLI tests run the real meta-loop
+  context creation. `operator_wiring_test.clj` and `operator_serve_test.clj`
+  must point `miniforge-home` at a temporary directory; the projects
+  integration test already does through its `with-throwaway-host` helper.
 
 `repo-index/coverage-changed` has no emitter and no N3 contract, so rn-03
 removes it rather than leaving an unrecorded event once its Annex A.1 row goes.
@@ -66,9 +77,9 @@ the next already-done check has to find them.
 | File | Change |
 |------|--------|
 | `work/rn-03-reliability-events.spec.edn` | Rewritten to the value sets, double types, `quality-computed` and `canary-failed`, the `coverage-changed` removal and the Annex A.1 cleanup; scope is event-stream and N3 only; adds `:spec/priority` (medium, `reliability-taxonomy`) in place of the legacy `:priority :critical`, which the queue does not read; `:dag/blocks` drops the finished rn-04 and adds rn-03b and rn-16; `:workflow/type` becomes `:spec/workflow-type`, the key `work-spec-authoring` requires |
-| `work/rn-03b-reliability-deployment-id.spec.edn` | New: `:deployment/id` on the four reliability events, the engine and degradation manager that put it on them, the meta-loop context that passes it, and the CLI file it comes from |
+| `work/rn-03b-reliability-deployment-id.spec.edn` | New: `:deployment/id` on the four reliability events, the engine and degradation manager that put it on them (with catalog messages for their anomalies), the meta-loop context that passes it, the CLI file it comes from and its failure cases, and the tests that must keep that file out of the developer's home |
 | `work/QUEUE.md` | Regenerated with `bb work:queue`; rn-03 and rn-03b are listed under the reliability-taxonomy theme |
-| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown and tier-1 count recounted from the nodes |
+| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown and tier-1 count recounted from the nodes; the tier-1 summary notes that rn-03b starts after rn-03 |
 | `docs/pull-requests/2026-12-22-claude-rn-03-done.md` | This doc |
 
 ## Testing Plan
@@ -82,6 +93,10 @@ the next already-done check has to find them.
 - Searched components, bases, development and projects on main for callers of
   `create-engine`, `create-degradation-manager`, `create-meta-loop-context`
   and `opsv-control/context`; rn-03b lists each one that passes no id.
+- Traced every test on main that reaches `run-workflow-from-spec!`,
+  `serve-cmd`, `start-process-control!` or `meta-loop-context!`. Most replace
+  the runner or the context, or throw before the context is created. The three
+  that create it are the ones rn-03b names.
 - Checked that every path in both specs' `:spec/intent :scope` and every name
   they cite exists on main, apart from the new `deployment_id.clj` rn-03b adds.
 - Every `:spec` path in `work/rn-00-reliability-nines-dag.edn` resolves to a
