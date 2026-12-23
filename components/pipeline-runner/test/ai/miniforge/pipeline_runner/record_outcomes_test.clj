@@ -19,6 +19,8 @@
   "A run says what became of every record it took in: how far processing got,
    what the quality rules said and what each publish stage did with it."
   (:require
+   [ai.miniforge.connector.interface :as conn]
+   [ai.miniforge.pipeline-runner.interface :as runner]
    [ai.miniforge.pipeline-runner.record-fixtures
     :refer [allow-partial checked-stages quality-pack run sink stage unreachable-sink]]
    [clojure.string :as str]
@@ -144,6 +146,30 @@
               {:record/id "d" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :unknown}}]
              outcomes)))))
+
+(deftest ^{:stratum 1} test-an-outcome-says-what-the-sink-said-went-wrong
+  (testing "the sink refuses one of two records with a reason → that record's outcome has it, the other has none"
+    (let [answer   (conn/publish-result [(conn/receipt "a" :acknowledged)
+                                         (conn/receipt "b" :failed "quota exceeded")])
+          refusing (reify
+                     conn/Connector
+                     (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
+                     (close [_ _handle] {:connector/status :closed})
+                     conn/SinkConnector
+                     (publish [_ _handle _schema-name _records _opts] answer))
+          outcomes (:pipeline-run/record-outcomes
+                    (run allow-partial checked-stages [{:id "a"} {:id "b"}] refusing))]
+      (is (= {"a" nil "b" {"Publish" "quota exceeded"}} (column :delivery/errors outcomes))))))
+
+(deftest ^{:stratum 1} test-counts-add-up-the-outcomes
+  (testing "one record rejected, one delivered, one failed and one unknown → a total of each, and no entry for what did not happen"
+    (let [records  [{:id "a"} {:id "b" :ok? false} {:id "c"} {:id "d"}]
+          finished (run allow-partial checked-stages records (sink-answering {"c" :failed "d" :unknown}))]
+      (is (= {:records/total         4
+              :records/by-processing {:processed 4}
+              :records/by-verdict    {:accepted 3 :rejected 1}
+              :records/by-delivery   {"Publish" {:delivered 1 :failed 1 :unknown 1}}}
+             (runner/record-counts (:pipeline-run/record-outcomes finished)))))))
 
 (deftest ^{:stratum 1} test-a-stage-that-fails-leaves-its-records-accounted-for
   (testing "a transform fails → its record failed, the stages after it never had the record"

@@ -79,13 +79,14 @@
   (schema/failure :pipeline-run (msg/t :run/cursor-load-failed {:error error})))
 
 (defn- ^{:stratum 0} save-failure
-  "A watermark the run reached but could not write. The run, and the
-   :execution/id a backend gave it, are kept so the caller can still
-   summarize and project what did execute, and name the execution."
+  "A watermark the run reached but could not write. The run, the
+   :execution/id a backend gave it and the path of its record outcomes are
+   kept so the caller can still summarize and project what did execute, and
+   name the execution."
   [result error]
   (schema/failure :pipeline-run
                   (msg/t :run/cursor-save-failed {:error error})
-                  (select-keys result [:pipeline-run :execution/id])))
+                  (select-keys result [:pipeline-run :execution/id :outcomes/path])))
 
 (defn- ^{:stratum 0} undelivered?
   "Whether some publish stage of `run` did not deliver a record it was due.
