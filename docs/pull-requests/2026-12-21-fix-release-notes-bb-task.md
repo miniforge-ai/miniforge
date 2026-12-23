@@ -34,9 +34,11 @@ printed line and the Changes line come from the bb task message catalog (rule 05
    A last release that is the tag itself (a rerun after the tag was published) also counts as none, so the link is the
    tag's commits and not an empty `tag...tag` comparison.
 3. The `release` job gains two steps: read `.github/tool-versions.json`, then install the pinned bb. The install is a
-   `run:` step that downloads the pinned archive from babashka's release and checks its sha256, as the Windows build
-   does, not `setup-clojure`: the runner downloads a job's actions before any step runs, where `continue-on-error`
-   cannot catch a failure. `Check the generated notes fit` runs `bb release:notes-fit`. The tag is pushed before these
+   `run:` step that downloads the pinned archive from babashka's release and checks it against the sha256 pinned next to
+   the version in `.github/tool-versions.json` (`babashka-linux-amd64-static-sha256`), not against a checksum from the
+   same release, which could be replaced together with the archive. It is not `setup-clojure`: the runner downloads a
+   job's actions before any step runs, where `continue-on-error` cannot catch a failure. `Check the generated notes fit`
+   runs `bb release:notes-fit`. The tag is pushed before these
    steps, so none of the
    three may stop the job: each has `continue-on-error`, the install and the task have a 5-minute timeout, the install
    runs only when the versions were read, and the task only when bb installed. When any of them fails or times out, the
@@ -59,8 +61,9 @@ printed line and the Changes line come from the bb task message catalog (rule 05
 1. The release job now installs bb and resolves `bb.edn`'s dependencies on its first run. If that fails, the release
    goes out without notes even when they would fit (point 1 above).
 2. Generate-notes is still called twice when the notes fit: once to measure and once by the release action.
-3. The bb archive's sha256 is read from the same release as the archive, so it checks the download, not who published
-   it, as in the Windows build.
+3. The pinned sha256 has to change with the babashka version. A version bump without it fails the check, and the
+   release goes out with the commit-list link. The Windows build still checks its babashka and deps.clj downloads
+   against the `.sha256` from the same release; that predates this PR.
 4. The job's other `run:` steps (asset preparation, the tag pin) are still inline shell. Moving them is a separate
    change.
 
@@ -77,9 +80,11 @@ printed line and the Changes line come from the bb task message catalog (rule 05
       `fits=false`, a comparison link from v2026.04.26.1.
    3. A repository that does not exist (2026-12-14): both calls fail, the task exits 0 with `fits=false` and the
      commit-list link.
-3. The install step's script, run locally with its URL pointed at a local fake archive and its `.sha256`: it puts the
-   archive's `bb` on `GITHUB_PATH`. With the archive changed after its checksum was taken, `sha256sum -c` fails, the
-   script exits 1, and nothing is written to `GITHUB_PATH`. The real archive was not downloaded.
+3. The install step's script, run locally with `curl` stubbed to copy a local fake archive. With that archive's sha256
+   as the pin, it puts the archive's `bb` on `GITHUB_PATH`. With the archive changed, `sha256sum -c` fails, the script
+   exits 1, and nothing is written to `GITHUB_PATH`. With no pin, it exits 1 before downloading. The pinned value
+   equals both GitHub's asset digest for `babashka-1.13.229-linux-amd64-static.tar.gz` and the release's `.sha256`
+   file, both read through the API. The real archive was not downloaded.
 4. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
 
 Not tested: the three steps' `continue-on-error`, `if` and `timeout-minutes`, and the action's use of the outputs,
