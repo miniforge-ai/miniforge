@@ -12,6 +12,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
@@ -52,7 +53,7 @@
                     {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
      (llm/governed-client
       (llm/create-client {:backend backend
-                          exec-key (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                          exec-key (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
                                                          :executor ::executor :env-id "env-1"
                                                          :workdir "/workspace"})})))))
 
@@ -138,7 +139,7 @@
                        (swap! executed conj cmd)
                        {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
             client (llm/create-client {:backend :claude
-                                       :exec-fn (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                                       :exec-fn (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
                                                                       :executor ::executor :env-id "env-1"
                                                                       :workdir "/workspace"})})
             {:keys [response starts]} (run-recorded client :complete)]

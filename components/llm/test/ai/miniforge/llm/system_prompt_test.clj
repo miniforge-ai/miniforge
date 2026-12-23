@@ -22,6 +22,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]))
 
@@ -51,7 +52,7 @@
 (defn- ^{:stratum 0} recording-capsule-exec-fn
   "A `capsule-exec-fn` whose executor records each command it is given."
   [calls]
-  (llm/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
+  (capsule-exec/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
                                    (swap! calls conj cmd)
                                    {:ok? true :data {:stdout "ok" :exit-code 0}})
                         :copy-to! (fn [& _] {:ok? true :data {}})

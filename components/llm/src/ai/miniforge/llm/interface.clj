@@ -188,7 +188,7 @@
    CLI backend that would start the agent CLI as a host process returns a
    failed response whose anomaly is :unauthorized with subtype
    :anomalies.llm/host-exec-refused, and starts nothing. Only a capsule
-   exec function (`capsule-exec-fn`) runs such a call. A client derived
+   exec function (`capsule-client` sets them) runs such a call. A client derived
    from a marked one with `assoc` or `assoc-in`, as an agent role's model
    is set, stays marked. A value that is not a map is returned unchanged."
   [client]
@@ -507,27 +507,15 @@
   (subprocess/agent-env))
 
 ;; Capsule integration
-(def ^{:stratum 0} capsule-exec-fn
-  "An exec function that runs each buffered agent CLI call in a task
-   capsule, given a capsule map {:executor :env-id :workdir :execute!
-   :copy-to!} (the executor's own functions, passed in). A client built
-   with it keeps the system prompt in argv, not in a temp file the capsule
-   need not see. Its metadata marks it as a capsule exec function, so a
-   caller that wraps it must keep that metadata."
-  impl/capsule-exec-fn)
-
-(def ^{:stratum 0} capsule-stream-exec-fn
-  "The streaming counterpart of `capsule-exec-fn`, for a client's
-   :stream-exec-fn. Its capsule map carries :exec-argv and :copy-to!: the
-   host runs only the executor's exec argv (`podman exec`, `kubectl exec`)
-   and reads its output, and the CLI runs in the capsule."
-  impl/capsule-stream-exec-fn)
-
 (def ^{:stratum 0} capsule-client
-  "`client` for a governed run whose task capsule is `capsule` (the map
-   `capsule-exec-fn` and `capsule-stream-exec-fn` take): marked governed,
-   its buffered and streaming calls run in the capsule, each with a new
-   HOME. A role's client derived from it keeps both. A value that is not a
+  "`client` for a governed run whose task capsule is `capsule`, a map
+   {:executor :env-id :workdir :execute! :copy-to! :exec-argv} (the
+   executor's own functions, passed in): marked governed, its buffered
+   calls run through `:execute!` and its streaming ones by running only
+   the executor's exec argv (`podman exec`, `kubectl exec`) on the host,
+   with the CLI in the capsule's checkout and a new HOME for each call. It
+   keeps the system prompt in argv, not in a host file the capsule cannot
+   see. A role's client derived from it keeps both. A value that is not a
    map is returned unchanged."
   governed/capsule-client)
 
