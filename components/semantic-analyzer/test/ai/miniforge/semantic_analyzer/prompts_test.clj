@@ -40,6 +40,13 @@
       (is (.contains system "or a keyword prefix does not name a component"))
       (is (.contains system "that neither the file path nor the file content names"))))
 
+  (testing "both judges call a public definition dead only when the file alone shows it"
+    (doseq [{:keys [system]} [(sut/build-judge-prompt {} "f.clj" "code")
+                              (sut/build-batched-prompt [{:rule/id :std/a}] "f.clj" "code")]]
+      (is (.contains system "You see this one file, not the rest of the workspace."))
+      (is (.contains system "may be used by another file you cannot see"))
+      (is (.contains system "a private definition the file never uses"))))
+
   (testing "handles missing rule fields gracefully"
     (let [result (sut/build-judge-prompt {} "f.clj" "code")]
       (is (string? (:system result)))

@@ -123,15 +123,16 @@
 
   ;; DAG run failure, with each failed task's message
   :dag/tasks-failed           "Parallel task execution failed: {reasons}"
+  :dag/delivered-phase-failed "Phase {phase} failed after the plan's tasks opened their own pull requests, which the run cannot change, so the run ends here: {reason}"
+  :dag/delivered-phase-ended  "Phase {phase} failed after the plan's tasks opened their own pull requests. The run cannot change those pull requests, so it ends here."
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
-
-  ;; DAG sub-worktree sync into the parent worktree
-  :dag.sync/git-failed
-  "Could not list a DAG sub-worktree's changes: git {args} exited {exit}"
-  :dag.sync/apply-failed
-  "Could not apply a DAG sub-worktree's changes to the parent worktree"
+  :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
+  :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
+  :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-submodule-change "The tasks' combined changes move the submodule revision of {paths}, which cannot land uncommitted; the run's checkout is left as it was."
+  :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 
   ;; Configurable workflow execution
   :configurable/missing-phase-handler

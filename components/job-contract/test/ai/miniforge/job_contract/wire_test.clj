@@ -14,6 +14,7 @@
 ;; distributed under the License is distributed on an "AS IS" BASIS,
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.job-contract.wire-test
   "A body is exactly one JSON value with no repeated key. Request values
    project back to the snake_case JSON they were read from, and a value
