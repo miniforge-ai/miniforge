@@ -58,19 +58,23 @@
   (testing "given nanoseconds left → enough whole milliseconds to reach the deadline"
     (is (= [0 0 1 1 2 20] (mapv (partial core/ms-left 0) [-5 0 1 1000000 1000001 20000000])))))
 
-(deftest ^{:stratum 0} an-answer-after-the-deadline-is-not-taken-test
-  (testing "given a collector that runs late, after a caller answered past the deadline → nil"
-    (let [answered (promise)
-          late (fn [] (Thread/sleep 5) (deliver answered true) :late)
-          late-collector (fn [_ _] (deref answered 2000 nil) (Thread/sleep 5) 0)]
-      (with-redefs [core/ms-left late-collector]
-        (is (= [nil] (sut/at-once [late] 1)))))))
+(defn- ^{:stratum 0} returned-after-any-deadline
+  "`core/timed` for a caller that answers at once and is recorded as
+   returning after every deadline: an answer the collector reaches in time,
+   though it came too late."
+  [f]
+  [(f) Long/MAX_VALUE])
 
 (deftest ^{:stratum 0} a-caller-that-throws-makes-the-race-throw-test
   (is (thrown? java.util.concurrent.ExecutionException
                (sut/at-once [(constantly :answer) #(throw (ex-info "down" {}))] 1000))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-answer-after-the-deadline-is-not-taken-test
+  (testing "given an answer collected in time that returned after the deadline → nil"
+    (with-redefs [core/timed returned-after-any-deadline]
+      (is (= [nil] (sut/at-once [(constantly :late)] 10000))))))
 
 (deftest ^{:stratum 1} callers-run-at-the-same-time-test
   (testing "given callers that each wait for all the others → none waits in vain, and results keep their order"
