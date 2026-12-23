@@ -61,8 +61,8 @@
   "launch/pid")
 
 (def ^{:stratum 0} process-identity
-  "A wrapper's identity as a launch prints and records it (`process-ref`)."
-  #"\d+\.\d+")
+  "A wrapper's identity as a launch prints and records it (`process-ref`): a pid `cancel-script` takes, 2 or more without a leading zero, and its start time."
+  #"(?:[2-9]|[1-9][0-9]+)\.[0-9]+")
 
 (def ^{:stratum 0} group-scans
   "How many scans of the process table a status or cancel line makes

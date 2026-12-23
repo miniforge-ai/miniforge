@@ -323,7 +323,7 @@
       (let [failed (launch)]
         (is (= :not-found (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
-    (doseq [recorded ["x\n" "4343\n" "4343:100:42:00000000000000000000000000000001\n"]]
+    (doseq [recorded ["x\n" "4343\n" "4343:100:42:00000000000000000000000000000001\n" "0.100\n" "1.100\n" "042.100\n"]]
       (testing (str "given a recorded identity that is not a pid and start time (" (str/trim recorded) ") → launch-failed, marked may still run")
         (pid! recorded)
         (let [failed (launch)]
