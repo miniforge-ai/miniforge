@@ -1,20 +1,28 @@
 {:spec/title "Add GitLab Support for MR Lifecycle Management"
- :spec/description "Add GitLab support to miniforge for MR lifecycle management. Create a git-provider protocol abstraction, implement GitHub and GitLab adapters, and update pr-lifecycle and task-executor to use the abstraction."
+ :spec/description "Add GitLab support to miniforge for MR lifecycle management. Create a git-provider protocol abstraction, extract the GitHub adapter from pr-lifecycle's existing gh CLI calls, add a GitLab adapter, and update pr-lifecycle to use the abstraction. components/opsv-provider-github is a separate GitHub adapter used only by the governed OPSV phase; components/connector-gitlab is a Data Foundry extraction connector, not a PR provider. Neither is part of this work."
  :spec/intent {:type :feature
                :scope ["components/git-provider/"
                        "components/pr-lifecycle/"
-                       "components/task-executor/"
                        "tests/integration/"]}
  :spec/constraints ["Protocol-based design using Clojure protocols not multimethods"
                     "Provider-agnostic data structures"
                     "Each operation returns {:success? bool :data map :error string-or-nil}"
                     "Use glab CLI for GitLab, not GitLab API directly"
                     "Backward compatible — defaults to GitHub"
-                    "Extract existing gh CLI calls, not rewrite"]
+                    "Extract existing gh CLI calls, not rewrite"
+                    "Leave components/opsv-provider-github and components/connector-gitlab unchanged"]
  :spec/acceptance-criteria ["Protocol defines: create-pr, get-ci-status, get-reviews, merge-pr, enable-auto-merge, post-comment, rebase-pr"
                             "GitHub adapter implements protocol using gh CLI with all existing behavior preserved"
                             "GitLab adapter implements protocol using glab CLI"
-                            "pr-lifecycle accepts provider parameter (:github or :gitlab)"
-                            "task-executor config accepts :git-provider and auto-detects from repo URL"
-                            "Integration test verifies full GitLab workflow end-to-end"]
- :workflow/type :lean-sdlc}
+                            "pr-lifecycle has no direct gh CLI calls; every provider call goes through the git-provider protocol"
+                            "pr-lifecycle accepts a :git-provider config value of :github or :gitlab"
+                            "pr-lifecycle auto-detects the provider from the repo URL when none is given"
+                            "An integration test runs create-pr, get-ci-status, get-reviews and merge-pr against a GitLab repo through the protocol"]
+ :spec/priority
+ {:tier :medium
+  :axes #{:scale}
+  :theme :git-providers
+  :rationale "GitLab-hosted repos cannot use the PR lifecycle; the N1/N9 one-provider minimum is already met."
+  :blocks []
+  :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

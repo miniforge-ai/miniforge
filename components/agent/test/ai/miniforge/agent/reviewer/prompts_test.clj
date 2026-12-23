@@ -58,6 +58,18 @@
                 {:code/files [{:path "p" :content "c"}]})]
       (is (re-find #"\(unknown\)" out))))
 
+  (testing "a CodeArtifact that changed no files shows implement's summary and asks for the task to be checked"
+    (let [out (reviewer-prompts/format-artifact-for-review
+                {:code/files [] :code/summary "parse-diff already handles renames"})]
+      (is (str/includes? out "No files changed."))
+      (is (str/includes? out "parse-diff already handles renames"))
+      (is (str/includes? out "find the code that meets it and the test that covers it"))
+      (is (not (str/includes? out "###")))))
+
+  (testing "an artifact without a summary says so"
+    (is (str/includes? (reviewer-prompts/format-artifact-for-review {:code/files []})
+                       "(Implement gave no summary.)")))
+
   (testing "plain string passes through unchanged"
     (is (= "literal artifact" (reviewer-prompts/format-artifact-for-review "literal artifact"))))
 
@@ -82,6 +94,10 @@
     (is (re-find #"\(unknown\)"
                  (reviewer-prompts/format-artifact-manifest
                    {:code/files [{:path "p" :content "c"}]}))))
+
+  (testing "a CodeArtifact that changed no files has nothing to shed → the no-change text"
+    (is (str/includes? (reviewer-prompts/format-artifact-manifest {:code/files []})
+                       "No files changed.")))
 
   (testing "non-CodeArtifact shapes have nothing to shed → full rendering"
     (is (= "literal" (reviewer-prompts/format-artifact-manifest "literal")))
@@ -125,6 +141,22 @@
       (is (re-find #"- components/bar/src" prompt))
       (is (re-find #":review/out-of-scope-observations" prompt)
           "must instruct the LLM where to put out-of-scope findings")))
+
+  (testing "Scope section says an unchanged in-scope file is not a finding and can be read"
+    ;; The artifact carries only the files the change touched. Without this,
+    ;; a reviewer reported planned files it could not see as missing, and the
+    ;; implementer edited them only so they would appear in the review.
+    (let [prompt (reviewer-prompts/build-review-prompt
+                   {:task/title "Test"
+                    :task/intent {:type :refactor
+                                  :scope ["components/foo/src"]}
+                    :task/artifact {:code/files [{:path "components/foo/src/a.clj"
+                                                  :content "(def x 1)"
+                                                  :action :modify}]}})]
+      (is (re-find #"left unchanged" prompt))
+      (is (re-find #"context_read" prompt)
+          "the full-body prompt must name the read tool, not only the shed manifest")
+      (is (re-find #"Do not ask for a file to be changed only so that it appears" prompt))))
 
   (testing "build-review-prompt raises when no scope signal is present"
     ;; PR #1039: missing scope is a programmer error, not a quiet fallback.
@@ -196,6 +228,62 @@
                   :task/scope ["src"]
                   :task/artifact {:code/files []}})]
     (is (not (re-find #"## Codex" prompt)))))
+
+(deftest ^{:stratum 0} build-review-prompt-renders-gate-warnings-before-code
+  (let [prompt-with (fn [gate-warnings]
+                      (reviewer-prompts/build-review-prompt
+                        {:task/title "t"
+                         :task/scope ["src"]
+                         :task/artifact {:code/files []}
+                         :task/gate-warnings gate-warnings}))]
+    (testing "given implement's gate warnings → each renders under its gate, before the code"
+      (let [prompt (prompt-with
+                     [{:gate :stale-references
+                       :warnings [{:type :stale-reference :message "`:a/key` is still read by src/b.clj"}]}
+                      {:gate :lint :warnings [{:message "unused binding x"}]}])]
+        (is (str/includes? prompt "## Gate Warnings"))
+        (is (str/includes? prompt "- [stale-references] `:a/key` is still read by src/b.clj"))
+        (is (str/includes? prompt "- [lint] unused binding x"))
+        (is (< (.indexOf ^String prompt "## Gate Warnings")
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given a warning whose message is the bare word → its files and
+              matching lines still render, as in the implementer's prompt"
+      (let [prompt (prompt-with
+                     [{:gate :stale-references
+                       :warnings [{:message "stale"
+                                   :files ["src/b.clj"]
+                                   :hits [{:file "src/b.clj" :line 3 :text "(:a/key m)"}]}]}])]
+        (is (str/includes? prompt "- [stale-references] stale"))
+        (is (str/includes? prompt "src/b.clj:3: (:a/key m)"))))
+    (testing "given a warning from a result with no gate → it renders as unknown"
+      (is (str/includes? (prompt-with [{:gate nil :warnings [{:message "orphan"}]}])
+                         "- [unknown] orphan")))
+    (testing "given no gate warnings → no section"
+      (is (not (str/includes? (prompt-with []) "## Gate Warnings"))))))
+
+(deftest ^{:stratum 0} build-review-prompt-renders-base-diff-before-code-test
+  (let [diff        "@@ -1 +1 @@\n-(def x 1)\n+(def x 2)"
+        prompt-with (fn [base-diff]
+                      (reviewer-prompts/build-review-prompt
+                        (cond-> {:task/title "t"
+                                 :task/scope ["src"]
+                                 :task/artifact {:code/files []}}
+                          base-diff (assoc :task/base-diff base-diff))))]
+    (testing "given the change's diff against its base → it renders, before the code"
+      (let [prompt (prompt-with diff)]
+        (is (str/includes? prompt "## Changes from Base"))
+        (is (str/includes? prompt (str "```diff\n" diff "\n```")))
+        (is (< (.indexOf ^String prompt "## Changes from Base")
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given no diff, or a blank one → no section"
+      (is (not (str/includes? (prompt-with nil) "## Changes from Base")))
+      (is (not (str/includes? (prompt-with " \n") "## Changes from Base"))))
+    (testing "the system prompt tells the reviewer what the section means for a finding"
+      (is (str/includes? @reviewer-prompts/reviewer-system-prompt
+                         "`## Changes from Base`")))
+    (testing "the system prompt keeps a finding the task's requirements ask to fix"
+      (is (str/includes? @reviewer-prompts/reviewer-system-prompt
+                         "description or acceptance criteria ask for those lines to change")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

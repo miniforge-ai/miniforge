@@ -1,0 +1,12 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:pipeline-config/messages
+ {:anomaly/bind-hash-mismatch    "The supplied {field} does not hash to the admitted plan's {field} hash."
+  :anomaly/bind-malformed-environment "The supplied {field}'s :env/stages does not map stage names to config maps, so it cannot be merged into the stages."
+  :anomaly/bind-malformed-stage  "A stage in the admitted {field} has a config that is not a map or datasets that are not a list, so it cannot be resolved."
+  :anomaly/bind-not-plain-data   "The supplied {field} is not plain data that reads back as written, so its hash cannot stand for it."
+  :rule/range-bounds             "Range bounds {min} and {max} must be numbers with the minimum no greater than the maximum."
+  :rule/unsupported-severity     "Rule severity {severity} is neither :error nor :warning."
+  :rule/unchecked-type           "Type-check type {type} is not one data-quality checks; use one of {types}."}}

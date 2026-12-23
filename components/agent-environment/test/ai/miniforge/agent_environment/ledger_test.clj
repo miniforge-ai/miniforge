@@ -17,10 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger-test
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as stores]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,7 +51,7 @@
 (defn- ^{:stratum 1} raced
   "A memory store where a rival writes first for the first `races` writes."
   [races]
-  (let [inner (memory-ledger/create)
+  (let [inner (stores/memory-ledger)
         left (atom races)]
     (reify store/LedgerStore
       (read-entry [_ key] (store/read-entry inner key))
@@ -62,7 +62,7 @@
       (entries [_] (store/entries inner)))))
 
 (deftest ^{:stratum 1} test-memory-store-writes-only-the-revision-it-read
-  (let [s (memory-ledger/create)]
+  (let [s (stores/memory-ledger)]
     (is (= {:ledger/entry nil :ledger/revision nil} (store/read-entry s k)))
     (is (= {:ledger/revision 1} (store/write-entry! s k nil rival)))
     (testing "given a second write naming the absent revision → conflict, the first kept"
@@ -72,7 +72,7 @@
     (is (= [{:ledger/key k :ledger/entry ours :ledger/revision 2}] (store/entries s)))))
 
 (deftest ^{:stratum 1} test-change-writes-only-a-difference
-  (let [s (memory-ledger/create)]
+  (let [s (stores/memory-ledger)]
     (is (= {:ledger/before nil :ledger/after nil} (ledger/change! s k identity)))
     (is (nil? (:ledger/revision (store/read-entry s k))))
     (is (= {:ledger/before nil :ledger/after rival} (ledger/change! s k (constantly rival))))

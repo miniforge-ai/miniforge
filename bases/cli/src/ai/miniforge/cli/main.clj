@@ -30,6 +30,7 @@
    - etl      : ETL pipeline commands (repo)
    - config   : Configuration management
    - doctor   : System health check
+   - update   : Update to the latest release
    - version  : Version information
 
    Note: This is designed to run in Babashka. Malli is bundled with
@@ -69,10 +70,13 @@
    [ai.miniforge.cli.main.commands.control-plane :as cmd-cp]
    [ai.miniforge.cli.main.commands.operator-serve :as cmd-operator-serve]
    [ai.miniforge.cli.main.commands.scan :as cmd-scan]
+   [ai.miniforge.cli.main.commands.webhook-serve :as cmd-webhook]
    [ai.miniforge.cli.main.commands.init :as cmd-init]
    [ai.miniforge.cli.main.commands.worktree :as cmd-worktree]
    [ai.miniforge.cli.main.commands.runtime :as cmd-runtime]
    [ai.miniforge.cli.main.commands.doctor :as cmd-doctor]
+   [ai.miniforge.cli.main.commands.update :as cmd-update]
+   [ai.miniforge.cli.update.check :as update-check]
    ;; N5 command modules
    [ai.miniforge.cli.main.commands.workflow-commands :as cmd-workflow]
    [ai.miniforge.cli.main.commands.policy :as cmd-policy]
@@ -303,6 +307,8 @@
 
 (defn ^{:stratum 0} pr-monitor-cmd [m] (cmd-pr/pr-monitor-cmd (util/get-opts m)))
 
+(defn ^{:stratum 0} webhook-serve-cmd [m] (cmd-webhook/webhook-serve-cmd (util/get-opts m)))
+
 (defn ^{:stratum 0} pr-review-monitor-cmd [m] (cmd-pr-review-monitor/pr-review-monitor-cmd (util/get-opts m)))
 
 (defn ^{:stratum 0} pr-resume-dispatcher-cmd [m] (cmd-pr-resume/pr-resume-dispatcher-cmd (util/get-opts m)))
@@ -378,6 +384,8 @@
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
 
+(defn ^{:stratum 0} update-cmd [m] (cmd-update/update-cmd (util/get-opts m)))
+
 (def ^{:stratum 0} web-launcher (launchers/optional-web-launcher))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -389,6 +397,10 @@
 ;; CLI dispatch
 (def ^{:stratum 1} dispatch-table
   [{:cmds ["version"] :fn version-cmd}
+   {:cmds ["update"]
+    :fn update-cmd
+    :restrict true
+    :spec {:rollback {:coerce :boolean}}}
    {:cmds ["doctor"]
     :fn doctor-cmd
     :restrict true
@@ -441,7 +453,9 @@
     :spec {:pack      {:alias :p}
            :rules     {:alias :r}
            :since     {:alias :s}
-           :standards {:default "standards/miniforge"}
+           ;; no :default: `scan` refuses a --standards path that is not a
+           ;; directory, so it must see whether the user named one
+           :standards {:default-desc "standards/miniforge"}
            :execute   {:coerce :boolean :alias :x}
            :report    {:coerce :boolean :default true}
            :no-lint   {:coerce :boolean}
@@ -630,7 +644,9 @@
     :spec {:url       {:alias :u}
            :repo      {}
            :base      {:alias :b}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan`: a named --standards path that is not
+           ;; a directory is refused, so the command must see whether one was named
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :out       {:default "table"}
@@ -644,13 +660,20 @@
            :poll-interval {:alias :p}
            :repo          {}}}
 
+   {:cmds ["webhook" "serve"] :fn webhook-serve-cmd :restrict true
+    :spec {:triggers    {}
+           :host        {}
+           :port        {:coerce :long}
+           :secret-file {}}}
+
    ;; N13 §2.2 Standards Reviewer auto-trigger (single-pass v0)
    {:cmds ["pr" "review-monitor"]
     :fn pr-review-monitor-cmd
     :restrict true
     :spec {:repo      {}
            :author    {:alias :a}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan` and `pr review`
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :once      {:coerce :boolean :default true}}}
@@ -695,7 +718,7 @@
    {:cmds ["artifact" "provenance"] :fn artifact-provenance-cmd :args->opts [:id]}
 
    {:cmds ["catalog" "turn"] :fn catalog/turn! :restrict true
-    :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {}}}
+    :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {} :fresh-after-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
     :spec {:source {:require true} :request {:require true} :output {:require true}}}
@@ -719,8 +742,10 @@
   "CLI entry point. A command-line error exits 2: an unknown command lists
    the available ones, and a bad, unknown or missing option prints that
    command's usage (see `parse-errors`). A command group named without a
-   subcommand lists its subcommands."
+   subcommand lists its subcommands. Once a day, in a terminal, a newer
+   release is named on stderr first (see `update-check`)."
   [& args]
+  (update-check/notify! (:version (version/info)) args)
   (try+
     (cli/dispatch (mapv parse-errors/guard-entry dispatch-table) args)
     #_{:clj-kondo/ignore [:unresolved-symbol]}

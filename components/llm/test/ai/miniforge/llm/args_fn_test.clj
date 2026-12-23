@@ -80,7 +80,7 @@
     (is (= "OpenCode" (get-in impl/backends [:opencode :provider])))
     (is (false? (get-in impl/backends [:opencode :streaming?])))
     (is (not (contains? (get impl/backends :opencode) :api-key-env)))
-    (is (= :argv (get-in impl/backends [:opencode :prompt-via])))))
+    (is (= :stdin (get-in impl/backends [:opencode :prompt-via])))))
 
 (deftest ^{:stratum 0} with-client-config-test
   (testing "an isolated client isolates every request"
@@ -124,6 +124,13 @@
     (let [args ((private-fn 'claude-args) {:prompt "p" :mcp-config "/tmp/mcp.json"})]
       (is (some #{"--setting-sources"} args))
       (is (= 1 (count (filter #(= "--strict-mcp-config" %) args))))))
+
+  (testing "a session call that names its tools gets only those built-ins; an empty list gets none"
+    (let [args-for (fn [tools] ((private-fn 'claude-args) {:prompt "p" :tools tools
+                                                            :supervision {:settings-path "/tmp/s.json"}}))
+          tools-flag (fn [args] (take 2 (drop-while #(not= "--tools" %) args)))]
+      (is (= ["--tools" "Read,Write"] (tools-flag (args-for ["Read" "Write"]))))
+      (is (= ["--tools" ""] (tools-flag (args-for []))))))
 
   (testing "a call with hook settings and no isolated? keeps its tools, and gets the session flags"
     (let [args ((private-fn 'claude-args) {:prompt "p"
@@ -241,6 +248,13 @@
       (is (some #(= "--model" %) args))
       (is (some #(= "claude-sonnet-4-6" %) args)))))
 
+(deftest ^{:stratum 1} claude-args-effort-test
+  (testing "effort adds --effort with the level's name"
+    (let [args ((private-fn 'claude-args) {:prompt "p" :effort :low})]
+      (is (= "low" (second (drop-while #(not= "--effort" %) args))))))
+  (testing "no effort, no --effort flag"
+    (is (not (some #{"--effort"} ((private-fn 'claude-args) {:prompt "p"}))))))
+
 (deftest ^{:stratum 1} claude-args-resume-test
   (testing "resume adds --resume flag"
     (let [args ((private-fn 'claude-args) {:prompt "p" :resume "session-abc"})]
@@ -295,6 +309,14 @@
       ;; cannot relax it.
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args)))))
 
+(deftest ^{:stratum 1} codex-args-effort-test
+  (testing "effort sets model_reasoning_effort through -c"
+    (let [args ((private-fn 'codex-args) {:prompt "p" :effort :low})]
+      (is (some #{"model_reasoning_effort=low"} args))))
+  (testing "no effort, no reasoning-effort override"
+    (is (not (some #(str/starts-with? % "model_reasoning_effort")
+                   ((private-fn 'codex-args) {:prompt "p"}))))))
+
 (deftest ^{:stratum 1} codex-args-model-test
   (testing "model adds -m flag"
     (let [args ((private-fn 'codex-args) {:prompt "p" :model "gpt-4o"})]
@@ -302,9 +324,12 @@
       (is (some #(= "gpt-4o" %) args)))))
 
 (deftest ^{:stratum 1} codex-args-system-test
-  (testing "system prompt adds -c flag with JSON-encoded value"
-    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be helpful"})]
-      (is (some #(str/starts-with? % "system_prompt=") args)))))
+  (testing "the system prompt goes in the setting Codex reads it from, quoted as TOML takes it"
+    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be \"helpful\"\nand brief"})]
+      (is (some #{["-c" "developer_instructions=\"be \\\"helpful\\\"\\nand brief\""]} (partition 2 1 args)))
+      (is (not-any? #(str/starts-with? % "system_prompt") args))))
+  (testing "a call without one sends no developer instructions"
+    (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
 
 ;; ============================================================================
 ;; cursor-args
@@ -338,14 +363,16 @@
     (let [args ((private-fn 'opencode-args) {:prompt "explain"})]
       (is (= ["run" "--pure" "--agent"] (take 3 args)))
       (is (re-matches #"miniforge-[0-9a-f]{8}" (nth args 3)))
-      (is (= ["explain"] (drop 4 args))))))
+      (is (empty? (drop 4 args)))))
+  (testing "an explicit argument transport carries the positional prompt"
+    (is (= "explain" (last (cli-args/opencode-args {:prompt "explain" :prompt-via :argv}))))))
 
 (deftest ^{:stratum 1} opencode-args-model-and-files-test
   (testing "the model and attached files pass through; the request's own agent is not used"
     (let [args ((private-fn 'opencode-args)
                 (merge supervised {:prompt "fix it" :model "anthropic/claude-sonnet-4-5"
                                    :agent "build" :files ["README.md" "src/core.clj"]}))]
-      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj" "fix it"]
+      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj"]
              (drop 4 args)))
       (is (not (some #{"build"} args))))))
 

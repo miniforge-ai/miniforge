@@ -21,9 +21,11 @@
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
+   [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
@@ -52,6 +54,11 @@
    `:tokens`, `:cost-usd`, `:usage-unavailable?`. Returns `response`.
    (record-usage! ledger response)"
   usage-ledger/record!)
+
+(defn ^{:stratum 0} client-usage-ledger
+  "The usage ledger `client` was created with, or nil."
+  [client]
+  (:usage-ledger client))
 
 (defn ^{:stratum 0} usage-totals
   "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
@@ -161,9 +168,10 @@
               (backend-where :provider (keyword prefix)))))))
 
 (defn ^{:stratum 0} client-backend
-  "Return the backend keyword configured for an LLM client."
+  "Return the backend keyword configured for an LLM client, or nil when
+   `client` is not an LLMClient."
   [client]
-  (when client
+  (when (satisfies? p/LLMClient client)
     (-> client
         p/get-config
         :backend)))
@@ -174,6 +182,32 @@
   [client]
   (and (satisfies? p/LLMClient client)
        (true? (:network-access? (p/get-config client)))))
+
+(defn ^{:stratum 0} governed-client
+  "`client` marked for a governed run (N11 §6.1): from then on a call on a
+   CLI backend that would start the agent CLI as a host process returns a
+   failed response whose anomaly is :unauthorized with subtype
+   :anomalies.llm/host-exec-refused, and starts nothing. Only a capsule
+   exec function (`capsule-exec-fn`) runs such a call. A client derived
+   from a marked one with `assoc` or `assoc-in`, as an agent role's model
+   is set, stays marked. A value that is not a map is returned unchanged."
+  [client]
+  (governed/governed-client client))
+
+(defn ^{:stratum 0} client-governed?
+  "True when `client` is an LLMClient marked for a governed run
+   (`governed-client`); false otherwise."
+  [client]
+  (and (satisfies? p/LLMClient client)
+       (true? (:governed? (p/get-config client)))))
+
+(defn ^{:stratum 0} client-with-model
+  "A client derived from `client` that sends `model` and keeps everything
+   else: backend, exec functions, usage ledger and settings, the governed
+   mark (`governed-client`) included. Derive a client this way rather than
+   create one from another client's backend, which would drop the mark."
+  [client model]
+  (assoc-in client [:config :model] model))
 
 (defn ^{:stratum 0} client-model
   "Return the model id an LLM client sends, or nil when it names none (the
@@ -192,8 +226,11 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
-   Each output reaches the client as the Claude CLI's result object, the
-   way a buffered call reads it.
+   Each output reaches the client as the Claude CLI's result object: a
+   buffered call reads it as its output, a streamed call as its one stream
+   line, and both take the outputs in turn. A mock client starts no
+   process on either path, so it does not carry the mark a config that
+   requires governed execution gives `create-client`'s clients.
 
    Example:
      (mock-client {:output \"Hello!\"})
@@ -203,7 +240,10 @@
                   (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
                   (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
                                      :exit exit))]
-    (records/create-client {:backend :claude :exec-fn exec-fn})))
+    (update (records/create-client {:backend :claude
+                                    :exec-fn exec-fn
+                                    :stream-exec-fn (completion/mock-stream-exec-fn exec-fn)})
+            :config dissoc :require-governed?)))
 
 ;; Completion API
 (defn ^{:stratum 0} complete
@@ -216,6 +256,9 @@
      - :messages  - Vector of message maps [{:role \"user\" :content \"...\"}]
      - :system    - Optional system prompt string
      - :max-tokens - Optional max tokens (claude backend only)
+     - :effort  - Optional reasoning effort (:low, :medium, :high, ...);
+                  the claude and codex backends pass it to their CLI,
+                  other backends ignore it
 
    Returns:
    - On success: {:success true :content \"...\" :usage {...}}
@@ -291,15 +334,13 @@
   "Create a progress monitor for tracking workflow activity.
 
    Options:
-   - :stagnation-threshold-ms - Time without progress before stagnation (default: 120000ms)
    - :max-total-ms - Hard timeout limit (default: 600000ms)
    - :min-activity-interval-ms - Minimum time between activities (default: 5000ms)
 
    Returns: Atom containing monitor state.
 
    Example:
-     (create-progress-monitor {:stagnation-threshold-ms 60000
-                               :max-total-ms 300000})"
+     (create-progress-monitor {:max-total-ms 300000})"
   [opts]
   (pm/create-progress-monitor opts))
 
@@ -336,8 +377,8 @@
    - monitor - Progress monitor atom
 
    Returns:
-   - nil if still making progress
-   - {:type :stagnation|:hard-limit
+   - nil while within the hard limit (:max-total-ms)
+   - {:type :hard-limit
       :message \"...\"
       :elapsed-ms ...
       :stats {...}} if timed out
@@ -467,11 +508,20 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors.
-   A client built with it keeps the system prompt in argv, not in a temp
-   file the capsule need not see. Its metadata marks it as a capsule exec
-   function, so a caller that wraps it must keep that metadata."
+  "An exec function that runs each buffered agent CLI call in a task
+   capsule, given a capsule map {:executor :env-id :workdir :execute!
+   :copy-to!} (the executor's own functions, passed in). A client built
+   with it keeps the system prompt in argv, not in a temp file the capsule
+   need not see. Its metadata marks it as a capsule exec function, so a
+   caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "The streaming counterpart of `capsule-exec-fn`, for a client's
+   :stream-exec-fn. Its capsule map carries :exec-argv and :copy-to!: the
+   host runs only the executor's exec argv (`podman exec`, `kubectl exec`)
+   and reads its output, and the CLI runs in the capsule."
+  impl/capsule-stream-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.
 ;; See ai.miniforge.llm.cost for the table and the arithmetic; this
@@ -482,6 +532,12 @@
    model-id string. Returns 0.0 for unknown / unpriced models.
    See ai.miniforge.llm.cost/estimate-cost."
   cost/estimate-cost)
+
+(def ^{:stratum 0} known-cost-estimate
+  "The cost-table estimate for `usage` on `model-id`, or nil when it cannot
+   be known: a missing count, prompt-cache tokens, an unpriced model, or a
+   prompt beyond the price's range."
+  cost-estimate/known-estimate)
 
 (def ^{:stratum 0} pricing-for-model
   "Look up {:input-per-1m :output-per-1m} pricing for a model-id.

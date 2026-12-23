@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.check
-  "The :stale-references gate: a keyword a non-test producer's code
-   produces, or a name it defs, that a change removes (measured from the
-   task's base commit) fails it where a file outside the change still
-   references it -- any file for a namespaced keyword, else one importing
-   the producer's family that is neither a test nor in its component."
+  "The :stale-references gate: a name a non-test producer defs that a change
+   removes (measured from the task base) fails it where a file outside the
+   change still references it -- one importing the producer's family, neither
+   a test nor in its component. A removed produced keyword found the same way
+   (any file for a namespaced one) only warns."
   (:require [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
@@ -45,6 +45,17 @@
        (sort-by (comp - count))
        (take refs/max-tokens)
        vec))
+
+(defn- ^{:stratum 0} stale-message
+  [token files survives-in hits]
+  (let [message-key (if (refs/keyword-token? token)
+                      :stale-references/stale-keyword
+                      :stale-references/stale)
+        hit-line #(str "\n" (messages/t :stale-references/hit %))]
+    (str (messages/t message-key {:token token :files (str/join ", " files)})
+         (when (seq survives-in)
+           (str " " (messages/t :stale-references/survives {:files (str/join ", " survives-in)})))
+         (str/join "" (map hit-line hits)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -114,14 +125,8 @@
                        :files files
                        :hits hits
                        :survives-in survives-in
-                       :message (str (messages/t :stale-references/stale
-                                                 {:token token
-                                                  :files (str/join ", " files)})
-                                     (when (seq survives-in)
-                                       (str " " (messages/t :stale-references/survives
-                                                            {:files (str/join ", " survives-in)})))
-                                     (str/join "" (map #(str "\n" (messages/t :stale-references/hit %))
-                                                       hits)))}))]
+                       :message (stale-message token files survives-in hits)}))
+        {warned true denied false} (group-by (comp refs/keyword-token? :token) stale)]
     (cond
       (empty? paths)
       {:passed? true}
@@ -141,8 +146,12 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}
 
-      (seq stale)
-      {:passed? false :errors stale}
+      (seq denied)
+      (cond-> {:passed? false :errors denied}
+        warned (assoc :warnings warned))
+
+      warned
+      {:passed? true :warnings warned}
 
       :else
       {:passed? true})))

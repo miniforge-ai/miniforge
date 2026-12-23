@@ -52,6 +52,21 @@
   [catalog]
   (or @catalog {}))
 
+;; One pass over the template, as i18n.js does in the browser. Replacing one
+;; param at a time would also rewrite a token that an earlier value brought
+;; in, such as a PR title holding "{number}".
+(defn- ^{:stratum 0} substitute
+  "Replace each {name} token in `template` with the value of the param of
+   that name. A value that holds a token stays as written, a token with no
+   param stays as written, and a nil value becomes \"\", as (str nil) does."
+  [template params]
+  (let [by-name (into {} (map (fn [[k v]] [(name k) v])) params)]
+    (str/replace template #"\{([^{}]+)\}"
+                 (fn [[token param-name]]
+                   (if (contains? by-name param-name)
+                     (str (get by-name param-name))
+                     token)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} warn-missing-key!
@@ -85,10 +100,7 @@
                     (do (warn-missing-key! k) (name k))
                     template)]
      (if (string? template)
-       (reduce-kv (fn [s pk pv]
-                    (str/replace s (str "{" (name pk) "}") (str pv)))
-                  template
-                  params)
+       (substitute template params)
        template))))
 
 ;------------------------------------------------------------------------------ Layer 3

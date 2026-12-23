@@ -42,9 +42,9 @@
     (flush)))
 
 (defn ^{:stratum 0} print-workflow-summary [result]
-  (let [{:execution/keys [status metrics errors]} result]
+  (let [{:execution/keys [status errors]} result]
     (println (lines/status-line status))
-    (doseq [line (lines/metrics-lines metrics)]
+    (doseq [line (lines/metrics-lines (lines/run-metrics result))]
       (println line))
     (when (seq errors)
       (println (ansi/colorize :red (str "\n" (messages/t :workflow-runner/errors))))

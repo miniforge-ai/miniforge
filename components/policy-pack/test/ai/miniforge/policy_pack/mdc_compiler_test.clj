@@ -34,7 +34,8 @@
    [ai.miniforge.policy-pack.mdc-compiler :as sut]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
    [ai.miniforge.policy-pack.mdc-compiler.dewey :as dewey]
-   [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]))
+   [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]
+   [ai.miniforge.policy-pack.registry.support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -506,6 +507,88 @@
       (is (= ["**/*.sh"] (get-in rule [:rule/applies-to :file-globs])))
       (is (= ["**/fixtures/**"] (get-in rule [:rule/applies-to :exclude-globs]))))))
 
+(deftest ^{:stratum 0} mdc->rule-exclude-globs-test
+  (testing "excludeGlobs list → :rule/applies-to :exclude-globs"
+    (let [content (str "---\ndewey: \"740\"\n"
+                       "globs:\n  - \"**/*.sh\"\n"
+                       "excludeGlobs:\n  - \"examples/**\"\n"
+                       "---\nBody")
+          rule (:rule (sut/mdc->rule "bb-over-shell.mdc" content))]
+      (is (= ["**/*.sh"] (get-in rule [:rule/applies-to :file-globs])))
+      (is (= ["examples/**"] (get-in rule [:rule/applies-to :exclude-globs])))))
+
+  (testing "inline-array and bare-string forms normalize like globs does"
+    (let [inline (:rule (sut/mdc->rule
+                         "x.mdc" "---\ndewey: \"001\"\nexcludeGlobs: [\"a/**\", \"b/**\"]\n---\nBody"))
+          single (:rule (sut/mdc->rule
+                         "x.mdc" "---\ndewey: \"001\"\nexcludeGlobs: \"a/**\"\n---\nBody"))]
+      (is (= ["a/**" "b/**"] (get-in inline [:rule/applies-to :exclude-globs])))
+      (is (= ["a/**"] (get-in single [:rule/applies-to :exclude-globs])))))
+
+  (testing "a brace glob in an inline array stays one glob"
+    (let [rule (:rule (sut/mdc->rule
+                       "x.mdc" (str "---\ndewey: \"001\"\nglobs: [\"src/**/*.{clj,cljc}\"]\n"
+                                    "excludeGlobs: [\"{vendor,dist}/**\", \"x\"]\n---\nBody")))]
+      (is (= ["src/**/*.{clj,cljc}"] (get-in rule [:rule/applies-to :file-globs])))
+      (is (= ["{vendor,dist}/**" "x"] (get-in rule [:rule/applies-to :exclude-globs])))))
+
+  (testing "a `{` inside a glob class does not merge the next exclusion into
+            its item, so `vendor/**` still excludes"
+    (let [rule       (:rule (sut/mdc->rule
+                             "x.mdc" "---\ndewey: \"001\"\nexcludeGlobs: [a[{]b, vendor/**]\n---\nBody"))
+          applies-to (get rule :rule/applies-to)]
+      (is (= ["a[{]b" "vendor/**"] (get applies-to :exclude-globs)))
+      (is (false? (support/path-in-scope? applies-to "vendor/x.js")))
+      (is (false? (support/path-in-scope? applies-to "a{b")))
+      (is (true? (support/path-in-scope? applies-to "src/x.js")))))
+
+  (testing "excludeGlobs is kept without globs — an alwaysApply rule is still
+            path-tested by scanners and gates, so the carve-out must reach them"
+    (let [content (str "---\ndewey: \"001\"\nalwaysApply: true\n"
+                       "excludeGlobs:\n  - \"examples/**\"\n---\nBody")
+          rule (:rule (sut/mdc->rule "x.mdc" content))]
+      (is (not (contains? (:rule/applies-to rule) :file-globs)))
+      (is (= ["examples/**"] (get-in rule [:rule/applies-to :exclude-globs])))))
+
+  (testing "no excludeGlobs → key absent, not an empty vector"
+    (let [content "---\ndewey: \"001\"\nglobs: \"*.clj\"\n---\nBody"
+          rule (:rule (sut/mdc->rule "test.mdc" content))]
+      (is (not (contains? (:rule/applies-to rule) :exclude-globs))))))
+
+(deftest ^{:stratum 0} mdc->rule-invalid-glob-refused-test
+  (testing "a glob that does not compile fails the file, naming the key and the pattern, rather than compiling a
+            rule whose pattern matches no path: as an exclusion it would scan the files it names"
+    (doseq [[k pattern] [["excludeGlobs" "vendor/{a,b"]
+                         ["excludeGlobs" "{a,{b,c}}/**"]
+                         ["globs" "src/**/*.{clj"]]]
+      (let [content (str "---\ndewey: \"001\"\n" k ":\n  - \"" pattern "\"\n---\nBody")
+            result  (sut/mdc->rule "x.mdc" content)]
+        (is (false? (:success? result)) pattern)
+        (is (nil? (:rule result)) pattern)
+        (is (str/includes? (str (:error result)) (str k " has '" pattern "'")) pattern))))
+
+  (testing "in a pack, the refused file counts as failed and its warning names the pattern; the rest compile"
+    (let [tmp-dir (doto (java.io.File/createTempFile "mdc-test" "") .delete .mkdirs)
+          good    (java.io.File. tmp-dir "good.mdc")
+          bad     (java.io.File. tmp-dir "bad.mdc")]
+      (try
+        (spit good "---\ndewey: \"001\"\n---\nBody")
+        (spit bad "---\ndewey: \"001\"\nexcludeGlobs:\n  - \"vendor/{a,b\"\n---\nBody")
+        (let [result (sut/compile-standards-pack (str tmp-dir))]
+          (is (= [:std/good] (mapv :rule/id (get-in result [:pack :pack/rules]))))
+          (is (= 1 (:failed-count result)))
+          (is (some #(str/includes? % "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'") (:warnings result)))
+          (testing "and the left-out rule is refused, naming the rule and the compile error"
+            (is (= [{:rule/id :std/bad :filename "bad.mdc"}] (mapv :anomaly/data (:rules-refused result))))
+            (is (= [:invalid-input] (mapv :anomaly/type (:rules-refused result))))
+            (is (str/includes? (:anomaly/message (first (:rules-refused result)))
+                               "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'"))
+            (is (= (:rules-refused result) (sut/standards-refusals result)))))
+        (finally
+          (.delete good)
+          (.delete bad)
+          (.delete tmp-dir))))))
+
 (deftest ^{:stratum 0} mdc->rule-error-handling-test
   (testing "returns failure result on exception"
     ;; Force an error by passing something that will cause parse issues
@@ -533,11 +616,11 @@
 ;; compile-standards-pack tests
 ;; ============================================================================
 (deftest ^{:stratum 0} compile-standards-pack-missing-directory-test
-  (testing "returns failure when directory does not exist"
+  (testing "a missing directory is a :not-found anomaly, which a scan does not refuse"
     (let [result (sut/compile-standards-pack "/nonexistent/path/to/standards")]
-      (is (false? (:success? result)))
-      (is (seq (:errors result)))
-      (is (str/includes? (first (:errors result)) "not found")))))
+      (is (= :not-found (:anomaly/type result)))
+      (is (str/includes? (:anomaly/message result) "not found: /nonexistent/path/to/standards"))
+      (is (= [] (sut/standards-refusals result))))))
 
 (deftest ^{:stratum 0} compile-standards-pack-empty-directory-test
   (testing "returns success with zero rules for empty directory"
@@ -565,6 +648,9 @@
           (is (true? (:success? result)))
           (is (= 1 (:compiled-count result)))
           (is (= 0 (:failed-count result)))
+          (is (= [] (:rules-refused result)))
+          (is (= [] (sut/standards-refusals result)))
+          (is (= [] (sut/standards-refusals nil)))
           (let [pack (:pack result)]
             (is (= "miniforge/standards" (:pack/id pack)))
             (is (= "Miniforge Engineering Standards" (:pack/name pack)))
@@ -593,8 +679,15 @@
         (spit file-a "---\ndewey: \"001\"\n---\nA")
         (spit file-b "---\ndewey: \"002\"\n---\nB")
         (let [result (sut/compile-standards-pack (str tmp-dir))]
-          (is (false? (:success? result)))
-          (is (some #(str/includes? % "Duplicate") (:errors result))))
+          (is (= :invalid-input (:anomaly/type result)))
+          (is (= {:standards-dir (str tmp-dir) :duplicate-slugs ["duplicate"]}
+                 (:anomaly/data result)))
+          (is (= (str "Standards directory " tmp-dir " did not compile, so none of its rules"
+                      " ran: more than one file is named duplicate. Rule IDs come from file"
+                      " names, so each must be unique across all subdirectories.")
+                 (:anomaly/message result)))
+          (testing "a scan refuses the whole directory"
+            (is (= [result] (sut/standards-refusals result)))))
         (finally
           (.delete file-a)
           (.delete file-b)

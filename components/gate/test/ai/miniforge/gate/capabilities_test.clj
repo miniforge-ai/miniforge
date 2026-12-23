@@ -19,8 +19,9 @@
   "Tests for injecting mechanical tool gates into the policy-pack registry."
   (:require
    [ai.miniforge.gate.capabilities :as sut]
-   [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
+   [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
    [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.gate.lint.check-test :as lint-test]
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [clojure.test :refer [deftest is testing]]))
 
@@ -78,6 +79,20 @@
       (is (gate/passed? (gate/check-gate :policy-verify (code "(ns core)\n(def x 1)\n") ctx)))
       (is (not (gate/passed? (gate/check-gate :policy-verify (code "(ns core)\n(def x\n") ctx)))
           "a broken file in its scope still fails it"))))
+
+(deftest ^{:stratum 0} lint-capability-runs-the-declared-linters-test
+  (sut/register-mechanical-capabilities!)
+  (testing "described as the repository's declared linters, not one tool"
+    (is (= :declared-linters (get-in (policy-pack/get-capability :lint) [:meta :tool]))))
+  (testing "a rule's per-file artifact is denied by the declared linter for that file"
+    (let [dir   (temp-git-repo lint-test/declared-base)
+          base  (head-of dir)
+          _     (lint-test/write! dir {"src/wide.clj" lint-test/wide-src})
+          check (:check (policy-pack/get-capability :lint))
+          v     (check {:artifact/path "src/wide.clj" :code/base-refs [base]}
+                       {:execution/worktree-path dir})]
+      (is (= [:lint "src/wide.clj"] [(:capability v) (:artifact-path v)]))
+      (is (= :stratum-lint (-> v :matches first :linter))))))
 
 (deftest ^{:stratum 0} format-capability-surfaces-format-drift-test
   (testing "unformatted content surfaces as a deterministic format violation"

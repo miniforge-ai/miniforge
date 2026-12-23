@@ -22,7 +22,9 @@
    Takes failure context (CI logs, review comments) and generates fixes."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
@@ -35,7 +37,10 @@
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.file Files LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -128,7 +133,95 @@
     ;; Use inner loop for generate → validate → repair cycle
     (loop/run-simple task generate-fn loop-context)))
 
+;; Fix validation
+(defn ^{:stratum 0} check-fix
+  "Run the gate component's :syntax and :no-secrets gates over
+   FIX-ARTIFACT's files and over the changes in WORKTREE-PATH, where the
+   agent wrote them and the fix was just applied, before it is committed
+   or pushed. The gates see only the artifact's `:code/files`, the part
+   that is committed: `:artifact/path` would narrow the syntax gate to
+   one file and skip the checkout.
+   Both gates read the content of each `:code/files` entry; the inner
+   loop's built-in gates read only `:artifact/content`, which an
+   implementer's fix does not carry, so they pass it unread. The changes
+   are measured from BASE, the PR branch's tip on origin when the fix
+   loop started, so what the PR branch already holds is not counted.
+   Base refs the artifact names are dropped: an agent could name a
+   commit that already holds its credential, which would then read as
+   unchanged. Git runs with GIT-ENV as its whole environment, so an
+   inherited GIT_DIR or GIT_WORK_TREE cannot point the gates at another
+   checkout.
+   Returns dag/ok, or dag/err :fix-rejected with each failed gate's
+   errors; the secret gate names a file and line, never the match."
+  [worktree-path base git-env fix-artifact logger]
+  (let [fix-gates [:syntax :no-secrets]
+        gate-ctx  {:execution/worktree-path  worktree-path
+                   :execution/task-base-refs [base]
+                   :execution/git-env        git-env}
+        {:keys [passed? failed-gates]}
+        (gate/check-gates fix-gates (select-keys fix-artifact [:code/files]) gate-ctx)]
+    (if passed?
+      (dag/ok {:gates fix-gates})
+      (let [gates   (mapv :gate failed-gates)
+            message (messages/system-t :fix/gates-failed
+                                       {:gates  (str/join ", " (map name gates))
+                                        :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))})]
+        (when logger
+          (log/warn logger :pr-lifecycle :fix/gates-failed
+                    {:message message :data {:gates gates}}))
+        (dag/err :fix-rejected message {:gates gates})))))
+
+(defn ^{:stratum 0} refuse-fix
+  "Log the refusal `message-key` (with `params`) as a warning and return
+   it as a failed fix-loop result carrying `data` and :reason `reason`."
+  [logger reason message-key params data]
+  (let [message (messages/system-t message-key params)]
+    (when logger
+      (log/warn logger :pr-lifecycle (keyword "fix-loop" (name reason))
+                {:message message :data (dissoc data :metrics)}))
+    (schema/failure :commit-sha message (assoc data :reason reason))))
+
 ;; Fix application
+(defn ^{:stratum 0} fix-file-bytes
+  "What each `:code/files` path of FIX-ARTIFACT holds in WORKTREE-PATH
+   before the fix is applied: its bytes and permissions, or nil where no
+   regular file is, read without following a link. A path resolves as
+   the apply's write or, failing that, its delete would; else it is left out.
+   Nil when one cannot be read, so that the fix is not applied."
+  [worktree-path fix-artifact]
+  (try+
+   (into {}
+         (keep (fn [{:keys [path]}]
+                 (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                                     (policy-fs/safe-worktree-entry-path worktree-path path))]
+                   (let [p (.toPath (io/file full))
+                         nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+                     [path (when (Files/isRegularFile p nofollow)
+                             [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
+         (:code/files fix-artifact))
+   (catch Exception _ nil)))
+
+(defn ^{:stratum 0} take-back-fix!
+  "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
+   refused fix was applied, deletes first: a regular file it created is
+   deleted, and one it rewrote or deleted gets its bytes, permissions and
+   directory back. Each path resolves again, as in `fix-file-bytes`; one
+   that cannot be put back is left as the fix wrote it, uncommitted."
+  [worktree-path before]
+  (doseq [[path [content perms]] (sort-by (comp some? first val) before)
+          :let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                         (policy-fs/safe-worktree-entry-path worktree-path path))]
+          :when full
+          :let [p (.toPath (io/file full))]]
+    (try+
+     (if content
+       (do (io/make-parents (io/file full))
+           (io/copy ^bytes content (io/file full))
+           (Files/setPosixFilePermissions p perms))
+       (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+         (Files/delete p)))
+     (catch Exception _ nil))))
+
 (defn ^{:stratum 0} apply-fix-to-worktree
   "Apply a fix artifact to the git worktree.
 
@@ -315,11 +408,26 @@
    - context: Execution context
 
    Options:
-   - :worktree-path - Path to git worktree (required)
+   - :worktree-path - Path to git worktree (required); generate-fn gets it
+     in its context as :execution/worktree-path
    - :max-attempts - Max fix attempts before giving up (default 3)
    - :event-bus - Event bus for publishing events
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
+
+   The base is pinned when the loop starts: the PR branch's tip on
+   origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
+   branch must be at it (`fix-head/state`), else the loop stops as
+   :fix-head-moved, naming the commits they hold beyond it: one a failed
+   commit step left behind, for example. When origin or HEAD cannot be
+   read, no session starts (:fix-head-unreadable). Each generated fix is
+   applied, then passes `check-fix`, measured from the base, or is taken
+   back.
+   Every session must leave HEAD and the PR branch where they were,
+   else :fix-head-moved. Each refusal leaves what it found in place for
+   the operator. The gates and these checks run git with
+   `release/local-git-env`, as the commit and push do, and read objects
+   without replace refs, as the push sends them.
 
    Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
   [task pr-info failure-info generate-fn context
@@ -330,7 +438,18 @@
         run-id (:run/id context)
         task-id (:task/id task)
         pr-id (:pr/id pr-info)
-        branch (:pr/branch pr-info)]
+        branch (:pr/branch pr-info)
+        git-env (release/local-git-env)
+        ;; Pinned once: every attempt measures from and commits onto the
+        ;; PR branch's tip on origin, never the HEAD of the moment.
+        tip (fix-head/remote-tip worktree-path branch)
+        base (:sha tip)
+        ;; The implementer's artifact session reads only
+        ;; :execution/worktree-path; without it the session's context tools,
+        ;; hook root and snapshot are the process's cwd, not the worktree
+        ;; this loop applies and commits the fix in.
+        agent-context (cond-> context
+                        worktree-path (assoc :execution/worktree-path worktree-path))]
 
     (when logger
       (log/info logger :pr-lifecycle :fix-loop/starting
@@ -365,20 +484,74 @@
               fix-context (create-fix-context task pr-info failure-info
                                               :previous-fixes previous-fixes)
 
+              ;; HEAD and the PR branch must be at the base before the
+              ;; session, and the session must leave them as they are.
+              ;; Without a base no git runs.
+              before (when base (fix-head/state worktree-path git-env branch))
+              ready? (and base before (= base (:head before) (:branch before)))
+
               ;; Generate fix
-              fix-result (generate-fix fix-context generate-fn context)
+              fix-result (when ready? (generate-fix fix-context generate-fn agent-context))
+              after (when ready? (fix-head/state worktree-path git-env branch))
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics
                                       (select-keys (:metrics fix-result)
                                                    [:tokens :cost-usd :duration-ms]))]
 
-          (if (:success fix-result)
+          (cond
+            (:error tip)
+            (refuse-fix logger :fix-head-unreadable :fix/tip-unreadable
+                        {:branch branch :path worktree-path :error (:error tip)}
+                        {:attempts (dec attempt) :metrics total-metrics})
+
+            (nil? before)
+            (refuse-fix logger :fix-head-unreadable :fix/head-unreadable {:path worktree-path}
+                        {:attempts (dec attempt) :metrics total-metrics})
+
+            ;; Not reset: the operator inspects what is there.
+            (not ready?)
+            (let [commits (fix-head/new-commits worktree-path git-env {:head base} before)]
+              (refuse-fix logger :fix-head-moved :fix/head-not-at-base
+                          {:branch branch :path worktree-path :base base
+                           :commits (str/join ", " commits)}
+                          {:commits commits :base base :before before :previous-fixes previous-fixes
+                           :attempts (dec attempt) :metrics total-metrics}))
+
+            ;; Checked whether or not generation succeeded, so the refusal
+            ;; names what the session did.
+            (not= before after)
+            (let [commits (fix-head/new-commits worktree-path git-env before after)]
+              (refuse-fix logger :fix-head-moved :fix/head-moved
+                          {:branch branch :path worktree-path :commits (str/join ", " commits)}
+                          {:commits commits :before before :after after
+                           :attempts attempt :metrics new-metrics}))
+
+            (:success fix-result)
             ;; Fix generated successfully
             (let [artifact (:artifact fix-result)
 
-                  ;; Apply fix to worktree
-                  apply-result (apply-fix-to-worktree worktree-path artifact logger)]
+                  ;; The gates read the tree the commit is made from: the
+                  ;; fix is applied first, and a fix a gate refuses, or
+                  ;; one whose writes fail part way, is taken back: put
+                  ;; back as the session left it, and neither committed
+                  ;; nor pushed.
+                  ;; In a finally, so a gate that throws an Error (a
+                  ;; reader's stack overflow) is taken back too.
+                  prior-files (fix-file-bytes worktree-path artifact)
+                  applied (if prior-files
+                            (apply-fix-to-worktree worktree-path artifact logger)
+                            (let [message (messages/system-t :fix/prior-unreadable {:path worktree-path})]
+                              (when logger
+                                (log/warn logger :pr-lifecycle :fix/prior-unreadable
+                                          {:message message :data {:files (mapv :path (:code/files artifact))}}))
+                              (dag/err :fix-apply-failed message)))
+                  checked (volatile! nil)
+                  apply-result (try (vreset! checked (if (dag/ok? applied)
+                                                       (check-fix worktree-path base git-env artifact logger)
+                                                       applied))
+                                    (finally (when-not (dag/ok? @checked)
+                                               (take-back-fix! worktree-path prior-files))))]
 
               (if (dag/ok? apply-result)
                 ;; Commit and push
@@ -424,13 +597,14 @@
                                                  :error (:error commit-result)})
                            new-metrics)))
 
-                ;; Apply failed - retry
+                ;; Gate check or apply failed - retry
                 (recur (inc attempt)
                        (conj previous-fixes {:attempt attempt
                                              :error (:error apply-result)})
                        new-metrics)))
 
             ;; Fix generation failed - retry
+            :else
             (recur (inc attempt)
                    (conj previous-fixes {:attempt attempt
                                          :error (:termination fix-result)})

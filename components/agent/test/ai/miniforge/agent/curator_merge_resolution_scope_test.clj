@@ -43,7 +43,7 @@
 
 (def ^{:stratum 0} ^:private comment-banner
   "A comment whose `====` underline matches the conflict-marker pattern,
-   as in components/web-dashboard/resources/public/js/htmx-ws.js."
+   as in the header of htmx's WebSockets extension."
   "/*\nWebSockets Extension\n============================\n*/\n")
 
 (defn- ^{:stratum 0} temp-worktree-fixture [f]

@@ -35,25 +35,15 @@
       (is (true? (get-in value [:artifact/metadata :evidence/contains-pii?])))
       (is (seq (get-in value [:artifact/metadata :compliance/sensitive-findings]))))))
 
-(defn- ^{:stratum 0} verify-native-finalization [ctx directory baseline]
-  (let [calls (atom [])
-        prepared (fixtures/native-observation baseline "123-45-6789")
-        measured (fixtures/native-observation (merge baseline (environment/changes)) "opaque-native-value")
-        prepare (partial verification/prepare calls prepared)
-        measure (partial verification/measure calls directory measured)
-        ready (assoc-in (storage/configured ctx) [:execution/opts :opsv/adapter]
-                         (phase/functional-adapter identity identity prepare measure))
-        verified (storage/step ready [:opsv/verify phase/verify])
-        completed (storage/step verified [:opsv/actuate phase/actuate])
-        output (support/phase-output completed :opsv/actuate)
-        retained (get-in @calls [1 2])
-        reloaded (artifact/read-published directory (:artifact/id retained))]
-    (is (:valid? (evidence/validate-published-bundle (:opsv/evidence-bundle output))))
-    (is (= retained reloaded))
-    (is (true? (get-in reloaded [:artifact/metadata :evidence/contains-pii?])))
-    (is (contains? (set (:opsv/artifact-refs output)) (:artifact/id retained)))
-    (is (not (.contains (pr-str output) "opaque-native-value")))
-    (is (not (.contains (pr-str reloaded) "123-45-6789")))))
+(defn- ^{:stratum 0} assert-retained-environment [directory output]
+  (let [ids (:opsv/phase-artifact-ids output)
+        report (artifact/read-published directory (:verification-lineage ids))
+        environment (artifact/read-published directory (:verification-environment ids))
+        reference (get-in report [:artifact/content :verification/environment])]
+    (is (uuid? (:artifact/id environment)))
+    (is (= (:artifact/id environment) (:artifact/id reference)))
+    (is (= (get-in environment [:artifact/metadata :content/hash]) (:content/hash reference)))
+    (is (contains? (set (:opsv/artifact-refs output)) (:artifact/id report)))))
 
 (defn- ^{:stratum 0} verify-legacy-findings [ctx directory baseline]
   (let [ready (fixtures/legacy-email-context ctx baseline)
@@ -85,6 +75,27 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} verify-native-finalization [ctx directory baseline]
+  (let [calls (atom [])
+        prepared (fixtures/native-observation baseline "123-45-6789")
+        measured (fixtures/native-observation (merge baseline (environment/changes)) "opaque-native-value")
+        prepare (partial verification/prepare calls prepared)
+        measure (partial verification/measure calls directory measured)
+        ready (assoc-in (storage/configured ctx) [:execution/opts :opsv/adapter]
+                         (phase/functional-adapter identity identity prepare measure))
+        verified (storage/step ready [:opsv/verify phase/verify])
+        completed (storage/step verified [:opsv/actuate phase/actuate])
+        output (support/phase-output completed :opsv/actuate)
+        retained (get-in @calls [1 2])
+        reloaded (artifact/read-published directory (:artifact/id retained))]
+    (is (:valid? (evidence/validate-published-bundle (:opsv/evidence-bundle output))))
+    (is (= retained reloaded))
+    (is (true? (get-in reloaded [:artifact/metadata :evidence/contains-pii?])))
+    (is (contains? (set (:opsv/artifact-refs output)) (:artifact/id retained)))
+    (is (not (.contains (pr-str output) "opaque-native-value")))
+    (is (not (.contains (pr-str reloaded) "123-45-6789")))
+    (assert-retained-environment directory output)))
+
 (defn- ^{:stratum 1} verify-inherited-metadata [ctx _directory _baseline]
   (doseq [configured [ctx (update ctx :execution/opts dissoc :opsv/verification-environment)]]
     (let [calls (atom [])
@@ -103,9 +114,6 @@
 (deftest ^{:stratum 1} original-native-pii-findings-survive-retained-material-test
   (verification/with-context verify-original-findings))
 
-(deftest ^{:stratum 1} native-protection-finalizes-with-original-findings-in-its-immutable-lineage-test
-  (verification/with-context verify-native-finalization))
-
 (deftest ^{:stratum 1} legacy-native-original-pii-findings-survive-publication-and-finalization-test
   (verification/with-context verify-legacy-findings))
 
@@ -113,6 +121,9 @@
   (verification/with-context verify-criterion-findings))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} native-protection-finalizes-with-original-findings-in-its-immutable-lineage-test
+  (verification/with-context verify-native-finalization))
 
 (deftest ^{:stratum 2} inherited-language-metadata-cannot-reach-either-adapter-mode-test
   (verification/with-context verify-inherited-metadata))

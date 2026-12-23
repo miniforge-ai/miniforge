@@ -56,14 +56,18 @@
     (testing "no offset or limit returns all lines"
       (is (= content (cache/apply-offset-limit content nil nil))))
 
-    (testing "offset skips lines"
-      (is (= "line2\nline3\nline4" (cache/apply-offset-limit content 2 nil))))
+    (testing "offset is the 1-based number of the first line returned"
+      (is (= "line2\nline3\nline4" (cache/apply-offset-limit content 3 nil))))
+
+    (testing "offset 1 starts at the first line, so a whole-file read loses no line"
+      (is (= content (cache/apply-offset-limit content 1 nil)))
+      (is (= content (cache/apply-offset-limit content 1 5))))
 
     (testing "limit caps lines"
       (is (= "line0\nline1" (cache/apply-offset-limit content nil 2))))
 
     (testing "offset + limit together"
-      (is (= "line1\nline2" (cache/apply-offset-limit content 1 2))))
+      (is (= "line1\nline2" (cache/apply-offset-limit content 2 2))))
 
     (testing "nil content returns empty"
       (is (= "" (cache/apply-offset-limit nil nil nil))))))
@@ -138,8 +142,11 @@
 (deftest ^{:stratum 0} handle-context-read-offset-limit-test
   (testing "applies offset and limit on cache hit"
     (swap! cache/cache-state assoc-in [:files "src/core.clj"] "line0\nline1\nline2\nline3")
+    (let [result (cache/handle-context-read {"path" "src/core.clj" "offset" 2 "limit" 2})]
+      (is (= "line1\nline2" (get-in result [:content 0 :text])))))
+  (testing "a read from offset 1 returns the file's first line"
     (let [result (cache/handle-context-read {"path" "src/core.clj" "offset" 1 "limit" 2})]
-      (is (= "line1\nline2" (get-in result [:content 0 :text]))))))
+      (is (= "line0\nline1" (get-in result [:content 0 :text]))))))
 
 (deftest ^{:stratum 0} handle-context-read-nonexistent-test
   (testing "returns error for nonexistent file"

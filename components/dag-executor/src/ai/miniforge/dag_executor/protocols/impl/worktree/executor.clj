@@ -23,6 +23,7 @@
    separation - processes run on the host."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as archive]
@@ -145,6 +146,9 @@
           workdir (get opts :workdir worktree-path)
           env-map (merge {} (:env opts))]
       (execute-command workdir command env-map (get opts :timeout-ms))))
+
+  (exec-argv [_this _environment-id _command _opts]
+    (result/err :unsupported (messages/t :executor/exec-argv-host)))
 
   (copy-to! [_this environment-id local-path remote-path]
     (let [worktree-path (str base-path "/" environment-id)]

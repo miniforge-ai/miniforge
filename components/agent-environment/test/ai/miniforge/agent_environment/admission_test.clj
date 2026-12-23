@@ -59,6 +59,9 @@
            expires-at (.plusSeconds now ttl-seconds)}}]
   (grant/issue {:principal principal :effect-class effect-class :scope scope :expires-at expires-at} now))
 
+(defn- ^{:stratum 1} provision-refusal [grant req]
+  (admission/grant-refusal admission/provision-effect grant acting req now))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-identity-must-be-the-acting-context
@@ -96,3 +99,37 @@
                                                               :environment/limits {:limits/cpu-millicores 2000
                                                                                    :limits/memory-mib 512
                                                                                    :limits/ephemeral-storage-mib 1024})))))
+
+(deftest ^{:stratum 2} test-a-namespace-key-needs-a-provider-that-offers-it
+  (let [shared #(request :environment/isolation :isolation/shared-kernel :environment/namespace-key? %)
+        offering (assoc capabilities :capabilities/namespace-key? true)]
+    (testing "given a keyed request and a provider that does not declare keys → namespace-key-unavailable"
+      (is (= [:anomalies.agent-environment/namespace-key-unavailable] (admission/capability-failures capabilities (shared true)))))
+    (testing "given a provider that declares keys false, or with a value other than true → namespace-key-unavailable"
+      (doseq [declared [false "true"]]
+        (is (= [:anomalies.agent-environment/namespace-key-unavailable]
+               (admission/capability-failures (assoc capabilities :capabilities/namespace-key? declared) (shared true)))
+            (pr-str declared))))
+    (testing "given a provider that declares keys, or a request that does not ask → no failure"
+      (is (= [] (admission/capability-failures offering (shared true))))
+      (is (= [] (admission/capability-failures capabilities (shared false)))))))
+
+(deftest ^{:stratum 2} test-a-namespace-key-needs-a-grant-that-binds-it
+  (let [keyed (request :environment/namespace-key? true)
+        key-grant #(provision-grant :scope (assoc (select-keys keyed [:environment/tenant-id :environment/run-id])
+                                                  :environment/namespace-key? %))]
+    (testing "given a keyed request and a grant binding the key → admitted"
+      (is (nil? (provision-refusal (key-grant true) keyed))))
+    (testing "given a keyed request and a grant without the binding → namespace-key-ungranted"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (provision-refusal (provision-grant) keyed))))
+    (testing "given a keyed request and a grant binding the key to false → scope mismatch, and the key ungranted"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch (provision-refusal (key-grant false) keyed)))
+      (is (admission/key-ungranted? (key-grant false) keyed)))
+    (testing "given a grant binding the key to a truthy value other than true → the key ungranted"
+      (is (admission/key-ungranted? (key-grant "true") keyed)))
+    (testing "given a grant binding the key and a request without it, or with it false → scope mismatch"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch (provision-refusal (key-grant true) (request))))
+      (is (= :anomalies.agent-environment/grant-scope-mismatch
+             (provision-refusal (key-grant true) (request :environment/namespace-key? false)))))
+    (testing "given a request with the key false and a grant without the binding → admitted"
+      (is (nil? (provision-refusal (provision-grant) (request :environment/namespace-key? false)))))))

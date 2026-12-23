@@ -16,7 +16,7 @@
                   :workflow/pipeline [{:phase :plan} {:phase :implement}]}
         opts {:checkpoint/root root}
         planned (assoc (context/create-context workflow {} opts) :execution/attempt-phase :plan)
-        completed (dag/apply-dag-success planned {:artifacts [] :worktree-paths [] :metrics {}}
+        completed (dag/apply-dag-success planned {:artifacts [] :metrics {}}
                                          nil context/transition-to-completed context/transition-to-failed)]
     (is (= :completed (:execution/status completed)))
     (is (= :implement (get-in (outcome/extract-output completed) [:execution/output :last-phase-result :name])))

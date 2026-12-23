@@ -22,24 +22,59 @@
    emitted. A ledger change returns `{:ledger/before :ledger/after}` or the
    ledger's anomaly, so no caller acts on a change the store did not take."
   (:require
+   [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} pause
+  "The default `:sleep!`: wait `ms` milliseconds; false when interrupted,
+   with the thread's interrupt flag set again for its caller."
+  [ms]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (Thread/sleep (long ms))
+    true
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
 (defn ^{:stratum 0} create
-  [{:keys [provider clock emit! persist! ledger current-grant claim-ttl-ms] :or {claim-ttl-ms lease/default-claim-ttl-ms}}]
-  {:controller/id (random-uuid)
-   :controller/provider provider
-   :controller/clock clock
-   :controller/emit! emit!
-   :controller/persist! persist!
-   :controller/ledger ledger
-   :controller/current-grant current-grant
-   :controller/claim-ttl-ms claim-ttl-ms})
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge
+            model-grant-directory model-authority-pin verify-model-owner-gone!]
+    :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
+  (anomaly/let-ok [opened (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
+    (if (and opened (not= model-authority-pin (select-keys opened [:store/id :store/backend :store/lock-domain])))
+      (refusal/reason-anomaly :anomalies.agent-environment/model-store-unverified {})
+      (let [store (when opened (assoc opened :store/verify-owner-gone! verify-model-owner-gone!))]
+        (cond-> {:controller/id (random-uuid)
+                 :controller/provider provider
+                 :controller/clock clock
+                 :controller/sleep! sleep!
+                 :controller/spans! spans!
+                 :controller/emit! emit!
+                 :controller/persist! persist!
+                 :controller/ledger ledger
+                 :controller/current-grant (if store (fn [id] (grant/with-model-grant-root! store #(grant/current % id))) current-grant)
+                 :controller/model-authority store
+                 :controller/claim-ttl-ms claim-ttl-ms
+                 :controller/judge (judge-settings/resolved judge)
+                 :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}
+          store (assoc :controller/revoke-grant!
+                       (fn [id reason now]
+                         (grant/with-model-grant-root! store #(grant/revoke-stored! % id reason now)))))))))
+
+(defn ^{:stratum 0} telemetry-failed!
+  "Count `failure` in the controller's telemetry failures and keep it as the last one. Returns nil."
+  [controller failure]
+  (swap! (:controller/telemetry-failures controller)
+         #(-> % (update :telemetry/failures inc) (assoc :telemetry/last failure)))
+  nil)
 
 (defn ^{:stratum 0} change-entry!
   "Apply `f` to key `k`'s entry by compare-and-set: the ledger's change or anomaly."
@@ -54,16 +89,23 @@
   "The provider target an entry names; before an environment exists, its
    namespace is the one derived from the request."
   [entry]
-  {:target/namespace (or (get-in entry [:entry/environment :environment/namespace])
-                         (lease/namespace-name (:entry/request entry)))
-   :target/uid (get-in entry [:entry/environment :environment/uid])
-   :target/generation (:entry/generation entry)})
+  (let [request (:entry/request entry)
+        environment (:entry/environment entry)
+        namespace (or (:environment/namespace environment) (lease/namespace-name request))]
+    (cond-> {:target/namespace namespace
+             :target/uid (:environment/uid environment)
+             :target/generation (:entry/generation entry)}
+      (:environment/placement-id request)
+      (assoc :target/placement-id (:environment/placement-id request)
+             :target/workload-uid (:environment/workload-uid environment)))))
 
 (defn- ^{:stratum 0} claimed
-  "The entry a claim leaves: a reservation under `claim` when `request`'s
-   decision against `existing` at `now` is `:new`, else `existing`."
+  "The entry a claim leaves: a reservation under `claim` when `request` has
+   not expired at `now` and its decision against `existing` then is `:new`,
+   else `existing`."
   [request claim grant-id now existing]
-  (if (= :new (:decision/kind (lease/acquire-decision existing request now)))
+  (if (and (not (lease/expired? request now))
+           (= :new (:decision/kind (lease/acquire-decision existing request now))))
     (lease/reserve existing request claim grant-id)
     existing))
 
@@ -76,26 +118,30 @@
     existing))
 
 (defn- ^{:stratum 0} reserved-settled
-  "Record a provision outcome only for the reservation it answers, while
-   that reservation is still provisioning; its request digest is kept."
+  "Only the original reservation may transition. A late create receipt
+   may still identify the workload on a lease adopted by reconciliation."
   [generation outcome existing]
-  (if (and (= generation (:entry/generation existing))
-           (= :state/provisioning (:entry/state existing)))
-    (merge existing outcome)
-    existing))
+  (cond
+    (not= generation (:entry/generation existing)) existing
+    (= :state/provisioning (:entry/state existing)) (merge existing outcome)
+    (= :state/provisioned (:entry/state outcome)) (lease/retain-workload-uid existing (:entry/environment outcome))
+    :else existing))
 
 (defn- ^{:stratum 0} reconciled-from
   "Reconcile `stale` only while it is still the key's exact entry: two
    controllers reconciling at once settle it once."
-  [stale environment existing]
-  (if (= stale existing) (lease/reconciled existing environment) existing))
+  [stale environment no-workload? expired? existing]
+  (if (= stale existing) (lease/reconciled existing environment no-workload? expired?) existing))
 
 (defn- ^{:stratum 0} decided
   "The acquire decision a claim change made, with the reserved generation
    when `:new`, the environment the decision saw when `:duplicate` (never a
-   later entry for the same key), and the stale entry when `:reconcile`."
+   later entry for the same key), and the stale entry when `:reconcile`;
+   refused as `request-expired` when `request` has expired at `now`."
   [request now {:ledger/keys [before after]}]
-  (let [decision (lease/acquire-decision before request now)]
+  (let [decision (if (lease/expired? request now)
+                   (lease/decision :refuse :anomalies.agent-environment/request-expired)
+                   (lease/acquire-decision before request now))]
     (case (:decision/kind decision)
       :new (assoc decision :decision/generation (:entry/generation after))
       :duplicate (assoc decision :decision/environment (:entry/environment before))
@@ -106,6 +152,28 @@
   "A provider anomaly's subtype, or its type when it carries none."
   [result]
   (or (anomaly/subtype result) (:anomaly/type result)))
+
+(defn- ^{:stratum 0} withdrawal-steps
+  "Only the authority check adds this metadata. Ignore provider anomaly data."
+  [result]
+  (let [outcome (::withdrawal (meta result))]
+    (if (#{:outcome/applied :outcome/uncertain} outcome)
+      [(receipt/step :step/namespace-key-withdrawn outcome)]
+      [])))
+
+(defn ^{:stratum 0} end-unrecorded
+  "`result`, a failed call's, marked so that its receipt says the ledger
+   did not record the call's end."
+  [result]
+  (vary-meta result assoc ::end-unrecorded? true))
+
+(defn- ^{:stratum 0} end-steps
+  "The step that explains a later cancel's uncertain drain, for a call the
+   ledger may still show in flight; none for any other."
+  [result]
+  (if (::end-unrecorded? (meta result))
+    [(receipt/step :step/call-end-recorded :outcome/uncertain)]
+    []))
 
 (defn ^{:stratum 0} claim-for
   [controller now]
@@ -127,36 +195,50 @@
     (refusal/reason-anomaly reason {:receipt/id (:receipt/id refused)})))
 
 (defn ^{:stratum 1} refuse-anomaly!
-  "Receipt ledger anomaly `result` as a refusal; return it with the receipt id."
+  "Receipt a refusal, including any key withdrawal, and return it with the receipt id."
   [controller subject operation result]
-  (let [refused (record! controller subject operation :outcome/refused [] (anomaly/subtype result))]
+  (let [refused (record! controller subject operation :outcome/refused (withdrawal-steps result) (anomaly/subtype result))]
     (assoc-in result [:anomaly/data :receipt/id] (:receipt/id refused))))
 
 (defn ^{:stratum 1} finish!
   "Receipt a provider call's `{:call/value :call/steps}` or anomaly and
    return the value or the anomaly. A call whose provider steps ran but
    whose ledger record failed also carries `:call/reason`, so its receipt
-   says what applied and why the ledger does not show it."
+   says what applied and why the ledger does not show it. A failed call
+   whose end the ledger did not record keeps its outcome and reason, with
+   that step last."
   [controller subject operation result]
   (if (anomaly/anomaly? result)
-    (do (record! controller subject operation (refusal/result-outcome result) [] (failure-reason result))
-        result)
-    (do (record! controller subject operation (receipt/steps-outcome (:call/steps result)) (:call/steps result)
-                 (:call/reason result))
-        (:call/value result))))
+    (let [steps (withdrawal-steps result)
+          outcome (if (seq steps) :outcome/refused (refusal/result-outcome result))]
+      (record! controller subject operation outcome (concat steps (end-steps result)) (failure-reason result))
+      result)
+    (let [steps (:call/steps result)]
+      (record! controller subject operation (receipt/steps-outcome steps) (concat steps (end-steps result))
+               (:call/reason result))
+      (:call/value result))))
 
 (defn ^{:stratum 1} claim!
   "Apply `request`'s acquire decision to the ledger by compare-and-set and
-   return it, or the ledger's anomaly: no decision without a stored claim.
+   return it, or the ledger's anomaly. An expired request is refused as
+   `request-expired` before the ledger is read, and again by any attempt
+   that finds it expired: each attempt reads the clock after its read of
+   the entry, so a slow read or a lost race cannot reserve or return an
+   environment for it, and the decision returned is the one made at the
+   time of the attempt that was written.
    A new reservation carries this controller's claim until its TTL ends,
    and `grant-id`, the grant that authorized the acquire."
   [controller request grant-id]
-  (let [now ((:controller/clock controller))
-        claim (claim-for controller now)]
-    (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
-                                             (lease/request-key request)
-                                             (partial claimed request claim grant-id now))]
-      (decided request now changed))))
+  (let [clock (:controller/clock controller)
+        at (volatile! (clock))]
+    (if (lease/expired? request @at)
+      (lease/decision :refuse :anomalies.agent-environment/request-expired)
+      (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
+                                               (lease/request-key request)
+                                               (fn [existing]
+                                                 (let [now (vreset! at (clock))]
+                                                   (claimed request (claim-for controller now) grant-id now existing))))]
+        (decided request @at changed)))))
 
 (defn ^{:stratum 1} settle!
   "Apply `f` to the entry `lease` names, only while it is still current:
@@ -166,17 +248,29 @@
 
 (defn ^{:stratum 1} settle-reconciled!
   "Settle the stale reservation `stale` with what the provider holds for it."
-  [controller stale environment]
+  [controller stale environment no-workload?]
   (ledger/change! (:controller/ledger controller)
                   (lease/request-key (:entry/request stale))
-                  (partial reconciled-from stale environment)))
+                  (partial reconciled-from stale environment no-workload?
+                           (lease/expired? (:entry/request stale) ((:controller/clock controller))))))
 
 (defn ^{:stratum 1} settle-provision!
   "Record the provision outcome for the generation `claim!` reserved."
   [controller request generation state environment]
-  (let [outcome {:entry/state state
-                 :entry/claim nil
-                 :entry/environment environment}]
+  (let [outcome (cond-> {:entry/state state :entry/claim nil :entry/environment environment}
+                  (and (:environment/placement-id request) (= :state/released state) (nil? environment))
+                  (assoc :entry/no-workload? true))]
     (ledger/change! (:controller/ledger controller)
                     (lease/request-key request)
                     (partial reserved-settled generation outcome))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} finish-model!
+  "Keep the effect result if receipt delivery fails after dispatch."
+  [controller subject operation result]
+  (try
+    (finish! controller subject operation result)
+    (catch Exception _
+      (telemetry-failed! controller :anomalies.agent-environment/model-receipt-undelivered)
+      (get result :call/value result))))

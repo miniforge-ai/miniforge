@@ -32,8 +32,7 @@
    [ai.miniforge.evidence-bundle.extraction-bulk :as extraction-bulk]
    [ai.miniforge.evidence-bundle.opsv-assembly :as opsv-assembly]
    [ai.miniforge.evidence-bundle.opsv-finalization :as opsv-finalization]
-   [ai.miniforge.evidence-bundle.opsv-finalization-references :as opsv-references]
-   [ai.miniforge.evidence-bundle.opsv-policy-view :as opsv-policy-view]
+   [ai.miniforge.evidence-bundle.interface.opsv-policy :as opsv-policy]
    [ai.miniforge.evidence-bundle.opsv-sealed-validation :as opsv-sealed-validation]
    [ai.miniforge.evidence-bundle.opsv-sealed-restoration :as opsv-sealed-restoration]
    [ai.miniforge.evidence-bundle.publication-validation :as publication-validation]
@@ -216,18 +215,21 @@
   [bundle]
   (publication-validation/validate bundle))
 
-(defn ^{:stratum 0} opsv-policy-state
+(def ^{:stratum 0} opsv-policy-state
   "Project a sealed N6 OPSV bundle into a run-scoped read model, or nil when
    evidence is absent, invalid, or missing declared artifact links. Candidate
    rows preserve the N6 proposal and add :policy-candidate/status. Only a sole
    candidate inherits the run verdict. :policy-state/current is :unknown:
    this query does not observe deployment, establish authenticity, or grant authority."
-  [bundle]
-  (let [evidence (:evidence/opsv bundle)]
-    (when (and evidence
-               (:valid? (publication-validation/validate bundle))
-               (opsv-references/linked-artifacts? evidence))
-      (opsv-policy-view/project bundle evidence))))
+  opsv-policy/run-state)
+
+(def ^{:stratum 0} opsv-service-policy-state
+  "Scope the sealed run view to a service using its linked N3 planned event.
+   Supply finite positioned replay events from the authorized run. Missing or
+   conflicting targets return nil. Multi-service runs have no per-service
+   verdict. Verified does not mean deployed; current remains unknown.
+   This query makes no authenticity or authority claim."
+  opsv-policy/service-state)
 
 (defn ^{:stratum 0} export-bundle
   "Export a valid, sealed evidence bundle to canonical EDN.
@@ -441,7 +443,6 @@
   [content]
   (content-hash/content-hash content))
 
-;------------------------------------------------------------------------------ Layer 7b
 ;; Chain Evidence
 (defn ^{:stratum 0} create-chain-evidence
   "Project a run-chain result into chain evidence, retaining admitted identity/snapshot and child UUIDs.

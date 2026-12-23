@@ -21,11 +21,11 @@
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
-   [ai.miniforge.anomaly.interface :as anomaly])
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as stores]
+   [ai.miniforge.ledger-store.interface.protocol :as store])
   (:import
    [java.time Duration Instant]))
 
@@ -152,7 +152,7 @@
    `:before-read`. `fake-options` configure the fake."
   ([] (outage-world {}))
   ([fake-options]
-   (let [inner (memory-ledger/create)
+   (let [inner (stores/memory-ledger)
          faults (atom {:reads? true :writes nil})
          fake (env/fake-provider fake-options)
          calls (atom {})

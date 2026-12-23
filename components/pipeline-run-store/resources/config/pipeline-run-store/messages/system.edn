@@ -1,0 +1,61 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:pipeline-run-store/messages
+ {:state/run-ended
+  "Run {run} has ended {status}; nothing more can be recorded in it."
+
+  :state/run-unfinished
+  "Run {run} cannot end {end}: stage {stage} is {status}."
+
+  :state/stage-unknown
+  "Run {run} has no stage {stage}."
+
+  :state/stage-not-ready
+  "Stage {stage} cannot start: it is {status}, or a stage it depends on has not completed."
+
+  :state/attempt-stale
+  "Attempt {attempt} of stage {stage} is not the one running now; its result is refused."
+
+  :state/child-exists
+  "Stage {stage} spawned {child}, which the run already has."
+
+  :record/not-a-state
+  "What the store has, or was given, for run {run} is not a run's state."
+
+  :record/other-version
+  "Run {run} was stored in format {version}; this version reads format {supported}."
+
+  :record/owner-replaced
+  "Run {run} has another owner now; this one can record nothing more in it."
+
+  :result/not-storable
+  "What attempt {attempt} of stage {stage} produced does not read back from EDN as it was, so it cannot be stored."
+
+  :result/not-as-recorded
+  "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded."
+
+  :store/not-a-plan
+  "A run is claimed with its admitted plan, and this is not one."
+
+  :store/run-released
+  "This owner gave up run {run}, so it can record nothing more in it."
+
+  :store/run-owned
+  "Run {run} is already running, in this process or another one on this machine."
+
+  :store/lock-failed
+  "The lock on run {run} could not be taken: {error}"
+
+  :store/run-unknown
+  "The store has no run {run}."
+
+  :store/run-unfinished
+  "Run {run} has an unfinished execution, {execution}. Resume it, or say that a new one should replace it."
+
+  :store/plan-changed
+  "Execution {run} was started from another pipeline, environment or inputs, so it cannot go on from these."
+
+  :store/implementation-changed
+  "Execution {run} was started by {started}, so {current} cannot go on with it."}}

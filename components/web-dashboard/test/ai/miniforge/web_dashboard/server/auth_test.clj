@@ -56,7 +56,41 @@
       (is (= 302 (:status response)))
       (is (str/starts-with? (get-in response [:headers "Location"]) "/login?return-to=")))))
 
+(defn ^{:stratum 1} challenge-return-to
+  "The return-to an unauthenticated request's challenge names."
+  [request]
+  (let [response ((server/create-handler (fresh-state)) request)
+        location (or (get-in response [:headers "HX-Redirect"])
+                     (get-in response [:headers "Location"]))]
+    (java.net.URLDecoder/decode (second (str/split location #"return-to=" 2)) "UTF-8")))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} api-challenge-returns-to-the-requesting-page-test
+  (testing "a POST from a page returns there, not to the POST-only endpoint"
+    (is (= "/workflow/wf-1?tab=log"
+           (challenge-return-to
+            {:uri "/api/workflow/wf-1/command" :request-method :post
+             :headers {"referer" "http://localhost:7878/workflow/wf-1?tab=log"}
+             :body (body-stream "{}")}))))
+  (testing "htmx's HX-Current-URL names the page for its own requests"
+    (is (= "/workflows"
+           (challenge-return-to
+            {:uri "/api/workflows" :request-method :get
+             :headers {"hx-current-url" "http://localhost:7878/workflows"
+                       "referer" "http://localhost:7878/fleet"}}))))
+  (testing "only the path is kept, so the return stays on this server"
+    (is (= "/phish"
+           (challenge-return-to
+            {:uri "/api/workflows" :request-method :get
+             :headers {"referer" "https://elsewhere.example/phish"}}))))
+  (testing "no page header, or one that does not parse, returns to /"
+    (is (= "/" (challenge-return-to {:uri "/api/workflows" :request-method :get :headers {}})))
+    (is (= "/" (challenge-return-to {:uri "/api/workflows" :request-method :get
+                                     :headers {"referer" "not a url"}}))))
+  (testing "a page load still returns to itself"
+    (is (= "/fleet?repo=a" (challenge-return-to {:uri "/fleet" :query-string "repo=a"
+                                                 :request-method :get :headers {}})))))
 
 (deftest ^{:stratum 2} login-flow-test
   (testing "GET /login serves a login form"
@@ -85,6 +119,20 @@
                                           "username=alice&password=incorrect&return-to=%2F"))]
       (is (= 401 (:status response)))
       (is (str/includes? (:body response) "Invalid username or password.")))))
+
+(deftest ^{:stratum 2} login-return-to-stays-on-this-server-test
+  (testing "a return-to that a browser reads as another host returns to /"
+    (doseq [return-to ["%2F%5Celsewhere.example"
+                       "%2F%2Felsewhere.example"
+                       "%2F%09%2Felsewhere.example"
+                       "%2F%0A%2Felsewhere.example"
+                       "https%3A%2F%2Felsewhere.example"]]
+      (let [handler (server/create-handler (fresh-state))
+            response (handler (form-request "/login"
+                                            (str "username=alice&password=wonderland&return-to="
+                                                 return-to)))]
+        (is (= 302 (:status response)))
+        (is (= "/" (get-in response [:headers "Location"])) return-to)))))
 
 (deftest ^{:stratum 2} logout-clears-session-test
   (testing "POST /logout clears the current session cookie"

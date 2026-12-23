@@ -17,6 +17,10 @@
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
 
+  ;; Review phase — run admission
+  :review/scope-missing
+  "Run refused before it started: its workflow reviews the work, and the spec declares no review scope. Add the paths the work may change as :scope under :spec/intent."
+
   ;; Review phase — repair-loop progress detection
   :review/stagnation
   "Review-repair loop stagnated: actionable-issue fingerprint did not change between iterations. Terminating instead of redirecting back to implement to avoid burning more tokens on a useless loop."
@@ -25,7 +29,7 @@
   "Review-repair loop is not converging: {iterations} consecutive review→implement cycles each surfaced different legitimate blockers without reaching approval. The task is likely too coarse for one implement turn to satisfy in full — emitting :needs-decomposition so a meta-agent can split it instead of burning the remaining redirect budget."
 
   :review/backend-timeout
-  "Reviewer LLM hit its adaptive timeout (stream-idle, stagnation, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
+  "Reviewer LLM hit its adaptive timeout (stream-idle, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
 
   :review/reviewer-failed
   "Reviewer agent returned an error and no review decision, so the change was never reviewed. Routed to the :review/reviewer-failed verdict instead of redirecting to implement, which cannot fix a reviewer that did not run."
@@ -38,7 +42,9 @@
   :verify/failing-tests       "Failing: {tests}"
   :verify/more-failing-tests  "{tests} (+{count} more)"
   :verify/output-unparseable  "Test output could not be parsed"
+  :verify/exited-unsummarized "The test command exited with code {exit-code} and printed no test summary that verify can read"
   :verify/exited-without-failure "The test command exited with code {exit-code}, but no test in its output failed, so the run failed outside any test (for example, a brick that did not compile)"
+  :verify/compile-errors      "Compile errors in the test output:"
   :verify/killed-by-signal    "The test command exited with code {exit-code}, and no test in its output failed. That is the code a shell reports for a process that signal {signal} killed, so a process in the test run was likely stopped before it finished, though a program can also exit with that code itself. Signal 9 (SIGKILL) is what the kernel's out-of-memory killer sends, so the code under test may not have caused the failure"
   :verify/gate-failed         "Gate validation failed"
   :verify/failed              "Verification failed"

@@ -27,24 +27,37 @@
 (defn- ^{:stratum 0} submission-allowed? [remaining]
   (and (not (.isInterrupted (Thread/currentThread))) (pos? remaining)))
 
+(defn ^{:stratum 0} observe!
+  "Observe and dispose of the owned transport under the original deadline."
+  [settings {::keys [until pending]} accepted-statuses]
+  (let [operation (partial response/observe! settings until pending accepted-statuses)
+        observed (io/owned-result! operation (partial http/release! pending))]
+    (when-not (pos? (io/remaining-ms until)) (throw (TimeoutException.)))
+    observed))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} submit! [settings record until options accepted-statuses report refused]
+(defn ^{:stratum 1} prepare
+  "Build the exact request and start one deadline. Does not submit it."
+  [settings record]
+  (let [bounded (bounded-settings settings record)
+        until (io/deadline (:kubernetes/timeout-ms bounded))]
+    {::until until ::options (request-options bounded record)}))
+
+(defn ^{:stratum 1} start!
+  "Submit once without waiting for a response, or return nil before submission.
+   The caller owns the returned transport until observe! disposes of it."
+  [{::keys [until options]}]
   (let [remaining (io/remaining-ms until)]
-    (if-not (submission-allowed? remaining)
-      (refused)
-      (let [pending (http/start! (assoc options :timeout (min remaining (:timeout options))))
-            operation (partial response/observe! settings until pending accepted-statuses)
-            observed (io/owned-result! operation (partial http/release! pending))]
-        (when-not (pos? (io/remaining-ms until)) (throw (TimeoutException.)))
-        (report record observed)))))
+    (when (submission-allowed? remaining)
+      {::until until
+       ::pending (http/start! (assoc options :timeout (min remaining (:timeout options))))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} send! [settings record accepted-statuses report refused]
-  (let [bounded (bounded-settings settings record)
-        until (io/deadline (:kubernetes/timeout-ms bounded))
-        options (request-options bounded record)]
-    (submit! bounded record until options accepted-statuses report refused)))
+  (if-let [submitted (start! (prepare settings record))]
+    (report record (observe! settings submitted accepted-statuses))
+    (refused)))
 
 (comment ::shared-owned-future-deadline-byte-limit-strict-json-and-no-redirect-client)

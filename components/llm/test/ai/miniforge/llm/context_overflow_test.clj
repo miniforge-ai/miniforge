@@ -106,6 +106,10 @@
       (is (= 0 (get parsed :input-tokens 0)))
       (is (= 204279 (impl/total-input-tokens parsed)))))
 
-  (testing "nil when no numeric token field is present"
-    (is (nil? ((private-fn 'parsed-usage) {})))
-    (is (nil? ((private-fn 'parsed-usage) {:input_tokens nil})))))
+  (testing "missing fields stay absent, and an invalid present field survives as metadata"
+    (let [parse (private-fn 'parsed-usage)
+          malformed (parse {:input_tokens nil})]
+      (is (nil? (parse nil)))
+      (is (nil? (parse {})))
+      (is (= {} malformed))
+      (is (= #{:input-tokens} (:llm/invalid-usage-fields (meta malformed)))))))

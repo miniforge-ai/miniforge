@@ -55,10 +55,20 @@
    :requires ([lint])
    :task (lint/clj-all)}
 
+  lint:kondo-files
+  {:doc  "clj-kondo over the given files against a fresh cache of the workspace's sources, failing on errors only: the :lint gate's command (.miniforge/config.edn)"
+   :requires ([lint])
+   :task (System/exit (lint/kondo-files *command-line-args*))}
+
   lint:stratum
   {:doc  "Stratified-design autofix (stratum-lint --fix) over staged Clojure files"
    :requires ([lint])
    :task (lint/stratum-staged)}
+
+  lint:stratum-files
+  {:doc  "Stratum-lint --fix then check over explicit file paths (the :lint gate runs this)"
+   :requires ([stratum])
+   :task (stratum/lint-files! *command-line-args*)}
 
   lint:malli-types
   {:doc  "Regenerate the clj-kondo types (.clj-kondo/metosin/malli-types-clj/config.edn) from every brick function's Malli schema; commit the result"
@@ -112,6 +122,15 @@
    :task (pr-budget/run nil)}
 
   ;; ──────────────────────────────────────────────────────────────────────────
+  ;; Qualification
+  ;; ──────────────────────────────────────────────────────────────────────────
+
+  qualify
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+   :requires ([ai.miniforge.bb-qualify.interface :as qualify])
+   :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
+
+  ;; ──────────────────────────────────────────────────────────────────────────
   ;; Testing
   ;; ──────────────────────────────────────────────────────────────────────────
 
@@ -119,6 +138,16 @@
   {:doc "Verify native storage protection in both JVM products and Babashka on macOS"
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
+
+  test:storage-guard
+  {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/run!)}
+
+  test:stratum-lint-files
+  {:doc  "Integration test: stratum/lint-files! exit-code paths (uses git-dep, may fetch on first run)"
+   :requires ([stratum-lint-files-test])
+   :task (stratum-lint-files-test/run!)}
 
   test
   {:doc  "Run stable-derived changed-and-affected project tests"
@@ -386,9 +415,16 @@
    :task (release/cut!)}
 
   stable
-  {:doc  "Run full test suite and tag as stable if green (for poly change detection)"
+  {:doc  "Check, compile and test the workspace, then tag it stable if green (for poly change detection)"
    :requires ([release])
    :task (release/stable!)}
+
+  stable:ci-tag
+  {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
+   :requires ([release])
+   :task (when (:error (release/tag-ci-commit! (System/getenv "GITHUB_SHA")
+                                              (System/getenv "GITHUB_RUN_ID")))
+           (System/exit 1))}
 
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Installers (via Homebrew)
@@ -814,6 +850,26 @@
    :requires ([oss-operations])
    :task (oss-operations/configure! *command-line-args*)}
 
+  catalog:sign
+  {:doc "Verify and install a GitHub-signed catalog commit in the specified checkout"
+   :requires ([catalog-signing])
+   :task (println (catalog-signing/sign! (first *command-line-args*) (rest *command-line-args*) (System/getenv)))}
+
+  catalog:checkpoint-discovery
+  {:doc "Sign the discovery cache and, on success, the public site and history"
+   :requires ([oss-operations])
+   :task (oss-operations/discovery! *command-line-args*)}
+
+  catalog:verify-worker
+  {:doc "Verify the disposable signature before handing off a prepared catalog commit"
+   :requires ([oss-operations])
+   :task (oss-operations/verify-worker! *command-line-args*)}
+
+  catalog:check-outcome
+  {:doc "Check the persisted result of the current implementation turn"
+   :requires ([oss-operations])
+   :task (oss-operations/check-outcome! *command-line-args*)}
+
   catalog:publish
   {:doc "Publish product implementation outcomes without model calls"
    :requires ([oss-operations])
@@ -884,6 +940,10 @@
                  "components/effect-transaction/resources"
                  "components/execution-grant/src"
                  "components/execution-grant/resources"
+                 "components/conformance/src"
+                 "components/runtime-signing/src"
+                 "components/workflow-identity/src"
+                 "components/runtime-signing/resources"
                  "components/kubernetes-target/src"
                  "components/file-durability/src"
                  "components/file-durability/resources"
@@ -895,8 +955,6 @@
                  "components/dag-executor/resources"
                  "components/subprocess/src"
                  "components/subprocess/resources"
-                 "components/task-executor/src"
-                 "components/task-executor/resources"
                  "components/pr-lifecycle/src"
                 "components/pr-lifecycle/resources"
                  "components/release-executor/src"
@@ -961,10 +1019,10 @@
                  "components/connector-retry/resources"
                  "components/connector-linter/src"
                  "components/connector-linter/resources"
-                 ;; gate/pre_verify_lint requires repo-analyzer.interface
-                 ;; directly (#1170/#1212); without these the bb `miniforge run`
-                 ;; classpath can't load the gate and the dogfood CLI fails to
-                 ;; start. CI doesn't run `bb miniforge run`, so it went unseen.
+                 ;; The CLI's `init`, `scan` and `etl repo` commands require
+                 ;; repo-analyzer.interface; without these the bb `miniforge run`
+                 ;; classpath can't load the CLI and the dogfood run fails to
+                 ;; start. CI doesn't run `bb miniforge run`, so a gap here goes unseen.
                  "components/repo-analyzer/src"
                  "components/repo-analyzer/resources"
                  "components/semantic-analyzer/src"
@@ -1074,6 +1132,8 @@
                  "components/opsv-provider-github/src"
                  "components/opsv-provider-github/resources"
                  "components/pr-label-watcher/src"
+                 "components/webhook-intake/src"
+                 "components/webhook-intake/resources"
                  "components/workbench-orchestration-adapter/src"
                  "components/workbench-orchestration-adapter/resources"
                  "components/workflow-opsv/resources"]

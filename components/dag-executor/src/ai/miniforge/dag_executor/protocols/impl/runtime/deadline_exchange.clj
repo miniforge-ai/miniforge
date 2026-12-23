@@ -17,7 +17,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run! [child until payload]
+(defn ^{:stratum 1} run! [until payload child]
   (let [streams (volatile! [])
         writer (volatile! nil)]
     (try+
@@ -25,6 +25,17 @@
       (vreset! writer (input/start! child payload))
       (let [reply (capture/await! child @streams until)]
         (input/confirm! @writer until reply))
+      (finally (cleanup! child @streams @writer)))))
+
+(defn ^{:stratum 1} run-held!
+  "As `run!`, but stdin is held open, with nothing written, until `close-at`."
+  [until close-at child]
+  (let [streams (volatile! [])
+        writer (volatile! nil)]
+    (try+
+      (capture/start-drains! child streams)
+      (vreset! writer (input/hold! child close-at))
+      (capture/await! child @streams until)
       (finally (cleanup! child @streams @writer)))))
 
 (comment (capture/failure :input-error))

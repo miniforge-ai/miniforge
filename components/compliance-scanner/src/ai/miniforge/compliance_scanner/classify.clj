@@ -23,11 +23,13 @@
    Exclusion-context matching lives in `classify-exclusion` (rule 210: a
    fourth real layer here is the signal to split it).
 
-   Layer 0: Remediation-strategy lookup and the non-mechanical strategy set
+   Layer 0: Remediation-strategy lookup, the non-mechanical strategy set,
+            and the checks for a line patch that cannot change the file
    Layer 1: Single-violation classification
    Layer 2: Top-level classify-violations entry point"
   (:require [ai.miniforge.compliance-scanner.classify-exclusion :as exclusion]
-            [ai.miniforge.compliance-scanner.messages :as msg]))
+            [ai.miniforge.compliance-scanner.messages :as msg]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,6 +48,28 @@
   (get-in violation [:remediation :strategy]
           (get violation :remediation-strategy)))
 
+(defn- ^{:stratum 0} line-replacement?
+  "True when the patcher applies this violation by replacing `:current`
+   with `:suggested` on its line. A `:prepend` or `:append` patch writes the
+   `:remediation-template` instead and reads neither."
+  [violation]
+  (not (contains? #{:prepend :append} (get violation :remediation-type))))
+
+(defn- ^{:stratum 0} spans-lines?
+  "True when the violation's matched text crosses a line break, as a
+   `:multiline?` rule's match can. The patcher replaces text within one line,
+   so it cannot apply such a match."
+  [violation]
+  (str/includes? (str (get violation :current)) "\n"))
+
+(defn- ^{:stratum 0} unchanged-suggestion?
+  "True when the violation's suggestion equals its matched text, so applying
+   it changes nothing, as a replacement that rebuilds the match from its own
+   groups does. A nil suggestion is not checked."
+  [violation]
+  (let [suggested (get violation :suggested)]
+    (and (some? suggested) (= suggested (get violation :current)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} classify-one
@@ -53,19 +77,29 @@
    Uses :auto-fixable-default and :exclude-contexts from the pack rule.
    Violations declaring a non-mechanical remediation strategy (:semantic or
    :manual) are never auto-fixable — the declared strategy overrides the
-   rule's :auto-fixable-default rather than being weighed against it."
+   rule's :auto-fixable-default rather than being weighed against it. Nor is
+   a line replacement whose match spans lines, which the line patcher
+   cannot apply, or whose suggestion equals its match, which would change
+   nothing. Prepend and append remediations are exempt from both: their
+   template does not depend on the match."
   [violation]
   (let [auto-default (get violation :auto-fixable-default true)
         excludes     (get violation :exclude-contexts [])
         excluded?    (boolean (some #(exclusion/matches-exclude-context? violation %) excludes))
         strategy     (remediation-strategy violation)
-        non-mech?    (contains? non-mechanical-strategies strategy)]
+        non-mech?    (contains? non-mechanical-strategies strategy)
+        line?        (line-replacement? violation)
+        spans?       (and line? (spans-lines? violation))
+        unchanged?   (and line? (unchanged-suggestion? violation))]
     (assoc violation
-           :auto-fixable? (and auto-default (not excluded?) (not non-mech?))
+           :auto-fixable? (and auto-default (not excluded?) (not non-mech?)
+                               (not spans?) (not unchanged?))
            ;; `non-mech?` catches a strategy added to the set without its own branch.
            :rationale     (cond
                             (= :semantic strategy) (msg/t :classify/semantic-review)
                             non-mech?              (msg/t :classify/manual-strategy)
+                            spans?                 (msg/t :classify/spans-lines)
+                            unchanged?             (msg/t :classify/unchanged-suggestion)
                             excluded?              (msg/t :classify/json-context)
                             auto-default           (msg/t :classify/literal-default)
                             :else                  (str (get violation :rule/title "Manual review")

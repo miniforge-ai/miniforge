@@ -442,3 +442,11 @@
   (testing "no parent root -> key absent, child resolves its own default"
     (let [opts (#'dag-orch/task-sub-opts {})]
       (is (not (contains? opts :checkpoint/root))))))
+
+(deftest ^{:stratum 0} test-task-sub-opts-inherits-parent-repo-path
+  (testing "given a parent run with a repo path → the task's worktree is cut from that repository"
+    (let [opts (dag-orch/task-sub-opts {:execution/opts {:repo-path "/tmp/spec-repo"}})]
+      (is (= "/tmp/spec-repo" (:repo-path opts)))))
+  (testing "given a parent run with no repo path → key absent, the runner's default applies"
+    (let [opts (dag-orch/task-sub-opts {:execution/opts {}})]
+      (is (not (contains? opts :repo-path))))))

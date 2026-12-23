@@ -1,0 +1,9 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:bb-qualify/messages
+ {:launch/usage         "Usage: bb qualify <gate-namespace/gate-name>. Known gates: {gates}"
+  :launch/unknown-gate  "No qualification gate {gate}. Known gates: {gates}"
+  :launch/bad-entry     "The registry entry for {gate} needs :ns (a namespace symbol) and :aliases (a non-empty vector of deps.edn alias keywords)"
+  :launch/no-gates      "none"}}

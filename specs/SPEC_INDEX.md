@@ -6,15 +6,15 @@
 
 # miniforge Specification Index
 
-**Version:** 0.29.2-draft
-**Date:** 2026-11-15
+**Version:** 0.33.0-draft
+**Date:** 2026-12-19
 **Status:** Living specification during OSS development
 
 ---
 
-## Three-Product Architecture
+## Product Architecture
 
-These specifications define three products built on a shared kernel:
+These specifications describe products built on a shared kernel:
 
 - **MiniForge Core** (N1-N6 plus applicable indexed amendments) — the governed workflow engine contract shared by all
   products.
@@ -22,6 +22,7 @@ These specifications define three products built on a shared kernel:
   amendments in the applicability table below.
 - **Data Foundry** — a generic ETL product. Consumes Core plus only the indexed amendments that declare applicability to
   its workflow/runtime capabilities.
+- **Miniforge Sandbox** (proposed N16) — independent environment service and optional client integrations.
 
 ---
 
@@ -64,16 +65,20 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 | N2 checkpoint/resume delta | Implementations that persist workflow state |
 | N5 supervisory deltas | Miniforge SDLC control-plane producers and consumers |
 | N7-N10 | Miniforge Fleet/SDLC capabilities |
-| N11 + runtime-adapter delta | Governed task runtimes in Core and consuming products |
-| N12-N13 | Miniforge agent context and policy-guidance runtime |
+| N11 + runtime-adapter and egress-control deltas | Governed task runtimes in Core and consuming products |
+| N12-N13 + rule-graph delta | Miniforge agent context and policy-guidance runtime |
 | N14 | Experimental Miniforge deliberation runs, scoped by N14 §0.4 |
 | N15 | minibench/workbench evaluation protocol and N14 promotion gates |
+| N16 and N3/N5/N6 Sandbox deltas | Opt-in Sandbox and declared clients only |
 
 ### N1 — Core Architecture & Concepts ✅
 
 **File:** [normative/N1-architecture.md](normative/N1-architecture.md)
 **Status:** Complete
 **Purpose:** Stable conceptual model and layering boundaries
+
+N1 §2.34 defines the admitted run, its immutable claims and authenticated record bindings.
+The [identity and resume event example](examples/workflow-run-identity-v1.edn) fixes the v1 encoding.
 
 Defines:
 
@@ -254,6 +259,8 @@ and their N5/N7/N10 references):
 | [N5-delta-3-observational-entities.md](normative/N5-delta-3-observational-entities.md) | N5 supervisory | Miniforge entity projections |
 | [N5-delta-4-automation-edge-correlator.md](normative/N5-delta-4-automation-edge-correlator.md) | N5 supervisory | Miniforge automation causality |
 | [N11-delta-runtime-adapter.md](normative/N11-delta-runtime-adapter.md) | N11 | Governed task runtimes |
+| [N11-delta-2-egress-control.md](normative/N11-delta-2-egress-control.md) | N11, N11 runtime-adapter | Governed task runtimes |
+| [N13-delta-rule-graph-delivery.md](normative/N13-delta-rule-graph-delivery.md) | N13 | Miniforge policy delivery |
 
 ### N7 — Operational Policy Synthesis With Verification ✅
 
@@ -383,6 +390,8 @@ Defines:
 - Runtime specification, network, secret, resource, and evidence boundaries
 - TaskExecutor workspace persistence and phase continuity
 - OCI runtime abstraction through the indexed N11 runtime-adapter delta
+- Capsule egress control in the indexed N11 egress-control delta: per-capsule proxy, allowlist, destination
+  guard, credential tokens
 - **§11 renumbered** — its five subsections were numbered §10.1–§10.5, colliding with the
   TaskExecutor protocol's own subsections
 - **§11 marked informative** — it maps requirements to file/line coordinates that rot; the
@@ -441,6 +450,8 @@ Defines:
   re-promoted (§9)
 - Objective + metrics: minimize injected tokens s.t. gate-pass holds; unattributed findings signal missing detectors
   (§10)
+- Draft amendment through the indexed rule-graph delta: changeset-keyed rule queries (delta §4–§6), enforcement
+  classes and frontmatter decoupled from enforcement (delta §7)
 
 ---
 
@@ -500,6 +511,17 @@ Defines:
 
 ---
 
+### N16 — Miniforge Sandbox
+
+**Status:** Proposed draft. The following indexed amendments apply only to N16 features.
+
+- [N16 product and authority](normative/N16-sandbox.md)
+- [N3 delta — Sandbox observations](normative/N3-delta-sandbox.md)
+- [N5 delta — Sandbox controls](normative/N5-delta-sandbox.md)
+- [N6 delta — Sandbox evidence](normative/N6-delta-sandbox.md)
+
+---
+
 ## Informative Documentation (Non-Normative)
 
 [informative/I-policy-compilation-contract.md](informative/I-policy-compilation-contract.md) — policy candidate
@@ -539,7 +561,6 @@ These documents provide guidance, examples, and context but do NOT define contra
   evidence-bearing projection across code, policy, decisions, incidents, claims, and data lineage
 - [informative/I-PHASE-HANDOFF-ENVELOPES.md](informative/I-PHASE-HANDOFF-ENVELOPES.md) - Typed phase-transition
   envelopes for durable repair and context handoffs
-- [informative/I-TASK-EXECUTOR.md](informative/I-TASK-EXECUTOR.md) - DAG-to-PR lifecycle integration
 
 ### Operational Workflows (N10 Extensions)
 
@@ -559,12 +580,28 @@ Documents superseded by normative specs. Retained for reference during migration
 - [deprecated/OSS_PAID_ROADMAP.md](deprecated/OSS_PAID_ROADMAP.md) - Superseded; strategy docs moved to private repo
 - [deprecated/REVISED_TIMELINE.md](deprecated/REVISED_TIMELINE.md) - Merged into roadmap
 - [deprecated/AGENT_STATUS_STREAMING.md](deprecated/AGENT_STATUS_STREAMING.md) - Content extracted to N3
+- [deprecated/I-TASK-EXECUTOR.md](deprecated/I-TASK-EXECUTOR.md) - Component removed (#2739); `workflow.dag-monitor`
+  monitors DAG task PRs
 
 ---
 
 ## Specification Governance
 
 ### Approved contract decisions
+
+On 2026-12-13 the product owner approved tagging stable commits as Polylith's tagging
+guide describes. CI tags each `main` commit whose run passes. Dogfooding and the P0/P1
+check stay required, before a release tag rather than a stable tag. This is the decision
+source for N1 §4.2.2. The associated PR record is
+`docs/pull-requests/2026-12-10-ci-auto-stable-tag.md`.
+
+On 2026-12-12 the product owner directed that execution mode be an immutable signed claim of workflow
+identity, with specification updates preceding implementation fan-out. N1 §2.34 owns the common contract;
+N2, N3, N4, N5, N6 and applicable N8/N10/N11 contracts specialize it. The concrete v1 schema and rollout
+are the proposed implementation of that direction, not evidence of existing conformance. See
+[decision and implementation handoff](../docs/pull-requests/2026-12-12-docs-attested-workflow-identity.md).
+On 2026-12-13 the product owner clarified in [#2911](https://github.com/miniforge-ai/miniforge/issues/2911)
+that fresh admission defaults to governed execution. Local execution requires an explicit signed claim.
 
 On 2026-11-04 the product owner approved separate temporary staging experiment
 authority in N7/N10. Execution defaults off; recommend-only alone remains read-only.
@@ -678,6 +715,21 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.33.0-draft** (2026-12-19) - Propose N16 and scoped Sandbox amendments to N3, N5 and N6.
+
+- **0.32.0-draft** (2026-12-13) - Define attested workflow run identity in N1 §2.34 and apply it to
+  recovery, event/evidence provenance, authorization, controls, effect dispatch and capsule isolation.
+  Retain legacy history for audit, not implicit authorization. Implementation and qualification are separate.
+
+- **0.31.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
+  per-capsule egress proxy, exact-host allowlist, destination guard, credential tokens, per-capsule CA, and
+  Kubernetes fail-closed rule. Its events and evidence keys are proposed only, pending N3 and N6 registration.
+
+- **0.30.0-draft** (2026-12-09) - Added the N13 rule-graph delivery delta as a draft proposal, not approved.
+  Under it, agents get rules from a deterministic query keyed by phase, task type and changeset, and
+  frontmatter stops deciding delivery. The delta records measured delivery paths and adds `N13D.RG.*`
+  requirements. It also corrects N13 §9 for rules that only the reviewer enforces. No runtime behavior changes.
 
 - **0.29.2-draft** (2026-11-15) - Operator-approved full-stop containment
   contract across N8/N11 and safe checkpoint recovery in the N2 delta, with

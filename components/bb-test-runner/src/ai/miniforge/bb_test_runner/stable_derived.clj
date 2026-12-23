@@ -48,10 +48,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private stable-tag-glob-patterns
-  "Supported stable-tag glob patterns.
-   The repo has historical `stable-*` tags and a few older `stable/*`
-   variants, so the wrapper treats both as stable baselines."
-  ["stable-*" "stable/*"])
+  "Globs for the tags poly reads as stable, per workspace.edn's `:stable`
+   pattern. Older `stable/*` tags fall outside it."
+  ["stable-*"])
 
 (def ^{:stratum 0} ^:private default-heartbeat-seconds
   30)
@@ -86,8 +85,7 @@
    (some (fn [tag]
            (let [normalized (some-> tag str str/trim not-empty)]
              (and normalized
-                  (or (str/starts-with? normalized "stable-")
-                      (str/starts-with? normalized "stable/")))))
+                  (str/starts-with? normalized "stable-"))))
          tags)))
 
 (defn ^{:stratum 0} parse-project-selector

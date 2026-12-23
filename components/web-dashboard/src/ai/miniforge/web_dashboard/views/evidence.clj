@@ -31,8 +31,8 @@
      (str (msg/t :pr/count {:count (:pr-count train)})
           (when (:has-evidence train) (str " | " (msg/t :evidence/evidence-available))))]]
    (when (:has-evidence train)
-     [:button.btn.btn-sm.btn-ghost
-      {:onclick (str "location.href='/api/evidence/" (:evidence-bundle-id train) "'")}
+     [:a.btn.btn-sm.btn-ghost
+      {:href (str "/api/evidence/" (:evidence-bundle-id train))}
       (msg/t :evidence/view-bundle)])])
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -47,8 +47,8 @@
        (str " " (msg/t :evidence/completed-at {:timestamp (:completed-at wf)})))]]
    [:div.evidence-actions
     (if (:has-evidence wf)
-      [:button.btn.btn-sm.btn-ghost
-       {:onclick (str "location.href='/api/evidence/" (:evidence-bundle-id wf) "'")}
+      [:a.btn.btn-sm.btn-ghost
+       {:href (str "/api/evidence/" (:evidence-bundle-id wf))}
        (msg/t :evidence/view-bundle)]
       [:span.evidence-pending (msg/t :evidence/pending)])]])
 
@@ -83,7 +83,7 @@
 (defn ^{:stratum 3} evidence-view
   "Evidence artifacts view."
   [layout state]
-  (layout (msg/t :layout/nav-evidence)
+  (layout :evidence (msg/t :layout/nav-evidence)
    [:div.evidence-view
     [:div.evidence-header.aggregate-header
      [:div.evidence-title-group

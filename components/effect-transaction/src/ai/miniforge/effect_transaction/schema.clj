@@ -28,7 +28,8 @@
    as claiming success; `:unknown-outcome` is the honest third answer,
    and reconciliation is what resolves it."
   (:require
-   [ai.miniforge.execution-grant.interface :as grant]))
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.runtime-signing.interface :as signing]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -72,7 +73,11 @@
    [:effect/id :uuid]
    [:effect/class (into [:enum] grant/effect-classes)]
    [:effect/grant-id [:maybe :uuid]]
+   [:effect/owner-store-id {:optional true} :uuid]
+   [:effect/dispatch-backend {:optional true} grant/ModelDispatchBackend]
    [:effect/envelope-id {:optional true} [:maybe :uuid]]
+   [:effect/envelope {:optional true} [:map-of :keyword any?]]
+   [:effect/signature {:optional true} signing/Signature]
    [:effect/proposal [:map-of :keyword any?]]
    [:effect/state (into [:enum] states)]
    ;; Whether authority was CHECKED for this effect. `:unenforced` is

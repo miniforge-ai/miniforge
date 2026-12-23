@@ -62,6 +62,10 @@
    records it."
   (messages/t :status/max-redirects-hit {:max-redirects (runner-defaults/max-redirects)}))
 
+(def ^{:stratum 0} weekly-limit-notice
+  "The Claude CLI's weekly usage-limit notice. Its reset names a date."
+  "You've hit your weekly limit · resets Dec 13, 3pm (UTC)")
+
 (defn ^{:stratum 0} phase-result
   "A phase's entry in `:execution/phase-results`: the phase map its leave
    step returns, with its status and its agent's response."
@@ -206,6 +210,13 @@
       (is (= "Exceeded 5 redirects"
              (dag-orch/extract-sub-workflow-error result)))))
 
+  (testing "given implement's weekly-limit notice beside the run's error → the notice"
+    (let [result (sub-workflow-result
+                  [{:message "Exceeded 5 redirects"}]
+                  {:implement {:error {:message weekly-limit-notice}}})]
+      (is (= weekly-limit-notice
+             (dag-orch/extract-sub-workflow-error result)))))
+
   (testing "given verify's error verify judged not a rate limit → the run's error"
     (let [result (sub-workflow-result [{:message redirects-spent}]
                                       {:verify (judgment/judged-phase judgment/failing-tests-summary false)})
@@ -283,6 +294,13 @@
   (testing "falls back to default message"
     (is (= (messages/t :dag/sub-workflow-failed)
            (dag-orch/extract-sub-workflow-error {})))))
+
+(deftest ^{:stratum 1} test-weekly-limit-notice
+  (testing "reads as a rate limit"
+    (is (resilience/rate-limit-error?
+         (dag/err :task-execution-failed weekly-limit-notice {:task-id :test}))))
+  (testing "has no reset instant: its reset names a date, and read as today the wait would end days early"
+    (is (nil? (resilience/parse-reset-instant weekly-limit-notice)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

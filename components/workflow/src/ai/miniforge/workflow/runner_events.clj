@@ -153,6 +153,21 @@
       (catch dispatch/nonfatal? _
         (dispatch/publication-failure event-stream (:throwable &throw-context) :warn/publish-started)))))
 
+(defn ^{:stratum 1} publish-workflow-resumed!
+  "Publish a resume's start event in place of :workflow/started (N3 §3.21).
+   It carries the run fields too: the operator's resume launcher waits for
+   an event bearing the run's correlation id."
+  [event-stream context {:keys [from-state from-phase skipping]}]
+  (when (dispatch/dispatchable-event-stream? event-stream)
+    (try+
+      (let [event (es/workflow-resumed event-stream (:execution/id context)
+                                       from-state from-phase skipping)
+            phase (if from-phase (name from-phase) initial-phase)]
+        (publish-event! event-stream (merge event (workflow-run-fields context :running phase))))
+      #_{:clj-kondo/ignore [:unresolved-symbol]}
+      (catch dispatch/nonfatal? _
+        (dispatch/publication-failure event-stream (:throwable &throw-context) :warn/publish-resumed)))))
+
 (defn ^{:stratum 1} publish-phase-started!
   "Publish phase entry with expected-agent facts from the executing interceptor."
   [event-stream context phase-name & [opts]]

@@ -62,7 +62,7 @@
                           (keep #(get-in % [:error :message]))
                           (filter not-empty))
         rate-limit-candidates (failure-source/rate-limit-candidates (:execution/phase-results result))
-        rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your limit|quota.?exceeded"
+        rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your (?:\w+ )?limit|quota.?exceeded"
                                                 (str %))
                                       (cons execution-error rate-limit-candidates)))]
     (or rate-limit-msg
@@ -115,7 +115,8 @@
       (dag/err :task-execution-failed
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
-                 anomaly (assoc :merge/anomaly anomaly))))))
+                 anomaly (assoc :merge/anomaly anomaly)
+                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false))))))
 
 (defn ^{:stratum 0} runs-sub-workflow?
   "True when a task in CONTEXT runs its sub-workflow through
@@ -189,14 +190,15 @@
         (if (phase/succeeded? result)
           (cond-> (dag-plan/workflow-success (last artifacts) metrics)
             pr-info (assoc :pr-info pr-info)
-            ;; Carry sub-workflow's worktree path so apply-dag-success can
-            ;; merge changes back into the parent worktree for release.
-            (:execution/worktree-path result)
-            (assoc :worktree-path (:execution/worktree-path result))
             ;; Carry the persisted branch name so the orchestrator can register
             ;; it for downstream tasks' base resolution.
             task-branch (assoc :task-branch task-branch))
-          (dag-plan/workflow-failure (extract-sub-workflow-error result) metrics))))))
+          (let [message (extract-sub-workflow-error result)]
+            ;; Verify's own judgement that its message is no rate limit goes
+            ;; with it: the DAG would otherwise read the message again.
+            (cond-> (dag-plan/workflow-failure message metrics)
+              (failure-source/verify-judged-no-rate-limit? (:execution/phase-results result) message)
+              (assoc :rate-limited? false))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

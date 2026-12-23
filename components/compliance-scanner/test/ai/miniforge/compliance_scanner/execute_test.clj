@@ -20,9 +20,13 @@
    logic) and execute-pr-doc/build-pr-doc, build-pr-body (PR doc
    generation)."
   (:require [clojure.test   :refer [deftest testing is]]
+            [clojure.java.io :as io]
             [clojure.string :as str]
+            [ai.miniforge.compliance-scanner.execute :as execute]
             [ai.miniforge.compliance-scanner.execute-patch :as patch]
-            [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]))
+            [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,7 +62,7 @@
     (let [content "original content\n"
           v       {:rule/id :std/clojure :line 1 :current "original content"
                    :suggested nil :auto-fixable? false}
-          patched (patch/patch-file-content content [v])]
+          patched (:content (patch/patch-file-content content [v]))]
       (is (= content patched)
           "Content should be unchanged when suggested is nil and not copyright"))))
 
@@ -71,14 +75,47 @@
                     :current       "(or (:state check) \"\")"
                     :suggested     "(get check :state \"\")"
                     :auto-fixable? true}
-          patched  (patch/patch-file-content content [v])]
+          patched  (:content (patch/patch-file-content content [v]))]
       (is (= "  (let [state (keyword (str/lower-case (get check :state \"\")))]\n" patched)
           "Only the matched (or ...) form should be replaced, preserving surrounding code"))))
+
+(deftest ^{:stratum 0} column-places-the-replacement-test
+  (testing "given a :column → the replacement goes there, not at the first occurrence"
+    (let [v {:line 1 :column 5 :current "foo" :suggested "baz" :auto-fixable? true}]
+      (is (= {:content "foo baz\n" :applied [v]}
+             (patch/patch-file-content "foo foo\n" [v])))))
+  (testing "given a :column where the line no longer holds :current → the line is left alone and the violation is not applied"
+    (is (= {:content "foo bar\n" :applied []}
+           (patch/patch-file-content
+            "foo bar\n"
+            [{:line 1 :column 5 :current "foo" :suggested "baz" :auto-fixable? true}]))))
+  (testing "given two replacements on one line → both land, the later column first"
+    (is (= "alpha-x beta-y\n"
+           (:content (patch/patch-file-content
+                      "alpha beta\n"
+                      [{:line 1 :column 1 :current "alpha" :suggested "alpha-x" :auto-fixable? true}
+                       {:line 1 :column 7 :current "beta" :suggested "beta-y" :auto-fixable? true}]))))))
+
+(deftest ^{:stratum 0} skipped-patches-are-not-counted-as-fixed-test
+  (let [repo  (str (Files/createTempDirectory "cs-patch-tasks" (make-array FileAttribute 0)))
+        stale {:line 1 :column 5 :current "foo" :suggested "baz" :auto-fixable? true}
+        fresh {:line 1 :column 1 :current "foo" :suggested "baz" :auto-fixable? true}]
+    (spit (io/file repo "a.txt") "foo bar\n")
+    (spit (io/file repo "b.txt") "foo bar\n")
+    (try
+      (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that
+                applied, and its text from before the patch"
+        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused []}
+               (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
+                                             {:task/file "b.txt" :task/violations [stale fresh]}])))
+        (is (= ["foo bar\n" "baz bar\n"] (mapv #(slurp (io/file repo %)) ["a.txt" "b.txt"]))))
+      (finally
+        (run! io/delete-file (reverse (file-seq (io/file repo))))))))
 
 (deftest ^{:stratum 0} empty-violations-returns-content-unchanged-test
   (testing "patch-file-content with empty violations returns content unchanged"
     (let [content "some content\n"]
-      (is (= content (patch/patch-file-content content []))))))
+      (is (= content (:content (patch/patch-file-content content [])))))))
 
 ;------------------------------------------------------------------------------ PR doc generation
 (deftest ^{:stratum 0} build-pr-doc-contains-attribution-yaml
@@ -123,18 +160,29 @@
                    :auto-fixable?        true
                    :remediation-type     :prepend
                    :remediation-template "<!-- banner -->"}
-          patched (patch/patch-file-content content [v])]
+          patched (:content (patch/patch-file-content content [v]))]
       (is (str/starts-with? patched "<!-- banner -->")
           "declared :prepend governs regardless of rule id")
       (is (str/includes? patched "# Doc")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} applied-lists-only-the-violations-that-changed-the-content-test
+  (testing "given :current missing from its line, a nil :suggested, and a line out of range → none is applied"
+    (is (= [] (:applied (patch/patch-file-content
+                         "alpha\n"
+                         [{:line 1 :current "beta" :suggested "b"}
+                          {:line 1 :current "alpha" :suggested nil}
+                          {:line 9 :current "alpha" :suggested "a"}])))))
+  (testing "given a prepend with a template → it is applied"
+    (is (= [copyright-violation]
+           (:applied (patch/patch-file-content "# Doc\n" [copyright-violation]))))))
+
 ;------------------------------------------------------------------------------ patch-file-content tests
 (deftest ^{:stratum 1} line-replacement-applies-on-correct-line-test
   (testing "patch-file-content replaces :current with :suggested on the correct line"
     (let [content  "line1\nline2\n(or (:timeout m) 5000)\nline4\n"
-          patched  (patch/patch-file-content content [clojure-violation])]
+          patched  (:content (patch/patch-file-content content [clojure-violation]))]
       (is (str/includes? patched "(get m :timeout 5000)")
           "Should contain the suggested replacement")
       (is (not (str/includes? patched "(or (:timeout m) 5000)"))
@@ -143,7 +191,7 @@
 (deftest ^{:stratum 1} line-replacement-only-modifies-target-line-test
   (testing "patch-file-content leaves other lines untouched"
     (let [content  "line1\nline2\n(or (:timeout m) 5000)\nline4\n"
-          patched  (patch/patch-file-content content [clojure-violation])
+          patched  (:content (patch/patch-file-content content [clojure-violation]))
           lines    (str/split-lines patched)]
       (is (= "line1" (get lines 0)) "Line 1 unchanged")
       (is (= "line2" (get lines 1)) "Line 2 unchanged")
@@ -153,7 +201,7 @@
   (testing "patch-file-content preserves trailing newline"
     (let [content "(or (:timeout m) 5000)\n"
           v       (assoc clojure-violation :line 1)
-          patched (patch/patch-file-content content [v])]
+          patched (:content (patch/patch-file-content content [v]))]
       (is (str/ends-with? patched "\n")
           "Trailing newline should be preserved"))))
 
@@ -161,21 +209,21 @@
   (testing "patch-file-content preserves absence of trailing newline"
     (let [content "(or (:timeout m) 5000)"
           v       (assoc clojure-violation :line 1)
-          patched (patch/patch-file-content content [v])]
+          patched (:content (patch/patch-file-content content [v]))]
       (is (not (str/ends-with? patched "\n"))
           "No trailing newline should not be added"))))
 
 (deftest ^{:stratum 1} multiple-violations-same-file-applied-test
   (testing "patch-file-content applies multiple violations to the same file"
     (let [content  "line1\n1.2.3\n(or (:timeout m) 5000)\nline4\n"
-          patched  (patch/patch-file-content content [clojure-violation datever-violation])]
+          patched  (:content (patch/patch-file-content content [clojure-violation datever-violation]))]
       (is (str/includes? patched "1.2.3.0")    "DateVer fix applied")
       (is (str/includes? patched "(get m :timeout 5000)") "Clojure map access fix applied"))))
 
 (deftest ^{:stratum 1} copyright-header-prepended-test
   (testing "patch-file-content prepends copyright header for missing-header violations"
     (let [content "# My Doc\n\nSome content.\n"
-          patched (patch/patch-file-content content [copyright-violation])]
+          patched (:content (patch/patch-file-content content [copyright-violation]))]
       (is (str/starts-with? patched "<!--")
           "Patched content should start with HTML comment")
       (is (str/includes? patched "Christopher Lester")
@@ -193,7 +241,7 @@
     ;; must not resurrect the prepend on its own.
     (let [content  "# My Doc\n\nSome content.\n"
           v        (dissoc copyright-violation :remediation-type)
-          patched  (patch/patch-file-content content [v])]
+          patched  (:content (patch/patch-file-content content [v]))]
       (is (= content patched)
           "content must be untouched when no :prepend type is declared")
       (is (not (str/starts-with? patched "<!--"))
@@ -203,7 +251,7 @@
   (testing "copyright prepend does not shift line indices for line-replacement violations"
     (let [content  "(or (:timeout m) 5000)\nline2\n"
           v-clj    (assoc clojure-violation :line 1)
-          patched  (patch/patch-file-content content [v-clj copyright-violation])]
+          patched  (:content (patch/patch-file-content content [v-clj copyright-violation]))]
       (is (str/includes? patched "(get m :timeout 5000)")
           "Clojure fix should still be applied")
       (is (str/starts-with? patched "<!--")

@@ -21,7 +21,8 @@
    CLOSED — an envelope is a contract, not an open convention; unknown
    keys are rejected, unlike the open supervisory entity maps."
   (:require
-   [ai.miniforge.policy-clause.interface :as clause]))
+   [ai.miniforge.policy-clause.interface :as clause]
+   [ai.miniforge.runtime-signing.interface :as signing]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -97,4 +98,5 @@
    [:envelope/obligations [:vector Obligation]]
    [:envelope/pins Pins]
    [:envelope/produced-by [:enum :runtime]]
-   [:envelope/at inst?]])
+   [:envelope/at inst?]
+   [:envelope/signature {:optional true} signing/Signature]])

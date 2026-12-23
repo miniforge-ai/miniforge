@@ -38,6 +38,10 @@
   "Outlive the receipt budget; the cleanup assertion must confirm native death."
   "sleep 60")
 
+(def ^{:stratum 0} ^:private reporting-program
+  "Send the expected receipt, take the proceed byte, then exit with the chosen status."
+  "print qq{$ARGV[0] $ARGV[1]\\n}; close(STDOUT); sysread(STDIN, my $byte, 1); exit $ARGV[2];")
+
 (def ^{:stratum 0} ^:private relative-entry
   "The hot-start barrier lives only on the project test classpath."
   "ai.miniforge.file-durability.relative-publication-fixtures")
@@ -79,6 +83,10 @@
   (let [child (native/start! [descriptor/executable "-f" "-e" idle-program])]
     (reset! held child)
     child))
+
+(defn ^{:stratum 1} reporting-child! [status _path expected _request]
+  (native/start! [descriptor/executable "-f" "-e" reporting-program "--" (str (:storage/device-number expected))
+                  (str (:storage/inode expected)) (str status)]))
 
 (defn ^{:stratum 1} context! [parent]
   (let [root (durability/prepare-protected-directory! (fs/file parent root-name))

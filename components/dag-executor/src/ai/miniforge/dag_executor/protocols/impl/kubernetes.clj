@@ -32,10 +32,12 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-admission :as admission]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
@@ -87,6 +89,7 @@
                                :component "task-executor"
                                :job-name job-name}}
            :spec {:restartPolicy "Never"
+                  :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10
                   :containers
                   [{:name "task"
@@ -108,21 +111,6 @@
 ;; ============================================================================
 ;; Kubernetes Operations
 ;; ============================================================================
-(defn ^{:stratum 0} exec-in-pod
-  "Execute a command in a pod."
-  [kubectl-path namespace pod-name command _opts]
-  (let [cmd-args (if (string? command)
-                   ["sh" "-c" command]
-                   command)
-        full-args (concat ["exec" pod-name "-n" namespace "--"]
-                          cmd-args)
-        start-time (System/currentTimeMillis)
-        result (apply client/run-kubectl kubectl-path full-args)]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
-
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
@@ -207,17 +195,48 @@
 
   (execute! [_this environment-id command opts]
     (try+
-      (if-let [pod-name (get @pod-cache environment-id)]
-        (exec-in-pod kubectl-path namespace pod-name command opts)
-        ;; Pod name not in cache, try to look it up
-        (let [pod-result (client/get-pod-for-job kubectl-path namespace environment-id)]
-          (if (result/ok? pod-result)
-            (let [pod-name (:pod-name (:data pod-result))]
-              (swap! pod-cache assoc environment-id pod-name)
-              (exec-in-pod kubectl-path namespace pod-name command opts))
-            pod-result)))
+      (let [started (System/nanoTime)]
+        (if-let [pod-name (get @pod-cache environment-id)]
+          (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started)
+          ;; Not cached: the lookup runs within the call's deadline, and the
+          ;; command gets what is left of it.
+          (let [until (env-deadline/call-deadline started (:timeout-ms opts))
+                pod-result (client/get-pod-for-job kubectl-path namespace environment-id until)]
+            (if (result/ok? pod-result)
+              (let [pod-name (:pod-name (:data pod-result))]
+                (swap! pod-cache assoc environment-id pod-name)
+                (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
+              pod-result))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
+
+  (exec-argv [_this environment-id command opts]
+    (try+
+      (if (seq (:env opts))
+        (result/err :env-unsupported
+                    (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
+        ;; As execute!: the lookup runs within the call's deadline, and the
+        ;; supervisor gets what is left of it.
+        (let [until (env-deadline/call-deadline (System/nanoTime) (:timeout-ms opts))
+              pod-result (if-let [pod-name (get @pod-cache environment-id)]
+                           (result/ok {:pod-name pod-name})
+                           (client/get-pod-for-job kubectl-path namespace environment-id until))]
+          ;; The transport answers an interrupt with a failed reply and the
+          ;; thread's flag set; here it stays an interrupt, flag and all.
+          (when (.isInterrupted (Thread/currentThread))
+            (throw (InterruptedException. (messages/t :kubernetes/pod-interrupted))))
+          (if (result/ok? pod-result)
+            (let [pod-name (get-in pod-result [:data :pod-name])]
+              (swap! pod-cache assoc environment-id pod-name)
+              (result/ok {:argv (kubernetes-exec/exec-argv (client/executable kubectl-path) namespace
+                                                           pod-name (some-> until env-deadline/budget-ms) command)}))
+            pod-result)))
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
+      (catch Error fatal (throw fatal))
+      (catch Object _
+        (result/err :exec-failed (ex-message (:throwable &throw-context))))))
 
   (copy-to! [_this environment-id local-path remote-path]
     (try+

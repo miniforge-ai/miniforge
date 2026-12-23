@@ -20,8 +20,9 @@
    :session/output (volatile! nil)
    :session/exception (volatile! nil)})
 
-(defn- ^{:stratum 0} initial-context [workflow input opts recurse]
-  (let [result (preparation/build-initial-context workflow input opts recurse)]
+(defn- ^{:stratum 0} initial-context [workflow pipeline input opts recurse]
+  (let [result (or (preparation/input-refusal pipeline input opts)
+                   (preparation/build-initial-context workflow input opts recurse))]
     (if (anomaly/anomaly? result)
       (outcome/initial-context-anomaly->failed-context workflow input opts result)
       result)))
@@ -38,10 +39,10 @@
   (let [pipeline ((:session/build-pipeline session) workflow)
         max-phases (get opts :max-phases (defaults/max-phases))
         control (control-state opts)
-        ctx (initial-context workflow (preparation/admit-input pipeline input opts) opts recurse)
+        ctx (initial-context workflow pipeline (preparation/admit-input pipeline input opts) opts recurse)
         stream (:event-stream opts)
         skip? (:skip-lifecycle-events opts)
-        started (start/admit! stream ctx skip?)
+        started (start/admit! stream ctx skip? (:resume-from opts))
         final (execution/execute-with-exception-handling
                 pipeline started (:session/callbacks session) control
                 max-phases (:session/exception session))

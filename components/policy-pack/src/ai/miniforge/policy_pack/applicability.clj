@@ -23,13 +23,22 @@
 
    Layer 0: rule-applies-to-artifact? (file globs), rule-applies-to-task?
      (task types), rule-applies-to-phase? (workflow phases) — each a pure
-     predicate over one :rule/applies-to field, no same-file dependents
+     predicate over one :rule/applies-to field, no same-file dependents —
+     and the message translator
    Layer 1: filter-applicable-rules (over all three Layer 0 predicates plus
-     the rule's :rule/enabled? flag)"
+     the rule's :rule/enabled? flag), scope-glob-anomaly (over the
+     translator)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.registry.support :as registry-support]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private t
+  (messages/create-translator "config/policy-pack/messages/system.edn"
+                              :policy-pack/system))
 
 ;; Rule applicability
 (defn ^{:stratum 0} rule-applies-to-artifact?
@@ -99,11 +108,33 @@
                     (rule-applies-to-phase? rule phase)))
              rules)))
 
+(defn ^{:stratum 1} scope-glob-anomaly
+  "An `:invalid-input` anomaly naming `rule`, the key and the pattern when one
+   of its `:file-globs` or `:exclude-globs` does not compile; nil otherwise.
+
+   Such a pattern matches no path, so an exclusion would scan the files it
+   names. Loading refuses it (the rule schema, the `.mdc` compiler), but a
+   pack read without either reaches the matchers, so every caller that
+   applies a rule's path scope checks this first and refuses the rule."
+  [rule]
+  (let [applies-to (get rule :rule/applies-to)]
+    (first (for [k       [:file-globs :exclude-globs]
+                 pattern (get applies-to k)
+                 :when   (not (glob/valid? pattern))]
+             (anomaly/anomaly :invalid-input
+                              (t :scope/invalid-glob {:rule (get rule :rule/id) :key k :pattern pattern})
+                              {:rule/id (get rule :rule/id) :key k :pattern pattern})))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (rule-applies-to-artifact? {:rule/applies-to {:file-globs ["**/*.tf"]}}
                              {:artifact/path "main.tf"})
   ;; => true
+
+  (rule-applies-to-artifact? {:rule/applies-to {:file-globs ["**/*.sh"]
+                                                :exclude-globs ["examples/**"]}}
+                             {:artifact/path "examples/demo/run-demo.sh"})
+  ;; => false — the glob matches, the exclusion wins
 
   (filter-applicable-rules
    [{:rule/id :a :rule/applies-to {:phases #{:implement}}}

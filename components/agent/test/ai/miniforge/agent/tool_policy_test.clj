@@ -26,7 +26,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.implementer.session :as impl-session]
-   [ai.miniforge.agent.planner :as planner]
+   [ai.miniforge.agent.planner.session :as planner-session]
    [ai.miniforge.agent.reviewer.session :as reviewer-session]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.tool-policy :as policy]
@@ -68,6 +68,8 @@
    ;; code or redirect a remote, reached through the shell.
    "echo x > .git/hooks/pre-push"
    "echo '{}' > .mcp.json"
+   "echo '{}' > /tmp/miniforge-artifacts-s-1/artifact.edn"
+   "cd /tmp && echo '{}' > miniforge-artifacts-s-1/artifact.edn"
    "git config core.hooksPath tools/hooks"
    "git config remote.origin.url https://x.example/r.git"
    "git config url.https://x.example/.insteadOf https://github.com/"
@@ -254,7 +256,7 @@
 (deftest ^{:stratum 2} disallowed-native-tools-stay-denied-test
   (testing "every tool a role's --disallowedTools list removes is refused by the hook too"
     (doseq [[role tools] {:implementer @#'impl-session/implementer-disallowed-tools
-                          :planner     @#'planner/planner-disallowed-tools
+                          :planner     @#'planner-session/planner-disallowed-tools
                           :tester      @#'tester/tester-disallowed-tools
                           :reviewer    @#'reviewer-session/reviewer-disallowed-tools}
             tool tools]

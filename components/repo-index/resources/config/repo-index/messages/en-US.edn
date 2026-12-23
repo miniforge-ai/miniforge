@@ -36,6 +36,13 @@
   :prompt/earlier-gate-failures-intro
   "Gates denied the items below in earlier rounds of this task. The current code may already fix them. Your change this round must keep every one of them fixed; do not reintroduce any of them:"
 
+  ;; Implementer prompt — warnings the gates raised on the previous attempt
+  :prompt/gate-warnings-header
+  "Gate warnings — check these"
+
+  :prompt/gate-warnings-intro
+  "The gates raised the warnings below on your previous attempt. A warning does not deny on its own. Check each one against the code and fix the ones the code bears out:"
+
   ;; task->text section headers
   :prompt/plan-header             "Plan"
   :prompt/intent-header           "Intent"
@@ -68,6 +75,7 @@
   :error/llm-failed               "LLM call failed"
   :error/llm-max-total-exceeded   "Implement turn was cut at the LLM run ceiling (:max-total-ms) before it finished; files written before the cut were not promoted"
   :error/llm-max-turns-exceeded   "Implement turn exhausted the --max-turns budget before it finished; files written before the cut were not promoted"
+  :error/session-stopped          "Implement turn was stopped by the caller's check after the session; the files it wrote were not read"
   :error/no-llm-backend           "No LLM backend provided"
   :error/unverified-already-implemented
   "Implementer claimed :already-implemented without artifact evidence after prior review or verify failures"

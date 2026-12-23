@@ -21,7 +21,8 @@
    [ai.miniforge.policy-pack.applicability :as applicability]
    [ai.miniforge.policy-pack.compiler :as compiler]
    [ai.miniforge.policy-pack.core :as core]
-   [ai.miniforge.policy-pack.detection :as detection]))
+   [ai.miniforge.policy-pack.detection :as detection]
+   [ai.miniforge.policy-pack.detection.matching :as matching]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,6 +42,13 @@
    context."
   detection/detect-semantic)
 
+(def ^{:stratum 0} any-pattern-matches-multiline?
+  "Match each pattern against the whole content, for a rule with
+   `:rule/detection :multiline?`. (any-pattern-matches-multiline? patterns
+   content) returns a one-element vec of {:match :line :column :context} for
+   the first hit, or nil."
+  matching/any-pattern-matches-multiline?)
+
 (def ^{:stratum 0} check-rules
   "Check multiple rules against one artifact.
    (check-rules rules artifact context) returns a vector of
@@ -53,7 +61,9 @@
    packs). (check-artifact pack artifact context) returns
    {:passed? bool :violations [...] :blocking [...] :require-approval [...]
    :warnings [...] :audits [...] :read-only? bool} where :passed? is true when
-   there are no hard-halt blocking violations."
+   there are no hard-halt blocking violations. A rule whose glob does not
+   compile fails the check: one :policy-pack/invalid-glob blocking entry, and
+   no rule runs."
   core/check-artifact)
 
 (def ^{:stratum 0} check-artifacts
@@ -69,6 +79,13 @@
    :artifact/path, or :artifact/paths when it spans several files; a
    glob-scoped rule applies when any path matches."
   applicability/filter-applicable-rules)
+
+(def ^{:stratum 0} scope-glob-anomaly
+  "(scope-glob-anomaly rule) returns an `:invalid-input` anomaly naming the
+   rule, the key and the pattern when one of its `:file-globs` or
+   `:exclude-globs` does not compile, else nil. A caller applying the rule's
+   path scope refuses the rule on it: the pattern would match no path."
+  applicability/scope-glob-anomaly)
 
 (def ^{:stratum 0} rule-applies-to-phase?
   "Predicate. (rule-applies-to-phase? rule phase) returns true when the rule
@@ -113,7 +130,8 @@
   "Compile every enabled rule in a pack into executable N4 check entries.
    (compile-pack-checks pack) returns {:ok true :rule-count :detector-counts
    :compiled-rules [...]}, or an :invalid-input anomaly naming unbindable
-   rule ids."
+   rule ids, or naming the rule, key and pattern when a rule's
+   `:file-globs` or `:exclude-globs` does not compile."
   compiler/compile-pack-checks)
 
 (def ^{:stratum 0} compile-pack

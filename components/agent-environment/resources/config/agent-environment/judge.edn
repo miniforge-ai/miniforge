@@ -1,0 +1,17 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; Bounds on one readiness judge call. A controller's `:judge` option
+;; overrides any of them; an unknown key or a value that is not a positive
+;; integer makes `create-controller` refuse, naming the key.
+{:agent-environment/judge
+ {;; The longest a judge call waits for ready, whatever timeout the
+  ;; declaration asks for: 15 minutes, the pilot's readiness target.
+  :judge/max-timeout-seconds 900
+  ;; The most snapshots one call takes. With the interval below, 60
+  ;; snapshots span the 15 minutes.
+  :judge/max-attempts 60
+  ;; The pause after a snapshot that is not ready, before the next one:
+  ;; long enough for pods to start and endpoints to update between reads.
+  :judge/retry-interval-seconds 15}}

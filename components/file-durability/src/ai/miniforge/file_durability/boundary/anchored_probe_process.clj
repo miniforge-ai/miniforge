@@ -3,7 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.anchored-probe-process
   "Launch only the packaged proof entrypoint, after native fstat and fchdir."
-  (:require [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
+  (:require [ai.miniforge.file-durability.anchored-probe-spec :as spec]
+            [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
             [ai.miniforge.file-durability.boundary.retained-runtime :as retained])
   (:import [java.lang ProcessBuilder$Redirect]
@@ -19,10 +21,15 @@
   "Only this fixed storage-proof entrypoint is selected from the native allowlist."
   "ai.miniforge.file-durability.boundary.anchored-probe-peer")
 
-(defn ^{:stratum 0} exited-successfully? [until ^Process child]
-  (and (.waitFor child (deadline/remaining-ms until) TimeUnit/MILLISECONDS)
-       (zero? (.exitValue child))
-       (deadline/live? until)))
+(defn ^{:stratum 0} outcome
+  "True after a timely zero exit, unreaped-peer for unresolved native cleanup, otherwise false."
+  [path until ^Process child]
+  (if (.waitFor child (deadline/remaining-ms until) TimeUnit/MILLISECONDS)
+    (condp = (.exitValue child)
+      0 (deadline/live? until)
+      spec/unresolved-cleanup-status (boundary/unreaped-peer path)
+      false)
+    false))
 
 ;------------------------------------------------------------------------------ Layer 1
 

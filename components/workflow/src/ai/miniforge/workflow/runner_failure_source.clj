@@ -64,6 +64,19 @@
     (when-not (verify-judged-otherwise? phase-name error)
       (not-empty (str (:message error))))))
 
+(defn ^{:stratum 1} verify-judged-no-rate-limit?
+  "True when MESSAGE is the error message of a phase in PHASE-RESULTS (phase
+   name to phase map) whose own judgement keeps it out of the rate-limit
+   candidates (`rate-limit-message`): verify's, when verify judged it not a
+   rate limit or judged it a timeout. The DAG reads a failed task's message
+   for a rate limit again; this carries verify's judgement to it."
+  [phase-results message]
+  (boolean (some (fn [[phase-name phase]]
+                   (let [error (:error phase)]
+                     (and (= message (:message error))
+                          (verify-judged-otherwise? phase-name error))))
+                 phase-results)))
+
 (defn- ^{:stratum 1} phase-error [phase]
   (let [summary (:error phase)
         diagnostic (get-in phase [:result :error])]

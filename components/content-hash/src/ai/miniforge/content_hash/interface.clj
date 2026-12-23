@@ -26,7 +26,7 @@
    miniforge-family repo (thesium-workflows, miniforge-fleet, etc.) that
    needs tamper-evident hashing of arbitrary EDN-shaped data."
   (:require
-   [ai.miniforge.content-hash.core :as core]))
+   [ai.miniforge.content-hash.digest :as digest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,7 +39,9 @@
    instants render as `#inst` literals whether they arrive as a
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
-   of original insertion order.
+   of original insertion order, and regardless of the caller's printer
+   bindings. A map whose keys all share one namespace always prints in
+   namespace-map form, `#:a{:b 1}`, never `{:a/b 1}`.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:
@@ -51,9 +53,10 @@
 
    Example:
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
-     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
+     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\"
+     (canonical-edn {:a/x 1})    ;; => \"#:a{:x 1}\""
   [x]
-  (core/canonical-edn x))
+  (digest/canonical-edn x))
 
 ;; SHA-256 content hash
 (defn ^{:stratum 0} content-hash
@@ -71,4 +74,19 @@
      (content-hash {:a 1 :b 2})
      ;; => \"c7e0...\" (64-char hex string)"
   [x]
-  (core/content-hash x))
+  (digest/content-hash x))
+
+(defn ^{:stratum 0} content-hash-flat-maps
+  "The SHA-256 hex digest of `x`'s canonical EDN with
+   `*print-namespace-maps*` pinned to false: a map whose keys all share
+   one namespace prints `{:a/b 1}`, not `#:a{:b 1}`, and a map key that
+   is itself a map sorts by that text. Otherwise the same walk and
+   refusals as `content-hash`, pinned the same way, so it gives one
+   digest whatever thread runs it.
+
+   It exists for digests already stored in that form. agent-environment's
+   ledger keeps a request digest in every reservation (since #2540) and
+   compares a replayed request against it; those digests were computed
+   with the var bound false. New callers use `content-hash`."
+  [x]
+  (digest/content-hash-flat-maps x))

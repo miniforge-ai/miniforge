@@ -38,26 +38,39 @@
    [ai.miniforge.cli.workflow-runner.setup :as setup]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as spec-kanban]
    [ai.miniforge.cli.workflow-runner.sandbox :as sandbox]
+   [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as clone-target]
    [ai.miniforge.cli.workflow-runner.dashboard :as dashboard]
    [ai.miniforge.workflow.interface :as workflow]
    [slingshot.slingshot :refer [try+ throw+]]
    [ai.miniforge.dag-executor.interface :as gc-queue]
    [ai.miniforge.cli.worktree :as worktree]
-   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]))
+   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Meta-loop context — process-scoped, accumulates metrics across workflows
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
-  "Record workflow outcome and run a background meta-loop cycle.
-   Failures are swallowed — the meta-loop must never crash the workflow runner."
-  [workflow-id status failure-class]
-  (future
-    (try
-      (let [ctx (control/meta-loop-context!)]
-        (agent/record-workflow-outcome! ctx workflow-id status failure-class)
-        (agent/run-cycle-from-context! ctx))
-      (catch Exception _e nil))))
+  "Run a meta-loop cycle over the metrics the run's events fed through the
+   subscription `run-workflow-from-spec!` attaches, and wait up to
+   `control/meta-loop-cycle-wait-ms` for it. Failures are swallowed — the
+   meta-loop must never crash the workflow runner; a wait that cannot be read starts none."
+  []
+  (try
+    (let [wait-ms (control/meta-loop-cycle-wait-ms)]
+      (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!))) wait-ms nil))
+    (catch InterruptedException _interrupted
+      (.interrupt (Thread/currentThread)))
+    (catch Exception _failed nil)))
+
+(defn- ^{:stratum 0} attach-meta-loop-feed!
+  "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
+   under SUBSCRIBER-ID. Failures are swallowed — the meta-loop must never
+   crash the workflow runner."
+  [event-stream subscriber-id]
+  (try
+    (agent/attach-run-stream! (control/meta-loop-context!) event-stream subscriber-id)
+    (catch Exception _e nil)))
 
 ;; Workflow interface resolution and pipeline helpers
 (defn- ^{:stratum 0} enqueue-workflow-gc-best-effort!
@@ -202,7 +215,11 @@
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
-          selection-llm-client (context/create-llm-client nil spec quiet backend-override)
+          ;; Counts every LLM call of the run, helper calls too, for the summary.
+          usage-ledger (llm/create-usage-ledger)
+          selection-llm-client (context/client-for-mode
+                                mode (context/create-llm-client nil spec quiet backend-override
+                                                                usage-ledger))
           _ (context/refuse-network-access-when-governed! mode selection-llm-client)
           workflow-type (setup/select-workflow-type spec selection-llm-client quiet)
           workflow-version (get spec :spec/workflow-version "latest")
@@ -211,6 +228,9 @@
           ;; Infer repo URL and branch for execution environment (Docker clone / worktree).
           ;; Reuses sandbox helpers which fall back to `git remote get-url origin`.
           repo-url (sandbox/infer-repo-url spec enriched-spec)
+          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
+          _ (when (or sandbox? (= :governed mode))
+              (clone-target/refuse-missing-repo-url! spec repo-url))
           ;; In governed mode, always clone main — the capsule creates a fresh
           ;; working copy, not a checkout of the host worktree's branch.
           branch   (if (= :governed mode)
@@ -227,8 +247,13 @@
           ;; Control state the governed operator channel flips for
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
+          ;; The meta loop's subscription to this run's events, which feed
+          ;; its SLI metrics. Removed in the finally below.
+          sli-subscriber [::sli-feed workflow-id]
           ;; Create workflow-specific LLM client for execution
-          llm-client (context/create-llm-client workflow spec quiet backend-override)
+          llm-client (context/client-for-mode
+                      mode (context/create-llm-client workflow spec quiet backend-override
+                                                      usage-ledger))
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context
@@ -262,7 +287,6 @@
                                        :execution-mode mode
                                        :runtime-config (runtime-env/selection-config))
 ))
-          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try
@@ -271,6 +295,7 @@
         ;; its cleanups even if registration fails. The consumer is
         ;; process-scoped; this workflow only registers its live handles.
         (control/register-workflow-control! workflow-id control-state event-stream)
+        (attach-meta-loop-feed! event-stream sli-subscriber)
         (when-not quiet
           (display/print-workflow-header (keyword (str "adhoc-" (hash spec))) "adhoc" quiet))
         (dashboard/print-dashboard-status! quiet)
@@ -279,25 +304,37 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              result (execution/execute-with-events {:run-pipeline run-pipeline
-                                           :workflow workflow
-                                           :workflow-input run-input
-                                           :context context
-                                           :artifact-store artifact-store
-                                           :event-stream event-stream
-                                           :workflow-id workflow-id
-                                           :sandbox-cleanup sandbox-cleanup
-                                           :opts opts})
+              result (try+
+                       (execution/execute-with-events {:run-pipeline run-pipeline
+                                                       :workflow workflow
+                                                       :workflow-input run-input
+                                                       :context context
+                                                       :artifact-store artifact-store
+                                                       :event-stream event-stream
+                                                       :workflow-id workflow-id
+                                                       :sandbox-cleanup sandbox-cleanup
+                                                       :opts opts
+                                                       :usage-ledger usage-ledger})
+                       (catch Object thrown
+                         ;; A run that threw a classified failure has fed its
+                         ;; entry, so its cycle runs as a returned run's does.
+                         ;; An interrupted run's failed event names no class
+                         ;; and feeds nothing.
+                         (when (execution/thrown-failure-class thrown (:throwable &throw-context))
+                           (trigger-meta-loop-after-workflow!))
+                         (throw+)))
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
-          ;; Trigger meta-loop learning cycle in background. A cancel is
-          ;; neither outcome, and counting it as a failure would skew the
-          ;; learning (N3: consumers that count failures do not count it).
+          ;; Run a meta-loop learning cycle. A cancel is
+          ;; neither outcome: its terminal event adds no workflow entry (N3:
+          ;; consumers that count failures do not count it), and the entries
+          ;; its earlier events added wait for the next run's cycle.
           (when-not (= :cancelled status)
-            (trigger-meta-loop-after-workflow! workflow-id status nil))
+            (trigger-meta-loop-after-workflow!))
           result)
         (finally
           (progress-cleanup)
+          (es/unsubscribe! event-stream sli-subscriber)
           (control/release-workflow-control! workflow-id)
           ;; Schedule deferred GC for this workflow's scratch ref — in finally
           ;; so it fires on both normal completion and exception exit paths.

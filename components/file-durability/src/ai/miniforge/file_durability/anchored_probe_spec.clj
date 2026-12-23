@@ -22,6 +22,11 @@
    [:probe/timeout-ms lock/Milliseconds]
    [:probe/exit-timeout-ms lock/Milliseconds]])
 
+(def ^{:stratum 0} unresolved-cleanup-status
+  "Child exit status when a native peer's death is unconfirmed and its scratch was retained.
+   Distinct from proven (0), unproven (1), launcher refusal (64) and signal deaths (128+n)."
+  3)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} WirePeer

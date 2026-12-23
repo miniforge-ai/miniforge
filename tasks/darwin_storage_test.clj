@@ -20,6 +20,16 @@
       (try
         (ai.miniforge.file-durability.runtime-peer-fixtures/require-peer!)
         (let [suites '[ai.miniforge.file-durability.wire-text-test
+                       ai.miniforge.file-durability.record-spec-test
+                       ai.miniforge.file-durability.record-frames-test
+                       ai.miniforge.file-durability.record-worker-integration-test
+                       ai.miniforge.file-durability.first-publication-integration-test
+                       ai.miniforge.file-durability.record-protection-integration-test
+                       ai.miniforge.file-durability.record-call-admission-integration-test
+                       ai.miniforge.file-durability.record-call-integration-test
+                       ai.miniforge.file-durability.launch-queue-integration-test
+                       ai.miniforge.file-durability.record-guard-integration-test
+                       ai.miniforge.file-durability.record-call-race-integration-test
                        ai.miniforge.file-durability.macos-acl-integration-test
                        ai.miniforge.file-durability.retained-peer-integration-test
                        ai.miniforge.file-durability.runtime-classpath-integration-test
@@ -30,6 +40,11 @@
                        ai.miniforge.file-durability.anchored-probe-integration-test
                        ai.miniforge.file-durability.relative-publication-integration-test
                        ai.miniforge.file-durability.native-probe-integration-test
+                       ai.miniforge.file-durability.qualification-test
+                       ai.miniforge.file-durability.qualified-root-lifetime-integration-test
+                       ai.miniforge.file-durability.qualified-root-boundary-test
+                       ai.miniforge.file-durability.qualified-root-acl-race-integration-test
+                       ai.miniforge.file-durability.qualified-root-probe-binding-integration-test
                        ai.miniforge.file-durability.runtime-lock-boundary-test
                        ai.miniforge.file-durability.runtime-lock-refusal-integration-test
                        ai.miniforge.file-durability.runtime-peer-fixtures-test
@@ -45,7 +60,14 @@
                        ai.miniforge.file-durability.attached-directory-integration-test
                        ai.miniforge.file-durability.native-process-exit-integration-test
                        ai.miniforge.file-durability.probe-cleanup-integration-test
-                       ai.miniforge.file-durability.probe-failure-context-integration-test]]
+                       ai.miniforge.file-durability.probe-failure-context-integration-test
+                       ai.miniforge.execution-grant.run-dispatch-test
+                       ai.miniforge.execution-grant.run-dispatch-integration-test
+                       ai.miniforge.execution-grant.run-authority-contract-test
+                       ai.miniforge.execution-grant.run-attempt-integration-test
+                       ai.miniforge.execution-grant.run-authority-test
+                       ai.miniforge.execution-grant.run-authority-safety-test
+                       ai.miniforge.execution-grant.run-transition-integration-test]]
           (clojure.core/run! require suites)
           (let [{:keys [fail error]} (apply clojure.test/run-tests suites)]
             (when-not (zero? (+ fail error))
@@ -53,8 +75,8 @@
                                                                :error error})))))
         (finally (shutdown-agents))))))
 
-(defn- ^{:stratum 0} storage-path [workspace directory]
-  (str (fs/path workspace "components/file-durability" directory)))
+(defn- ^{:stratum 0} component-paths [workspace directory]
+  (mapv #(str (fs/path workspace "components" % directory)) ["file-durability" "execution-grant"]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -65,14 +87,13 @@
                    "clojure" "-Sdeps" dependencies "-M" "-e" runner)))
 
 (defn- ^{:stratum 1} test-paths [workspace]
-  [(storage-path workspace "test")
-   (str (fs/path workspace "projects/miniforge/test"))])
+  (conj (component-paths workspace "test") (str (fs/path workspace "projects/miniforge/test"))))
 
 (defn- ^{:stratum 1} babashka-check! [workspace tests]
   (let [jar (str (fs/path workspace "dist/miniforge.jar"))
         property (str "-Dminiforge.test.lock-peer-classpath=" (peer/classpath! workspace))
         packaged (into [jar] tests)
-        source (concat (map (partial storage-path workspace) ["src" "resources"]) packaged)]
+        source (concat (mapcat (partial component-paths workspace) ["src" "resources"]) packaged)]
     (process/shell "bb" "build:cli")
     (fs/with-temp-dir [isolated {}]
       (doseq [paths [source packaged]]

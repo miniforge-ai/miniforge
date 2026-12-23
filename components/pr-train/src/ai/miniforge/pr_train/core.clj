@@ -86,9 +86,11 @@
      Returns {:total :merged :approved :pending :failed}.")
 
   ;; Actions
-  (merge-next [this train-id]
-    "Mark the next ready PR as merging.
-     Returns {:pr-number :train} or nil if none ready.
+  (merge-next [this train-id] [this train-id expected-pr]
+    "Mark the next ready PR as merging; with `expected-pr`, only when that
+     PR is the next ready one. Reading the next PR and marking it are one
+     atomic update, so concurrent calls never mark the same PR.
+     Returns {:pr-number :train} or nil if no PR was marked.
      NOTE: Actual merge is performed by adapter.")
 
   (complete-merge [this train-id pr-number]
@@ -179,6 +181,77 @@
   (when-let [train (get-train manager train-id)]
     (state/find-pr train pr-number)))
 
+(defn- ^{:stratum 0} update-train!
+  "Apply `step` to train `train-id` in the `trains` atom as one atomic
+   update. `step` is pure: it takes the current train and returns the next
+   one, or nil to leave it. Returns [before after] for the update, or nil
+   when the train is missing or `step` returned nil. `swap!` may run `step`
+   more than once; the result comes from the attempt that was written."
+  [trains train-id step]
+  (let [result (volatile! nil)]
+    (swap! trains
+           (fn [all]
+             (let [before (get all train-id)
+                   after  (some-> before step)]
+               (vreset! result (when after [before after]))
+               (cond-> all
+                 after (assoc train-id after)))))
+    @result))
+
+(defn- ^{:stratum 0} next-merging
+  "A train step that marks the next ready PR merging when `accept?` holds
+   for its number; nil otherwise."
+  [accept?]
+  (fn [train]
+    (let [pr-number (first (:train/ready-to-merge train))]
+      (when (and pr-number (accept? pr-number))
+        (some-> (state/transition-pr-status train pr-number :merging)
+                state/recompute-train-state
+                state/auto-transition-train)))))
+
+(defn- ^{:stratum 0} merge-next-result
+  "The merge-next result for a [before after] update: the PR marked
+   merging and the train after; nil when nothing was marked."
+  [[before after :as update]]
+  (when update
+    {:pr-number (first (:train/ready-to-merge before))
+     :train     after}))
+
+(defn- ^{:stratum 0} with-new-pr
+  "`train` with a new PR after its last one in merge order."
+  [train repo pr-number url branch title]
+  (let [merge-order (inc (count (:train/prs train)))
+        pr          (state/create-pr-state repo pr-number url branch title merge-order)]
+    (-> train
+        (update :train/prs conj pr)
+        state/recompute-train-state)))
+
+(defn- ^{:stratum 0} without-pr
+  "`train` without PR `pr-number`; the others keep their order, renumbered
+   from 1, and are relinked."
+  [train pr-number]
+  (let [remaining (->> (:train/prs train)
+                       (remove #(= pr-number (:pr/number %)))
+                       (sort-by :pr/merge-order))
+        reordered (vec (map-indexed (fn [idx pr] (assoc pr :pr/merge-order (inc idx)))
+                                    remaining))]
+    (-> train
+        (assoc :train/prs reordered)
+        state/link-pr-dependencies)))
+
+(defn- ^{:stratum 0} with-pr-statuses
+  "`train` with each PR in `status-map` given its status, CI status and
+   gate results from that map."
+  [train status-map]
+  (-> (reduce (fn [t [pr-num updates]]
+                (state/update-pr t pr-num
+                                 #(merge % (select-keys updates [:pr/status :pr/ci-status
+                                                                 :pr/gate-results]))))
+              train
+              status-map)
+      state/recompute-train-state
+      state/auto-transition-train))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; In-memory implementation
@@ -194,95 +267,54 @@
       train-id))
 
   (add-pr [_this train-id repo pr-number url branch title]
-    (when-let [train (get @trains train-id)]
-      (let [merge-order (inc (count (:train/prs train)))
-            pr (state/create-pr-state repo pr-number url branch title merge-order)
-            updated (-> train
-                        (update :train/prs conj pr)
-                        state/recompute-train-state)]
-        (swap! trains assoc train-id updated)
-        ;; Announce the PR on the governed stream so supervisory-state
-        ;; materializes an entity BEFORE any merge/close event needs to
-        ;; update it — the consoles' Train surface renders from these.
-        ;; No try/catch: the stream already isolates sink/subscriber
-        ;; failures internally; swallowing here would make emission
-        ;; failures silent.
-        (when event-stream
-          (es/publish! event-stream
-                       (assoc (es/create-envelope
-                               event-stream :pr/created nil
-                               (str "PR #" pr-number " joined train"))
-                              :pr/repo repo
-                              :pr/number pr-number
-                              :pr/url url
-                              :pr/branch branch
-                              :pr/title title
-                              :pr/merge-order merge-order
-                              :train/id train-id)))
-        updated)))
+    (when-let [[_ updated] (update-train! trains train-id
+                                          #(with-new-pr % repo pr-number url branch title))]
+      ;; Announce the PR on the governed stream so supervisory-state
+      ;; materializes an entity BEFORE any merge/close event needs to
+      ;; update it — the consoles' Train surface renders from these.
+      ;; No try/catch: the stream already isolates sink/subscriber
+      ;; failures internally; swallowing here would make emission
+      ;; failures silent.
+      (when event-stream
+        (es/publish! event-stream
+                     (assoc (es/create-envelope
+                             event-stream :pr/created nil
+                             (str "PR #" pr-number " joined train"))
+                            :pr/repo repo
+                            :pr/number pr-number
+                            :pr/url url
+                            :pr/branch branch
+                            :pr/title title
+                            ;; with-new-pr gives the new PR the last place.
+                            :pr/merge-order (count (:train/prs updated))
+                            :train/id train-id)))
+      updated))
 
   (remove-pr [_this train-id pr-number]
-    (when-let [train (get @trains train-id)]
-      (let [prs (:train/prs train)
-            filtered (remove #(= pr-number (:pr/number %)) prs)
-            ;; Reorder remaining PRs
-            reordered (vec (map-indexed
-                           (fn [idx pr]
-                             (assoc pr :pr/merge-order (inc idx)))
-                           (sort-by :pr/merge-order filtered)))
-            updated (-> train
-                        (assoc :train/prs reordered)
-                        state/link-pr-dependencies)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id #(without-pr % pr-number))))
 
   (link-prs [_this train-id]
-    (when-let [train (get @trains train-id)]
-      (let [updated (state/link-pr-dependencies train)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id state/link-pr-dependencies)))
 
   (link-prs-from-dag [_this train-id dag-deps-map task-to-pr-map]
-    (when-let [train (get @trains train-id)]
-      (let [updated (state/link-prs-from-dag train dag-deps-map task-to-pr-map)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(state/link-prs-from-dag % dag-deps-map task-to-pr-map))))
 
   ;; State management
   (sync-pr-status [_this train-id status-map]
-    (when-let [train (get @trains train-id)]
-      (let [updated (reduce
-                     (fn [t [pr-num updates]]
-                       (state/update-pr t pr-num
-                                        (fn [pr]
-                                          (merge pr
-                                                 (select-keys updates
-                                                              [:pr/status :pr/ci-status
-                                                               :pr/gate-results])))))
-                     train
-                     status-map)
-            final (-> updated
-                      state/recompute-train-state
-                      state/auto-transition-train)]
-        (swap! trains assoc train-id final)
-        final)))
+    (second (update-train! trains train-id #(with-pr-statuses % status-map))))
 
   (update-pr-status [_this train-id pr-number new-status]
-    (when-let [train (get @trains train-id)]
-      (when-let [updated (state/transition-pr-status train pr-number new-status)]
-        (let [final (-> updated
-                        state/recompute-train-state
-                        state/auto-transition-train)]
-          (swap! trains assoc train-id final)
-          final))))
+    (second (update-train! trains train-id
+                           #(some-> (state/transition-pr-status % pr-number new-status)
+                                    state/recompute-train-state
+                                    state/auto-transition-train))))
 
   (update-pr-ci-status [_this train-id pr-number ci-status]
-    (when-let [train (get @trains train-id)]
-      (let [updated (-> train
-                        (state/update-pr pr-number #(assoc % :pr/ci-status ci-status))
-                        state/recompute-train-state)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(-> %
+                                (state/update-pr pr-number (fn [pr] (assoc pr :pr/ci-status ci-status)))
+                                state/recompute-train-state))))
 
   ;; Queries
   (get-train [_this train-id]
@@ -302,94 +334,69 @@
 
   ;; Actions
   (merge-next [_this train-id]
-    (when-let [train (get @trains train-id)]
-      (when-let [pr-number (first (:train/ready-to-merge train))]
-        (when-let [updated (state/transition-pr-status train pr-number :merging)]
-          (let [final (-> updated
-                          state/recompute-train-state
-                          state/auto-transition-train)]
-            (swap! trains assoc train-id final)
-            {:pr-number pr-number :train final})))))
+    (merge-next-result (update-train! trains train-id (next-merging any?))))
+
+  (merge-next [_this train-id expected-pr]
+    (merge-next-result (update-train! trains train-id (next-merging #{expected-pr}))))
 
   (complete-merge [_this train-id pr-number]
-    (when-let [train (get @trains train-id)]
-      (when-let [updated (state/transition-pr-status train pr-number :merged)]
-        (let [final (-> updated
-                        state/recompute-train-state
-                        state/auto-transition-train)
-              pr (state/find-pr train pr-number)]
-          (swap! trains assoc train-id final)
-          ;; Enveloped (event id + sequence + timestamp) and keyed with
-          ;; :pr/repo — supervisory-state's pr-key needs repo+number, so
-          ;; the previous bare {:event/type :pr/merged :pr/number n} map
-          ;; could never update an entity. No try/catch: the stream
-          ;; isolates sink/subscriber failures internally; swallowing
-          ;; here would make a failed :pr/merged emission silent.
-          (when event-stream
-            (es/publish! event-stream
-                         (assoc (es/create-envelope
-                                 event-stream :pr/merged nil
-                                 (str "PR #" pr-number " merged"))
-                                :pr/repo (:pr/repo pr)
-                                :pr/number pr-number
-                                :train/id train-id)))
-          final))))
+    (when-let [[before final] (update-train! trains train-id
+                                              #(some-> (state/transition-pr-status % pr-number :merged)
+                                                       state/recompute-train-state
+                                                       state/auto-transition-train))]
+      ;; Enveloped (event id + sequence + timestamp) and keyed with
+      ;; :pr/repo — supervisory-state's pr-key needs repo+number, so
+      ;; the previous bare {:event/type :pr/merged :pr/number n} map
+      ;; could never update an entity. No try/catch: the stream
+      ;; isolates sink/subscriber failures internally; swallowing
+      ;; here would make a failed :pr/merged emission silent.
+      (when event-stream
+        (es/publish! event-stream
+                     (assoc (es/create-envelope
+                             event-stream :pr/merged nil
+                             (str "PR #" pr-number " merged"))
+                            :pr/repo (:pr/repo (state/find-pr before pr-number))
+                            :pr/number pr-number
+                            :train/id train-id)))
+      final))
 
   (fail-merge [_this train-id pr-number _reason]
-    (when-let [train (get @trains train-id)]
-      (let [updated (-> train
-                        (state/update-pr pr-number
-                                         #(assoc % :pr/status :failed))
-                        (state/compute-rollback-plan :ci-failure :pause)
-                        state/recompute-train-state
-                        state/auto-transition-train)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(-> %
+                                (state/update-pr pr-number (fn [pr] (assoc pr :pr/status :failed)))
+                                (state/compute-rollback-plan :ci-failure :pause)
+                                state/recompute-train-state
+                                state/auto-transition-train))))
 
   (pause-train [_this train-id reason]
-    (when-let [train (get @trains train-id)]
-      (let [updated (-> train
-                        (assoc :train/paused? true)
-                        (assoc :train/pause-reason reason)
-                        state/update-timestamp)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(-> %
+                                (assoc :train/paused? true :train/pause-reason reason)
+                                state/update-timestamp))))
 
   (resume-train [_this train-id]
-    (when-let [train (get @trains train-id)]
-      (let [updated (-> train
-                        (dissoc :train/paused? :train/pause-reason)
-                        state/recompute-train-state)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(-> %
+                                (dissoc :train/paused? :train/pause-reason)
+                                state/recompute-train-state))))
 
   (rollback [_this train-id trigger reason]
-    (when-let [train (get @trains train-id)]
-      (let [updated (-> train
-                        (state/compute-rollback-plan trigger :revert-all)
-                        (assoc :train/rollback-reason reason))]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(-> %
+                                (state/compute-rollback-plan trigger :revert-all)
+                                (assoc :train/rollback-reason reason)))))
 
   (execute-rollback-step [_this train-id pr-number]
-    (when-let [train (get @trains train-id)]
-      (let [updated (state/update-pr train pr-number
-                                     #(assoc % :pr/rolled-back? true))]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id
+                           #(state/update-pr % pr-number (fn [pr] (assoc pr :pr/rolled-back? true))))))
 
   (complete-rollback [_this train-id]
-    (when-let [train (get @trains train-id)]
-      (when-let [updated (state/transition-train-status train :rolled-back)]
-        (swap! trains assoc train-id updated)
-        updated)))
+    (second (update-train! trains train-id #(state/transition-train-status % :rolled-back))))
 
   (abandon-train [_this train-id reason]
-    (when-let [train (get @trains train-id)]
-      (when-let [updated (state/transition-train-status train :abandoned)]
-        (let [final (assoc updated :train/abandon-reason reason)]
-          (swap! trains assoc train-id final)
-          final))))
+    (second (update-train! trains train-id
+                           #(some-> (state/transition-train-status % :abandoned)
+                                    (assoc :train/abandon-reason reason)))))
 
   ;; Evidence
   (generate-evidence-bundle [_this train-id]

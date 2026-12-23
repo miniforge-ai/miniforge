@@ -37,19 +37,18 @@
 ;; Stream parser functions
 (defn ^{:stratum 0} parsed-usage
   [usage]
-  ;; Capture cache fields: a large prompt lands mostly under cache-creation.
-  ;; Assoc only numeric fields — a present-but-nil key defeats downstream
-  ;; `(get usage :input-tokens 0)` defaulting (NPEs llm-success's :tokens sum).
-  (let [input-tokens (:input_tokens usage)
-        output-tokens (:output_tokens usage)
-        cache-creation (:cache_creation_input_tokens usage)
-        cache-read (:cache_read_input_tokens usage)]
-    (when (some number? [input-tokens output-tokens cache-creation cache-read])
-      (cond-> {}
-        (number? input-tokens)   (assoc :input-tokens input-tokens)
-        (number? output-tokens)  (assoc :output-tokens output-tokens)
-        (number? cache-creation) (assoc :cache-creation-input-tokens cache-creation)
-        (number? cache-read)     (assoc :cache-read-input-tokens cache-read)))))
+  ;; Keep the numeric map shape for existing accumulators. A stricter
+  ;; consumer can distinguish absent fields from malformed present ones.
+  (when (map? usage)
+    (let [fields {:input_tokens :input-tokens :output_tokens :output-tokens
+                  :cache_creation_input_tokens :cache-creation-input-tokens
+                  :cache_read_input_tokens :cache-read-input-tokens}
+          present (reduce-kv (fn [acc raw normalized]
+                               (if (contains? usage raw) (assoc acc normalized (get usage raw)) acc))
+                             {} fields)
+          bad-fields (set (keep (fn [[k value]] (when-not (number? value) k)) present))]
+      (when (seq present)
+        (with-meta (apply dissoc present bad-fields) {:llm/invalid-usage-fields bad-fields})))))
 
 (defn ^{:stratum 0} fold-message-usage
   "Fold one assistant message's usage into the running usage map.
@@ -89,7 +88,7 @@
   [content]
   (and (string? content)
        (<= (count (str/trim content)) 300)
-       (some? (re-find #"(?i)you've hit your limit|usage limit reached|too many requests|rate limit(?:ed| exceeded| reached)\b|resets \d+[ap]m"
+       (some? (re-find #"(?i)you've hit your (?:\w+ )?limit|usage limit reached|too many requests|rate limit(?:ed| exceeded| reached)\b|resets \d+[ap]m"
                        content))))
 
 (defn ^{:stratum 0} record-parsed-progress!
@@ -126,7 +125,6 @@
    `:max-total` because that is the knob (`:max-total-ms`) an operator
    turns to change it."
   {:hard-limit   :max-total
-   :stagnation   :stagnation
    :stream-idle  :stream-idle
    :network-drop :network-drop})
 
@@ -405,18 +403,22 @@
 
    Claude CLI stream-json emits:
    - {\"type\":\"system\"} — one-shot init event; parsed to a heartbeat
-     so it refreshes stream supervision once at session start
+     so it counts as activity once at session start. Its
+     session_id, when present, rides as :announced-session-id, which the
+     llm client and stream callbacks ignore; :session-id still comes only
+     from the result frame, so a run cut before it is not offered for
+     resume.
    - {\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"...\"}]}} — content
    - {\"type\":\"tool_use\"} — tool invocation (carries :tool-use)
    - {\"type\":\"rate_limit_event\"} — periodic liveness pulse from
-     the CLI; parsed to a heartbeat so it keeps the progress monitor
-     alive while the model is mid-think (no assistant chunks yet)
+     the CLI; parsed to a heartbeat so the progress monitor records
+     activity while the model is mid-think (no assistant chunks yet)
    - {\"type\":\"result\"} — final usage / stop-reason envelope, and the
      `errors` an error result lists (`:errors`)
 
-   Unrecognised event types also parse to a heartbeat — the stream
-   stays alive even when the CLI introduces new event shapes the
-   miniforge parser hasn't yet learned.
+   Unrecognised event types also parse to a heartbeat, so event shapes
+   the CLI introduces before the miniforge parser learns them still
+   count as activity.
 
    Arguments:
      line - String line from stream
@@ -461,9 +463,10 @@
                 cli-written? (= cli-written-model (get-in data [:message :model]))
                 with-usage (fn [parsed]
                              (cond-> parsed
-                               message-usage (assoc :message-usage message-usage)
-                               (and message-usage message-id)
-                               (assoc :message-id message-id)))]
+                               (seq message-usage) (assoc :message-usage message-usage)
+                               (and (seq message-usage) message-id) (assoc :message-id message-id)
+                               (seq (:llm/invalid-usage-fields (meta message-usage)))
+                               (vary-meta assoc :llm/message-usage message-usage :llm/message-id message-id)))]
             (cond
               (seq tool-names)
               (let [first-tool (first tool-blocks)]
@@ -502,7 +505,8 @@
             (cond-> {:delta "" :done? true
                      :final-content (:result data)
                      :cost-usd (:total_cost_usd data)}
-              usage (assoc :usage usage)
+              (seq usage) (assoc :usage usage)
+              (seq (:llm/invalid-usage-fields (meta usage))) (vary-meta assoc :llm/final-usage usage)
               (seq errors) (assoc :errors errors)
               (:session_id data) (assoc :session-id (:session_id data))
               (:num_turns data)  (assoc :num-turns (:num_turns data))
@@ -557,16 +561,15 @@
           ;; thinking on a heavy first turn (Opus on a multi-thousand-
           ;; token planner prompt can take 30-60s before the first
           ;; assistant chunk), `rate_limit_event` is often the only
-          ;; thing arriving on stdout. Treat both as heartbeats so the
-          ;; adaptive timeout doesn't fire on a model that's actively
-          ;; working — observed in the 2026-05-04 dogfood: 7 rate-limit
-          ;; events + 1 system init in 60s, stagnation killed the run
-          ;; with zero assistant output produced.
+          ;; thing arriving on stdout. Treat both as heartbeats: they
+          ;; reach on-chunk and count as monitor activity, but add no
+          ;; answer text.
           ("system" "rate_limit_event")
-          {:delta "" :done? false :heartbeat true}
+          (cond-> {:delta "" :done? false :heartbeat true}
+            (:session_id data) (assoc :announced-session-id (:session_id data)))
 
-          ;; Any other unrecognised event type — emit a heartbeat so the
-          ;; stream stays alive during tool-heavy phases
+          ;; Any other unrecognised event type — emit a heartbeat, so
+          ;; tool-heavy phases still show activity
           {:delta "" :done? false :heartbeat true})))
     ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
     ;; is a line this parser could not handle.

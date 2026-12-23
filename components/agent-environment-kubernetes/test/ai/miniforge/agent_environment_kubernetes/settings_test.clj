@@ -65,7 +65,19 @@
       (is (nil? (with-image "localhost/tool"))))
     (testing "given a tag before the digest → valid; a malformed tag → invalid"
       (is (nil? (with-image "docker.io/library/busybox:1.37")))
-      (is (some? (with-image "docker.io/library/busybox:-bad"))))))
+      (is (some? (with-image "docker.io/library/busybox:-bad"))))
+    (testing "given several path components, `__` or `-` inside one, or a registry port → valid"
+      (doseq [path ["ghcr.io/org/team/tool" "ghcr.io/org/my__tool" "registry.example.com:5000/my-org/tool.cli_v2"]]
+        (is (nil? (with-image path)) path)))
+    (testing "given an empty component, a trailing slash, or a separator at a component's edge → invalid"
+      (doseq [path ["docker.io//busybox" "ghcr.io/org//tool" "ghcr.io/org/tool/" "ghcr.io/org/-tool" "ghcr.io/org/tool."
+                    "ghcr.io/org/_tool"]]
+        (is (some? (with-image path)) path)))
+    (testing "given a hyphen inside a host label → valid; at either end of one → invalid"
+      (doseq [image ["my-registry.example.com/team/tool" "reg-1:5000/tool"]]
+        (is (nil? (with-image image)) image))
+      (doseq [image ["-docker.io/library/busybox" "docker-.io/library/busybox" "reg-:5000/tool"]]
+        (is (some? (with-image image)) image)))))
 
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
@@ -93,6 +105,27 @@
   (testing "given settings without the ready timeout or either probe timing → invalid"
     (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
       (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (dissoc (fx/settings) k))) (str k)))))
+
+(deftest ^{:stratum 1} test-readiness-settings-are-required-and-checked
+  (doseq [bad [(dissoc (fx/settings) :kubernetes/cluster-domain) (assoc (fx/settings) :kubernetes/cluster-domain "Cluster.Local")
+               (dissoc (fx/settings) :kubernetes/check-grace-ms) (assoc (fx/settings) :kubernetes/check-grace-ms 0)]]
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason bad))))
+  (is (nil? (reason (fx/settings)))))
+
+(deftest ^{:stratum 1} test-check-pod-settings-are-required-and-a-bad-one-is-named
+  (let [named-in (fn [bad] (set (map (comp first :in) (get-in (kubernetes/settings-failure bad) [:anomaly/data :explain :errors]))))
+        keys-checked [:kubernetes/check-image :kubernetes/check-limits :kubernetes/check-start-ms :kubernetes/check-poll-ms]]
+    (doseq [k keys-checked
+            :let [missing (dissoc (fx/settings) k)]]
+      (is (= [:anomalies.agent-environment-kubernetes/invalid-settings true] [(reason missing) (contains? (named-in missing) k)])
+          (str "missing " k)))
+    (doseq [[k value] [[:kubernetes/check-image "busybox:latest"]
+                       [:kubernetes/check-limits {:limits/cpu-millicores 100 :limits/memory-mib 32}]
+                       [:kubernetes/check-start-ms 0]
+                       [:kubernetes/check-poll-ms -1]]
+            :let [bad (assoc (fx/settings) k value)]]
+      (is (= [:anomalies.agent-environment-kubernetes/invalid-settings true] [(reason bad) (contains? (named-in bad) k)])
+          (str "bad " k)))))
 
 (deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
   (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))

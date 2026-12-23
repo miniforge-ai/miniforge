@@ -24,6 +24,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-combined-output :as dag-combined]
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
@@ -94,6 +95,14 @@
 (defn ^{:stratum 0} notify-batch-complete [results on-task-complete]
   (when on-task-complete
     (doseq [[task-id result] results] (on-task-complete task-id result))))
+
+(defn- ^{:stratum 0} judged-no-rate-limit?
+  "True when a failed task's RESULT says `:rate-limited? false`: the phase
+   that wrote its message judged it no rate limit
+   (`dag-task-execution/workflow-result->dag-result`). The rate-limit
+   classifier reads only the message's text."
+  [result]
+  (false? (get-in result [:error :data :rate-limited?])))
 
 (defn ^{:stratum 0} partition-results [results]
   (let [ok-results (->> results (filter #(dag/ok? (second %))) (map first))
@@ -208,6 +217,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} analyze-batch
+  "`resilience/analyze-batch-for-rate-limits` over RESULTS (task id to DAG
+   result), except that a task whose result is `judged-no-rate-limit?` is
+   another failure, whatever its message reads like."
+  [results]
+  (let [judged (keep (fn [[task-id result]] (when (judged-no-rate-limit? result) task-id)) results)]
+    (-> (resilience/analyze-batch-for-rate-limits (apply dissoc results judged))
+        (update :other-failed-ids into judged))))
+
 (defn- ^{:stratum 1} test-run-slots
   "A fair semaphore with one permit per verify test command the run's tasks
    may run at once: [:workflow :max-concurrent-test-runs] from the merged
@@ -278,10 +296,12 @@
           (cancelled-dag-result tasks-map completed-ids all-failed all-results
                                 sub-workflow-ids iteration logger)
 
-          ;; No more work — finalize
+          ;; No more work — finalize, with what the tasks built together
           (empty? ready-tasks)
-          (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
-                                     sub-workflow-ids iteration logger)
+          (dag-combined/with-combined-output
+           (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
+                                      sub-workflow-ids iteration logger)
+           context tasks-map completed-ids)
 
           ;; Safety valve
           (> iteration 100)
@@ -297,7 +317,7 @@
                 _ (notify-batch-complete results on-task-complete)
                 {:keys [completed failed]} (partition-results results)
                 batch-sub-ids (map (fn [[tid _]] (keyword (str "dag-task-" tid))) batch)
-                {:keys [rate-limited-ids other-failed-ids]} (resilience/analyze-batch-for-rate-limits results)
+                {:keys [rate-limited-ids other-failed-ids]} (analyze-batch results)
                 new-completed (into completed-ids completed)
                 new-failed (into failed-ids other-failed-ids)]
 

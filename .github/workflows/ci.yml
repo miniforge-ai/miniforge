@@ -25,6 +25,12 @@ on:
 permissions:
   contents: read
 
+env:
+  CLJ_CONFIG: ${{ github.workspace }}/.github/clojure
+  # tools.deps uses the classpath builder JVM's processor count for workers.
+  # Serialize dependency expansion while Maven's model validator is shared.
+  CLJ_JVM_OPTS: -XX:ActiveProcessorCount=1
+
 jobs:
   structure:
     name: Structure
@@ -203,6 +209,9 @@ jobs:
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
+          # The :lint gate's integration test runs the clj-kondo that
+          # .miniforge/config.edn declares for this repo.
+          clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
 
       - name: Cache Clojure dependencies
         uses: actions/cache@v4
@@ -223,7 +232,8 @@ jobs:
       # Pull requests use stable-derived changed-and-affected scope. Main
       # pushes keep the full suite as the stable-tag authority (`bb test:all`
       # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
-      # here into three steps). GitHub Actions' default Linux shell is
+      # here into three steps); the `stable-tag` job tags each main commit
+      # that passes every job. GitHub Actions' default Linux shell is
       # `bash -e {0}` — no pipefail; without `set -o pipefail`,
       # `bb ... | tee` reports the exit code of `tee` instead of the test
       # command.
@@ -239,7 +249,7 @@ jobs:
           echo "::endgroup::"
 
       # Every *_test.clj under projects/miniforge/{test,integration},
-      # projects/miniforge-core/test and projects/agent-environments/test,
+      # projects/miniforge-core/test, projects/agent-environments/test and projects/job-service/test,
       # on pull requests and main alike.
       # Polylith never runs these (they are not on the projects' :test
       # paths), so this step is their only CI coverage. It replaces the
@@ -307,7 +317,8 @@ jobs:
   # oldest one it supports (:min-bb-version), and every other job runs the
   # newest pinned one, so nothing proved the declared minimum: it said 1.3.0
   # while the CLI needed 1.12.215 to load (#2375). This job installs exactly
-  # the declared minimum, loads every bb task's namespaces, and starts the CLI.
+  # the declared minimum, loads every bb task's namespaces, runs the
+  # Babashka compatibility tests, and starts the CLI.
   babashka-minimum:
     name: Babashka minimum version
     runs-on: ubuntu-latest
@@ -348,6 +359,15 @@ jobs:
           bb --version
           bb check:bb-classpaths 2>&1 | tee bb-minimum-classpaths.log
 
+      # check:bb-classpaths loads only each task's entry namespaces. The
+      # Babashka-compatible components load in test:graalvm, which pre-commit
+      # also runs; a component naming a class the minimum cannot resolve
+      # fails here instead of on an operator's machine.
+      - name: Run the Babashka compatibility tests
+        run: |
+          set -o pipefail
+          bb test:graalvm 2>&1 | tee bb-minimum-graalvm.log
+
       - name: Start the CLI
         run: |
           set -o pipefail
@@ -361,6 +381,7 @@ jobs:
           name: bb-minimum-logs-${{ github.sha }}
           path: |
             bb-minimum-classpaths.log
+            bb-minimum-graalvm.log
             bb-minimum-cli.log
           retention-days: 7
 
@@ -534,6 +555,62 @@ jobs:
           name: miniforge-cli-${{ github.sha }}
           path: dist/miniforge.jar
           retention-days: 7
+
+  # Records a push to main that passed every job as Polylith's stable
+  # point. Pull requests test only the projects changed or affected since
+  # the newest stable tag reachable from them (`bb test`, through
+  # `since:stable`), so a tag on each green main commit keeps a pull
+  # request's scope to its own change. Without one, the anchor stays
+  # wherever the last tag was made by hand and every PR tests more.
+  #
+  # The `if` has no status function, so it implies success(): this runs
+  # only when every job in `needs` passed. `bb stable:ci-tag` skips a
+  # commit a stable tag already points at, so a re-run writes nothing.
+  #
+  # continue-on-error: a failed tag leaves the code exactly as tested, and
+  # must not turn the run red, which would block `bb release` (its gate
+  # reads the run's conclusion). A missing tag only widens later PR scope.
+  stable-tag:
+    name: Tag stable
+    runs-on: ubuntu-latest
+    needs: [structure, lint, test, test-windows, babashka-minimum, build]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
+      - name: Install Clojure
+        uses: DeLaGuardo/setup-clojure@12.5
+        with:
+          cli: ${{ steps.tools.outputs.clojure-cli }}
+          bb: ${{ steps.tools.outputs.babashka }}
+
+      - name: Cache Clojure dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
+          restore-keys: |
+            clojure-${{ runner.os }}-
+
+      - name: Tag this commit stable
+        run: bb stable:ci-tag
 
   # Alerting for a red `main`. Until this existed, a failing push run
   # produced no signal at all: the Test job was red across six consecutive

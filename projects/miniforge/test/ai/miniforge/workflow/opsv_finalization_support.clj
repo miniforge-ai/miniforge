@@ -7,6 +7,7 @@
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.phase-opsv.artifact-test-support :as fixture]
             [ai.miniforge.phase-opsv.interface :as opsv]
+            [ai.miniforge.phase-opsv.retained-artifact-assertions :as retained]
             [ai.miniforge.workflow.interface :as workflow]
             [ai.miniforge.workflow.evidence-reference-support :as reference]
             [ai.miniforge.workflow.phase-event-test-support :as journal]
@@ -54,7 +55,8 @@
     (is (= :finalized (:opsv.assembly/status assembly)))
     (is (= bundle (get-in completed [:execution/input :opsv/evidence-assembly :opsv.assembly/bundle])))
     (is (= recovered (opsv/publish-finalized-evidence! snapshot)))
-    (is (= 8 (count (get-in bundle [:evidence/opsv :opsv/artifact-refs]))))
+    (retained/assert-simulated-retention
+     (retained/reopen directory (get-in bundle [:evidence/opsv :opsv/artifact-refs])))
     (is (= 2 (count metric-refs)))
     (is (= #{:metric-snapshot :verification-measurements}
            (set (map #(get-in % [:artifact/metadata :opsv/material-kind]) measurements))))
