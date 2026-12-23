@@ -41,8 +41,6 @@
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
      the LLM once when a rejection lands without inline blockers
-   - `supported-decision` — a rejection that still names no blocker is a
-     conditional approval: only :blocking issues block
    - `warnings-only-rejection?` — a rejection whose issues are all
      warnings and nits is a conditional approval: only :blocking issues
      block"
@@ -224,34 +222,10 @@
   "An enumeration retry's normalized result, its `:parsed-content` nil
    unless the retry is well-formed (enumerates blockers OR corrects to a
    non-rejection decision). The rest is kept either way: the retry spent
-   tokens whether or not its review is usable, and `:named-blockers`
-   holds the `:review/blocking-issues` strings its review named."
+   tokens whether or not its review is usable."
   [normalized]
-  (let [parsed (:parsed-content normalized)]
-    (assoc normalized
-           :parsed-content (when (and parsed (well-formed-recovery? parsed)) parsed)
-           :named-blockers (vec (:review/blocking-issues parsed)))))
-
-(defn ^{:stratum 1} supported-decision
-  "The decision a review supports: LLM-DECISION, or
-   :conditionally-approved when LLM-DECISION rejects but no issue in
-   LLM-ISSUES is :blocking and OTHER-BLOCKING is empty. OTHER-BLOCKING
-   holds the blockers named outside LLM-ISSUES: the deterministic gates'
-   blocking issues and the :review/blocking-issues strings of the review
-   and its enumeration retry, a timed-out reviewer's timeout text
-   included. Only a :blocking issue blocks a review; a reviewer that
-   wants a warning fixed grades it :blocking.
-
-   The rejection stands when REVIEW-DECISION, the decision the review
-   itself gave, is not a ReviewArtifact decision, or when the
-   enumeration retry failed (RETRY-FAILED?): a review with no verdict, or
-   one whose retry did not finish, has not shown that nothing blocks."
-  [{:keys [llm-decision review-decision llm-issues other-blocking retry-failed?]}]
-  (if (and (contains? issues/valid-decisions review-decision)
-           (not retry-failed?)
-           (enumeration-retry? llm-decision llm-issues other-blocking))
-    :conditionally-approved
-    llm-decision))
+  (update normalized :parsed-content
+          #(when (and % (well-formed-recovery? %)) %)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -259,8 +233,7 @@
   "Run ONE bounded enumeration-retry turn. Returns its normalized result,
    with the re-parsed ReviewArtifact under `:parsed-content`, or nil there
    when the retry ALSO produced a malformed rejection — in which case the
-   original review stands, and `supported-decision` decides whether it is
-   a conditional approval."
+   original raw rejection stands as-is."
   [llm-client base-opts on-chunk user-prompt prior-content]
   (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
         retry-opts   (assoc base-opts :max-turns

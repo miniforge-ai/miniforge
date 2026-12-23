@@ -145,8 +145,8 @@ You must output a structured review as a Clojure map:
 
 Only `:blocking` issues block. Warnings and nits never do, however many
 there are. If a warning must be fixed before the code proceeds, grade it
-`:blocking`. A `:changes-requested` or `:rejected` decision with no
-`:blocking` issue is treated as `:conditionally-approved`.
+`:blocking`. A `:changes-requested` or `:rejected` decision whose issues
+are all warnings and nits is treated as `:conditionally-approved`.
 
 ## Scope Boundary (CRITICAL)
 

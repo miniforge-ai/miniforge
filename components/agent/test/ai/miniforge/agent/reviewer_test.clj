@@ -454,21 +454,19 @@
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
   "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
-   `outputs` in order, one per call: a content string, or a whole
-   response map. Returns the agent result and the number of LLM calls
-   made."
+   `outputs` in order, one per call. Returns the agent result and the
+   number of LLM calls made."
   [outputs]
   (let [remaining (atom outputs)
         calls (atom 0)]
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                   llm/chat (fn [_client _prompt _opts]
-                             (let [output (first @remaining)]
+                             (let [content (first @remaining)]
                                (swap! calls inc)
                                (swap! remaining rest)
-                               (if (map? output) output (mock-llm-response output))))
+                               (mock-llm-response content)))
                   llm/success? :success?
-                  llm/get-content :content
-                  llm/get-error :error]
+                  llm/get-content :content]
       {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
                                                        :gates []})
                             {} sample-artifact)
@@ -1122,45 +1120,31 @@
       (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
 
 (deftest ^{:stratum 2} test-reviewer-warnings-only-rejection-is-conditional-approval
-  (testing "given a rejection with warnings only, and a retry that still lists no blocker → a conditional approval that keeps the warning"
+  (testing "given a rejection with warnings only → a conditional approval that keeps the warning, with no retry"
     (let [warnings-only (pr-str {:review/decision :changes-requested
                                  :review/issues [{:severity :warning
                                                   :description "missing edge case"}]})
-          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      [warnings-only warnings-only])]
-      (is (= 2 llm-calls) "the first call and one enumeration retry")
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs [warnings-only])]
+      (is (= 1 llm-calls) "no enumeration retry")
       (is (= :success (:status result)))
       (is (= :conditionally-approved (get-in result [:output :review/decision])))
       (is (empty? (get-in result [:output :review/blocking-issues])))
       (is (= ["missing edge case"] (get-in result [:output :review/warnings]))))))
 
-(deftest ^{:stratum 2} test-reviewer-rejection-backed-by-a-retry-blocker-string-stands
-  (testing "given a warnings-only rejection, and a retry that names its blocker as a string only → the rejection stands"
-    (let [warnings-only (pr-str {:review/decision :changes-requested
-                                 :review/issues [{:severity :warning
-                                                  :description "missing edge case"}]})
-          string-blocker (pr-str {:review/decision :rejected
+(deftest ^{:stratum 2} test-reviewer-rejection-naming-a-blocker-string-stands
+  (testing "given a rejection with warnings that also names a blocker as a string → the rejection stands"
+    (let [string-blocker (pr-str {:review/decision :changes-requested
+                                  :review/issues [{:severity :warning
+                                                   :description "missing edge case"}]
                                   :review/blocking-issues ["real blocker"]})
           {:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      [warnings-only string-blocker])]
+                                      [string-blocker string-blocker])]
       (is (= 2 llm-calls) "the first call and one enumeration retry")
       (is (= :changes-requested (get-in result [:output :review/decision]))))))
 
 (deftest ^{:stratum 2} test-reviewer-review-without-a-decision-is-not-approved
   (testing "given two responses that give no decision → not a conditional approval"
     (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs ["{}" "{}"])]
-      (is (= 2 llm-calls) "the first call and one enumeration retry")
-      (is (= :changes-requested (get-in result [:output :review/decision]))))))
-
-(deftest ^{:stratum 2} test-reviewer-failed-enumeration-retry-is-not-approved
-  (testing "given a warnings-only rejection, and a retry that times out → not a conditional approval"
-    (let [warnings-only (pr-str {:review/decision :changes-requested
-                                 :review/issues [{:severity :warning
-                                                  :description "missing edge case"}]})
-          timed-out (mock-llm-response "" :success? false
-                                       :error (stream-idle-llm-error 360087))
-          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      [warnings-only timed-out])]
       (is (= 2 llm-calls) "the first call and one enumeration retry")
       (is (= :changes-requested (get-in result [:output :review/decision]))))))
 

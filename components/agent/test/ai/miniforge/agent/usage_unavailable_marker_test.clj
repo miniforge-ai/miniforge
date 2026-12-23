@@ -313,8 +313,7 @@
     (is (= {:tokens 0 :usage-unavailable? true :cost-unavailable? true}
            (spend (invoke-reviewer {:success true :content approval :usage-unavailable? true})))))
   (testing "given a review asked for again → both calls' spend and marks, whether the second review is used or not"
-    ;; A rejection that names no blocker after the retry is a conditional approval.
-    (doseq [[answer decision] [[approval :approved] [empty-rejection :conditionally-approved]]
+    (doseq [[answer decision] [[approval :approved] [empty-rejection :rejected]]
             :let [result (invoke-reviewer {:success true :content empty-rejection :usage-unavailable? true}
                                           {:success true :content answer :tokens 7 :cost-usd 0.25})]]
       (is (= decision (get-in result [:output :review/decision])))

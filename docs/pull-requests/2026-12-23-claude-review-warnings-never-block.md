@@ -8,13 +8,21 @@
 
 ## Overview
 
-Only a `:blocking` issue blocks a review. A reviewer decision of
-`:changes-requested` or `:rejected` that names no `:blocking` issue, with no
-deterministic gate blocking and no blocker string in the
-`:review/blocking-issues` of the review or its enumeration retry, becomes
-`:conditionally-approved`, which the review-approved gate passes. A review
-whose own decision is not a ReviewArtifact decision, or whose enumeration
-retry failed, keeps its rejection as on main. The reviewer prompt's decision rules now say
+Only a `:blocking` issue blocks a review. A review whose decision is
+`:changes-requested` or `:rejected` becomes `:conditionally-approved`, which
+the review-approved gate passes, when all of these hold:
+
+- it lists at least one in-scope issue, and every one is a `:warning` or
+  `:nit` (findings the scope filter moves to out-of-scope observations do
+  not count, as on main);
+- no deterministic gate reports a blocking issue, and the review names no
+  blocker string in `:review/blocking-issues`;
+- every reviewer session gave a ReviewArtifact decision.
+
+Such a review gets no enumeration retry: the reviewer has already graded
+every issue. Every other rejection is handled as on main. A rejection that
+lists no issue at all still gets the enumeration retry, and stands if the
+retry names no blocker either. The reviewer prompt's decision rules now say
 the same thing, and tell a reviewer that wants a warning fixed to grade it
 `:blocking`.
 
@@ -34,36 +42,41 @@ In a miniforge dogfood run, a task's final review returned
 at its redirect limit on it. Other runs approved reviews with only warnings,
 so the outcome depended on which rule the reviewer followed.
 
+An earlier head of this PR made the downgrade after the enumeration retry.
+Each way a retry can end then needed its own guard so that a blocker it
+reported was not lost: a blocker named only as a string, a structured
+blocker in a review with no decision, a retry that failed, and split
+sessions whose results the combiner merges. Deciding on the review the
+reviewer gave needs none of those guards, because the retry never runs for
+it.
+
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | New `supported-decision`: a rejection that `enumeration-retry?` calls malformed becomes `:conditionally-approved`, unless the review's own decision is not one of `issues/valid-decisions` or the enumeration retry failed; any other decision is returned unchanged. `only-well-formed` keeps a discarded retry review's `:review/blocking-issues` strings as `:named-blockers` |
-| `components/agent/src/ai/miniforge/agent/reviewer.clj` | The final decision starts from `supported-decision` instead of the raw LLM decision. The blockers it checks besides `:review/issues` are the gates' blocking issues and the `:review/blocking-issues` strings of the first review and of the retry, so a timed-out reviewer whose timeout text sits there keeps its rejection when a gate fails and the timeout path does not apply. A retry whose response did not succeed stops the downgrade. `gate-overrode-llm?` compares against `supported-decision`, so a downgrade is not logged as a gate override; `:reviewer/review-complete` logs `:supported-decision` beside `:llm-decision` |
-| `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A split review keeps every session's `:review/blocking-issues` strings, so one session's named blocker still stops the downgrade |
+| `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | New `warnings-only-rejection?`: a rejection that lists at least one issue, none `:blocking`, with no gate blocker or blocker string, and a ReviewArtifact decision from every session |
+| `components/agent/src/ai/miniforge/agent/reviewer.clj` | `warnings-only?` is decided on the first review, before the enumeration retry. When it holds, the retry does not run and the decision is `:conditionally-approved`; otherwise the decision is the LLM's, as on main. `gate-overrode-llm?` compares against that decision, so a downgrade is not logged as a gate override; `:reviewer/review-complete` logs `:supported-decision` beside `:llm-decision` |
+| `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A merged split review keeps every session's `:review/blocking-issues` strings, and the merged result's `:session-decisions` holds each session's own decision, which the merged review's strongest decision hides |
 | `components/agent/resources/prompts/reviewer.edn` | Decision Rules: blocking issues only; `:conditionally-approved` listed; warnings and nits never block |
-| `components/agent/test/ai/miniforge/agent/reviewer/llm_response_test.clj` | `supported-decision` cases, including a review with no valid decision and a failed retry; `only-well-formed` keeps a discarded review's blocker strings |
+| `components/agent/test/ai/miniforge/agent/reviewer/llm_response_test.clj` | `warnings-only-rejection?` cases: warnings and nits only; no issue; a `:blocking` issue, gate blocker or blocker string; an approval; a session with no valid decision |
 | `components/agent/test/ai/miniforge/agent/prompts_test.clj` | The reviewer prompt says only `:blocking` issues block and no longer lets several warnings justify `:changes-requested` |
-| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | A warnings-only rejection, retried without a blocker, ends as a conditional approval that keeps its warning. These keep the rejection: two responses with no decision; a retry that names its blocker only as a string; a retry that times out; and a split review whose session names a blocker string. The test helper also takes whole response maps |
-| `components/agent/test/ai/miniforge/agent/usage_unavailable_marker_test.clj` | The spend test's empty rejection, asked for again and still empty, now ends `:conditionally-approved`; the spend it checks is unchanged |
+| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | A warnings-only rejection ends as a conditional approval that keeps its warning, after one call. A rejection that also names a blocker string, and two responses with no decision, keep the rejection. A merged split review keeps each session's blocker strings and decisions |
 
-The enumeration retry still runs first, so a reviewer that meant to block but
-forgot to grade the issue `:blocking` gets one turn to say so. Strict mode is
-unchanged: it turns gate warnings into blocking issues, and a gate blocker
-stops the downgrade.
+Behaviour change from main: a warnings-only rejection used to get the
+enumeration retry and kept its rejection when the retry named no blocker.
+It now passes as a conditional approval, one reviewer call sooner. Strict
+mode is unchanged: it turns gate warnings into blocking issues, and a gate
+blocker keeps the rejection.
 
 ## Testing Plan
 
 - `reviewer/llm_response_test.clj`, `reviewer_test.clj`, `prompts_test.clj`
-  and `usage_unavailable_marker_test.clj` pass: 81 tests, 388 assertions.
-- The four `reviewer_test.clj` tests for the cases that keep a rejection
-  fail when the source files are reset to the PR's first commit, and pass
-  with the fix.
-  `test-reviewer-timeout-only-shape-does-not-hide-real-gate-failures` (a
-  timed-out review with a failing non-blocking gate) still ends `:rejected`;
-  it failed before the review's own blocker strings were counted.
+  and `usage_unavailable_marker_test.clj` pass: 80 tests, 387 assertions.
+- With `reviewer.clj` and `combine.clj` reset to main, the warnings-only
+  test and both split-review tests in `reviewer_test.clj` fail; the two
+  tests that keep a rejection pass there too, as they should.
 - The whole agent component suite, run without the root file-read
-  override: 750 tests, 3835 assertions, no failures.
+  override: 749 tests, 3834 assertions, no failures.
 - clj-kondo and stratum-lint pass on the changed files.
 
 ## Deployment Plan
