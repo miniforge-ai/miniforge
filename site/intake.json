@@ -1,57 +1,52 @@
 {
-  "query": "topic:ai-agents",
-  "checked_at": 1797958837.690379,
+  "query": "topic:workflow-engine",
+  "checked_at": 1798057618.482268,
   "screened": 12,
   "eligible": [
     {
-      "repo": "abhaymettu/hookc",
-      "id": 1483161649,
-      "reason": "topic:ai-agents"
+      "repo": "ratchet-run/ratchet",
+      "id": 1224683189,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "NeuraLiying/Awesome-Agent-Harnesses",
-      "id": 1287417256,
-      "reason": "topic:ai-agents"
+      "repo": "durable-workflow/server",
+      "id": 1208272134,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "celsiusm/jarvis-workspace",
-      "id": 1357269614,
-      "reason": "topic:ai-agents"
+      "repo": "kestra-io/docs",
+      "id": 234324057,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "stablyai/orca",
-      "id": 1183888342,
-      "reason": "topic:ai-agents"
+      "repo": "AxGord/claude-workflow",
+      "id": 1167530618,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "kirodotdev/KiroCrew",
-      "id": 1303258850,
-      "reason": "topic:ai-agents"
+      "repo": "dapr/dapr",
+      "id": 192632000,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "hproxy-com/free-proxy-list",
-      "id": 1271491651,
-      "reason": "topic:ai-agents"
+      "repo": "temporalio/temporal",
+      "id": 215654064,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "Kernel-Hunter/mudroom",
-      "id": 1406124712,
-      "reason": "topic:ai-agents"
+      "repo": "iruzen-dono/workless",
+      "id": 1294695901,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "future-agi/omega",
-      "id": 1490952445,
-      "reason": "topic:ai-agents"
+      "repo": "PrefectHQ/prefect",
+      "id": 139199684,
+      "reason": "topic:workflow-engine"
     },
     {
-      "repo": "DariuszNewecki/CORE",
-      "id": 1019681038,
-      "reason": "topic:ai-agents"
-    },
-    {
-      "repo": "Avik-creator/markdown_video",
-      "id": 1116049316,
-      "reason": "topic:ai-agents"
+      "repo": "smithersai/smithers",
+      "id": 1128579105,
+      "reason": "topic:workflow-engine"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "target_commit": "57632f325f561de57fa47426d05752d354e8d34b",
+  "cards": 41,
+  "fresh": 16,
+  "model_categories": {
+    "unknown": 15,
+    "gap": 1
+  },
+  "ranked": 1,
+  "audits": [],
+  "resolved_per_ranked": {
+    "count": 0,
+    "total": 1,
+    "rate": 0.0
+  },
+  "gap_per_resolved": {
+    "count": 0,
+    "total": 0,
+    "rate": null
+  },
+  "lifetime": {
+    "attempts": 3,
+    "distinct_cards": 2,
+    "statuses": {
+      "failed": 3
+    },
+    "reviewed_pr_per_attempt": {
+      "count": 0,
+      "total": 3,
+      "rate": 0.0
+    },
+    "unmeasured_attempts": 3,
+    "improved_per_comparison": {
+      "count": 0,
+      "total": 0,
+      "rate": null
+    },
+    "adopted_per_attempt": {
+      "count": 0,
+      "total": 3,
+      "rate": 0.0
+    }
+  }
+}

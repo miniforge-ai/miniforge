@@ -1,0 +1,2831 @@
+{
+  "schema_version": 1,
+  "cards": [
+    {
+      "id": "234c239ee17a9d2dbdf06b53",
+      "repo": "Aider-AI/aider",
+      "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "title": "Rank repository context using symbol-reference graphs",
+      "mechanism": "Extract definitions and references from language-specific tree-sitter queries, with Pygments reference backfill when queries provide definitions only. Build a weighted file-to-file graph from matching symbol names, personalize PageRank toward chat and mentioned files, and rank definitions for a repository map. Cache extracted tags by file modification time.",
+      "benefit": "Can prioritize potentially relevant code context for an SDLC assistant rather than supplying an undifferentiated file listing.",
+      "conditions": [
+        "Files need a recognized language, available parser and language-specific query for tree-sitter tag extraction.",
+        "The caller supplies chat files, other files and optional mentioned filenames or identifiers."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licenses and obligations are not supplied.",
+        "Uses tree-sitter, grep_ast, Pygments, NetworkX and diskcache."
+      ],
+      "uncertainties": [
+        "Matching references to definitions by symbol name can conflate unrelated symbols; relevance was not measured.",
+        "The capture-processing code appears to duplicate nodes in one branch and retain only the last node per capture tag in another; its impact is not established here.",
+        "Modification-time caching can miss changes that preserve timestamps. SQLite errors trigger cache recreation or an in-memory fallback.",
+        "The supplied file is truncated before the complete map-rendering implementation, so token-budget enforcement cannot be assessed."
+      ],
+      "evidence": [
+        {
+          "path": "aider/repomap.py",
+          "anchor": "if val is not None and val.get(\"mtime\") == file_mtime:",
+          "claim": "Cached tags are reused when the file modification time matches.",
+          "kind": "implementation",
+          "start_line": 246,
+          "end_line": 246,
+          "source_sha256": "a5d4befe70445114b9f62da47b0eeb2a5384f9e84a0c083c77a4b339caf61ecd",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L246-L246"
+        },
+        {
+          "path": "aider/repomap.py",
+          "anchor": "# Some tags files only provide defs (cpp, for example)\n        # Use pygments to backfill refs",
+          "claim": "Pygments is used to backfill references when definitions are present without references.",
+          "kind": "implementation",
+          "start_line": 344,
+          "end_line": 345,
+          "source_sha256": "a5d4befe70445114b9f62da47b0eeb2a5384f9e84a0c083c77a4b339caf61ecd",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L344-L345"
+        },
+        {
+          "path": "aider/repomap.py",
+          "anchor": "G.add_edge(referencer, definer, weight=use_mul * num_refs, ident=ident)",
+          "claim": "The graph connects referencing files to defining files with weighted, identifier-labeled edges.",
+          "kind": "implementation",
+          "start_line": 514,
+          "end_line": 514,
+          "source_sha256": "a5d4befe70445114b9f62da47b0eeb2a5384f9e84a0c083c77a4b339caf61ecd",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L514-L514"
+        },
+        {
+          "path": "aider/repomap.py",
+          "anchor": "ranked = nx.pagerank(G, weight=\"weight\", **pers_args)",
+          "claim": "Weighted PageRank ranks the graph, with optional personalization arguments.",
+          "kind": "implementation",
+          "start_line": 525,
+          "end_line": 525,
+          "source_sha256": "a5d4befe70445114b9f62da47b0eeb2a5384f9e84a0c083c77a4b339caf61ecd",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L525-L525"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "aider-ai-aider-repomap-symbol-pagerank",
+      "key": "234c239ee17a9d2dbdf06b53",
+      "source_ids": [
+        "aider-ai-aider-repomap-symbol-pagerank"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "897825f791b8dfc8b71fdc6c",
+      "repo": "Aider-AI/aider",
+      "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "title": "Turn lint failures into contextual repair feedback",
+      "mechanism": "Select a configured language-specific or general lint command, or use built-in syntax checks. Parse matching filename-and-line references from diagnostics and append tree-aware source context around those lines. For Python, combine tree-sitter errors, compilation errors and selected flake8 diagnostics.",
+      "benefit": "Can provide an editing workflow with actionable diagnostics and nearby source context in one response.",
+      "conditions": [
+        "The file must be readable; automatic command selection requires a recognized language.",
+        "External diagnostic lines must contain the expected relative filename followed by a colon and line number to be located.",
+        "Python's built-in path invokes flake8 as a module; tree-sitter context requires the relevant parser support."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licenses and obligations are not supplied.",
+        "Uses grep_ast, tree-sitter, oslex and, for Python linting, flake8; configured lint commands execute as subprocesses."
+      ],
+      "uncertainties": [
+        "An unreadable file, unavailable parser or subprocess execution error can yield no lint result; a zero-exit external command is treated as clean.",
+        "Basic tree-sitter linting explicitly skips TypeScript and catches recursion errors.",
+        "Diagnostic formats without matching filename-and-line references may yield feedback without targeted line locations; repair effectiveness is not established."
+      ],
+      "evidence": [
+        {
+          "path": "aider/linter.py",
+          "anchor": "basic_res = basic_lint(rel_fname, code)\n        compile_res = lint_python_compile(fname, code)\n        flake_res = self.flake8_lint(rel_fname)",
+          "claim": "Python linting combines syntax-tree, compile and flake8 results.",
+          "kind": "implementation",
+          "start_line": 119,
+          "end_line": 121,
+          "source_sha256": "b798f0599d5dbc8cd1b628359134a3ce5eaed4b45fc347b5f6ac0d21e9f68c08",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/linter.py#L119-L121"
+        },
+        {
+          "path": "aider/linter.py",
+          "anchor": "filenames_linenums = find_filenames_and_linenums(errors, [rel_fname])",
+          "claim": "External diagnostics are scanned for line references to the relative filename.",
+          "kind": "implementation",
+          "start_line": 75,
+          "end_line": 75,
+          "source_sha256": "b798f0599d5dbc8cd1b628359134a3ce5eaed4b45fc347b5f6ac0d21e9f68c08",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/linter.py#L75-L75"
+        },
+        {
+          "path": "aider/linter.py",
+          "anchor": "res += tree_context(rel_fname, code, lintres.lines)",
+          "claim": "Lint output is augmented with source context for identified lines.",
+          "kind": "implementation",
+          "start_line": 114,
+          "end_line": 114,
+          "source_sha256": "b798f0599d5dbc8cd1b628359134a3ce5eaed4b45fc347b5f6ac0d21e9f68c08",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/linter.py#L114-L114"
+        },
+        {
+          "path": "aider/linter.py",
+          "anchor": "if node.type == \"ERROR\" or node.is_missing:",
+          "claim": "The basic tree-sitter check collects syntax error and missing-node locations.",
+          "kind": "implementation",
+          "start_line": 262,
+          "end_line": 262,
+          "source_sha256": "b798f0599d5dbc8cd1b628359134a3ce5eaed4b45fc347b5f6ac0d21e9f68c08",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/linter.py#L262-L262"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "aider-ai-aider-linter-contextual-diagnostics",
+      "key": "897825f791b8dfc8b71fdc6c",
+      "source_ids": [
+        "aider-ai-aider-linter-contextual-diagnostics"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "22c33b9a504f91aca92fb8da",
+      "repo": "microsoft/magentic-ui",
+      "commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "title": "Parallel session mounts with partial-failure rollback",
+      "mechanism": "A long-lived VM creates a workspace and selected host-directory mounts under a session-specific path. It gathers mount results in parallel, collects successful handles even if another mount fails, and attempts to unmount them during rollback.",
+      "benefit": "Provides a reusable workspace-provisioning pattern for workflows that need mounted inputs and cleanup after partial setup failure.",
+      "conditions": [
+        "Requires an entered Quicksand VM, a valid session ID, a workspace path, and suitable host directories.",
+        "Selected host directories are passed through host-path and directory-name validation."
+      ],
+      "baggage": [
+        "The supplied repository license is MIT; Quicksand, quicksand_core, loguru, the VM image, and their license terms require separate review.",
+        "Workspace and selected-directory mounts are writable, and the VM is configured with full network access."
+      ],
+      "uncertainties": [
+        "The supplied files do not establish the strength of isolation between sessions sharing the VM.",
+        "Unmount and rollback failures are logged; cleanup is not guaranteed.",
+        "The rollback handler catches Exception, while mount results can contain BaseException; cancellation behavior needs review."
+      ],
+      "evidence": [
+        {
+          "path": "src/magentic_ui/sandbox/_quicksand.py",
+          "anchor": "network_mode=NetworkMode.FULL,\n            port_forwards=self._port_forwards,",
+          "claim": "The VM is configured with full networking and optional port forwards.",
+          "kind": "implementation",
+          "start_line": 93,
+          "end_line": 94,
+          "source_sha256": "f7ffe2540daf219a3449d18041243283e5943289dd71f15050a2eb92826bde97",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/sandbox/_quicksand.py#L93-L94"
+        },
+        {
+          "path": "src/magentic_ui/sandbox/_quicksand.py",
+          "anchor": "(str(workspace_host), f\"/sessions/{session_id}/workspace\", False),",
+          "claim": "The session workspace mount is configured writable.",
+          "kind": "implementation",
+          "start_line": 263,
+          "end_line": 263,
+          "source_sha256": "f7ffe2540daf219a3449d18041243283e5943289dd71f15050a2eb92826bde97",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/sandbox/_quicksand.py#L263-L263"
+        },
+        {
+          "path": "src/magentic_ui/sandbox/_quicksand.py",
+          "anchor": "mount_results = await asyncio.gather(\n                *[\n                    self._sb.mount(host=src, guest=dst, readonly=ro)\n                    for src, dst, ro in mount_specs\n                ],\n                return_exceptions=True,\n            )",
+          "claim": "Mounts run in parallel and exceptions are collected as results.",
+          "kind": "implementation",
+          "start_line": 294,
+          "end_line": 300,
+          "source_sha256": "f7ffe2540daf219a3449d18041243283e5943289dd71f15050a2eb92826bde97",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/sandbox/_quicksand.py#L294-L300"
+        },
+        {
+          "path": "src/magentic_ui/sandbox/_quicksand.py",
+          "anchor": "await self.destroy_session(session_id, handles)\n            except Exception as rollback_err:",
+          "claim": "On a caught setup exception, the code attempts session cleanup and logs rollback errors.",
+          "kind": "implementation",
+          "start_line": 328,
+          "end_line": 329,
+          "source_sha256": "f7ffe2540daf219a3449d18041243283e5943289dd71f15050a2eb92826bde97",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/sandbox/_quicksand.py#L328-L329"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "microsoft-magentic-ui-quicksand-session-mount-rollback",
+      "key": "22c33b9a504f91aca92fb8da",
+      "source_ids": [
+        "microsoft-magentic-ui-quicksand-session-mount-rollback"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "58bac860822ec3b330f65683",
+      "repo": "microsoft/magentic-ui",
+      "commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "title": "Best-effort browser-agent state checkpoint",
+      "mechanism": "The browser-agent harness serializes the current URL, scroll position, trimmed chat history, and facts to a session state file. A subsequent initialization reads that file and restores history, URL, and scroll; save and read errors are logged rather than propagated.",
+      "benefit": "Offers a pattern for resuming an interactive workflow with context after its agent instance is closed.",
+      "conditions": [
+        "Persistence requires a configured state directory and initialized agent and browser environment.",
+        "Restoration requires a compatible state file, agent, browser, and message serializers."
+      ],
+      "baggage": [
+        "The supplied repository license is MIT; browser, Playwright, OpenAI client, and other dependency license terms require separate review.",
+        "The checkpoint may contain chat content, facts, URLs, and retained screenshot data; storage access and retention need review."
+      ],
+      "uncertainties": [
+        "Writes use write_text directly, with no atomic replacement shown; interruption or concurrent writers may leave unusable state.",
+        "Save failures do not stop the action loop, so the latest progress may not be recoverable.",
+        "The supplied source is truncated; checkpoint calls after later actions and complete recovery behavior cannot be verified from this pass."
+      ],
+      "evidence": [
+        {
+          "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+          "anchor": "self._state_path: Path | None = (\n            state_dir / \"fara_state.json\" if state_dir else None\n        )",
+          "claim": "The state file is optional and derived from the configured state directory.",
+          "kind": "implementation",
+          "start_line": 100,
+          "end_line": 102,
+          "source_sha256": "c1fbb4c9c528de939f35fe25b9162ef55af681bf3427fd243746c8f57c114097",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py#L100-L102"
+        },
+        {
+          "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+          "anchor": "payload = {\n                \"last_url\": url,\n                \"scroll\": scroll,\n                \"chat_history\": [message_to_dict(m) for m in trimmed],\n                \"facts\": list(self._agent._state.facts),\n            }",
+          "claim": "The checkpoint payload includes URL, scroll, serialized trimmed history, and facts.",
+          "kind": "implementation",
+          "start_line": 260,
+          "end_line": 265,
+          "source_sha256": "c1fbb4c9c528de939f35fe25b9162ef55af681bf3427fd243746c8f57c114097",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py#L260-L265"
+        },
+        {
+          "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+          "anchor": "self._state_path.write_text(json.dumps(payload))\n        except Exception as e:\n            logger.warning",
+          "claim": "The file is written directly and save failures are logged.",
+          "kind": "implementation",
+          "start_line": 267,
+          "end_line": 269,
+          "source_sha256": "c1fbb4c9c528de939f35fe25b9162ef55af681bf3427fd243746c8f57c114097",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py#L267-L269"
+        },
+        {
+          "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+          "anchor": "start_url = self._load_start_url(self._saved_state)\n        await self._env.goto(start_url)\n        await self._restore_scroll_position(self._saved_state)",
+          "claim": "Browser initialization restores the saved URL and scroll position.",
+          "kind": "implementation",
+          "start_line": 197,
+          "end_line": 199,
+          "source_sha256": "c1fbb4c9c528de939f35fe25b9162ef55af681bf3427fd243746c8f57c114097",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py#L197-L199"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "microsoft-magentic-ui-fara-session-state-checkpoint",
+      "key": "58bac860822ec3b330f65683",
+      "source_ids": [
+        "microsoft-magentic-ui-fara-session-state-checkpoint"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "bac9fed77abff9e4ce4ef1bf",
+      "repo": "stanfordnlp/dspy",
+      "commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "title": "Parallel dataset evaluation with per-example results",
+      "mechanism": "Evaluate runs a program and metric for each example through a parallel executor, substitutes a configured failure score for missing results, and returns both a percentage aggregate and per-example triples. It can export results to CSV or JSON.",
+      "benefit": "Provides a reusable regression-evaluation pattern for workflow or ETL outputs while retaining individual results for diagnosis.",
+      "conditions": [
+        "Requires a nonempty dataset, a callable program, and a metric whose scores can be summed.",
+        "The documented straggler policy may resubmit long-running examples; workflows with side effects should account for repeated execution."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT; the implementation depends on DSPy's ParallelExecutor and tqdm.",
+        "Table display optionally uses pandas and IPython."
+      ],
+      "uncertainties": [
+        "The executor implementation was not supplied, so its cancellation, retry, ordering, and error-threshold behavior cannot be independently verified.",
+        "Export can fail if outputs cannot be serialized or files cannot be written."
+      ],
+      "evidence": [
+        {
+          "path": "dspy/evaluate/evaluate.py",
+          "anchor": "def process_item(example):\n            prediction = program(**example.inputs())\n            score = metric(example, prediction)\n            return prediction, score",
+          "claim": "Each item is processed by invoking the program with example inputs and scoring its prediction.",
+          "kind": "implementation",
+          "start_line": 186,
+          "end_line": 189,
+          "source_sha256": "369f878780cf1a3b1f0dd9b73e9bcd4879526bbc583c724df0e9575752c9deb9",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/evaluate/evaluate.py#L186-L189"
+        },
+        {
+          "path": "dspy/evaluate/evaluate.py",
+          "anchor": "results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]",
+          "claim": "Missing executor results are replaced with an empty prediction and the configured failure score.",
+          "kind": "implementation",
+          "start_line": 194,
+          "end_line": 194,
+          "source_sha256": "369f878780cf1a3b1f0dd9b73e9bcd4879526bbc583c724df0e9575752c9deb9",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/evaluate/evaluate.py#L194-L194"
+        },
+        {
+          "path": "dspy/evaluate/evaluate.py",
+          "anchor": "have been running for longer than ``timeout`` are resubmitted once. Set to ``0``",
+          "claim": "The timeout documentation describes one resubmission for eligible stragglers and a way to disable it.",
+          "kind": "docs",
+          "start_line": 102,
+          "end_line": 102,
+          "source_sha256": "369f878780cf1a3b1f0dd9b73e9bcd4879526bbc583c724df0e9575752c9deb9",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/evaluate/evaluate.py#L102-L102"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "stanfordnlp-dspy-e014d676-evaluate-dataset",
+      "key": "bac9fed77abff9e4ce4ef1bf",
+      "source_ids": [
+        "stanfordnlp-dspy-e014d676-evaluate-dataset"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-03T21:09:14+00:00"
+    },
+    {
+      "id": "0f5958c4b3bb0045578a75a7",
+      "repo": "stanfordnlp/dspy",
+      "commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "title": "Feedback-guided candidate optimization with recorded lineage",
+      "mechanism": "GEPA's documentation describes using execution traces and textual feedback to propose component changes. The supplied implementation defines a result structure containing reconstructed candidates, parent lineage, validation scores, and optional objective data; it selects the candidate with the highest aggregate validation score.",
+      "benefit": "Offers a pattern for exploring and auditing alternative workflow components against validation examples.",
+      "conditions": [
+        "The documented optimizer requires a metric and either a reflection model or a custom instruction proposer.",
+        "Detailed result tracking is documented as opt-in."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT; the integration imports the separate gepa package and DSPy-specific adapters."
+      ],
+      "uncertainties": [
+        "The GEPA source excerpt is truncated before the optimizer implementation; trace capture, proposal generation, and execution behavior are documented claims rather than independently verified here.",
+        "Selecting a best candidate requires nonempty aggregate scores; validation quality and safety of proposed code are not established by the supplied evidence."
+      ],
+      "evidence": [
+        {
+          "path": "dspy/teleprompt/gepa/gepa.py",
+          "anchor": "GEPA captures full traces of the DSPy module's execution, identifies the parts of the trace\n    corresponding to a specific predictor, and reflects on the behaviour of the predictor to\n    propose a new instruction for the predictor.",
+          "claim": "The class documentation describes trace-directed instruction proposals.",
+          "kind": "docs",
+          "start_line": 195,
+          "end_line": 197,
+          "source_sha256": "8fe81892f81a29196783f1f938c656af94bb759b9eae27feda17623e0650da81",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/teleprompt/gepa/gepa.py#L195-L197"
+        },
+        {
+          "path": "dspy/teleprompt/gepa/gepa.py",
+          "anchor": "candidates=[adapter.build_program(c) for c in gepa_result.candidates],\n            parents=gepa_result.parents,\n            val_aggregate_scores=gepa_result.val_aggregate_scores,",
+          "claim": "Result conversion rebuilds candidates and retains their lineage and aggregate validation scores.",
+          "kind": "implementation",
+          "start_line": 172,
+          "end_line": 174,
+          "source_sha256": "8fe81892f81a29196783f1f938c656af94bb759b9eae27feda17623e0650da81",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/teleprompt/gepa/gepa.py#L172-L174"
+        },
+        {
+          "path": "dspy/teleprompt/gepa/gepa.py",
+          "anchor": "return max(range(len(scores)), key=lambda i: scores[i])",
+          "claim": "The best candidate index is selected by maximum aggregate validation score.",
+          "kind": "implementation",
+          "start_line": 118,
+          "end_line": 118,
+          "source_sha256": "8fe81892f81a29196783f1f938c656af94bb759b9eae27feda17623e0650da81",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/teleprompt/gepa/gepa.py#L118-L118"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "stanfordnlp-dspy-e014d676-gepa-candidate-lineage",
+      "key": "0f5958c4b3bb0045578a75a7",
+      "source_ids": [
+        "stanfordnlp-dspy-e014d676-gepa-candidate-lineage"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-03T21:09:14+00:00"
+    },
+    {
+      "id": "5e9e6c31d2eaf16777b02f20",
+      "repo": "shepherd-agents/shepherd",
+      "commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "title": "Review and settle retained workspace candidates",
+      "mechanism": "The examples run tasks to produce retained outputs, inspect their changesets, and then select or discard them. A second example selects one candidate and applies another candidate to the advanced workspace. Its documentation describes selection as fast-forward-only and application as a three-way merge that fails closed on path overlap.",
+      "benefit": "Provides a review boundary for proposed changes and a documented way to combine path-disjoint candidates produced from an older basis.",
+      "conditions": [
+        "Requires an initialized Shepherd workspace, registered tasks, and repository bindings.",
+        "The agent quickstart requires the Claude executable and valid authentication.",
+        "The documented apply behavior requires path-disjoint changes; selection can fail when the workspace basis has advanced."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "The agent example depends on Shepherd, shepherd_dialect, and the external Claude runtime."
+      ],
+      "uncertainties": [
+        "The supplied files demonstrate API use and describe settlement semantics; the select and apply implementations are not supplied.",
+        "The examples do not establish that all placements provide isolation: the apply example says auto placement can be advisory."
+      ],
+      "evidence": [
+        {
+          "path": "examples/quickstart/agent_task.py",
+          "anchor": "output = run.output()\n    changed = \", \".join(output.changeset().changed_paths)",
+          "claim": "The quickstart obtains a retained run output and inspects its changed paths.",
+          "kind": "implementation",
+          "start_line": 46,
+          "end_line": 47,
+          "source_sha256": "dc9676e3cfb14107b18ea07523e4f194cba493d98e8e2152329c1e4158ff38e6",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/examples/quickstart/agent_task.py#L46-L47"
+        },
+        {
+          "path": "examples/quickstart/agent_task.py",
+          "anchor": "print(f\"  shepherd run select {run.run_ref}\")\n    print(f\"  shepherd run discard {run.run_ref}\")",
+          "claim": "The quickstart presents select and discard commands for the output.",
+          "kind": "implementation",
+          "start_line": 54,
+          "end_line": 55,
+          "source_sha256": "dc9676e3cfb14107b18ea07523e4f194cba493d98e8e2152329c1e4158ff38e6",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/examples/quickstart/agent_task.py#L54-L55"
+        },
+        {
+          "path": "examples/workspace-handles/apply_onto_moved_workspace.py",
+          "anchor": "`select` is fast-forward-only: once you settle one candidate, the parent advances, and a second",
+          "claim": "The example documentation describes selection as fast-forward-only.",
+          "kind": "docs",
+          "start_line": 3,
+          "end_line": 3,
+          "source_sha256": "2942e2974007536b9640cf2a8908b149481f1bd0c454d0f944c32ed9e21c6f08",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/examples/workspace-handles/apply_onto_moved_workspace.py#L3-L3"
+        },
+        {
+          "path": "examples/workspace-handles/apply_onto_moved_workspace.py",
+          "anchor": "three-way-merges a candidate's delta onto the advanced parent when the two change sets are\npath-disjoint (and fails closed on any overlap; no content synthesis at the boundary).",
+          "claim": "The example documentation describes disjoint-path application and overlap rejection.",
+          "kind": "docs",
+          "start_line": 5,
+          "end_line": 6,
+          "source_sha256": "2942e2974007536b9640cf2a8908b149481f1bd0c454d0f944c32ed9e21c6f08",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/examples/workspace-handles/apply_onto_moved_workspace.py#L5-L6"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "shepherd-agents-shepherd-retained-candidate-settlement",
+      "key": "5e9e6c31d2eaf16777b02f20",
+      "source_ids": [
+        "shepherd-agents-shepherd-retained-candidate-settlement"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "30045ca2028dd5dc99973bdd",
+      "repo": "shepherd-agents/shepherd",
+      "commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "title": "Landlock write-root grants with preflight probes",
+      "mechanism": "A Linux backend creates a Landlock ruleset with path-beneath write grants, sets no-new-privileges, and confines a runner before it executes the requested command. Its probe attempts writes outside the workspace, inside each granted root, and outside grants within the workspace; a confinement-setup failure is distinguished from a denied write.",
+      "benefit": "Offers a container-free filesystem write-confinement mechanism with checks intended to catch missing or overly restrictive grants before task execution.",
+      "conditions": [
+        "Requires Linux with an available Landlock ABI and writable-root directories that can be opened for rule setup.",
+        "The probe requires /usr/bin/touch and suitable filesystem permissions; setup failure prevents the confined runner from executing the command.",
+        "Reads and execution are not restricted, and the backend does not enforce allow_network."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "Depends on Linux Landlock syscalls, libc through Python ctypes, and /usr/bin/touch for probes.",
+        "The probe unlinks its fixed canary paths before and after testing, so existing files at those paths can be removed."
+      ],
+      "uncertainties": [
+        "The access mask deliberately omits Landlock REFER and TRUNCATE rights, so it should not be treated as comprehensive control of every filesystem mutation.",
+        "Except for the special confinement-failure exit code, the probe treats any nonzero touch result as denial; unrelated touch or filesystem errors can therefore mimic a successful denial.",
+        "The supplied source does not establish how callers order the probe relative to every production task."
+      ],
+      "evidence": [
+        {
+          "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+          "anchor": "if _LIBC.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:",
+          "claim": "Confinement setup sets no-new-privileges before restricting the runner.",
+          "kind": "implementation",
+          "start_line": 99,
+          "end_line": 99,
+          "source_sha256": "38eb7a20b21a33fc526ead6fb12a391e4372ec38c64602677b4044e6a816e0e9",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/vcs-core/packages/core/src/vcs_core/_landlock_containment.py#L99-L99"
+        },
+        {
+          "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+          "anchor": "landlock_confine(writable_roots)\n    except OSError:\n        return _CONFINE_FAILED_RC",
+          "claim": "The runner returns a confinement-failure code instead of executing the command when setup raises OSError.",
+          "kind": "implementation",
+          "start_line": 206,
+          "end_line": 208,
+          "source_sha256": "38eb7a20b21a33fc526ead6fb12a391e4372ec38c64602677b4044e6a816e0e9",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/vcs-core/packages/core/src/vcs_core/_landlock_containment.py#L206-L208"
+        },
+        {
+          "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+          "anchor": "return rc != 0\n\n        # (1) liveness: a write OUTSIDE the workspace must be denied.",
+          "claim": "The probe treats nonzero touch results, after its special failure check, as denied writes.",
+          "kind": "implementation",
+          "start_line": 175,
+          "end_line": 177,
+          "source_sha256": "38eb7a20b21a33fc526ead6fb12a391e4372ec38c64602677b4044e6a816e0e9",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/vcs-core/packages/core/src/vcs_core/_landlock_containment.py#L175-L177"
+        },
+        {
+          "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+          "anchor": "del allow_network  # Landlock governs filesystem writes only; network is a separate axis.",
+          "claim": "This backend ignores the network setting.",
+          "kind": "implementation",
+          "start_line": 129,
+          "end_line": 129,
+          "source_sha256": "38eb7a20b21a33fc526ead6fb12a391e4372ec38c64602677b4044e6a816e0e9",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/vcs-core/packages/core/src/vcs_core/_landlock_containment.py#L129-L129"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "shepherd-agents-shepherd-landlock-probed-write-grants",
+      "key": "30045ca2028dd5dc99973bdd",
+      "source_ids": [
+        "shepherd-agents-shepherd-landlock-probed-write-grants"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "6544d47df775fc053e1ad6f4",
+      "repo": "pantsbuild/pants",
+      "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
+      "title": "Delayed speculative execution against a remote cache",
+      "mechanism": "A command runner starts a remote cache lookup and, after a configurable delay, races it against an execution future. A usable cache hit is returned; a miss or read error falls back to execution. A flag indicates whether the cache result was used.",
+      "benefit": "Can reduce sensitivity to slow remote cache lookups while still using cached results when they arrive in time.",
+      "conditions": [
+        "Requires a compatible Action Cache provider, store, process runner, and action digest.",
+        "Cache hits with nonzero exit codes are accepted only when failures are configured to be cached.",
+        "Speculation may duplicate work, so execution should tolerate overlap with a cache lookup."
+      ],
+      "baggage": [
+        "Apache-2.0 licensed source.",
+        "Depends on Pants process execution and store abstractions, a Remote Execution API Action Cache provider, Tokio, and futures."
+      ],
+      "uncertainties": [
+        "The supplied remote cache file is truncated; complete write behavior and cache-scope selection are not visible.",
+        "The lifecycle of underlying work after the losing future is dropped is not established by the supplied excerpt.",
+        "Cache lookup errors are logged and treated as misses; execution can still fail."
+      ],
+      "evidence": [
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "_ = tokio::time::sleep(request.remote_cache_speculation_delay) => {",
+          "claim": "The runner waits for a configured speculation delay before racing local execution with the cache lookup.",
+          "kind": "implementation",
+          "start_line": 423,
+          "end_line": 423,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L423-L423"
+        },
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "Some(cached_response) if cached_response.exit_code == 0 || failures_cached => {",
+          "claim": "The runner accepts a cached failure only when failure caching is enabled.",
+          "kind": "implementation",
+          "start_line": 388,
+          "end_line": 388,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L388-L388"
+        },
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
+          "claim": "A cache read error is logged and converted to a miss.",
+          "kind": "implementation",
+          "start_line": 407,
+          "end_line": 408,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L407-L408"
+        },
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "local_execution_future.await.map(|res| (res, false))",
+          "claim": "When no cached response is available, the runner awaits execution and marks the result as not from cache.",
+          "kind": "implementation",
+          "start_line": 477,
+          "end_line": 477,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L477-L477"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-speculative-remote-cache-read",
+      "key": "6544d47df775fc053e1ad6f4",
+      "source_ids": [
+        "pantsbuild-pants-delayed-remote-cache-speculation",
+        "pantsbuild-pants-speculative-remote-cache-read"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "7a83627ff18f695a99c715e8",
+      "repo": "dagster-io/dagster",
+      "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+      "title": "Scheduled asset ETL with materialization previews",
+      "mechanism": "A daily asset job chains Hacker News ID retrieval, story retrieval, and word-frequency plotting through declared asset dependencies. Intermediate data is written to local JSON and CSV files; materialization metadata includes a record count, table preview, and embedded plot.",
+      "benefit": "Provides a reusable pattern for scheduled, dependency-linked ETL with inspectable output metadata.",
+      "conditions": [
+        "Requires Dagster, network access to the Hacker News API, and a shared working directory containing the intermediate files.",
+        "The schedule must be registered and enabled in a Dagster deployment; the supplied files do not show deployment configuration."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0; third-party dependency licenses and versions are not supplied.",
+        "Uses requests, pandas, and matplotlib, plus Markdown table support for pandas."
+      ],
+      "uncertainties": [
+        "HTTP requests have no explicit timeout, retry, or status check; network errors or unexpected responses can fail the pipeline.",
+        "Concurrent runs or workers without shared storage may conflict over or fail to find the fixed relative file paths.",
+        "Schedule timezone and deployment behavior are not established by the supplied files."
+      ],
+      "evidence": [
+        {
+          "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+          "anchor": "@asset(deps=[topstory_ids], group_name=\"hackernews\", compute_kind=\"HackerNews API\")",
+          "claim": "The story asset declares a dependency on the ID asset.",
+          "kind": "implementation",
+          "start_line": 26,
+          "end_line": 26,
+          "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L26-L26"
+        },
+        {
+          "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+          "anchor": "\"preview\": MetadataValue.md(str(df.head().to_markdown()))",
+          "claim": "The story materialization includes a Markdown table preview.",
+          "kind": "implementation",
+          "start_line": 49,
+          "end_line": 49,
+          "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L49-L49"
+        },
+        {
+          "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+          "anchor": "return MaterializeResult(metadata={\"plot\": MetadataValue.md(md_content)})",
+          "claim": "The word-frequency asset attaches a plot as Markdown metadata.",
+          "kind": "implementation",
+          "start_line": 96,
+          "end_line": 96,
+          "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L96-L96"
+        },
+        {
+          "path": "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
+          "anchor": "job=define_asset_job(name=\"all_assets_job\"), cron_schedule=\"0 0 * * *\"",
+          "claim": "The schedule defines an asset job with a daily midnight cron expression.",
+          "kind": "implementation",
+          "start_line": 4,
+          "end_line": 4,
+          "source_sha256": "c8dc66b20f9744b5691cf4305da7e40feb71de9d0be090171aac3a506a62d1e0",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/schedules.py#L4-L4"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dagster-io-dagster-quickstart-asset-etl",
+      "key": "7a83627ff18f695a99c715e8",
+      "source_ids": [
+        "dagster-io-dagster-quickstart-asset-etl",
+        "dagster-io-dagster-quickstart-etl-asset-pipeline",
+        "dagster-io-dagster-quickstart-scheduled-asset-etl"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "4f5c089114db29ed013dee77",
+      "repo": "dagster-io/dagster",
+      "commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
+      "title": "Reusable freshness warning and failure windows",
+      "mechanism": "The example constructs daily and hourly Dagster freshness policies with separate warning and failure durations. Its module documentation says freshness policies automatically create checks for materialization within the expected window; the supplied implementation does not show these policies attached to assets.",
+      "benefit": "Offers a reusable way to define timeliness thresholds separately from asset implementation.",
+      "conditions": [
+        "Requires Dagster and assets configured to use the policies; attachment and deployment are not shown."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+        "The chosen durations may need adjustment for the actual update cadence and operational requirements."
+      ],
+      "uncertainties": [
+        "Automatic check creation and runtime warning or failure behavior are documented claims, not demonstrated by the supplied implementation.",
+        "Alert routing, policy evaluation, and handling of missing materializations are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "FreshnessPolicy automatically creates checks that verify assets are\nmaterialized within the expected time window.",
+          "claim": "The module documentation describes automatic freshness checks.",
+          "kind": "docs",
+          "start_line": 6,
+          "end_line": 7,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L6-L7"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "daily_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=24),\n    warn_window=timedelta(hours=12),\n)",
+          "claim": "The daily policy is constructed with 12-hour warning and 24-hour failure windows.",
+          "kind": "implementation",
+          "start_line": 15,
+          "end_line": 18,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L15-L18"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "hourly_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=2),\n    warn_window=timedelta(hours=1),\n)",
+          "claim": "The hourly policy is constructed with one-hour warning and two-hour failure windows.",
+          "kind": "implementation",
+          "start_line": 21,
+          "end_line": 24,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L21-L24"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dagster-io-dagster-example-freshness-windows",
+      "key": "4f5c089114db29ed013dee77",
+      "source_ids": [
+        "dagster-io-dagster-example-freshness-windows",
+        "dagster-io-dagster-freshness-policy-windows"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "cde1be1ee2f5d6c9d9e28957",
+      "repo": "josedab/agenttrace",
+      "commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "title": "Trace-linked file fingerprint checkpoints",
+      "mechanism": "Create a checkpoint ID linked to a trace and optional observation, record supplied file paths with sizes and SHA-256 hashes, optionally collect Git metadata, and enqueue a checkpoint-create event.",
+      "benefit": "Provides a reusable audit marker for comparing workflow or code states around an operation.",
+      "conditions": [
+        "Callers must supply the file paths to fingerprint.",
+        "Event submission requires an enabled AgentTrace client; Git metadata collection requires an accessible Git executable and repository."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "Depends on the AgentTrace client and its batch queue."
+      ],
+      "uncertainties": [
+        "The implementation stores hashes and sizes, not file contents; the supplied code does not establish that checkpoints can restore files despite the module docstring's restoration claim.",
+        "Missing or unreadable files are skipped silently, while the reported file count is based on the supplied list.",
+        "When the client is disabled, checkpoint information is returned without enqueuing an event.",
+        "The context manager creates a checkpoint on entry but performs no final update on exit; server-side persistence and delivery guarantees are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "sdk/python/agenttrace/checkpoint.py",
+          "anchor": "content_hash = hashlib.sha256(content).hexdigest()",
+          "claim": "Existing readable files are fingerprinted with SHA-256.",
+          "kind": "implementation",
+          "start_line": 130,
+          "end_line": 130,
+          "source_sha256": "00c0c3dff7664745a7499156493e573ab9d056492a6c2535b6715d8f45f46548",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/python/agenttrace/checkpoint.py#L130-L130"
+        },
+        {
+          "path": "sdk/python/agenttrace/checkpoint.py",
+          "anchor": "files_snapshot[file_path] = {\n                            \"size\": stat_info.st_size,\n                            \"hash\": content_hash,\n                        }",
+          "claim": "The recorded file snapshot contains size and hash rather than file content.",
+          "kind": "implementation",
+          "start_line": 131,
+          "end_line": 134,
+          "source_sha256": "00c0c3dff7664745a7499156493e573ab9d056492a6c2535b6715d8f45f46548",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/python/agenttrace/checkpoint.py#L131-L134"
+        },
+        {
+          "path": "sdk/python/agenttrace/checkpoint.py",
+          "anchor": "if self._client.enabled:\n            self._client._batch_queue.add(",
+          "claim": "Checkpoint event enqueueing is conditional on the client being enabled.",
+          "kind": "implementation",
+          "start_line": 139,
+          "end_line": 140,
+          "source_sha256": "00c0c3dff7664745a7499156493e573ab9d056492a6c2535b6715d8f45f46548",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/python/agenttrace/checkpoint.py#L139-L140"
+        },
+        {
+          "path": "sdk/python/agenttrace/checkpoint.py",
+          "anchor": "finally:\n        # Could send an update event here if needed\n        pass",
+          "claim": "The scope's exit path does not update the checkpoint.",
+          "kind": "implementation",
+          "start_line": 253,
+          "end_line": 255,
+          "source_sha256": "00c0c3dff7664745a7499156493e573ab9d056492a6c2535b6715d8f45f46548",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/python/agenttrace/checkpoint.py#L253-L255"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "josedab-agenttrace-python-checkpoint-metadata",
+      "key": "cde1be1ee2f5d6c9d9e28957",
+      "source_ids": [
+        "josedab-agenttrace-python-checkpoint-metadata"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "b4b02d247360cfd6272b494e",
+      "repo": "josedab/agenttrace",
+      "commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "title": "Bounded threshold-or-timer event batching",
+      "mechanism": "Queue events in memory and initiate a batch send when a configurable threshold is reached or a periodic timer fires, with a maximum queue size and a guard against concurrent sends.",
+      "benefit": "Offers a reusable pattern for aggregating workflow or ETL telemetry before transport.",
+      "conditions": [
+        "Requires an HttpTransport implementing sendBatch and a running process for the timer.",
+        "Callers needing shutdown delivery must coordinate flushing explicitly; stop only stops acceptance and the timer."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "Depends on the project's HttpTransport and BatchEvent types and timer APIs."
+      ],
+      "uncertainties": [
+        "Events are rejected when the queue is full or stopped.",
+        "A failed send is logged after the batch has been removed, with no requeue or retry in this implementation.",
+        "A flush invoked during an existing flush returns without waiting for it; stop does not flush despite its docstring.",
+        "Transport-level delivery guarantees are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "sdk/typescript/src/transport/batch.ts",
+          "anchor": "if (this.queue.length >= this.maxQueueSize) {\n      console.warn('Event queue is full, dropping event');",
+          "claim": "The queue rejects new events at its configured capacity.",
+          "kind": "implementation",
+          "start_line": 45,
+          "end_line": 46,
+          "source_sha256": "823cfa872180d06e1ad40e95192938eb9017e39079bb423c34079ab0879d89b2",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/typescript/src/transport/batch.ts#L45-L46"
+        },
+        {
+          "path": "sdk/typescript/src/transport/batch.ts",
+          "anchor": "if (this.queue.length >= this.flushAt) {\n      this.flush();",
+          "claim": "Reaching the threshold triggers a flush.",
+          "kind": "implementation",
+          "start_line": 53,
+          "end_line": 54,
+          "source_sha256": "823cfa872180d06e1ad40e95192938eb9017e39079bb423c34079ab0879d89b2",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/typescript/src/transport/batch.ts#L53-L54"
+        },
+        {
+          "path": "sdk/typescript/src/transport/batch.ts",
+          "anchor": "this.flushTimer = setInterval(() => {\n      if (this.queue.length > 0 && !this.flushing) {",
+          "claim": "A timer also initiates flushing when pending events exist and no send is in progress.",
+          "kind": "implementation",
+          "start_line": 102,
+          "end_line": 103,
+          "source_sha256": "823cfa872180d06e1ad40e95192938eb9017e39079bb423c34079ab0879d89b2",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/typescript/src/transport/batch.ts#L102-L103"
+        },
+        {
+          "path": "sdk/typescript/src/transport/batch.ts",
+          "anchor": "const batch = this.queue.splice(0, this.queue.length);\n\n    try {\n      await this.transport.sendBatch(batch);\n    } catch (error) {\n      console.error('Error sending batch:', error);",
+          "claim": "The batch is removed before sending, and a send failure is logged without requeueing.",
+          "kind": "implementation",
+          "start_line": 71,
+          "end_line": 76,
+          "source_sha256": "823cfa872180d06e1ad40e95192938eb9017e39079bb423c34079ab0879d89b2",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/typescript/src/transport/batch.ts#L71-L76"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "josedab-agenttrace-typescript-bounded-batch-queue",
+      "key": "b4b02d247360cfd6272b494e",
+      "source_ids": [
+        "josedab-agenttrace-typescript-bounded-batch-queue"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "cf8ac220f1fcd0605f9c4d02",
+      "repo": "riponcm/projectmem",
+      "commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "title": "Surface file-specific lessons before edits",
+      "mechanism": "A pre-tool hook extracts edited paths, finds their project memory, and injects matching open issues, failed or partial attempts, and active decisions as additional context. It limits displayed entries and suppresses unchanged reports per session, agent, and file; session-start and post-compaction events reset suppression.",
+      "benefit": "Provides relevant prior context at the point of editing without requiring a separate memory search.",
+      "conditions": [
+        "A caller must invoke the hook with a compatible payload and provide a project .projectmem/events.jsonl file.",
+        "Useful results depend on events citing files or mentioning paths in summaries."
+      ],
+      "baggage": [
+        "The supplied repository metadata identifies the license as MIT.",
+        "The supplied hook uses Python standard-library modules and a hook-specific JSON output format."
+      ],
+      "uncertainties": [
+        "Hook installation and event capture are not shown.",
+        "Malformed JSONL records are skipped; other exceptions are caught by main, so failures can result in no context.",
+        "Suppression falls back to reporting when marker storage fails; CRC32 marker names can collide.",
+        "The hook supplies context rather than enforcing an edit policy."
+      ],
+      "evidence": [
+        {
+          "path": "src/projectmem/edit_hook.py",
+          "anchor": "PATCH_FILE_HEADER = re.compile(\n    r\"^\\*\\*\\* (?:Update File|Add File|Delete File|Move to): (.+)$\", re.MULTILINE\n)",
+          "claim": "Patch headers are recognized as edited paths.",
+          "kind": "implementation",
+          "start_line": 16,
+          "end_line": 18,
+          "source_sha256": "fe1be0b70d811b28303e5db994e323fe75a8cb30bbaf675f6f5ffa5f0cbedd0d",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/edit_hook.py#L16-L18"
+        },
+        {
+          "path": "src/projectmem/edit_hook.py",
+          "anchor": "if relative in files or (relative in mention_text and mentioned.search(mention_text)):\n                found[kind].append(event)",
+          "claim": "Lessons are matched by cited file or bounded summary mention.",
+          "kind": "implementation",
+          "start_line": 98,
+          "end_line": 99,
+          "source_sha256": "fe1be0b70d811b28303e5db994e323fe75a8cb30bbaf675f6f5ffa5f0cbedd0d",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/edit_hook.py#L98-L99"
+        },
+        {
+          "path": "src/projectmem/edit_hook.py",
+          "anchor": "if marker.is_file() and marker.read_text(encoding=\"utf-8\") == report:\n            return False",
+          "claim": "An unchanged report is suppressed when its marker matches.",
+          "kind": "implementation",
+          "start_line": 239,
+          "end_line": 240,
+          "source_sha256": "fe1be0b70d811b28303e5db994e323fe75a8cb30bbaf675f6f5ffa5f0cbedd0d",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/edit_hook.py#L239-L240"
+        },
+        {
+          "path": "src/projectmem/edit_hook.py",
+          "anchor": "\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": context}",
+          "claim": "The hook returns lessons as pre-tool additional context.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "fe1be0b70d811b28303e5db994e323fe75a8cb30bbaf675f6f5ffa5f0cbedd0d",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/edit_hook.py#L303-L303"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "riponcm-projectmem-edit-hook-lessons",
+      "key": "cf8ac220f1fcd0605f9c4d02",
+      "source_ids": [
+        "riponcm-projectmem-edit-hook-lessons"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "071108e10faf9641d8012b48",
+      "repo": "riponcm/projectmem",
+      "commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "title": "Flag file-linked memory for review using Git history",
+      "mechanism": "For live decisions, fixes, and notes with usable locations, the detector retrieves commit times once per cited file and counts commits after each event. It flags memories at a configurable threshold, defaulting to three commits, or when the cited file is missing. Precheck can restrict the scan to the files under review and present flags for human confirmation or supersession.",
+      "benefit": "Makes potentially outdated project knowledge visible without automatically deleting or down-ranking it.",
+      "conditions": [
+        "Events need usable file locations and timestamps; commit-based judgments require accessible Git history.",
+        "Precheck requires a project memory directory and readable events."
+      ],
+      "baggage": [
+        "The supplied repository metadata identifies the license as MIT.",
+        "The detector depends on Git and projectmem model and storage modules; precheck also imports Typer."
+      ],
+      "uncertainties": [
+        "Git errors or a five-second timeout produce no commit-based judgment for the affected file.",
+        "The detector uses event locations, not the full files list, to select files for this check.",
+        "A commit-count threshold is a drift heuristic, not proof that a memory is wrong; renamed files may appear missing.",
+        "Precheck suppresses staleness-check exceptions, so absence of a warning does not establish freshness."
+      ],
+      "evidence": [
+        {
+          "path": "src/projectmem/staleness.py",
+          "anchor": "STALE_COMMIT_THRESHOLD = 3",
+          "claim": "The default staleness threshold is three commits.",
+          "kind": "implementation",
+          "start_line": 33,
+          "end_line": 33,
+          "source_sha256": "6e334a942d48e44a9a2919e4cd75ef717f15412e7229aac9e3de0da4ec9a80f6",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/staleness.py#L33-L33"
+        },
+        {
+          "path": "src/projectmem/staleness.py",
+          "anchor": "if event.type not in _STALE_CHECKED_TYPES or event.id in retired:\n            continue",
+          "claim": "The detector excludes unsupported event types and superseded events.",
+          "kind": "implementation",
+          "start_line": 299,
+          "end_line": 300,
+          "source_sha256": "6e334a942d48e44a9a2919e4cd75ef717f15412e7229aac9e3de0da4ec9a80f6",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/staleness.py#L299-L300"
+        },
+        {
+          "path": "src/projectmem/staleness.py",
+          "anchor": "history[file_path] = commit_times(\n            file_path, root_path, since_iso=oldest.get(file_path) or None\n        )",
+          "claim": "History is fetched per file, bounded by the oldest relevant event.",
+          "kind": "implementation",
+          "start_line": 332,
+          "end_line": 334,
+          "source_sha256": "6e334a942d48e44a9a2919e4cd75ef717f15412e7229aac9e3de0da4ec9a80f6",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/staleness.py#L332-L334"
+        },
+        {
+          "path": "src/projectmem/staleness.py",
+          "anchor": "if times is None:\n            continue  # git could not answer; \"cannot judge\" is not \"stale\"",
+          "claim": "An unavailable Git answer does not become a stale flag.",
+          "kind": "implementation",
+          "start_line": 343,
+          "end_line": 344,
+          "source_sha256": "6e334a942d48e44a9a2919e4cd75ef717f15412e7229aac9e3de0da4ec9a80f6",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/staleness.py#L343-L344"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "riponcm-projectmem-stale-memory-review",
+      "key": "071108e10faf9641d8012b48",
+      "source_ids": [
+        "riponcm-projectmem-stale-memory-review"
+      ],
+      "first_seen": "2026-12-03T19:06:35+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "ce0c4626f333098592dad98b",
+      "repo": "RingKoAI/ringko-harness",
+      "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+      "title": "Platform-aware workspace write sandbox",
+      "mechanism": "Canonicalizes write targets through existing ancestors, checks them against writable roots, and wraps child processes using a platform-specific runner. Restricted process execution fails when no runner is available; an optional approved-write exception is scoped to an exact canonical target.",
+      "benefit": "Offers a reusable boundary for limiting filesystem effects of workflow or SDLC tool execution.",
+      "conditions": [
+        "Direct file operations must call assertWrite; child processes must be launched through the wrapper.",
+        "Restricted process execution requires an available platform runner. Linux detection uses Bun and bubblewrap; macOS uses sandbox-exec; Windows uses repository-specific ACL helpers.",
+        "Danger-full-access bypasses these restrictions. On Windows, writable roots can degrade to read-only when labeling fails."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency and platform-runner licenses are not supplied.",
+        "Depends on Bun, platform facilities, and internal sandbox, environment, shell, and Windows helper modules."
+      ],
+      "uncertainties": [
+        "The supplied source labels Windows enforcement partial; the helper implementation and full security properties are not supplied.",
+        "Path checks alone do not establish protection against filesystem changes between checking and use, or network isolation."
+      ],
+      "evidence": [
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
+          "claim": "An approved-write exception requires the exact canonical target and explicit configuration.",
+          "kind": "implementation",
+          "start_line": 167,
+          "end_line": 167,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L167-L167"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (!this.writable(target)) throw new SandboxDeniedError(`Write outside the workspace is denied:",
+          "claim": "The direct-write check denies targets outside writable roots.",
+          "kind": "implementation",
+          "start_line": 172,
+          "end_line": 172,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L172-L172"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (this.runner === \"none\") {\n      throw new SandboxUnavailableError(",
+          "claim": "Restricted process wrapping fails when no runner is available.",
+          "kind": "implementation",
+          "start_line": 202,
+          "end_line": 203,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L202-L203"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "this.enforcement = mode === \"danger-full-access\" ? \"none\" : this.runner === \"none\" ? \"none\" : this.runner === \"windows-acl\" ? \"partial\" : \"full\";",
+          "claim": "The implementation reports Windows ACL enforcement as partial and unrestricted mode as none.",
+          "kind": "implementation",
+          "start_line": 154,
+          "end_line": 154,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L154-L154"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
+      "key": "ce0c4626f333098592dad98b",
+      "source_ids": [
+        "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
+        "ringko-harness-platform-process-sandbox"
+      ],
+      "first_seen": "2026-12-03T21:09:14+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "cca02b5d5e24eb1e5e66398e",
+      "repo": "RingKoAI/ringko-harness",
+      "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+      "title": "Locked append-only session log with torn-tail recovery",
+      "mechanism": "Buffers sequenced events in memory, lazily creates an exclusive log, and flushes with fsync. A writer reopening an existing log acquires a lock, rereads committed events, and truncates a detected incomplete final line before appending.",
+      "benefit": "Provides a reusable local persistence pattern for resumable workflow histories without rewriting committed events.",
+      "conditions": [
+        "Consumers must flush or close to persist buffered events; reads parse the whole log.",
+        "Writing requires filesystem access and the repository's lock, format, path, and type modules.",
+        "A write failure poisons the handle; recovery requires reopening rather than retrying the buffered prefix."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+        "Uses synchronous Node filesystem operations and holds a writer lock while the handle is open."
+      ],
+      "uncertainties": [
+        "The supplied files do not show lock semantics or the parser's torn-tail detection rules.",
+        "Partial-write handling and crash durability beyond the shown fsync calls are not established."
+      ],
+      "evidence": [
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "this.lock = acquireLock(sessionLockPath(this.dir));\n    try {\n      this.adoptLog();",
+          "claim": "An existing writer acquires the lock before adopting the log.",
+          "kind": "implementation",
+          "start_line": 250,
+          "end_line": 252,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L250-L252"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
+          "claim": "A parser-reported torn tail is truncated to the last complete line.",
+          "kind": "implementation",
+          "start_line": 281,
+          "end_line": 283,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L281-L283"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "for (const line of this.buffer) writeSync(this.fd, line);\n      this.buffer.length = 0;\n      fsyncSync(this.fd);",
+          "claim": "Flush writes buffered lines and invokes fsync.",
+          "kind": "implementation",
+          "start_line": 350,
+          "end_line": 352,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L350-L352"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "if (this.writeFailure !== undefined) throw this.writeFailure;",
+          "claim": "A recorded write failure prevents subsequent operations that assert the handle is open.",
+          "kind": "implementation",
+          "start_line": 388,
+          "end_line": 388,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L388-L388"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "RingKoAI/ringko-harness:locked-append-session-log",
+      "key": "cca02b5d5e24eb1e5e66398e",
+      "source_ids": [
+        "RingKoAI/ringko-harness:locked-append-session-log",
+        "ringko-harness-session-append-recovery"
+      ],
+      "first_seen": "2026-12-03T21:09:14+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "4b821144ed97de539b3e8f54",
+      "repo": "apache/airflow",
+      "commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
+      "title": "Detect workflow cycles without hydrating graph objects",
+      "mechanism": "An iterative depth-first traversal uses a node-ID list, a downstream-edge callback, and three visitation states. An edge to an in-progress node returns the ID of the node whose edge closes a cycle; an acyclic traversal returns None.",
+      "benefit": "Can validate serialized workflow graphs without constructing node objects, while avoiding Python recursion-depth limits on long chains.",
+      "conditions": [
+        "Supply every node ID to cover disconnected components and a downstream callback that can be called repeatedly and returns consistent edges.",
+        "The graph and callback results must permit traversal to finish."
+      ],
+      "baggage": [
+        "The supplied source is Apache-2.0 licensed and uses Python standard-library collections and typing."
+      ],
+      "uncertainties": [
+        "Callback exceptions propagate, and the result identifies a closing-edge source rather than the full cycle.",
+        "The implementation rescans a node's downstream edges when returning from children; performance depends on graph shape and callback cost.",
+        "No integration or runtime behavior beyond the supplied source was verified."
+      ],
+      "evidence": [
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "The graph is described by callbacks rather than by node objects so that callers\n    holding a serialized Dag can answer from raw data without hydrating it.",
+          "claim": "The callback interface supports working from serialized DAG data.",
+          "kind": "implementation",
+          "start_line": 38,
+          "end_line": 39,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L38-L39"
+        },
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+          "claim": "Traversal is iterative to avoid recursion-depth limits.",
+          "kind": "implementation",
+          "start_line": 52,
+          "end_line": 53,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L52-L53"
+        },
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
+          "claim": "An edge to an in-progress node returns the current node ID.",
+          "kind": "implementation",
+          "start_line": 61,
+          "end_line": 62,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L61-L62"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "apache-airflow-dagnode-callback-cycle-detection",
+      "key": "4b821144ed97de539b3e8f54",
+      "source_ids": [
+        "apache-airflow-dagnode-callback-cycle-detection",
+        "apache-airflow-iterative-callback-cycle-detection"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "2447eb9013adef972f5801f4",
+      "repo": "apache/airflow",
+      "commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
+      "title": "Discover and validate installed provider metadata",
+      "mechanism": "Discovery scans a named package entry-point group, canonicalizes distribution names, optionally skips incompatible distributions, loads provider metadata, validates it against a supplied schema, and registers accepted metadata with its version and documentation URL.",
+      "benefit": "Provides an extensibility pattern that can continue past individual providers with schema-invalid or missing package-name metadata.",
+      "conditions": [
+        "Providers must expose the expected entry point and return metadata accepted by the supplied validator.",
+        "The metadata package-name must be present and match the canonicalized distribution name.",
+        "Entry-point code must be trusted: discovery loads and calls it."
+      ],
+      "baggage": [
+        "The supplied source is Apache-2.0 licensed.",
+        "The implementation uses packaging, jsonschema, an internal entry-point helper, and a provider-info schema resource."
+      ],
+      "uncertainties": [
+        "Only jsonschema ValidationError is caught around validation; entry-point loading errors, schema errors, and package-name mismatches can interrupt discovery.",
+        "Existing provider dictionary entries are skipped; behavior of the internal entry-point helper is not supplied.",
+        "No provider packages or runtime behavior were verified."
+      ],
+      "evidence": [
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "for entry_point, dist in entry_points_with_dist(\"apache_airflow_provider\"):",
+          "claim": "Discovery scans the named provider entry-point group.",
+          "kind": "implementation",
+          "start_line": 250,
+          "end_line": 250,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L250-L250"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)\n        except jsonschema.ValidationError:",
+          "claim": "Discovery executes the entry point and catches schema-validation failures.",
+          "kind": "implementation",
+          "start_line": 261,
+          "end_line": 264,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L261-L264"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "if package_name != provider_info_package_name:\n            raise ValueError(",
+          "claim": "A distribution and provider metadata name mismatch raises an error.",
+          "kind": "implementation",
+          "start_line": 285,
+          "end_line": 286,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L285-L286"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "provider_info[\"documentation-url\"] = documentation_url",
+          "claim": "Discovery adds the distribution's documentation URL to provider metadata.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L303-L303"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "apache-airflow-schema-validated-provider-discovery",
+      "key": "2447eb9013adef972f5801f4",
+      "source_ids": [
+        "apache-airflow-schema-validated-provider-discovery"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "a93a04547e03995aebafc35a",
+      "repo": "kestra-io/kestra",
+      "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+      "title": "Deterministic dependency graph layout",
+      "mechanism": "Computes left-to-right node positions using predecessor ranks, priority and barycenter ordering, with optional nodes in a leading column. It filters invalid edges and breaks ranking deadlocks deterministically when cycles occur.",
+      "benefit": "Provides reusable positioning logic for workflow dependency visualizations, including graphs that contain cycles.",
+      "conditions": [
+        "Callers provide node IDs, edges, column and row gaps, and optionally priority and own-column callbacks.",
+        "Stable output requires stable node IDs and callback results."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0.",
+        "The implementation is TypeScript and uses JavaScript Map and Set."
+      ],
+      "uncertainties": [
+        "Cycles are broken for layout rather than reported as errors; the resulting ranks need not represent every dependency.",
+        "If every node is selected for its own column, the leading-column selection is disabled.",
+        "Edge deduplication joins source and target with a space, so IDs containing spaces can produce key collisions.",
+        "No rendering integration, performance limits, or tests are supplied."
+      ],
+      "evidence": [
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const ids = [...new Set(nodeIDs)].sort()\n    const known = new Set(ids)",
+          "claim": "Node IDs are deduplicated and sorted before layout.",
+          "kind": "implementation",
+          "start_line": 28,
+          "end_line": 29,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L28-L29"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": ".filter((edge) => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target)\n                .filter((edge) => !closesPinnedCycle(edge))",
+          "claim": "Unknown endpoints, self-edges, and edges identified as closing pinned-node cycles are excluded from ranking links.",
+          "kind": "implementation",
+          "start_line": 59,
+          "end_line": 60,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L59-L60"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const wave = ready.length ? ready : [pending[0]]",
+          "claim": "When no pending node is ready, ranking proceeds from the first pending ID instead of stalling.",
+          "kind": "implementation",
+          "start_line": 79,
+          "end_line": 79,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L79-L79"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b)",
+          "claim": "Later columns are ordered by priority, predecessor barycenter, and ID.",
+          "kind": "implementation",
+          "start_line": 108,
+          "end_line": 108,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L108-L108"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "kestra-io-kestra-dag-layout-longest-path",
+      "key": "a93a04547e03995aebafc35a",
+      "source_ids": [
+        "kestra-io-kestra-dag-layout-longest-path",
+        "kestra-io-kestra-deterministic-dag-layout"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "d600f27fc9e2111c92d0617b",
+      "repo": "kestra-io/kestra",
+      "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+      "title": "MCP tool workflow creation starter",
+      "mechanism": "Builds a starter flow YAML with a string input, greeting output, and MCP tool trigger, then passes it to the flow creation route as blueprint query data. A separate computed value exposes whether creation is allowed by the UI's edition or user-action check.",
+      "benefit": "Offers a starting pattern for creating a workflow exposed as an MCP tool.",
+      "conditions": [
+        "The consuming application needs the flow creation route and support for the referenced blueprint and trigger.",
+        "The server ID comes from the route, defaulting to \"default\"; a tenant route parameter is forwarded when present.",
+        "Callers must use the exposed permission value appropriately; createToolFlow itself does not check it."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0.",
+        "The implementation depends on Vue, Vue Router, application stores and models, and Kestra flow and trigger types."
+      ],
+      "uncertainties": [
+        "The supplied source does not establish backend authorization, blueprint consumption, or MCP trigger runtime behavior.",
+        "The server ID is interpolated into YAML without visible escaping; unusual values could affect the generated YAML."
+      ],
+      "evidence": [
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world",
+          "claim": "The starter YAML declares an MCP tool trigger.",
+          "kind": "implementation",
+          "start_line": 31,
+          "end_line": 32,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L31-L32"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "isOSS.value || Boolean(authStore.user?.hasAnyAction?.(resource.FLOW, action.CREATE))",
+          "claim": "The UI permission value permits OSS edition or a user with the flow-create action.",
+          "kind": "implementation",
+          "start_line": 46,
+          "end_line": 46,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L46-L46"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId),",
+          "claim": "Navigation supplies the blueprint ID and generated starter YAML as query values.",
+          "kind": "implementation",
+          "start_line": 54,
+          "end_line": 55,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L54-L55"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
+          "claim": "The route ID selects the server, with a default when absent.",
+          "kind": "implementation",
+          "start_line": 50,
+          "end_line": 50,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L50-L50"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "kestra-io-kestra-mcp-tool-flow-starter",
+      "key": "d600f27fc9e2111c92d0617b",
+      "source_ids": [
+        "kestra-io-kestra-mcp-tool-flow-starter"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "0df28fee1c46578dd5092fe9",
+      "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+      "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "title": "Shell-aware managed PATH block",
+      "mechanism": "Select a shell startup file by shell and OS, strip an existing marker-delimited block, and append a replacement PATH block. Track startup files created by the installer and provide a migration function for an older macOS bash location.",
+      "benefit": "Provides a reusable pattern for maintaining CLI startup configuration without repeatedly appending the same managed block.",
+      "conditions": [
+        "Requires Bash, awk, writable startup files, and a correctly detected login shell.",
+        "The supplied source is truncated before the complete installation flow; invocation and downstream uninstall behavior are not shown."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "Modifies shell startup files and invokes npm at shell startup when npm is available."
+      ],
+      "uncertainties": [
+        "If a begin marker has no matching end marker, the stripping logic skips the remaining lines.",
+        "Rewriting with cat is not atomic; an interruption or write failure can leave a partial file.",
+        "The visible install_shell_block function does not itself back up the selected file; an earlier backup call may exist outside the supplied excerpt.",
+        "Created-file tracking does not establish that an uninstall implementation is present or correct."
+      ],
+      "evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "detect_shell_rc() {\n  local kind os; kind=\"$(detect_shell_kind)\"; os=\"$(detect_os)\"",
+          "claim": "Startup-file selection uses detected shell and OS.",
+          "kind": "implementation",
+          "start_line": 270,
+          "end_line": 271,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L270-L271"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "skip { if (line == e) skip = 0; next }\n    line == b { skip = 1; if (pend > 0) pend--; next }",
+          "claim": "The stripping function skips content between exact marker lines; a missing end marker leaves it skipping to end of file.",
+          "kind": "implementation",
+          "start_line": 405,
+          "end_line": 406,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L405-L406"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "[[ -e \"$rc\" ]] || record_created \"$rc\"\n  touch \"$rc\"",
+          "claim": "The installer records a startup file when it does not already exist.",
+          "kind": "implementation",
+          "start_line": 453,
+          "end_line": 454,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L453-L454"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "strip_block \"$rc\" >\"$tmp\"\n    cat \"$tmp\" >\"$rc\"",
+          "claim": "An existing managed block is stripped through a temporary file and the startup file is rewritten in place.",
+          "kind": "implementation",
+          "start_line": 458,
+          "end_line": 459,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L458-L459"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block",
+      "key": "0df28fee1c46578dd5092fe9",
+      "source_ids": [
+        "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "571c173ecc99cbf76238fe8c",
+      "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+      "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "title": "Best-effort optional dependency bootstrap",
+      "mechanism": "Check for fzf on PATH or in the local bin directory; if absent, attempt a platform-specific release download, then brew or winget. Temporarily disable strict error handling around this optional step and restore it afterward.",
+      "benefit": "Offers a pattern for attempting to provision an enhanced CLI dependency without making its availability a mandatory installation gate.",
+      "conditions": [
+        "Direct installation requires a supported OS and architecture, curl or wget, network access, writable local storage, and an appropriate archive extractor.",
+        "Package-manager fallbacks require brew or winget.",
+        "The source comments describe a numeric-menu fallback, but the menu implementation is not supplied."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT; fzf and any package managers are separate dependencies with their own licensing and operational requirements.",
+        "The download uses the latest release tag when available and a fallback tag otherwise; the shown code does not verify a checksum or signature.",
+        "On MINGW, MSYS, or CYGWIN, curl is invoked with --ssl-no-revoke."
+      ],
+      "uncertainties": [
+        "Unsupported platforms, download or extraction errors, or failed package-manager installation can leave fzf unavailable.",
+        "The supplied excerpt does not establish the behavior of the application when fzf is unavailable."
+      ],
+      "evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "readonly FZF_FALLBACK_TAG=\"v0.73.1\"",
+          "claim": "The bootstrap has a fixed fallback release tag.",
+          "kind": "implementation",
+          "start_line": 75,
+          "end_line": 75,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L75-L75"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "url=\"https://github.com/junegunn/fzf/releases/download/${tag}/fzf-${ver}-${os}_${arch}.${ext}\"",
+          "claim": "The direct-download URL is constructed from the selected release, OS, architecture, and archive type.",
+          "kind": "implementation",
+          "start_line": 133,
+          "end_line": 133,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L133-L133"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "case \"$(uname -s 2>/dev/null)\" in MINGW*|MSYS*|CYGWIN*) norevoke=(--ssl-no-revoke) ;; esac",
+          "claim": "The curl download path disables certificate revocation checks on the listed Windows-like environments.",
+          "kind": "implementation",
+          "start_line": 115,
+          "end_line": 115,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L115-L115"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "ensure_fzf() {\n  trap - ERR\n  set +e\n  _ensure_fzf\n  set -Eeuo pipefail",
+          "claim": "The wrapper disables the ERR trap and errexit for the optional dependency step, then restores strict shell options.",
+          "kind": "implementation",
+          "start_line": 214,
+          "end_line": 218,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L214-L218"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap",
+      "key": "571c173ecc99cbf76238fe8c",
+      "source_ids": [
+        "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "7c2b89638fff84e86edcca1a",
+      "repo": "stanfordnlp/dspy",
+      "commit": "8dd43e89d18635949493b1fe3adb2c9f0e7137e2",
+      "title": "Parallel module batching with failure and straggler controls",
+      "mechanism": "Module.batch converts dictionaries or selected Example inputs into module/input pairs and delegates execution to Parallel, passing through thread, error, timeout and straggler settings.",
+      "benefit": "Offers a batch-processing interface that can be applied to repeated workflow or ETL-style module calls.",
+      "conditions": [
+        "Inputs must be dictionaries or DSPy Examples; for Examples, inputs must be selected with with_inputs().",
+        "The module's callable behavior must accept the resulting keyword arguments."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT; dependency licenses are not supplied.",
+        "Depends on DSPy's Parallel executor and Example types."
+      ],
+      "uncertainties": [
+        "The supplied implementation delegates to Parallel; its implementation is not supplied, so ordering, cancellation and failure behavior cannot be independently verified here.",
+        "The batch docstring describes timeout-based straggler resubmission; callers should consider side effects if a task can be executed more than once."
+      ],
+      "evidence": [
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "Run the module in parallel and return results in input order.",
+          "claim": "The batch docstring describes parallel execution and input-ordered results.",
+          "kind": "docs",
+          "start_line": 284,
+          "end_line": 284,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L284-L284"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "timeout: Seconds before a straggler task is resubmitted. Set to 0 to disable.",
+          "claim": "The batch docstring describes timeout-based straggler resubmission.",
+          "kind": "docs",
+          "start_line": 295,
+          "end_line": 295,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L295-L295"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
+          "claim": "Batch constructs module/input pairs from dictionaries or Example inputs.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L303-L303"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "parallel = Parallel(\n            num_threads=num_threads,\n            max_errors=max_errors,",
+          "claim": "Batch delegates execution to Parallel with configurable thread and error limits.",
+          "kind": "implementation",
+          "start_line": 304,
+          "end_line": 306,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L304-L306"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "stanfordnlp-dspy-module-parallel-batch-wrapper",
+      "key": "7c2b89638fff84e86edcca1a",
+      "source_ids": [
+        "stanfordnlp-dspy-module-parallel-batch",
+        "stanfordnlp-dspy-module-parallel-batch-wrapper"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "e401c151ce8ed4f052ff6024",
+      "repo": "pantsbuild/pants",
+      "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "title": "Incremental dependency-graph invalidation",
+      "mechanism": "Clear started nodes selected as invalidation roots, remove their outgoing edges, and mark transitive dependents dirty while retaining their edges for possible cleaning. Retry a node request after an invalidation error.",
+      "benefit": "Provides a reusable basis for incrementally recomputing affected workflow or build nodes rather than clearing the entire graph.",
+      "conditions": [
+        "Dependencies must be represented as graph edges from a dependent to its dependency.",
+        "Nodes must expose started, running and restartable state, plus clear and dirty operations."
+      ],
+      "baggage": [
+        "The supplied source carries an Apache-2.0 license header.",
+        "The implementation depends on Pants graph types, petgraph, Tokio and a task executor."
+      ],
+      "uncertainties": [
+        "The supplied file does not show Entry cleaning internals or establish when a dirty value can be reused.",
+        "Traversal stops through a running non-restartable node; suitability depends on the caller's restart semantics.",
+        "Repeated invalidation can cause repeated delayed retries; no retry limit is visible in the supplied code."
+      ],
+      "evidence": [
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "if predicate(node) && self.unsafe_entry_for_id(entry_id).is_started()",
+          "claim": "Only matching entries that have started are collected as invalidation roots.",
+          "kind": "implementation",
+          "start_line": 275,
+          "end_line": 275,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L275-L275"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "!entry.node().restartable() && entry.is_running()",
+          "claim": "The transitive walk stops through running, non-restartable nodes.",
+          "kind": "implementation",
+          "start_line": 292,
+          "end_line": 292,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L292-L292"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "Dirty transitive entries, but do not yet clear their output edges.",
+          "claim": "The implementation marks transitive entries dirty while initially preserving their outgoing edges.",
+          "kind": "implementation",
+          "start_line": 323,
+          "end_line": 323,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L323-L323"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "if err == N::Error::invalidated()",
+          "claim": "Invalidation errors trigger the retry branch in node retrieval.",
+          "kind": "implementation",
+          "start_line": 535,
+          "end_line": 535,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L535-L535"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-graph-transitive-invalidation",
+      "key": "e401c151ce8ed4f052ff6024",
+      "source_ids": [
+        "pantsbuild-pants-graph-transitive-invalidation"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "6e1c62cdd2b1c1af9b55e602",
+      "repo": "pantsbuild/pants",
+      "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "title": "Resolve-aware Protobuf import dependency inference",
+      "mechanism": "Index stripped Protobuf file names by owning target and resolve partition, retaining ambiguous owners separately. Parse imports, intersect possible owners across the importing target's resolves, and use explicit dependencies to disambiguate remaining candidates.",
+      "benefit": "Can populate SDLC dependency edges from imports while avoiding arbitrary selection among ambiguous owners.",
+      "conditions": [
+        "Targets need source paths and dependency fields, and dependency inference must be enabled.",
+        "Owners must be indexed under stripped file names and compatible resolve partitions."
+      ],
+      "baggage": [
+        "The supplied source carries an Apache-2.0 license header.",
+        "The implementation is coupled to Pants target resolution, source hydration, rule and union APIs."
+      ],
+      "uncertainties": [
+        "Import parsing is regex-based rather than a full Protobuf parser; behavior on comments and unusual syntax requires validation.",
+        "Imports with no candidate owners are skipped, and ambiguous imports may remain unresolved.",
+        "The implementation asserts that hydration yields exactly one source file."
+      ],
+      "evidence": [
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "# Remove files with ambiguous owners in each resolve.",
+          "claim": "Ambiguous names are removed from the unambiguous per-resolve mapping and retained separately.",
+          "kind": "implementation",
+          "start_line": 196,
+          "end_line": 196,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L196-L196"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "return FrozenOrderedSet(IMPORT_REGEX.findall(file_content))",
+          "claim": "Import extraction uses regex matches collected into an ordered set.",
+          "kind": "implementation",
+          "start_line": 233,
+          "end_line": 233,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L233-L233"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "owners = owners_in_resolve if owners is None else owners & owners_in_resolve",
+          "claim": "Candidates are intersected across resolve partitions.",
+          "kind": "implementation",
+          "start_line": 313,
+          "end_line": 313,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L313-L313"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "maybe_disambiguated = explicitly_provided_deps.disambiguated(ambiguous)",
+          "claim": "Explicit dependencies are consulted to resolve remaining ambiguity.",
+          "kind": "implementation",
+          "start_line": 332,
+          "end_line": 332,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L332-L332"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-protobuf-resolve-aware-inference",
+      "key": "6e1c62cdd2b1c1af9b55e602",
+      "source_ids": [
+        "pantsbuild-pants-protobuf-resolve-aware-inference"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "151ae6df5f32be1fffa02457",
+      "repo": "dexadata/dexaflow",
+      "commit": "3de9b6109b8fb67b88acd4bd85fa3b647439950b",
+      "title": "Cluster-aware batched workflow value storage",
+      "mechanism": "Store task values in Redis with a TTL. FetchMany preserves key order, using MGET for a non-cluster client and pipelined individual GETs for a Redis Cluster. Missing values are represented by the found flags.",
+      "benefit": "Provides a reusable bulk-read pattern for workflow fan-in without issuing a cross-slot MGET on a Redis Cluster.",
+      "conditions": [
+        "Requires a Redis client and a running Redis deployment.",
+        "Cluster-specific handling is selected when the supplied client is a *redis.ClusterClient.",
+        "Callers must handle missing or expired entries and choose appropriate TTLs."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "Depends on github.com/redis/go-redis/v9.",
+        "The optional binary envelope has a stated rollback compatibility constraint with older releases."
+      ],
+      "uncertainties": [
+        "The envelope encoder and decoder implementations were not supplied, so format compatibility is not independently verified.",
+        "Batching performance and deployment behavior were not measured."
+      ],
+      "evidence": [
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "if err := b.client.Set(ctx, key, data, ttl).Err(); err != nil {",
+          "claim": "Push writes through Redis SET with the supplied TTL.",
+          "kind": "implementation",
+          "start_line": 64,
+          "end_line": 64,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L64-L64"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "return b.client.MGet(ctx, keys...).Result()",
+          "claim": "The non-cluster bulk-read path uses MGET.",
+          "kind": "implementation",
+          "start_line": 120,
+          "end_line": 120,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L120-L120"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "cmds[i] = p.Get(ctx, k)",
+          "claim": "The cluster bulk-read path pipelines individual GET commands.",
+          "kind": "implementation",
+          "start_line": 125,
+          "end_line": 125,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L125-L125"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "return nil, nil, fmt.Errorf(\"decoding xcom entry: %w: %w\", ErrCorruptEntry, derr)",
+          "claim": "A decoding failure fails the batch with a corrupt-entry error.",
+          "kind": "implementation",
+          "start_line": 106,
+          "end_line": 106,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L106-L106"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dexadata-dexaflow-redis-xcom-cluster-batching",
+      "key": "151ae6df5f32be1fffa02457",
+      "source_ids": [
+        "dexadata-dexaflow-redis-xcom-cluster-batching"
+      ],
+      "first_seen": "2026-12-19T23:22:19+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "c06d62239321db6a2742c2ff",
+      "repo": "dexadata/dexaflow",
+      "commit": "3de9b6109b8fb67b88acd4bd85fa3b647439950b",
+      "title": "Compile a dbt manifest into a configured DAG spec",
+      "mechanism": "Compile checks for a DAG ID, passes manifest bytes and rendering options to Render, then assembles a DAG spec with the resulting tasks, copied connection and variable declarations, and an optional schedule.",
+      "benefit": "Provides an integration boundary for turning dbt project metadata into workflow tasks while retaining DAG-level configuration and secret declarations.",
+      "conditions": [
+        "A nonempty DAG ID is required; Render errors are returned to the caller.",
+        "The caller must supply manifest bytes and relevant metadata and rendering options.",
+        "An empty schedule produces a spec without a schedule."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "Uses the repository's internal domain package and dbt rendering implementation."
+      ],
+      "uncertainties": [
+        "Render and the runtime secret-scoping implementation were not supplied; task generation and enforcement cannot be independently verified.",
+        "Manifest validation and downstream execution behavior are not established by this file."
+      ],
+      "evidence": [
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "return domain.DAGSpec{}, fmt.Errorf(\"dbt compile: dag_id is required\")",
+          "claim": "Compile rejects an empty DAG ID.",
+          "kind": "implementation",
+          "start_line": 70,
+          "end_line": 70,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L70-L70"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "tasks, err := Render(manifestJSON, Options{",
+          "claim": "Compile delegates manifest rendering to Render.",
+          "kind": "implementation",
+          "start_line": 72,
+          "end_line": 72,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L72-L72"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "Connections: append([]string(nil), meta.Connections...),",
+          "claim": "The generated spec receives a copy of the connection declarations.",
+          "kind": "implementation",
+          "start_line": 103,
+          "end_line": 103,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L103-L103"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "Variables:   append([]string(nil), meta.Variables...),",
+          "claim": "The generated spec receives a copy of the variable declarations.",
+          "kind": "implementation",
+          "start_line": 104,
+          "end_line": 104,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L104-L104"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dexadata-dexaflow-dbt-manifest-dag-compile",
+      "key": "c06d62239321db6a2742c2ff",
+      "source_ids": [
+        "dexadata-dexaflow-dbt-manifest-dag-compile"
+      ],
+      "first_seen": "2026-12-19T23:22:19+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "9da3eb36af4f1e05cfcbf95f",
+      "repo": "0sec-labs/0security",
+      "commit": "36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48",
+      "title": "Validated, status-routed evaluation graph with replay",
+      "mechanism": "Compiles a bounded acyclic graph of checks, executes one path according to pass, fail, or inconclusive results, and returns the path, final status, skipped nodes, and topology. An optional replay validates a recorded path against the topology without rerunning checks.",
+      "benefit": "Provides a reusable pattern for conditional workflow checks and inspecting or replaying their execution paths.",
+      "conditions": [
+        "Supply 1\u201364 uniquely identified nodes with check functions; all nodes must be reachable from the first node.",
+        "Edges may route pass, fail, or inconclusive results to other nodes."
+      ],
+      "baggage": [
+        "The supplied repository metadata identifies the license as Apache-2.0.",
+        "The implementation depends on evaluation types from ./types.js."
+      ],
+      "uncertainties": [
+        "Replay validates structure and recorded results, not their authenticity or whether check implementations have changed.",
+        "Malformed graphs and incompatible replays throw; check exceptions and invalid check results become inconclusive.",
+        "No tests or integration behavior were supplied."
+      ],
+      "evidence": [
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "if (seen.size !== ids.length) throw new TypeError(`Unreachable evaluation node: ${ids.find(id => !seen.has(id))}`);",
+          "claim": "Compilation rejects nodes unreachable from the first node.",
+          "kind": "implementation",
+          "start_line": 37,
+          "end_line": 37,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L37-L37"
+        },
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "const step: EvaluationStep = replay ? replayStep(id, replay.path[path.length]) : await runCheck(node);",
+          "claim": "Replay uses recorded steps instead of invoking checks.",
+          "kind": "implementation",
+          "start_line": 77,
+          "end_line": 77,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L77-L77"
+        },
+        {
+          "path": "packages/cli/src/api/evaluation-graph.ts",
+          "anchor": "return { status, path, skipped: ids.filter(key => !visited.has(key)), topology };",
+          "claim": "The result includes final status, path, skipped nodes, and topology.",
+          "kind": "implementation",
+          "start_line": 84,
+          "end_line": 84,
+          "source_sha256": "5cbae8613a729ac6021c7191c679eb43de99e381a3008917712cb05faf7739be",
+          "url": "https://github.com/0sec-labs/0security/blob/36ddd6fac510fc7a1d9d3ec84a0bb493e0a0db48/packages/cli/src/api/evaluation-graph.ts#L84-L84"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-evaluation-graph",
+      "key": "9da3eb36af4f1e05cfcbf95f",
+      "source_ids": [
+        "0sec-labs-0security-evaluation-graph"
+      ],
+      "first_seen": "2026-12-19T23:34:14+00:00",
+      "last_seen": "2026-12-19T23:34:14+00:00"
+    },
+    {
+      "id": "0c6d7ea2b735c35e16c19a85",
+      "repo": "0sec-labs/0security",
+      "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+      "title": "Pytest CLI configuration and evaluation fixture",
+      "mechanism": "A pytest plugin registers a CLI option, an ini setting and an evaluation marker. It configures the package when a CLI command is supplied and exposes a fixture that returns a client using that command or the default client.",
+      "benefit": "Offers a reusable way to configure and select CLI-backed evaluation tests within pytest.",
+      "conditions": [
+        "Requires pytest and an installed or otherwise loaded plugin.",
+        "A usable CLI and client configuration are needed to run CLI-backed evaluations."
+      ],
+      "baggage": [
+        "Supplied repository license: Apache-2.0.",
+        "Depends on pytest and the zerosecurity Python client and CLI."
+      ],
+      "uncertainties": [
+        "The supplied file does not show client execution, subprocess error handling or the default client's resolution behavior.",
+        "The module docstring describes entry-point loading, but packaging metadata was not supplied to verify registration."
+      ],
+      "evidence": [
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "value = config.getoption(\"zerosecurity_cli\", default=None) or config.getini(\"zerosecurity_cli\")",
+          "claim": "The command-line option takes precedence over the ini setting when it is nonempty.",
+          "kind": "implementation",
+          "start_line": 30,
+          "end_line": 30,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L30-L30"
+        },
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "config.addinivalue_line(\"markers\", \"zerosecurity: an eval test that runs the 0security CLI\")",
+          "claim": "The plugin registers an evaluation marker.",
+          "kind": "implementation",
+          "start_line": 35,
+          "end_line": 35,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L35-L35"
+        },
+        {
+          "path": "packages/python/src/zerosecurity/pytest_plugin.py",
+          "anchor": "return Client(cli) if cli else zerosecurity.default_client()",
+          "claim": "The fixture selects an explicitly configured client or the default client.",
+          "kind": "implementation",
+          "start_line": 45,
+          "end_line": 45,
+          "source_sha256": "545649d3657bfd4bd90a6953b1f7a03ce39d5b0a680a1c6ecd03c56c27bf6922",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/python/src/zerosecurity/pytest_plugin.py#L45-L45"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-pytest-eval-integration",
+      "key": "0c6d7ea2b735c35e16c19a85",
+      "source_ids": [
+        "0sec-labs-0security-pytest-cli-fixture",
+        "0sec-labs-0security-pytest-eval-integration"
+      ],
+      "first_seen": "2026-12-19T23:34:14+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "55946ca8c401fa5c9df2837d",
+      "repo": "koralium/flowtide",
+      "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+      "title": "Automatically lay out a streaming topology",
+      "mechanism": "A React component builds a left-to-right Dagre graph from supplied nodes and edges, converts its coordinates into React Flow nodes, and renders animated straight edges. It recomputes the layout when the node or edge props change.",
+      "benefit": "Provides a reusable visual topology for inspecting a stream and passing node metrics to a custom renderer.",
+      "conditions": [
+        "Supply node IDs, display names and metric fields, plus source and target edge IDs.",
+        "Integrate React, Dagre, React Flow and the custom node renderer."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; third-party dependency licenses are not established by the supplied files.",
+        "Layout assumes fixed 500-by-100 node dimensions, which may not match rendered node sizes.",
+        "Edge IDs are constructed from endpoint pairs, so parallel edges with the same endpoints receive the same ID."
+      ],
+      "uncertainties": [
+        "The supplied source does not show how the custom renderer displays metrics.",
+        "There is no visible validation or error handling for malformed topology data."
+      ],
+      "evidence": [
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "dagreGraph.setGraph({ rankdir: \"LR\" });",
+          "claim": "The layout is configured left to right.",
+          "kind": "implementation",
+          "start_line": 52,
+          "end_line": 52,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L52-L52"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "x: nodeWithPosition.x - nodeWidth / 2,\n                    y: nodeWithPosition.y - nodeHeight / 2,",
+          "claim": "Dagre coordinates are adjusted by half the fixed node dimensions.",
+          "kind": "implementation",
+          "start_line": 80,
+          "end_line": 81,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L80-L81"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+          "anchor": "id: `${edge.source}-${edge.target}`,\n                source: edge.source,\n                target: edge.target,",
+          "claim": "Edge IDs are derived from source and target IDs.",
+          "kind": "implementation",
+          "start_line": 93,
+          "end_line": 95,
+          "source_sha256": "11d180d48219a7e53a0571ed3c8c22bab098a997a5d6a9a0a754703b67bbad53",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx#L93-L95"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "koralium-flowtide-stream-graph-layout",
+      "key": "55946ca8c401fa5c9df2837d",
+      "source_ids": [
+        "koralium-flowtide-stream-graph-layout"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "efa7e09089b87783d698a0f7",
+      "repo": "koralium/flowtide",
+      "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+      "title": "Chart the aggregate event-processing rate",
+      "mechanism": "A component obtains a selected timespan, requests a Prometheus range query summing the one-second rate of the events-processed counter at a five-second step, converts the result to chart data, and renders a time chart.",
+      "benefit": "Provides a reusable time-series view of aggregate event-processing throughput.",
+      "conditions": [
+        "A compatible query backend must expose the flowtide_events_processed_total metric.",
+        "The range-query, timespan, chart-data and time-chart components must be available."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0; dependency licensing is not established by the supplied files.",
+        "The query uses a fixed one-second rate window and five-second step rather than deriving them from the selected timespan."
+      ],
+      "uncertainties": [
+        "The supplied file does not establish query error handling, loading behavior or backend configuration.",
+        "Metric labels and the behavior of the imported hooks and chart are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+          "anchor": "usePromRangeQuery(\"sum(rate(flowtide_events_processed_total[1s]))\", timespan.start, timespan.end, \"5s\")",
+          "claim": "The component requests an aggregate rate over the selected timespan with a five-second step.",
+          "kind": "implementation",
+          "start_line": 11,
+          "end_line": 11,
+          "source_sha256": "4e9c88b10743c5a6c6ee65e8b88fa2df2076f7e1c2c9b0c78b3fbad74c0845d3",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx#L11-L11"
+        },
+        {
+          "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+          "anchor": "<TimeChart height={200} width={\"100%\"} datasets={chartJsDataResult.result as any} />",
+          "claim": "The converted result is passed to a time-chart component.",
+          "kind": "implementation",
+          "start_line": 17,
+          "end_line": 17,
+          "source_sha256": "4e9c88b10743c5a6c6ee65e8b88fa2df2076f7e1c2c9b0c78b3fbad74c0845d3",
+          "url": "https://github.com/koralium/flowtide/blob/8460cf1022eb16be93b2bb587e79aaf1979b188b/src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx#L17-L17"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "koralium-flowtide-events-processed-chart",
+      "key": "efa7e09089b87783d698a0f7",
+      "source_ids": [
+        "koralium-flowtide-events-processed-chart"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "c581f0e2fa1ad9fd81c39ca7",
+      "repo": "KrishivAI/krishiv-engine",
+      "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+      "title": "Check documented quickstarts against a built wheel",
+      "mechanism": "Extract fenced blocks from a marked README section, create a temporary virtual environment, substitute the local wheel for krishiv installation while retaining extras, and execute Bash blocks and concatenated Python blocks. Python runs from a scratch directory in isolated mode.",
+      "benefit": "Provides a reusable SDLC check for drift between installation documentation and a distributable artifact.",
+      "conditions": [
+        "Requires exactly one matching wheel, uv, an available Python interpreter, the constraints file, and marked README blocks.",
+        "Only bash and python block languages are accepted; the script also requires an install command and an analyze=True example."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0; the script depends on Bash, awk, grep, uv, and Python.",
+        "The installation wrapper requires binary distributions and applies repository-specific constraints."
+      ],
+      "uncertainties": [
+        "CI integration and actual execution results are not supplied.",
+        "README Bash blocks are sourced and can execute arbitrary shell commands; the temporary environment is not a security sandbox.",
+        "Bash blocks execute during extraction-loop processing, but Python blocks are concatenated and executed afterward; mixed-language blocks are not fully interleaved."
+      ],
+      "evidence": [
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "[ \"${#wheels[@]}\" -eq 1 ] || { echo \"::error::expected one krishiv wheel in $dist, found ${#wheels[@]}\"; exit 1; }",
+          "claim": "The script fails unless exactly one matching wheel is present.",
+          "kind": "implementation",
+          "start_line": 25,
+          "end_line": 25,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L25-L25"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "krishiv | krishiv\\[*) specs+=(\"$wheel${a#krishiv}\") ;;",
+          "claim": "The install wrapper replaces krishiv specifications with the local wheel while preserving the suffix.",
+          "kind": "implementation",
+          "start_line": 55,
+          "end_line": 55,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L55-L55"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "*.bash) echo \"+ README block $(basename \"$b\")\"; (cd \"$work\" && source \"$b\") ;;\n    *.python) cat \"$b\" >> \"$work/quickstart.py\"; echo >> \"$work/quickstart.py\" ;;",
+          "claim": "Bash blocks are sourced immediately, while Python blocks are collected for later execution.",
+          "kind": "implementation",
+          "start_line": 66,
+          "end_line": 67,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L66-L67"
+        },
+        {
+          "path": ".github/scripts/quickstart-test.sh",
+          "anchor": "TMPDIR=\"$work\" \"$py\" -I quickstart.py",
+          "claim": "The collected Python script runs in isolated mode with its temporary directory under the scratch workspace.",
+          "kind": "implementation",
+          "start_line": 77,
+          "end_line": 77,
+          "source_sha256": "6cecc6485904a13772e37dc06dddbcd37b29613858793d71574a569edc83fc36",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/.github/scripts/quickstart-test.sh#L77-L77"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "KrishivAI-krishiv-engine-quickstart-wheel-check",
+      "key": "c581f0e2fa1ad9fd81c39ca7",
+      "source_ids": [
+        "KrishivAI-krishiv-engine-quickstart-wheel-check"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "7dc84a1c4bbbd9e3c1de4266",
+      "repo": "KrishivAI/krishiv-engine",
+      "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+      "title": "Bridge Arrow major versions through the C Data Interface",
+      "mechanism": "Export Arrow 58 schemas and record batches through the C Data Interface, move and import them as Arrow 60 values, validate imported batch data, restore map flags, and rebuild batches with the original row count.",
+      "benefit": "Offers an interoperability pattern for an ETL system whose components depend on different Arrow majors.",
+      "conditions": [
+        "Both Arrow versions and compatible C Data Interface representations are needed.",
+        "Schema or batch export, import, validation, flag restoration, or reconstruction can fail and propagate an internal error."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "The bridge carries dependencies on both Arrow 58 and Arrow 60 and isolates unsafe movement in a separate module."
+      ],
+      "uncertainties": [
+        "The unsafe_move and sorted module implementations are not supplied, so their ownership and flag-restoration correctness cannot be independently assessed here.",
+        "The source documentation claims zero-copy buffer transfer and release-callback ownership; the supplied file alone does not verify those details."
+      ],
+      "evidence": [
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "let exported = arrow_schema_58::ffi::FFI_ArrowSchema::try_from(schema)",
+          "claim": "Schema conversion begins by exporting an Arrow 58 schema through its FFI representation.",
+          "kind": "implementation",
+          "start_line": 61,
+          "end_line": 61,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L61-L61"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "imported\n        .validate_full()\n        .map_err(|e| arrow_error(\"validate batch\", e))?;",
+          "claim": "The imported batch data is fully validated, with failures mapped to a step-specific error.",
+          "kind": "implementation",
+          "start_line": 83,
+          "end_line": 85,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L83-L85"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "sorted::retype(c.to_data(), f.data_type())",
+          "claim": "The batch reconstruction retypes columns using the restored schema's data types.",
+          "kind": "implementation",
+          "start_line": 92,
+          "end_line": 92,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L92-L92"
+        },
+        {
+          "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+          "anchor": "&RecordBatchOptions::new().with_row_count(Some(batch.num_rows()))",
+          "claim": "Reconstruction explicitly preserves the original row count.",
+          "kind": "implementation",
+          "start_line": 100,
+          "end_line": 100,
+          "source_sha256": "aa6e145d156331e66904692538bac52e84df81bd34f0e763a43f7d37b2e31f54",
+          "url": "https://github.com/KrishivAI/krishiv-engine/blob/fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb/crates/krishiv-arrow-bridge/src/lib.rs#L100-L100"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "KrishivAI-krishiv-engine-arrow-major-bridge",
+      "key": "7dc84a1c4bbbd9e3c1de4266",
+      "source_ids": [
+        "KrishivAI-krishiv-engine-arrow-major-bridge"
+      ],
+      "first_seen": "2026-12-19T23:38:53+00:00",
+      "last_seen": "2026-12-19T23:38:53+00:00"
+    },
+    {
+      "id": "3815c8ba42d8cc7a2d40a8a3",
+      "repo": "abhaymettu/hookc",
+      "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+      "title": "Conservative, runtime-aware hook gating",
+      "mechanism": "A Python reference model maps runtime-specific events and payload paths to common fields, then decides whether a hook should run or skip. It runs on ambiguous events, untrusted payloads, or missing and doubtful fields; otherwise, configured tool and content triggers can cause a skip.",
+      "benefit": "Provides a reusable decision-order pattern for avoiding unnecessary hook work while defaulting to execution when inputs cannot be interpreted confidently.",
+      "conditions": [
+        "Requires event and field mappings for each supported runtime and an entry specifying the field and triggers.",
+        "The supplied model supports substring triggers and only the two regex translations explicitly listed in ERE_TO_PY.",
+        "Payloads over 4 MiB, malformed JSON, excessive nesting, and ambiguous or absent fields lead to execution rather than skipping."
+      ],
+      "baggage": [
+        "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+        "The Python model imports tomllib and requires a Python version providing it."
+      ],
+      "uncertainties": [
+        "The supplied code is a test oracle, not the production hook implementation; production behavior and integration are not verified.",
+        "Defaulting to run can increase work, and a configured trigger miss or unlisted tool can skip work even if the configuration is incomplete."
+      ],
+      "evidence": [
+        {
+          "path": "test/oracle.py",
+          "anchor": "for rt in (\"claude-code\", \"codex\"):",
+          "claim": "The model defines event rows for multiple runtimes.",
+          "kind": "implementation",
+          "start_line": 15,
+          "end_line": 15,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L15-L15"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "sig = {(r[3], r[4], tuple(r[5].get(field, []))) for r in hits}",
+          "claim": "Event resolution checks whether matching runtime rows agree on the relevant signature.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 123,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L123-L123"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "if any(v is DOUBT for v in values):\n        return \"run\"",
+          "claim": "A doubtful field causes the model to run the hook.",
+          "kind": "implementation",
+          "start_line": 166,
+          "end_line": 167,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L166-L167"
+        },
+        {
+          "path": "test/oracle.py",
+          "anchor": "return None if tool in entry[\"tools\"] else \"skip\"",
+          "claim": "A resolved tool outside the configured list causes a skip.",
+          "kind": "implementation",
+          "start_line": 147,
+          "end_line": 147,
+          "source_sha256": "2348ee0d2f7f9c70637761113c40e1e428f72c8e9ac9ced0fc46f68bdca097ac",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/oracle.py#L147-L147"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "abhaymettu-hookc-conservative-hook-gating",
+      "key": "3815c8ba42d8cc7a2d40a8a3",
+      "source_ids": [
+        "abhaymettu-hookc-conservative-hook-gating"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "22415c0c77630f5e254c0a95",
+      "repo": "abhaymettu/hookc",
+      "commit": "676676b580d2a52078e6f1c80b17dd6895b91eb6",
+      "title": "Guarded SDLC output compaction",
+      "mechanism": "A Python reference model strips terminal escapes, classifies common build and test progress lines, collapses sufficiently long consecutive runs, and summarizes selected generated-file diffs. A hook adapter emits updated Bash tool output only when eligible stdout or stderr changes.",
+      "benefit": "Offers a pattern for shortening repetitive build and test output while retaining representative lines and markers describing collapsed content.",
+      "conditions": [
+        "The hook adapter accepts a PostToolUse Bash response with a string stdout or stderr and emits nothing if no eligible field changes.",
+        "Inputs over 4 MiB, containing NUL, or not valid UTF-8 are returned unchanged by the compactor.",
+        "Runs collapse only at four or more matching keys and only when the marker is shorter than the replaced content."
+      ],
+      "baggage": [
+        "The supplied repository metadata declares MIT licensing; no license file was supplied.",
+        "Classification and generated-file detection rely on hard-coded patterns, filenames, and suffixes."
+      ],
+      "uncertainties": [
+        "The supplied code is a test oracle; the production compactor and hook integration were not supplied or verified.",
+        "Compaction is lossy: generated diffs are summarized, terminal escapes are removed, and even repeated identical diagnostic lines can be collapsed."
+      ],
+      "evidence": [
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "if has_guard(line, ignore_flags=(name == \"compile-cmd\")):\n                return (\"text\", line)",
+          "claim": "Guarded lines are not grouped under a general progress class, although identical text can still share a key.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 124,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L123-L124"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "marker = b\"[... %d similar lines collapsed ...]\" % (run - 2)",
+          "claim": "Collapsed runs receive a count marker.",
+          "kind": "implementation",
+          "start_line": 189,
+          "end_line": 189,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L189-L189"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "generated = last in LOCKFILES or path.endswith(GENERATED_SUFFIXES)",
+          "claim": "Generated-diff handling selects paths using a lockfile list and suffixes.",
+          "kind": "implementation",
+          "start_line": 166,
+          "end_line": 166,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L166-L166"
+        },
+        {
+          "path": "test/compact_oracle.py",
+          "anchor": "if members.get(\"hook_event_name\") != \"PostToolUse\" or members.get(\"tool_name\") != \"Bash\":",
+          "claim": "The modeled hook adapter is restricted to PostToolUse Bash events.",
+          "kind": "implementation",
+          "start_line": 342,
+          "end_line": 342,
+          "source_sha256": "2d08f344c138e3edee2f4bb97497dbe86953b904d318280bc8a0cf71b9629e73",
+          "url": "https://github.com/abhaymettu/hookc/blob/676676b580d2a52078e6f1c80b17dd6895b91eb6/test/compact_oracle.py#L342-L342"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "abhaymettu-hookc-sdlc-output-compaction",
+      "key": "22415c0c77630f5e254c0a95",
+      "source_ids": [
+        "abhaymettu-hookc-sdlc-output-compaction"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "3ba6c7a100a6f7464f0e51b5",
+      "repo": "0sec-labs/0security",
+      "commit": "f74133e9463537c800b242d0e11ee1938ef0ba5f",
+      "title": "Asynchronous evaluation matchers with unknown-result failures",
+      "mechanism": "Provides asynchronous rubric, factuality, similarity and refusal matchers for expect.extend-compatible frameworks and a Chai adapter. A missing judge verdict throws rather than becoming a pass or fail, including under negation.",
+      "benefit": "Makes evaluation checks usable within existing JavaScript test workflows while keeping inconclusive judge results visible.",
+      "conditions": [
+        "Await the asynchronous matchers and register them with a compatible test framework.",
+        "Judge-based checks require a configured judge model; embedding similarity requires an embeddings model unless the texts are identical or lexical mode is selected."
+      ],
+      "baggage": [
+        "Supplied repository license: Apache-2.0.",
+        "Uses the project's public judge, similarity, embeddings and refusal-detection APIs; model-backed modes require the corresponding model service."
+      ],
+      "uncertainties": [
+        "Judge accuracy and similarity quality are not established by the supplied code.",
+        "Failure messages include a clipped reply, which may expose output in test logs.",
+        "Behavior inside the imported judge and similarity implementations is not supplied."
+      ],
+      "evidence": [
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "if (verdict.pass === null) throw new Error(`${name}: the judge gave no verdict",
+          "claim": "A null judge verdict throws instead of returning a boolean matcher result.",
+          "kind": "implementation",
+          "start_line": 106,
+          "end_line": 106,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L106-L106"
+        },
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "const threshold = options.threshold ?? (mode === \"embedding\" ? 0.8 : 0.7);",
+          "claim": "Similarity uses mode-dependent default thresholds.",
+          "kind": "implementation",
+          "start_line": 140,
+          "end_line": 140,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L140-L140"
+        },
+        {
+          "path": "packages/cli/src/api/matchers.ts",
+          "anchor": "chai.Assertion.addMethod(name, function (this: ChaiAssertion, ...args: unknown[]) {",
+          "claim": "The Chai adapter registers matcher methods as assertions.",
+          "kind": "implementation",
+          "start_line": 197,
+          "end_line": 197,
+          "source_sha256": "2ba36643d04a29dc5589f787b436080c82b1aa1ba16e5be7c4ef06be71cba38f",
+          "url": "https://github.com/0sec-labs/0security/blob/f74133e9463537c800b242d0e11ee1938ef0ba5f/packages/cli/src/api/matchers.ts#L197-L197"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "0sec-labs-0security-async-eval-matchers",
+      "key": "3ba6c7a100a6f7464f0e51b5",
+      "source_ids": [
+        "0sec-labs-0security-async-eval-matchers"
+      ],
+      "first_seen": "2026-12-22T17:00:35+00:00",
+      "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "258553a938540ec974796233",
+      "repo": "durable-workflow/server",
+      "commit": "8ee5caf44054cd850ff984fc85951b1a44ca8bfe",
+      "title": "Per-run history wake registry with shared-read coordination",
+      "mechanism": "Track active readers by run, publish local commits to that run's waiters, and maintain a monotonic observed committed sequence. The registry exposes waited runs and a serialized timed-read lock for cross-node observation, and removes a run when its last reader leaves.",
+      "benefit": "Enables targeted reader wakeups and a shared cross-node polling design instead of requiring every reader to poll independently.",
+      "conditions": [
+        "Callers must subscribe readers, publish committed changes, perform the shared database read and pass observations back to the registry.",
+        "Cross-node visibility depends on the timed read; local notifications alone are process-local."
+      ],
+      "baggage": [
+        "Supplied repository license: MIT.",
+        "The implementation uses Tokio notification and mutex primitives and in-process state."
+      ],
+      "uncertainties": [
+        "The supplied file documents shared timed reads but does not show the database read or long-poll orchestration; cadence and missed-wakeup handling cannot be verified here.",
+        "No performance measurements or executed test results were supplied."
+      ],
+      "evidence": [
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "state.committed = state.committed.max(Some(*sequence));",
+          "claim": "Published local commit sequences never decrease the known sequence.",
+          "kind": "implementation",
+          "start_line": 79,
+          "end_line": 79,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L79-L79"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "pub(super) fn waited_runs(&self) -> Vec<String>",
+          "claim": "The registry exposes the active run IDs for a shared read.",
+          "kind": "implementation",
+          "start_line": 88,
+          "end_line": 88,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L88-L88"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "pub(super) async fn timed(&self) -> tokio::sync::MutexGuard<'_, Option<Instant>>",
+          "claim": "The registry provides a serialized timed-read lock.",
+          "kind": "implementation",
+          "start_line": 118,
+          "end_line": 118,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L118-L118"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "if waiters.count == 0 {\n            runs.remove(self.run_id);",
+          "claim": "Dropping the last waiter removes the run's registry entry.",
+          "kind": "implementation",
+          "start_line": 149,
+          "end_line": 150,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L149-L150"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "durable-workflow-server-history-wakes-8ee5caf4",
+      "key": "258553a938540ec974796233",
+      "source_ids": [
+        "durable-workflow-server-history-wakes-8ee5caf4"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "da9f08f8a68f5a41b51cba44",
+      "repo": "otterolie/shipcard",
+      "commit": "647ae768f287c8314b782eaf048c52ae24d95fd5",
+      "title": "Audit findings rendered for CI and pull requests",
+      "mechanism": "Collect audit findings, map them to source files where possible, and render SARIF, GitHub Actions annotations, or a Markdown pull-request summary with optional baseline deltas and fixes.",
+      "benefit": "Makes the same audit findings available in machine-readable and reviewer-facing formats.",
+      "conditions": [
+        "Provide a full AuditReport and the project's supporting code for finding collection, file mapping and fix suggestions.",
+        "An external workflow must publish SARIF, emit annotations or post the rendered comment."
+      ],
+      "baggage": [
+        "Supplied repository metadata identifies the license as MIT.",
+        "The renderer imports Node path utilities and project-specific codes, fix suggestions, framework detection, types and URL utilities."
+      ],
+      "uncertainties": [
+        "The supplied renderer generates comment text but does not establish how a comment is created or updated.",
+        "Informational findings are omitted; SARIF locations use line 1 rather than an identified source line.",
+        "File mapping can fall back to the page path or report target, so locations may not identify the precise source.",
+        "Interoperability and runtime behavior are not verified by the supplied evidence."
+      ],
+      "evidence": [
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "export function renderSarif(report: AuditReport, options: CiRenderOptions = {}): SarifLog {",
+          "claim": "The module exposes a SARIF renderer.",
+          "kind": "implementation",
+          "start_line": 62,
+          "end_line": 62,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L62-L62"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "region: { startLine: 1 },",
+          "claim": "SARIF result locations use line 1.",
+          "kind": "implementation",
+          "start_line": 84,
+          "end_line": 84,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L84-L84"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "export function renderGithubAnnotations(",
+          "claim": "The module exposes a GitHub Actions annotation renderer.",
+          "kind": "implementation",
+          "start_line": 110,
+          "end_line": 110,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L110-L110"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "const diff = options.diff ?? options.baseline?.diff;",
+          "claim": "The pull-request renderer can use a supplied diff or a baseline result's diff.",
+          "kind": "implementation",
+          "start_line": 133,
+          "end_line": 133,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L133-L133"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "otterolie-shipcard-ci-finding-renderers",
+      "key": "da9f08f8a68f5a41b51cba44",
+      "source_ids": [
+        "otterolie-shipcard-ci-finding-renderers"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "2f2f50700ec570b27d9644cb",
+      "repo": "pantsbuild/pants",
+      "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
+      "title": "Session-based polling of graph roots",
+      "mechanism": "A scheduler pairs requested roots with their session's last-observed values, polls or creates each root, waits for all results, and records the observations. It also exposes path-based graph invalidation.",
+      "benefit": "Provides a reusable basis for watch-driven workflow recomputation without requiring callers to repeatedly request unchanged results.",
+      "conditions": [
+        "Requires a graph implementation with root polling, observation tracking, and invalidation, plus a session shared across requests.",
+        "Polling waits for all requested roots; an unchanged root can delay the whole response.",
+        "The execution API supports an optional poll delay and request timeout."
+      ],
+      "baggage": [
+        "Apache-2.0 licensed source.",
+        "Tied to Pants graph, session, Python value conversion, Tokio, and futures abstractions."
+      ],
+      "uncertainties": [
+        "The supplied file does not show graph polling or invalidation internals.",
+        "A source comment says timed-out work continues in the background; the supplied code does not establish the lifecycle of all underlying work.",
+        "A failed node value conversion can panic as an ambiguous node implementation."
+      ],
+      "evidence": [
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": "let roots = session.roots_zip_last_observed(&request.roots);",
+          "claim": "Execution pairs roots with previously observed session values.",
+          "kind": "implementation",
+          "start_line": 239,
+          "end_line": 239,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L239-L239"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": ".poll(root.into(), last_observed, poll_delay, context)",
+          "claim": "Polling passes the previous observation and optional delay to the graph.",
+          "kind": "implementation",
+          "start_line": 214,
+          "end_line": 214,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L214-L214"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": "session.roots_extend(\n            results",
+          "claim": "Completed results are used to extend session root observations.",
+          "kind": "implementation",
+          "start_line": 259,
+          "end_line": 260,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L259-L260"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": ".invalidate(paths, InvalidateCaller::External)",
+          "claim": "The scheduler delegates external path invalidation to the graph.",
+          "kind": "implementation",
+          "start_line": 103,
+          "end_line": 103,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L103-L103"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-session-graph-polling",
+      "key": "2f2f50700ec570b27d9644cb",
+      "source_ids": [
+        "pantsbuild-pants-session-graph-polling"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "9e599dc7522e3e47e7aae933",
+      "repo": "dagster-io/dagster",
+      "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+      "title": "Asset-bound quality checks with diagnostic metadata",
+      "mechanism": "Python asset checks evaluate customer and order DataFrames for conditions including completeness, duplicate IDs, and cross-asset customer references. Failed checks return severity and diagnostic metadata such as rates, counts, or example IDs.",
+      "benefit": "Provides a reusable pattern for reporting data quality findings alongside assets with actionable diagnostics.",
+      "conditions": [
+        "Requires Dagster, pandas, the referenced raw assets, and the project's quality metric and validator modules.",
+        "Checks require the expected DataFrame columns and compatible value types."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0; dependency licenses and versions are not supplied.",
+        "Some results include customer IDs or email examples, so metadata access and retention may need review."
+      ],
+      "uncertainties": [
+        "Implementations of the imported metrics and validators, including their behavior on empty data, are not supplied.",
+        "The supplied code does not establish that failed checks block downstream processing.",
+        "The suspicious-name check uppercases names but includes mixed-case patterns, so those patterns will not match as written."
+      ],
+      "evidence": [
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "completeness_rate = calculate_completeness(raw_customers, \"email\")\n    threshold = 0.95",
+          "claim": "The customer email completeness check uses a 95% threshold.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 124,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L123-L124"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "duplicate_records, errors = check_uniqueness(raw_customers, [\"customer_id\"])",
+          "claim": "The customer ID check calls a uniqueness validator.",
+          "kind": "implementation",
+          "start_line": 290,
+          "end_line": 290,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L290-L290"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "additional_ins={\"raw_customers\": dg.AssetIn(\"raw_customers\")}",
+          "claim": "The order integrity check declares customers as an additional asset input.",
+          "kind": "implementation",
+          "start_line": 349,
+          "end_line": 349,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L349-L349"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "\"invalid_customer_ids\": list(invalid_refs)[:10],\n                \"invalid_order_count\": int(invalid_count)",
+          "claim": "Failed referential-integrity checks report example invalid IDs and an affected-order count.",
+          "kind": "implementation",
+          "start_line": 372,
+          "end_line": 373,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L372-L373"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dagster-io-dagster-python-asset-quality-checks",
+      "key": "9e599dc7522e3e47e7aae933",
+      "source_ids": [
+        "dagster-io-dagster-python-asset-quality-checks"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    }
+  ]
+}

@@ -475,7 +475,7 @@
         "shepherd-agents-shepherd-retained-candidate-settlement"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:34:14+00:00"
+      "last_seen": "2026-12-23T20:26:56+00:00"
     },
     {
       "id": "30045ca2028dd5dc99973bdd",
@@ -548,141 +548,141 @@
         "shepherd-agents-shepherd-landlock-probed-write-grants"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:34:14+00:00"
+      "last_seen": "2026-12-23T20:26:56+00:00"
     },
     {
       "id": "6544d47df775fc053e1ad6f4",
       "repo": "pantsbuild/pants",
-      "commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
+      "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
       "title": "Delayed speculative execution against a remote cache",
-      "mechanism": "Start a remote action-cache lookup, then after a configured delay race it against the execution future. Use an acceptable cache hit; on a miss or cache-read error, await execution. If execution finishes first, return its result.",
-      "benefit": "Can avoid waiting indefinitely for a slow cache lookup while still giving the cache a head start to avoid unnecessary execution.",
+      "mechanism": "A command runner starts a remote cache lookup and, after a configurable delay, races it against an execution future. A usable cache hit is returned; a miss or read error falls back to execution. A flag indicates whether the cache result was used.",
+      "benefit": "Can reduce sensitivity to slow remote cache lookups while still using cached results when they arrive in time.",
       "conditions": [
-        "Requires an action digest, a remote Action Cache provider, a store, and an execution future.",
-        "A cached nonzero exit is accepted only when failures_cached is enabled.",
-        "The speculation delay controls when the execution future enters the race.",
-        "If execution finishes first with an error, that error is returned."
+        "Requires a compatible Action Cache provider, store, process runner, and action digest.",
+        "Cache hits with nonzero exit codes are accepted only when failures are configured to be cached.",
+        "Speculation may duplicate work, so execution should tolerate overlap with a cache lookup."
       ],
       "baggage": [
-        "Apache-2.0 repository license.",
-        "The implementation uses the Remote Execution API, Tokio, futures, and Pants-specific store, provider and process-execution abstractions.",
-        "Speculation can consume execution resources even when a cache hit is available."
+        "Apache-2.0 licensed source.",
+        "Depends on Pants process execution and store abstractions, a Remote Execution API Action Cache provider, Tokio, and futures."
       ],
       "uncertainties": [
-        "The supplied file is truncated before the full runner and cache-write flow; write policy and end-to-end integration are not established.",
-        "Dropping the losing future does not establish whether underlying execution or remote work is actually cancelled."
+        "The supplied remote cache file is truncated; complete write behavior and cache-scope selection are not visible.",
+        "The lifecycle of underlying work after the losing future is dropped is not established by the supplied excerpt.",
+        "Cache lookup errors are logged and treated as misses; execution can still fail."
       ],
       "evidence": [
         {
           "path": "src/rust/process_execution/remote/src/remote_cache.rs",
-          "anchor": "Some(cached_response) if cached_response.exit_code == 0 || failures_cached => {",
-          "claim": "Cached failures are accepted only when failure caching is enabled.",
-          "kind": "implementation",
-          "start_line": 388,
-          "end_line": 388,
-          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
-          "url": "https://github.com/pantsbuild/pants/blob/1c4ee3fdf48a68681672fe4e56ce84e05f502d89/src/rust/process_execution/remote/src/remote_cache.rs#L388-L388"
-        },
-        {
-          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
-          "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
-          "claim": "A cache-read error is logged and treated as no usable cached result.",
-          "kind": "implementation",
-          "start_line": 407,
-          "end_line": 408,
-          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
-          "url": "https://github.com/pantsbuild/pants/blob/1c4ee3fdf48a68681672fe4e56ce84e05f502d89/src/rust/process_execution/remote/src/remote_cache.rs#L407-L408"
-        },
-        {
-          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
           "anchor": "_ = tokio::time::sleep(request.remote_cache_speculation_delay) => {",
-          "claim": "The code waits for the configured speculation delay before racing execution against the lookup.",
+          "claim": "The runner waits for a configured speculation delay before racing local execution with the cache lookup.",
           "kind": "implementation",
           "start_line": 423,
           "end_line": 423,
           "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
-          "url": "https://github.com/pantsbuild/pants/blob/1c4ee3fdf48a68681672fe4e56ce84e05f502d89/src/rust/process_execution/remote/src/remote_cache.rs#L423-L423"
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L423-L423"
+        },
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "Some(cached_response) if cached_response.exit_code == 0 || failures_cached => {",
+          "claim": "The runner accepts a cached failure only when failure caching is enabled.",
+          "kind": "implementation",
+          "start_line": 388,
+          "end_line": 388,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L388-L388"
+        },
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
+          "claim": "A cache read error is logged and converted to a miss.",
+          "kind": "implementation",
+          "start_line": 407,
+          "end_line": 408,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L407-L408"
         },
         {
           "path": "src/rust/process_execution/remote/src/remote_cache.rs",
           "anchor": "local_execution_future.await.map(|res| (res, false))",
-          "claim": "When the lookup has no usable result, the execution future is awaited.",
+          "claim": "When no cached response is available, the runner awaits execution and marks the result as not from cache.",
           "kind": "implementation",
           "start_line": 477,
           "end_line": 477,
           "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
-          "url": "https://github.com/pantsbuild/pants/blob/1c4ee3fdf48a68681672fe4e56ce84e05f502d89/src/rust/process_execution/remote/src/remote_cache.rs#L477-L477"
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/process_execution/remote/src/remote_cache.rs#L477-L477"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "pantsbuild-pants-speculative-remote-cache-read",
       "key": "6544d47df775fc053e1ad6f4",
       "source_ids": [
+        "pantsbuild-pants-delayed-remote-cache-speculation",
         "pantsbuild-pants-speculative-remote-cache-read"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-23T20:26:56+00:00"
     },
     {
       "id": "7a83627ff18f695a99c715e8",
       "repo": "dagster-io/dagster",
-      "commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
-      "title": "File-staged asset pipeline with materialization metadata",
-      "mechanism": "The example declares dependent assets that fetch story IDs, fetch the corresponding stories, and calculate word frequencies. Intermediate results are stored in local files. Materialization results attach a record count, a Markdown table preview, and a Markdown-embedded plot. A schedule definition associates an asset job with a daily cron expression.",
-      "benefit": "Provides a reusable pattern for expressing ETL dependencies and attaching inspection artifacts to materializations.",
+      "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+      "title": "Scheduled asset ETL with materialization previews",
+      "mechanism": "A daily asset job chains Hacker News ID retrieval, story retrieval, and word-frequency plotting through declared asset dependencies. Intermediate data is written to local JSON and CSV files; materialization metadata includes a record count, table preview, and embedded plot.",
+      "benefit": "Provides a reusable pattern for scheduled, dependency-linked ETL with inspectable output metadata.",
       "conditions": [
-        "Requires Dagster, requests, pandas, matplotlib, network access to the Hacker News API, and a writable data directory shared by the asset executions.",
-        "The schedule and assets must be included in a runnable Dagster deployment; their registration is not shown."
+        "Requires Dagster, network access to the Hacker News API, and a shared working directory containing the intermediate files.",
+        "The schedule must be registered and enabled in a Dagster deployment; the supplied files do not show deployment configuration."
       ],
       "baggage": [
-        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
-        "The example fetches items sequentially and uses local JSON and CSV files for intermediate state.",
-        "HTTP calls have no explicit timeout, status check, or retry handling; missing files, malformed responses, or missing titles can cause failures."
+        "Repository license supplied as Apache-2.0; third-party dependency licenses and versions are not supplied.",
+        "Uses requests, pandas, and matplotlib, plus Markdown table support for pandas."
       ],
       "uncertainties": [
-        "Deployment, scheduler timezone, execution isolation, and production suitability are not established by the supplied files.",
-        "No tests or performance measurements are supplied."
+        "HTTP requests have no explicit timeout, retry, or status check; network errors or unexpected responses can fail the pipeline.",
+        "Concurrent runs or workers without shared storage may conflict over or fail to find the fixed relative file paths.",
+        "Schedule timezone and deployment behavior are not established by the supplied files."
       ],
       "evidence": [
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
           "anchor": "@asset(deps=[topstory_ids], group_name=\"hackernews\", compute_kind=\"HackerNews API\")",
-          "claim": "The story-fetching asset declares a dependency on the ID-fetching asset.",
+          "claim": "The story asset declares a dependency on the ID asset.",
           "kind": "implementation",
           "start_line": 26,
           "end_line": 26,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L26-L26"
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L26-L26"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
-          "anchor": "\"num_records\": len(df),  # Metadata can be any key-value pair\n            \"preview\": MetadataValue.md(str(df.head().to_markdown())),",
-          "claim": "The story-fetching asset returns record-count and Markdown-preview metadata.",
+          "anchor": "\"preview\": MetadataValue.md(str(df.head().to_markdown()))",
+          "claim": "The story materialization includes a Markdown table preview.",
           "kind": "implementation",
-          "start_line": 48,
+          "start_line": 49,
           "end_line": 49,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L48-L49"
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L49-L49"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
           "anchor": "return MaterializeResult(metadata={\"plot\": MetadataValue.md(md_content)})",
-          "claim": "The word-frequency asset returns plot content as Markdown metadata.",
+          "claim": "The word-frequency asset attaches a plot as Markdown metadata.",
           "kind": "implementation",
           "start_line": 96,
           "end_line": 96,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L96-L96"
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L96-L96"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
           "anchor": "job=define_asset_job(name=\"all_assets_job\"), cron_schedule=\"0 0 * * *\"",
-          "claim": "The example defines an asset job schedule with a daily cron expression.",
+          "claim": "The schedule defines an asset job with a daily midnight cron expression.",
           "kind": "implementation",
           "start_line": 4,
           "end_line": 4,
           "source_sha256": "c8dc66b20f9744b5691cf4305da7e40feb71de9d0be090171aac3a506a62d1e0",
-          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/schedules.py#L4-L4"
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/quickstart_etl/src/quickstart_etl/defs/schedules.py#L4-L4"
         }
       ],
       "license": "Apache-2.0",
@@ -690,10 +690,11 @@
       "key": "7a83627ff18f695a99c715e8",
       "source_ids": [
         "dagster-io-dagster-quickstart-asset-etl",
-        "dagster-io-dagster-quickstart-etl-asset-pipeline"
+        "dagster-io-dagster-quickstart-etl-asset-pipeline",
+        "dagster-io-dagster-quickstart-scheduled-asset-etl"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-19T23:34:14+00:00"
+      "last_seen": "2026-12-23T20:26:56+00:00"
     },
     {
       "id": "4f5c089114db29ed013dee77",
@@ -1611,73 +1612,73 @@
     {
       "id": "7c2b89638fff84e86edcca1a",
       "repo": "stanfordnlp/dspy",
-      "commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
-      "title": "Configurable parallel batch wrapper",
+      "commit": "8dd43e89d18635949493b1fe3adb2c9f0e7137e2",
+      "title": "Parallel module batching with failure and straggler controls",
       "mechanism": "Module.batch converts dictionaries or selected Example inputs into module/input pairs and delegates execution to Parallel, passing through thread, error, timeout and straggler settings.",
-      "benefit": "Provides a batch-processing interface that could be reused for independent workflow or ETL-style records.",
+      "benefit": "Offers a batch-processing interface that can be applied to repeated workflow or ETL-style module calls.",
       "conditions": [
-        "Inputs must be dictionaries or DSPy Examples; Example fields must be selected using with_inputs().",
-        "The wrapped module must accept each record's selected fields as keyword arguments."
+        "Inputs must be dictionaries or DSPy Examples; for Examples, inputs must be selected with with_inputs().",
+        "The module's callable behavior must accept the resulting keyword arguments."
       ],
       "baggage": [
-        "Repository license is supplied as MIT; dependency licenses and versions were not supplied.",
-        "Execution depends on the separate DSPy Parallel implementation, which was not supplied."
+        "Repository license supplied as MIT; dependency licenses are not supplied.",
+        "Depends on DSPy's Parallel executor and Example types."
       ],
       "uncertainties": [
-        "Input-order results, error limits and straggler resubmission are documented by the wrapper but cannot be independently verified without Parallel.",
-        "The documentation says timed-out stragglers are resubmitted; side-effecting tasks may therefore require idempotency.",
-        "Actual cancellation, retry and partial-failure semantics are not established by the supplied implementation."
+        "The supplied implementation delegates to Parallel; its implementation is not supplied, so ordering, cancellation and failure behavior cannot be independently verified here.",
+        "The batch docstring describes timeout-based straggler resubmission; callers should consider side effects if a task can be executed more than once."
       ],
       "evidence": [
         {
           "path": "dspy/primitives/module.py",
-          "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
-          "claim": "The wrapper builds execution pairs from dictionaries or selected Example inputs.",
-          "kind": "implementation",
-          "start_line": 303,
-          "end_line": 303,
-          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
-          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L303-L303"
-        },
-        {
-          "path": "dspy/primitives/module.py",
-          "anchor": "timeout=timeout,\n            straggler_limit=straggler_limit,\n        )\n        return parallel(exec_pairs)",
-          "claim": "Timeout and straggler settings are passed to Parallel, whose result is returned.",
-          "kind": "implementation",
-          "start_line": 310,
-          "end_line": 313,
-          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
-          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L310-L313"
-        },
-        {
-          "path": "dspy/primitives/module.py",
           "anchor": "Run the module in parallel and return results in input order.",
-          "claim": "The wrapper documentation claims parallel execution with input-order results.",
+          "claim": "The batch docstring describes parallel execution and input-ordered results.",
           "kind": "docs",
           "start_line": 284,
           "end_line": 284,
           "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
-          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L284-L284"
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L284-L284"
         },
         {
           "path": "dspy/primitives/module.py",
           "anchor": "timeout: Seconds before a straggler task is resubmitted. Set to 0 to disable.",
-          "claim": "The wrapper documentation describes timeout-based straggler resubmission.",
+          "claim": "The batch docstring describes timeout-based straggler resubmission.",
           "kind": "docs",
           "start_line": 295,
           "end_line": 295,
           "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
-          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L295-L295"
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L295-L295"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
+          "claim": "Batch constructs module/input pairs from dictionaries or Example inputs.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L303-L303"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "parallel = Parallel(\n            num_threads=num_threads,\n            max_errors=max_errors,",
+          "claim": "Batch delegates execution to Parallel with configurable thread and error limits.",
+          "kind": "implementation",
+          "start_line": 304,
+          "end_line": 306,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/8dd43e89d18635949493b1fe3adb2c9f0e7137e2/dspy/primitives/module.py#L304-L306"
         }
       ],
       "license": "MIT",
       "source_id": "stanfordnlp-dspy-module-parallel-batch-wrapper",
       "key": "7c2b89638fff84e86edcca1a",
       "source_ids": [
+        "stanfordnlp-dspy-module-parallel-batch",
         "stanfordnlp-dspy-module-parallel-batch-wrapper"
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
-      "last_seen": "2026-12-19T23:34:14+00:00"
+      "last_seen": "2026-12-23T20:26:56+00:00"
     },
     {
       "id": "e401c151ce8ed4f052ff6024",
@@ -2540,6 +2541,291 @@
       ],
       "first_seen": "2026-12-22T17:00:35+00:00",
       "last_seen": "2026-12-22T17:00:35+00:00"
+    },
+    {
+      "id": "258553a938540ec974796233",
+      "repo": "durable-workflow/server",
+      "commit": "8ee5caf44054cd850ff984fc85951b1a44ca8bfe",
+      "title": "Per-run history wake registry with shared-read coordination",
+      "mechanism": "Track active readers by run, publish local commits to that run's waiters, and maintain a monotonic observed committed sequence. The registry exposes waited runs and a serialized timed-read lock for cross-node observation, and removes a run when its last reader leaves.",
+      "benefit": "Enables targeted reader wakeups and a shared cross-node polling design instead of requiring every reader to poll independently.",
+      "conditions": [
+        "Callers must subscribe readers, publish committed changes, perform the shared database read and pass observations back to the registry.",
+        "Cross-node visibility depends on the timed read; local notifications alone are process-local."
+      ],
+      "baggage": [
+        "Supplied repository license: MIT.",
+        "The implementation uses Tokio notification and mutex primitives and in-process state."
+      ],
+      "uncertainties": [
+        "The supplied file documents shared timed reads but does not show the database read or long-poll orchestration; cadence and missed-wakeup handling cannot be verified here.",
+        "No performance measurements or executed test results were supplied."
+      ],
+      "evidence": [
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "state.committed = state.committed.max(Some(*sequence));",
+          "claim": "Published local commit sequences never decrease the known sequence.",
+          "kind": "implementation",
+          "start_line": 79,
+          "end_line": 79,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L79-L79"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "pub(super) fn waited_runs(&self) -> Vec<String>",
+          "claim": "The registry exposes the active run IDs for a shared read.",
+          "kind": "implementation",
+          "start_line": 88,
+          "end_line": 88,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L88-L88"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "pub(super) async fn timed(&self) -> tokio::sync::MutexGuard<'_, Option<Instant>>",
+          "claim": "The registry provides a serialized timed-read lock.",
+          "kind": "implementation",
+          "start_line": 118,
+          "end_line": 118,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L118-L118"
+        },
+        {
+          "path": "src/runtime/history_waits.rs",
+          "anchor": "if waiters.count == 0 {\n            runs.remove(self.run_id);",
+          "claim": "Dropping the last waiter removes the run's registry entry.",
+          "kind": "implementation",
+          "start_line": 149,
+          "end_line": 150,
+          "source_sha256": "cbf827d3fdf39312317255a0f9db9a07bb4aeb3edad277d5bec4b41eddb5254a",
+          "url": "https://github.com/durable-workflow/server/blob/8ee5caf44054cd850ff984fc85951b1a44ca8bfe/src/runtime/history_waits.rs#L149-L150"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "durable-workflow-server-history-wakes-8ee5caf4",
+      "key": "258553a938540ec974796233",
+      "source_ids": [
+        "durable-workflow-server-history-wakes-8ee5caf4"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "da9f08f8a68f5a41b51cba44",
+      "repo": "otterolie/shipcard",
+      "commit": "647ae768f287c8314b782eaf048c52ae24d95fd5",
+      "title": "Audit findings rendered for CI and pull requests",
+      "mechanism": "Collect audit findings, map them to source files where possible, and render SARIF, GitHub Actions annotations, or a Markdown pull-request summary with optional baseline deltas and fixes.",
+      "benefit": "Makes the same audit findings available in machine-readable and reviewer-facing formats.",
+      "conditions": [
+        "Provide a full AuditReport and the project's supporting code for finding collection, file mapping and fix suggestions.",
+        "An external workflow must publish SARIF, emit annotations or post the rendered comment."
+      ],
+      "baggage": [
+        "Supplied repository metadata identifies the license as MIT.",
+        "The renderer imports Node path utilities and project-specific codes, fix suggestions, framework detection, types and URL utilities."
+      ],
+      "uncertainties": [
+        "The supplied renderer generates comment text but does not establish how a comment is created or updated.",
+        "Informational findings are omitted; SARIF locations use line 1 rather than an identified source line.",
+        "File mapping can fall back to the page path or report target, so locations may not identify the precise source.",
+        "Interoperability and runtime behavior are not verified by the supplied evidence."
+      ],
+      "evidence": [
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "export function renderSarif(report: AuditReport, options: CiRenderOptions = {}): SarifLog {",
+          "claim": "The module exposes a SARIF renderer.",
+          "kind": "implementation",
+          "start_line": 62,
+          "end_line": 62,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L62-L62"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "region: { startLine: 1 },",
+          "claim": "SARIF result locations use line 1.",
+          "kind": "implementation",
+          "start_line": 84,
+          "end_line": 84,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L84-L84"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "export function renderGithubAnnotations(",
+          "claim": "The module exposes a GitHub Actions annotation renderer.",
+          "kind": "implementation",
+          "start_line": 110,
+          "end_line": 110,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L110-L110"
+        },
+        {
+          "path": "src/render/ci.ts",
+          "anchor": "const diff = options.diff ?? options.baseline?.diff;",
+          "claim": "The pull-request renderer can use a supplied diff or a baseline result's diff.",
+          "kind": "implementation",
+          "start_line": 133,
+          "end_line": 133,
+          "source_sha256": "abc8e9776c8a54a3a1ec0e24343be076fd71b9eccd2ab39f39f0a18617d79909",
+          "url": "https://github.com/otterolie/shipcard/blob/647ae768f287c8314b782eaf048c52ae24d95fd5/src/render/ci.ts#L133-L133"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "otterolie-shipcard-ci-finding-renderers",
+      "key": "da9f08f8a68f5a41b51cba44",
+      "source_ids": [
+        "otterolie-shipcard-ci-finding-renderers"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "2f2f50700ec570b27d9644cb",
+      "repo": "pantsbuild/pants",
+      "commit": "2c90b36215b069eb46299e7ac817abadf29f83e0",
+      "title": "Session-based polling of graph roots",
+      "mechanism": "A scheduler pairs requested roots with their session's last-observed values, polls or creates each root, waits for all results, and records the observations. It also exposes path-based graph invalidation.",
+      "benefit": "Provides a reusable basis for watch-driven workflow recomputation without requiring callers to repeatedly request unchanged results.",
+      "conditions": [
+        "Requires a graph implementation with root polling, observation tracking, and invalidation, plus a session shared across requests.",
+        "Polling waits for all requested roots; an unchanged root can delay the whole response.",
+        "The execution API supports an optional poll delay and request timeout."
+      ],
+      "baggage": [
+        "Apache-2.0 licensed source.",
+        "Tied to Pants graph, session, Python value conversion, Tokio, and futures abstractions."
+      ],
+      "uncertainties": [
+        "The supplied file does not show graph polling or invalidation internals.",
+        "A source comment says timed-out work continues in the background; the supplied code does not establish the lifecycle of all underlying work.",
+        "A failed node value conversion can panic as an ambiguous node implementation."
+      ],
+      "evidence": [
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": "let roots = session.roots_zip_last_observed(&request.roots);",
+          "claim": "Execution pairs roots with previously observed session values.",
+          "kind": "implementation",
+          "start_line": 239,
+          "end_line": 239,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L239-L239"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": ".poll(root.into(), last_observed, poll_delay, context)",
+          "claim": "Polling passes the previous observation and optional delay to the graph.",
+          "kind": "implementation",
+          "start_line": 214,
+          "end_line": 214,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L214-L214"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": "session.roots_extend(\n            results",
+          "claim": "Completed results are used to extend session root observations.",
+          "kind": "implementation",
+          "start_line": 259,
+          "end_line": 260,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L259-L260"
+        },
+        {
+          "path": "src/rust/engine/src/scheduler.rs",
+          "anchor": ".invalidate(paths, InvalidateCaller::External)",
+          "claim": "The scheduler delegates external path invalidation to the graph.",
+          "kind": "implementation",
+          "start_line": 103,
+          "end_line": 103,
+          "source_sha256": "59e57f4ddbb94bd8cb9adc6a12ef58e927806cd62227363cab240a29c114a508",
+          "url": "https://github.com/pantsbuild/pants/blob/2c90b36215b069eb46299e7ac817abadf29f83e0/src/rust/engine/src/scheduler.rs#L103-L103"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-session-graph-polling",
+      "key": "2f2f50700ec570b27d9644cb",
+      "source_ids": [
+        "pantsbuild-pants-session-graph-polling"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
+    },
+    {
+      "id": "9e599dc7522e3e47e7aae933",
+      "repo": "dagster-io/dagster",
+      "commit": "23a6e44cd7c661708ba69044b86fc8af59edff3a",
+      "title": "Asset-bound quality checks with diagnostic metadata",
+      "mechanism": "Python asset checks evaluate customer and order DataFrames for conditions including completeness, duplicate IDs, and cross-asset customer references. Failed checks return severity and diagnostic metadata such as rates, counts, or example IDs.",
+      "benefit": "Provides a reusable pattern for reporting data quality findings alongside assets with actionable diagnostics.",
+      "conditions": [
+        "Requires Dagster, pandas, the referenced raw assets, and the project's quality metric and validator modules.",
+        "Checks require the expected DataFrame columns and compatible value types."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0; dependency licenses and versions are not supplied.",
+        "Some results include customer IDs or email examples, so metadata access and retention may need review."
+      ],
+      "uncertainties": [
+        "Implementations of the imported metrics and validators, including their behavior on empty data, are not supplied.",
+        "The supplied code does not establish that failed checks block downstream processing.",
+        "The suspicious-name check uppercases names but includes mixed-case patterns, so those patterns will not match as written."
+      ],
+      "evidence": [
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "completeness_rate = calculate_completeness(raw_customers, \"email\")\n    threshold = 0.95",
+          "claim": "The customer email completeness check uses a 95% threshold.",
+          "kind": "implementation",
+          "start_line": 123,
+          "end_line": 124,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L123-L124"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "duplicate_records, errors = check_uniqueness(raw_customers, [\"customer_id\"])",
+          "claim": "The customer ID check calls a uniqueness validator.",
+          "kind": "implementation",
+          "start_line": 290,
+          "end_line": 290,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L290-L290"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "additional_ins={\"raw_customers\": dg.AssetIn(\"raw_customers\")}",
+          "claim": "The order integrity check declares customers as an additional asset input.",
+          "kind": "implementation",
+          "start_line": 349,
+          "end_line": 349,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L349-L349"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py",
+          "anchor": "\"invalid_customer_ids\": list(invalid_refs)[:10],\n                \"invalid_order_count\": int(invalid_count)",
+          "claim": "Failed referential-integrity checks report example invalid IDs and an affected-order count.",
+          "kind": "implementation",
+          "start_line": 372,
+          "end_line": 373,
+          "source_sha256": "91d2122690ea91f2ba33dfd7e214f1b6d204fbbc12fcbd6efbec3db37695c5e2",
+          "url": "https://github.com/dagster-io/dagster/blob/23a6e44cd7c661708ba69044b86fc8af59edff3a/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/python_checks.py#L372-L373"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dagster-io-dagster-python-asset-quality-checks",
+      "key": "9e599dc7522e3e47e7aae933",
+      "source_ids": [
+        "dagster-io-dagster-python-asset-quality-checks"
+      ],
+      "first_seen": "2026-12-23T20:26:56+00:00",
+      "last_seen": "2026-12-23T20:26:56+00:00"
     }
   ]
 }

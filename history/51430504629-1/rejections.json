@@ -1,0 +1,34 @@
+{
+  "rejections": [
+    {
+      "id": "durable-workflow-server-activity-result-projection-8ee5caf4",
+      "repo": "durable-workflow/server",
+      "commit": "8ee5caf44054cd850ff984fc85951b1a44ca8bfe",
+      "paths": [
+        "src/runtime/activity_results.rs",
+        "src/runtime/activity_results.rs",
+        "src/runtime/activity_results.rs"
+      ],
+      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
+    },
+    {
+      "id": "otterolie-shipcard-baseline-regression-gate",
+      "repo": "otterolie/shipcard",
+      "commit": "647ae768f287c8314b782eaf048c52ae24d95fd5",
+      "paths": [
+        "src/audit/compare.ts"
+      ],
+      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
+    },
+    {
+      "id": "stanfordnlp-dspy-react-bounded-tool-loop",
+      "repo": "stanfordnlp/dspy",
+      "commit": "8dd43e89d18635949493b1fe3adb2c9f0e7137e2",
+      "paths": [
+        "dspy/predict/react.py",
+        "dspy/predict/react.py"
+      ],
+      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
+    }
+  ]
+}
