@@ -16,12 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.pr-worktree-hooks-test
-  "`with-pr-worktree` runs no git hook, on a real repository whose
+  "`with-pr-worktree` on a real repository. It runs no git hook when
    `core.hooksPath` is relative: a hook there can be PR content (#3059).
    The operator's checkout and the PR's head each hold a `post-checkout`
-   that writes a marker; git runs without the GIT_* variables a launching
-   hook may export, and the fixture repo's own config is the only one
-   written."
+   that writes a marker. Two reviews of one SHA each keep their own
+   worktree. Git runs without the GIT_* variables a launching hook may
+   export, and the fixture repo's own config is the only one written."
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
             [clojure.string :as str]
@@ -30,6 +30,10 @@
             [ai.miniforge.pr-lifecycle.review-scheduler :as sched]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private pr-number
+  "The PR whose head the fixture origin serves, as `refs/pull/<n>/head`."
+  7)
 
 (defn- ^{:stratum 0} git!
   "Run git `args` in `dir` with a test identity and no hook. Returns its
@@ -51,10 +55,33 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} with-pr-worktree-runs-no-hook-test
+(defn- ^{:stratum 1} serve-pr!
+  "Serve `repo`'s HEAD as PR `pr-number`'s head from a bare origin under
+   `dir`, as GitHub does, and add that origin to `repo`. Returns the head's
+   SHA."
+  [dir repo]
+  (let [origin (str (fs/path dir "origin.git"))]
+    (git! dir "init" "-q" "--bare" origin)
+    (git! repo "push" "-q" origin (str "HEAD:refs/pull/" pr-number "/head"))
+    (git! repo "remote" "add" "origin" origin)
+    (git! repo "rev-parse" "HEAD")))
+
+(defn- ^{:stratum 1} review-during-review
+  "Run `with-pr-worktree` for `sha` in `repo` inside another for the same
+   SHA, as a URL review during `pr review-monitor`'s. Returns the outer
+   worktree's path, the inner's, and whether the outer's was still there
+   when the inner ended."
+  [repo sha]
+  (let [inner #(sched/with-pr-worktree repo pr-number sha :worktree-path)
+        outer (fn [{:keys [worktree-path]}]
+                [worktree-path (get-in (inner) [:data :result]) (fs/exists? worktree-path)])]
+    (get-in (sched/with-pr-worktree repo pr-number sha outer) [:data :result])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} with-pr-worktree-runs-no-hook-test
   (let [dir    (fs/create-temp-dir {:prefix "pr-worktree-hooks-"})
         repo   (fs/path dir "repo")
-        origin (str (fs/path dir "origin.git"))
         marker (str (fs/path dir "hook-ran"))]
     (try
       (fs/create-dirs repo)
@@ -64,16 +91,28 @@
       (hook! repo marker)
       (git! repo "add" ".githooks")
       (git! repo "commit" "-q" "-m" "hook")
-      (let [sha (git! repo "rev-parse" "HEAD")]
-        (git! dir "init" "-q" "--bare" origin)
-        (git! repo "push" "-q" origin "pr:refs/pull/7/head")
-        (git! repo "remote" "add" "origin" origin)
+      (let [sha (serve-pr! dir repo)]
         (git! repo "checkout" "-q" "--detach" "HEAD~1")
         (hook! repo marker)
         (git! repo "config" "core.hooksPath" ".githooks")
         (testing "the PR's head is checked out, its hook and the operator's included, and neither runs"
-          (let [r (sched/with-pr-worktree repo 7 sha #(slurp (str (:worktree-path %) "/.githooks/post-checkout")))]
+          (let [r (sched/with-pr-worktree repo pr-number sha
+                                          #(slurp (str (:worktree-path %) "/.githooks/post-checkout")))]
             (is (dag/ok? r))
             (is (str/includes? (str (get-in r [:data :result])) marker))
             (is (not (fs/exists? marker))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} two-reviews-of-one-sha-keep-their-own-worktrees-test
+  (let [dir  (fs/create-temp-dir {:prefix "pr-worktree-twice-"})
+        repo (fs/path dir "repo")]
+    (try
+      (fs/create-dirs repo)
+      (git! repo "init" "-q")
+      (git! repo "commit" "-q" "--allow-empty" "-m" "base")
+      (let [[outer inner outer-kept?] (review-during-review repo (serve-pr! dir repo))]
+        (is (string? inner))
+        (is (not= outer inner))
+        (is (true? outer-kept?) "the second review neither replaces nor removes the first's worktree")
+        (is (not-any? fs/exists? [outer inner]) "each is removed when its review ends"))
       (finally (fs/delete-tree dir)))))
