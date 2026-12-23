@@ -144,9 +144,10 @@
    with load-file, so each written source is compiled: `require` skips a
    name an earlier ns form registered. A file is under a classpath
    directory when that directory, or one reached from it through links,
-   holds it, links resolved: a file below a link in a classpath directory
-   counts, by either path and whatever the link's name or the file's ns
-   form, and so does one written through a link to a classpath directory.
+   holds it or a link to it, links resolved: a file below a link in a
+   classpath directory, or linked from one, counts, by either path and
+   whatever the link's name or the file's ns form, and so does one written
+   through a link to a classpath directory.
    Only a file under no classpath directory's own path costs a walk of
    the classpath directories. First come the files whose
    namespace name the classpath resolves to them, each after the written
@@ -201,12 +202,16 @@
          on-cp? (fn [path]
                   (let [file    (real-path (java.io.File. path))
                         holds?  (fn [dir] (.startsWith file (real-path dir)))
+                        links?  (fn [entry] (and (java.nio.file.Files/isSymbolicLink entry)
+                                                 (= file (real-path (.toFile entry)))))
                         found   (atom false)
+                        stop-if (fn [hit?]
+                                  (if hit?
+                                    (do (reset! found true) java.nio.file.FileVisitResult/TERMINATE)
+                                    java.nio.file.FileVisitResult/CONTINUE))
                         visitor (proxy [java.nio.file.SimpleFileVisitor] []
-                                  (preVisitDirectory [dir _]
-                                    (if (holds? (.toFile dir))
-                                      (do (reset! found true) java.nio.file.FileVisitResult/TERMINATE)
-                                      java.nio.file.FileVisitResult/CONTINUE))
+                                  (preVisitDirectory [dir _] (stop-if (holds? (.toFile dir))))
+                                  (visitFile [entry _] (stop-if (links? entry)))
                                   (visitFileFailed [_ _] java.nio.file.FileVisitResult/CONTINUE))
                         walk    (fn [dir]
                                   (when-not @found

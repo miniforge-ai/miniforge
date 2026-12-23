@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1425 reportable lines, over the 600-line budget; the override
+This PR is 1436 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -110,11 +110,12 @@ and its rationale are in the PR description.
   directory whose first form is an `ns` or `clojure.core/ns` form; the
   reader skips comments before it. A written file is on the classpath
   when a classpath directory, or a directory reached from one through
-  links, holds it, with links resolved. The file's own name and its `ns`
-  form play no part. So a broken namespace below a link in `src` fails
-  by either of its paths, also when the link is named unlike its target
-  and the file declares another namespace than its path names, and so
-  does one written through a link to `src`. Only a file under no
+  links, holds it or a link to it, with links resolved. The file's own
+  name and its `ns` form play no part. So a broken namespace below a link
+  in `src`, or linked from `src`, fails by either of its paths, also when
+  the link is named unlike its target and the file declares another
+  namespace than its path names, and so does one written through a link
+  to `src`. Only a file under no
   classpath directory's own path costs a walk of the classpath
   directories, following links. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
@@ -438,13 +439,15 @@ and its rationale are in the PR description.
     whether written at `src/demo/caller.clj` or at
     `shared/demo/caller.clj`, and so does one written at
     `shared/lib/caller.clj` with `src/demo` a link to `shared/lib`, one
-    that declares `demo.caller` written at `shared/lib/shadow.clj`, and
-    one written through `linked`, a link to `src`. Four heads back, the
-    first case passed with an off-classpath warning; three heads back, the
-    second did; two heads back, the third did; at the prior head, the
-    fourth did. Mutation checks: without the walk through links, all but
-    the last case fail; comparing paths without resolving links, all but
-    the first fail. A file outside the classpath whose first form is an
+    that declares `demo.caller` written at `shared/lib/shadow.clj`, one
+    linked from `src/demo/caller.clj` to `shared/caller.clj`, written at
+    either path, and one written through `linked`, a link to `src`. Each
+    of the first three cases passed with an off-classpath warning at an
+    earlier head of this PR; the `shadow.clj` case did at 4cc2a011, and
+    both linked-file cases at 862ae3d8. Mutation checks: without the walk through links, all but the last
+    case fail; comparing paths without resolving links, all but the two
+    written at `src/demo/caller.clj` fail; without comparing linked files,
+    both linked-file cases fail. A file outside the classpath whose first form is an
     unknown tagged literal still passes with a warning. A broken
     `demo.caller` written in `lib`, a classpath directory after `src`,
     fails while `src` holds a loadable one;
