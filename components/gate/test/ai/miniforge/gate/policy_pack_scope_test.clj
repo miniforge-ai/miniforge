@@ -221,16 +221,25 @@
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current "  ;; tmp"})]
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base"))
-      (is (str/includes? (-> result :warnings first :message) (str path ":6"))))))
+      (is (str/includes? (-> result :warnings first :message) (str path ":6")))))
+  (testing "quoting untouched lines of the edited form on one line, as a judge may"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
 
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "(prn :x)"})))))
   (testing "quoting lines that run onto the added line"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "  []\n  (prn :x)"})))))
+  (testing "quoting lines that run onto the added line, on one line"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] (prn :x)"})))))
   (testing "quoting a line the change also added a copy of"
     (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))
+  (testing "quoting lines the change added a one-line copy of"
+    (let [content (str/replace base-content "  1)" "  [] ;; tmp\n  1)")]
+      (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 4 :current "  []\n  ;; tmp"}))))))
   (testing "quoting the line beside a removed one"
     (let [content (str/replace base-content "  []\n  ;; tmp\n" "  []\n")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  1)"}))))))
