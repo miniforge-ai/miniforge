@@ -250,7 +250,13 @@
    - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is
      held and before anything else runs. A start refused because the run
      is live never calls it, so what a caller publishes there (a resume's
-     event) is published only by the run's owner."
+     event) is published only by the run's owner.
+   - :skip-environment? - true runs a local workflow with no execution
+     environment: no worktree is acquired, so the run needs no git
+     checkout. For workflows whose phases only read and write data. Off by
+     default. A run that also needs an environment (governed mode, an
+     :executor or :environment-id, a :resume-workspace or an
+     :expected-start-commit) is refused."
   pipeline/run-pipeline)
 
 (def ^{:stratum 0} build-pipeline
