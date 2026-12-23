@@ -71,8 +71,8 @@
    :title "Reliability & Repo Intelligence Event Schemas"
    :tier 1
    :depends-on []
-   :effort :S
-   :components {:extend [:event-stream]}}
+   :effort :M
+   :components {:extend [:event-stream :reliability :agent]}}
 
   ;; ── Tier 2: Core Reliability ─────────────────────────
   {:id :rn-04

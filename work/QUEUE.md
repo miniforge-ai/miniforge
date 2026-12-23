@@ -168,7 +168,7 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform the reliability and repo-index event schemas to N3 §3.17 and §3.18 | correctness |
+| medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index events to N3 §3.17 and §3.18 | correctness |
 
 ## Theme — unassigned (`unassigned`, status: planned)
 
