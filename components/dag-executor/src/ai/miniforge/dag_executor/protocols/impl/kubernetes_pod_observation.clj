@@ -5,6 +5,7 @@
   "Verify the observed Pod against the exact Job creation receipt before admission."
   (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
             [ai.miniforge.dag-executor.protocols.impl.kubernetes-pod-identity :as identity]
+            [ai.miniforge.dag-executor.protocols.impl.kubernetes-task-token :as token]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
             [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -32,11 +33,13 @@
         args [binary "get" "pod" "-n" (:namespace job) "-o" "json"
               (str "--request-timeout=" request-timeout-ms "ms") "--" pod-name]
         {:keys [exit out]} (command/run! until args)
-        observed (when (= 0 exit) (identity/confirmed job pod-name (json/parse-string-strict out)))]
-    (if (and observed (not (.isInterrupted (Thread/currentThread)))
-             (not (deadline/expired? until)))
-      (result/ok observed)
-      (unconfirmed))))
+        pod (when (= 0 exit) (json/parse-string-strict out))
+        observed (identity/confirmed job pod-name pod)
+        disabled? (and observed (token/mount-disabled? (get pod "spec")))]
+    (cond
+      (or (not observed) (.isInterrupted (Thread/currentThread)) (deadline/expired? until)) (unconfirmed)
+      disabled? (result/ok observed)
+      :else (result/err :pod-token-unconfirmed (messages/t :kubernetes/pod-token-unconfirmed)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

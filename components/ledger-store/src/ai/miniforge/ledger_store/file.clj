@@ -28,6 +28,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [ai.miniforge.ledger-store.write-probe :as probe]
    [clojure.java.io :as io]))
@@ -60,25 +61,47 @@
         record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
     (cond
       (anomaly/anomaly? stored) stored
-      (not= k (get stored :ledger/key k)) (disk/misplaced k)
+      (not= k (get stored :ledger/key k)) (disk/misplaced k target)
       (not= revision (:ledger/revision stored)) (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict
                                                                         {:ledger/key k})
       :else (anomaly/let-ok [_ (disk/round-trip-failure target record)
                              _ (disk/publish! dir target record stored)]
               {:ledger/revision next-revision}))))
 
+(defn- ^{:stratum 0} confirmed [dir k expected]
+  (let [file (disk/record-file dir k)
+        exact? #(= (assoc expected :ledger/key k) (select-keys % [:ledger/key :ledger/entry :ledger/revision]))
+        conflict (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})]
+    (anomaly/let-ok [before (disk/read-record file)]
+      (if (exact? before)
+        (anomaly/let-ok [_ (disk/confirm-file! file)
+                         stored (disk/read-record file)]
+          (if (exact? stored) expected conflict))
+        conflict))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defrecord ^{:stratum 1} FileLedger [dir unsettled-keys]
+  ledger/DurableLedger
+  (durable? [_] true)
+  ledger/PinnedStore
+  (store-identity! [_ create?] (identity/identity! dir :file create?))
+  (probe-pinned! [_] (identity/probe! dir))
   ledger/LedgerStore
   (read-entry [_ k]
     (anomaly/let-ok [_ (disk/key-refusal k)
                      stored (stored-record unsettled-keys dir k)]
-      (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
+      (if (= k (get stored :ledger/key k))
+        (select-keys stored [:ledger/entry :ledger/revision])
+        (disk/misplaced k (disk/record-file dir k)))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k)
         (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written dir k revision entry)))))
   (entries [_] (disk/settled-listing unsettled-keys (listed dir)))
+  ledger/ConfirmEntry
+  (confirm-entry! [_ k expected]
+    (or (disk/key-refusal k)
+        (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial confirmed dir k expected)))))
   ledger/WriteProbe
   (probe-write! [this key] (probe/check! this key)))
 
