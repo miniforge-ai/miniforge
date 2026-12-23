@@ -97,3 +97,24 @@
     (is (= "bb.edn:2:4: SL003\n" (with-out-str (is (= 1 (status [1 [["0" "2" "4" "SL003"]] nil]))))))
     (doseq [bad [nil [0] [0 [] nil "extra"] [0 nil nil] [1 [] nil] [1 [["0" "2" "4" "oops"]] nil] [2 [] nil]]]
       (is (= 2 (status bad))))))
+
+(deftest ^{:stratum 1} large-checks-keep-findings-and-fail-closed
+  (fs/with-temp-dir [root {:prefix "batches-"}]
+    (let [files (mapv #(str (fs/path root (str % ".clj"))) (range 65))
+          calls (atom [])
+          run (fn [fix? exchange]
+                (lint/client-status
+                  #(lint/run-client! exchange (into (cond-> command fix? (conj "--fix")) files))))]
+      (doseq [[n f] (map-indexed vector files)] (spit f (str n)))
+      (is (= 0 (run true (fn [[fix? contents]]
+                           (swap! calls conj [fix? (count contents)])
+                           [0 [] (mapv #(str "fixed" %) contents)]))))
+      (is (= [[true 64] [true 1]] @calls))
+      (is (= (map #(str "fixed" %) (range 65)) (map slurp files)))
+      (doseq [size [64 1]]
+        (is (= (str (if (= size 1) (last files) (first files)) ":1:1: SL003\n")
+               (with-out-str
+                 (is (= 1 (run false (fn [[_ bodies]]
+                                      (if (= size (count bodies))
+                                        [1 [["0" "1" "1" "SL003"]] nil] [0 [] nil])))))))))
+      (is (= 2 (run false (fn [[_ bodies]] (when (= 64 (count bodies)) [0 [] nil]))))))))

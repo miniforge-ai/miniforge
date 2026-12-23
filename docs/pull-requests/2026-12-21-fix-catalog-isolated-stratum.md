@@ -32,7 +32,8 @@ its existing tool command.
 - Route the pinned `bb -Sdeps` lint invocation through a client. Check the
   dependency map and retain both autofix and plain checks. Leave all other
   invocations alone. The server accepts up to 64 file bodies per request and
-  limits messages to 4 MiB. It chooses fresh names, runs only the pinned
+  limits messages to 4 MiB. The client splits larger file lists into batches.
+  Any failed exchange blocks the command. The server chooses fresh names, runs only the pinned
   linter with an empty home and returns rule codes, positions and fixed text.
   Caller paths, flags and environment stay outside the linter. A failed
   request cannot count as a pass.

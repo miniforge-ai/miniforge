@@ -118,23 +118,30 @@
                (= {:deps {'io.github.miniforge-ai/stratum-lint {:git/sha pin :deps/root "clojure"}}}
                   (edn/read-string deps))))
   (let [fix? (= "--fix" (first args))
-        paths (vec (if fix? (next args) args))
-        contents (mapv #(slurp (fs/file %) :encoding "UTF-8") paths)
-        [exit issues fixed :as response] (exchange [fix? contents])]
-    ;; The hook can be configured to tolerate findings. Reserve status 1
-    ;; strictly for a well-formed response with an actual lint finding.
-    (check! (and (vector? response) (= 3 (count response)) (vector? issues)
-                 (if (empty? issues) (= 0 exit) (= 1 exit))
-                 (if fix? (and (vector? fixed) (= (count fixed) (count paths)) (every? string? fixed))
-                     (nil? fixed))))
-    (doseq [[idx line col rule] issues]
-      (check! (and (every? #(re-matches #"[0-9]+" %) [idx line col]) (re-matches #"SL[0-9]+" rule)))
-      (println (str (nth paths (parse-long idx)) ":" line ":" col ": " rule)))
-    (when fix?
-      (doseq [[file before after] (map vector paths contents fixed) :when (not= before after)]
-        (check! (= before (slurp (fs/file file) :encoding "UTF-8")))
-        (spit (fs/file file) after :encoding "UTF-8")))
-    exit))
+        files (if fix? (next args) args)]
+    (check! (seq files))
+    ;; A finding in an early batch must survive later passes. A transport
+    ;; error in any batch aborts the command, including in warning mode.
+    (reduce
+      (fn [result batch]
+        (let [paths (vec batch)
+              contents (mapv #(slurp (fs/file %) :encoding "UTF-8") paths)
+              [exit issues fixed :as response] (exchange [fix? contents])]
+          ;; The hook can be configured to tolerate findings. Reserve status 1
+          ;; strictly for a well-formed response with an actual lint finding.
+          (check! (and (vector? response) (= 3 (count response)) (vector? issues)
+                       (if (empty? issues) (= 0 exit) (= 1 exit))
+                       (if fix? (and (vector? fixed) (= (count fixed) (count paths)) (every? string? fixed))
+                           (nil? fixed))))
+          (doseq [[idx line col rule] issues]
+            (check! (and (every? #(re-matches #"[0-9]+" %) [idx line col]) (re-matches #"SL[0-9]+" rule)))
+            (println (str (nth paths (parse-long idx)) ":" line ":" col ": " rule)))
+          (when fix?
+            (doseq [[file before after] (map vector paths contents fixed) :when (not= before after)]
+              (check! (= before (slurp (fs/file file) :encoding "UTF-8")))
+              (spit (fs/file file) after :encoding "UTF-8")))
+          (max result exit)))
+      0 (partition-all 64 files))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
