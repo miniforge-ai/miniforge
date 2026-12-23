@@ -37,9 +37,11 @@
 
 ;------------------------------------------------------------------------------ Regression-floor constants
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the planner main-turn :max-total-ms. Covers the longest
-   historical successful planner run."
-  600000)
+  "Floor for the planner main-turn :max-total-ms. Below this, planners
+   still writing their plan are cut mid-turn: completed dogfood planner
+   turns have taken up to 588s, and two turns cut at a 600s ceiling were
+   still writing."
+  1200000)
 
 ;; Test fixtures
 (def ^{:stratum 0} valid-plan
@@ -817,7 +819,7 @@
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
             (is (>= (:max-total-ms @monitor) min-total-budget-ms)
-                "Total budget must be ≥ min-total-budget-ms — covers the longest historical successful planner run")))))))
+                "Total budget must be ≥ min-total-budget-ms, so a planner still writing its plan is not cut")))))))
 
 (deftest ^{:stratum 1} planner-submission-retry-fires-on-success-without-artifact
   (testing "a CLEAN success that produced plan prose but NO artifact triggers recovery
