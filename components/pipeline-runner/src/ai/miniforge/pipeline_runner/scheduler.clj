@@ -49,6 +49,14 @@
                        produced)
      :records  (into [] (mapcat second) produced)}))
 
+(defn- ^{:stratum 0} naming-publishers
+  "`context` with the names of the publish stages in `stage-map`, when
+   records have ids: a spawned publish stage needs a name of its own then."
+  [context stage-map]
+  (let [publishers (filter (comp #{:publish} :stage/family) (vals stage-map))]
+    (cond-> context
+      (:pipeline/record-id context) (assoc :pipeline/publish-names (into #{} (map :stage/name) publishers)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} apply-stage-result!
@@ -75,7 +83,7 @@
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
         inputs    (collect-inputs stage-def stage-map stage-outputs)
-        result    (execute-stage stage-def connectors context inputs)
+        result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 
         ;; Inject the children the stage decided on before marking parent

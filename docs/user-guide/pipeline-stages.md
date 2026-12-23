@@ -151,7 +151,7 @@ stage fails with `:error-kind :execution` and lists the failures under
 and never as a record the rule rejected. Records a rule ran on and rejected
 are domain violations, reported in the stage's quality report.
 
-## Naming records
+## Naming records and accounting for them
 
 A pipeline may declare how its records are named: one field, or a vector of
 fields. The values, taken together, must differ from record to record:
@@ -177,5 +177,22 @@ follow from the declaration:
 A validate stage's run lists the records it kept out under
 `:quality/rejections`, each with its id and the rules that kept it out.
 
+The finished run lists one outcome per record under
+`:pipeline-run/record-outcomes`, with three separate answers:
+
+| Key | Values |
+|-----|--------|
+| `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
+| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids`; `:unchecked` when none ran on it |
+| `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+
+Deliveries are listed by stage name, so with a declaration each publish stage
+needs a name of its own. A pipeline in which two share one is refused, and a
+stage that spawns a publish stage with a taken name fails.
+
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
+
 Without a declaration each stage names its records by position. A position does
-not hold from one stage to the next.
+not hold from one stage to the next, so the run lists no outcomes.

@@ -22,6 +22,8 @@
             [ai.miniforge.pipeline-runner.core :as core]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
+            [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
             [ai.miniforge.pipeline-runner.scheduler
              :refer [skip-remaining-tasks! step-pipeline]]
             [ai.miniforge.dag-executor.interface :as dag]
@@ -35,9 +37,22 @@
   [{:stage/keys [id dependencies]}]
   {:task/id id :task/deps (set dependencies)})
 
+(defn- ^{:stratum 0} outcomes-by-record
+  "{:pipeline-run/record-outcomes [...]} for a run of a pipeline that
+   declares `record-id`. Without a declaration a record has no name that
+   holds from one stage to the next, so there is nothing to report. A stage
+   whose spawning failed has no output, and its run names what it read."
+  [record-id {:keys [stages stage-outputs stage-runs]}]
+  (when record-id
+    (let [ids (into (update-vals stage-outputs (partial record-ids record-id))
+                    (map (juxt :stage/id :stage/read-ids))
+                    (filter :stage/read-ids stage-runs))]
+      {:pipeline-run/record-outcomes (record-outcomes stages ids stage-runs)})))
+
 (defn- ^{:stratum 0} run-pipeline-dag
   "Loop over the DAG until all stages reach a terminal state.
-   Returns {:stage-runs [...] :cursors {...} :failed? bool}.
+   Returns {:stage-runs [...] :cursors {...} :failed? bool :stages [...]
+   :stage-outputs {stage-id records}}, where :stages includes the spawned ones.
 
    Guards against DAG deadlock: when the run is not yet terminal but no task
    is ready to execute — which happens when (first (dag/ready-tasks @run-atom))
@@ -52,18 +67,22 @@
          sm            stage-map]
     (cond
       (dag/all-terminal? @run-atom)
-      {:stage-runs stage-runs
-       :cursors    cursors
-       :failed?    (boolean (seq (:run/failed @run-atom)))}
+      {:stage-runs    stage-runs
+       :cursors       cursors
+       :failed?       (boolean (seq (:run/failed @run-atom)))
+       :stages        (vals sm)
+       :stage-outputs stage-outputs}
 
       ;; DAG deadlock: non-terminal run with no ready tasks.
       ;; Skip any remaining pending tasks and return as a failed run so the
       ;; caller receives a deterministic failure instead of an infinite loop.
       (empty? (dag/ready-tasks @run-atom))
       (do (skip-remaining-tasks! run-atom)
-          {:stage-runs stage-runs
-           :cursors    cursors
-           :failed?    true})
+          {:stage-runs    stage-runs
+           :cursors       cursors
+           :failed?       true
+           :stages        (vals sm)
+           :stage-outputs stage-outputs})
 
       :else
       (let [[outputs' runs' cursors' sm']
@@ -88,18 +107,19 @@
         run-atom     (dag/create-run-atom
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
-        {:keys [stage-runs cursors failed?]}
+        {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors (assoc context :pipeline/record-id record-id))
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
         status       (cond cancelled? :cancelled failed? :failed :else :completed)
         message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
-        final-run    (assoc pipeline-run
-                            :pipeline-run/status status
-                            :pipeline-run/stage-runs stage-runs
-                            :pipeline-run/connector-cursors cursors
-                            :pipeline-run/started-at (:pipeline-run/created-at pipeline-run)
-                            :pipeline-run/completed-at (Instant/now))]
+        final-run    (merge pipeline-run
+                            {:pipeline-run/status            status
+                             :pipeline-run/stage-runs        stage-runs
+                             :pipeline-run/connector-cursors cursors
+                             :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
+                             :pipeline-run/completed-at      (Instant/now)}
+                            (outcomes-by-record record-id dag-result))]
     (if failed?
       (schema/failure :pipeline-run
                       (msg/t message-key {:name (:stage/name stopped)})
@@ -120,7 +140,8 @@
 
    A pipeline may declare how its records are named, under
    :pipeline/record-id: a field, or a vector of fields, whose values differ
-   from record to record.
+   from record to record. Its run then lists what became of each record under
+   :pipeline-run/record-outcomes; see `record-outcomes/record-outcomes`.
 
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)
