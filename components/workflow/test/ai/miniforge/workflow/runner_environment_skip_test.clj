@@ -10,20 +10,22 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.runner-environment :as env]
-   [ai.miniforge.workflow.runner-preparation :as sut]))
+   [ai.miniforge.workflow.runner-preparation :as sut]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} acquire
   "Call acquire-environment with `opts`, counting acquisitions in `calls`,
    under a user config that does not require governed execution. Returns
-   the acquired environment and opts, or the thrown anomaly's ex-data."
+   the acquired environment and opts, or the `:anomalies/incorrect`
+   refusal it throws."
   [calls opts]
   (with-redefs [config/user-config-requires-governed? (constantly false)
                 env/acquire-execution-environment! (fn [& _] (swap! calls inc) {:environment-id "env-1"})]
-    (try
+    (try+
       (sut/acquire-environment {:workflow/id "wf-1"} {} opts)
-      (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+      (catch [:anomaly/category :anomalies/incorrect] refusal refusal))))
 
 (deftest ^{:stratum 0} a-skipped-run-logs-its-skipped-persist-as-info-test
   ;; Its phases persist nothing, and no workspace holds work to lose.
