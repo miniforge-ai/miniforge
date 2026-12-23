@@ -7,6 +7,7 @@
    needs an environment is refused before anything is acquired."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.runner-environment :as env]
    [ai.miniforge.workflow.runner-preparation :as sut]))
@@ -14,11 +15,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} acquire
-  "Call acquire-environment with `opts`, counting acquisitions in `calls`.
-   Returns the acquired environment and opts, or the thrown anomaly's
-   ex-data."
+  "Call acquire-environment with `opts`, counting acquisitions in `calls`,
+   under a user config that does not require governed execution. Returns
+   the acquired environment and opts, or the thrown anomaly's ex-data."
   [calls opts]
-  (with-redefs [env/acquire-execution-environment! (fn [& _] (swap! calls inc) {:environment-id "env-1"})]
+  (with-redefs [config/user-config-requires-governed? (constantly false)
+                env/acquire-execution-environment! (fn [& _] (swap! calls inc) {:environment-id "env-1"})]
     (try
       (sut/acquire-environment {:workflow/id "wf-1"} {} opts)
       (catch clojure.lang.ExceptionInfo e (ex-data e)))))
