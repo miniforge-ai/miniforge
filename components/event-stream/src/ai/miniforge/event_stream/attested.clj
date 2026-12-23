@@ -50,7 +50,7 @@
                :workflow/attempt-id (random-uuid)
                :authority/fence-generation Long/MAX_VALUE}
         record (assoc (merge event owner) :event/sequence-number Long/MAX_VALUE)]
-    (try
+    (try+
       (when-let [value (identity/unsigned-record-binding controller owner (:event/type event)
                                                         (str (:event/id event)) record)]
         (assoc record :record/binding (assoc value :binding/signature (apply str (repeat 64 "x")))))
