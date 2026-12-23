@@ -29,6 +29,10 @@
    read-only (`write-session-files!`)."
   "session-writer")
 
+(def ^{:stratum 0} write-session-file-script
+  "POSIX sh, run as `sh -c <script> sh <dir> <name>`: stdin to <dir>/<name>."
+  "mkdir -p \"$1\" && cat > \"$1/$2\"")
+
 (defn ^{:stratum 0} default-workdir
   "Preserve the legacy working directory from packaged defaults."
   []

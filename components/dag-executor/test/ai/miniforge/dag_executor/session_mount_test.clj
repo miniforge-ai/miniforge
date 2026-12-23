@@ -10,7 +10,6 @@
    [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
-   [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as oci-git]
@@ -79,12 +78,6 @@
       (is (= [:no-runtime :no-runtime]
              [(get-in (proto/write-session-files! u "e" "s-1" {"a.json" "{}"}) [:error :code])
               (get-in (proto/remove-session-files! u "e" "s-1") [:error :code])]))))
-  (testing "given a Kubernetes executor → unsupported"
-    (let [k (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
-      (swap! (:pod-cache k) assoc "job-1" "pod-1")
-      (is (= [:unsupported :unsupported]
-             [(get-in (proto/write-session-files! k "job-1" "s-1" {"a.json" "{}"}) [:error :code])
-              (get-in (proto/remove-session-files! k "job-1" "s-1") [:error :code])]))))
   (testing "given a host-guarded executor → its delegate's answer, for both"
     (let [guarded (host-guarded/->HostGuardedExecutor
                    #_{:clj-kondo/ignore [:missing-protocol-method]}

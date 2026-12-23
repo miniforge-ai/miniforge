@@ -4,11 +4,18 @@
 (ns ai.miniforge.dag-executor.kubernetes-session-mount-test
   "A Kubernetes capsule mounts its session files read-only, runs as uid 1000
    on a read-only root, and has writable /workspace, /tmp and HOME. The Pod
-   spec is checked as data; no cluster is used."
+   spec and the session writer's kubectl calls are checked as data; no
+   cluster is used."
   (:require
    [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
+   [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-task-token :as task-token]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-capture :as capture]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [clojure.test :refer [deftest is testing]]
    [clojure.walk :as walk]))
 
@@ -24,6 +31,73 @@
 
 (defn- ^{:stratum 0} mounts [c]
   (into {} (map (juxt :mountPath identity)) (:volumeMounts c)))
+
+(deftest ^{:stratum 0} test-session-files-go-through-the-writer-container
+  (let [calls (atom [])
+        executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
+    (swap! (:pod-cache executor) assoc "job-1" "pod-1")
+    (with-redefs [client/run-kubectl-bounded (fn [_kubectl timeout-ms payload & args]
+                                               (swap! calls conj (cond-> (conj (vec args) timeout-ms)
+                                                                   payload (conj :in (String. ^bytes payload "UTF-8"))))
+                                               {:exit 0 :out "" :err ""})]
+      (testing "given two files → one exec into the writer per file, the content on stdin"
+        (is (= {:dir (capsule-paths/session-dir "s-1")}
+               (:data (proto/write-session-files! executor "job-1" "s-1" {"a.json" "{}" "b.json" "[]"}))))
+        (is (= #{["exec" "-i" "pod-1" "-n" "capsules" "-c" "session-writer" "--" "sh" "-c"
+                  "mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "a.json" client/copy-timeout-ms :in "{}"]
+                 ["exec" "-i" "pod-1" "-n" "capsules" "-c" "session-writer" "--" "sh" "-c"
+                  "mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "b.json" client/copy-timeout-ms :in "[]"]}
+               (set @calls))))
+      (testing "given removal → rm -rf of the session's directory in the writer"
+        (reset! calls [])
+        (is (true? (get-in (proto/remove-session-files! executor "job-1" "s-1") [:data :removed?])))
+        (is (= [["exec" "pod-1" "-n" "capsules" "-c" "session-writer" "--" "rm" "-rf" "/run/miniforge-session/s-1"
+                 client/copy-timeout-ms]]
+               @calls)))
+      (testing "given a name that is not plain, or no pod → refused, nothing run"
+        (reset! calls [])
+        (is (= :invalid-session-files
+               (get-in (proto/write-session-files! executor "job-1" "../s" {"a.json" ""}) [:error :code])))
+        (is (= :invalid-session-files
+               (get-in (proto/write-session-files! executor "job-1" "s-1" {"../a.json" ""}) [:error :code])))
+        (is (= :invalid-session-files
+               (get-in (proto/remove-session-files! executor "job-1" "..") [:error :code])))
+        (is (= :pod-not-found (get-in (proto/write-session-files! executor "job-2" "s-1" {"a" ""}) [:error :code])))
+        (is (= :pod-not-found (get-in (proto/remove-session-files! executor "job-2" "s-1") [:error :code])))
+        (is (empty? @calls))))
+    (with-redefs [client/run-kubectl-bounded (fn [& _] {:exit 1 :out "" :err "denied"})]
+      (testing "given a failed exec → its error, for writing and for removal"
+        (is (= ["denied" :session-files-failed]
+               ((juxt (comp :message :error) (comp :code :error))
+                (proto/write-session-files! executor "job-1" "s-1" {"a.json" "{}"}))))
+        (is (= :session-files-failed
+               (get-in (proto/remove-session-files! executor "job-1" "s-1") [:error :code])))))))
+
+(deftest ^{:stratum 0} test-kubectl-cp-reaches-the-task-container-within-a-bound
+  (let [calls (atom [])]
+    (with-redefs [client/run-kubectl-bounded (fn [& args] (swap! calls conj (vec args)) {:exit 1 :out "" :err "stopped"})]
+      (testing "given a copy in either direction → kubectl cp -c task, bounded, its failure returned"
+        (is (= [:copy-failed "stopped"]
+               ((juxt :code :message) (:error (kubernetes/copy-to-pod "k" "ns" "pod-1" "/l" "/r")))))
+        (is (= :copy-failed (get-in (kubernetes/copy-from-pod "k" "ns" "pod-1" "/r" "/l") [:error :code])))
+        (is (= [["k" client/copy-timeout-ms nil "cp" "-c" "task" "/l" "ns/pod-1:/r"]
+                ["k" client/copy-timeout-ms nil "cp" "-c" "task" "ns/pod-1:/r" "/l"]]
+               @calls))))))
+
+(deftest ^{:stratum 0} test-a-bounded-kubectl-call-names-why-it-stopped
+  (let [seen (atom nil)]
+    (testing "given a run stopped at its deadline → a failed reply naming the call, the bound and the reason"
+      (with-redefs [command/run! (fn [until argv payload] (reset! seen [until argv payload]) (capture/failure :deadline))]
+        (let [before (deadline/after-ms 250)
+              reply (client/run-kubectl-bounded "k" 250 (byte-array 1) "cp" "a" "b")
+              after (deadline/after-ms 250)
+              [until argv payload] @seen]
+          (is (= (messages/t :kubernetes/kubectl-stopped {:op "cp" :ms 250 :reason "deadline"}) (:err reply)))
+          (is (= [:deadline ["k" "cp" "a" "b"] 1] [(:reason reply) argv (count payload)]))
+          (is (<= before until after) "the deadline starts with the call"))))
+    (testing "given a run that finished → its reply unchanged"
+      (with-redefs [command/run! (constantly {:exit 3 :out "o" :err "e"})]
+        (is (= {:exit 3 :out "o" :err "e"} (client/run-kubectl-bounded "k" 250 nil "cp")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

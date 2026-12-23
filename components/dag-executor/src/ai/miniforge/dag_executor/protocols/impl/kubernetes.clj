@@ -138,8 +138,8 @@
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
-  (let [result (client/run-kubectl kubectl-path "cp" "-c" "task" local-path
-                            (str namespace "/" pod-name ":" remote-path))]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task" local-path
+                                           (str namespace "/" pod-name ":" remote-path))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -147,9 +147,9 @@
 (defn ^{:stratum 0} copy-from-pod
   "Copy files from pod to host."
   [kubectl-path namespace pod-name remote-path local-path]
-  (let [result (client/run-kubectl kubectl-path "cp" "-c" "task"
-                            (str namespace "/" pod-name ":" remote-path)
-                            local-path)]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task"
+                                           (str namespace "/" pod-name ":" remote-path)
+                                           local-path)]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -278,12 +278,38 @@
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
 
-  ;; A Kubernetes capsule has no session mount yet.
-  (write-session-files! [_this _environment-id _session-id _files]
-    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+  ;; run-kubectl-bounded returns a failed reply rather than throwing.
+  (write-session-files! [_this environment-id session-id files]
+    (if-let [bad (capsule-paths/invalid-names session-id files)]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [dir (capsule-paths/session-dir session-id)
+              failed (some (fn [[file-name content]]
+                             (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms
+                                                                 (.getBytes ^String content "UTF-8")
+                                                                 "exec" "-i" pod-name "-n" namespace
+                                                                 "-c" resources/session-writer "--" "sh" "-c"
+                                                                 resources/write-session-file-script "sh" dir file-name)]
+                               (when-not (zero? (:exit r)) r)))
+                           files)]
+          (if failed
+            (result/err :session-files-failed (:err failed))
+            (result/ok {:dir dir})))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
 
-  (remove-session-files! [_this _environment-id _session-id]
-    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+  (remove-session-files! [_this environment-id session-id]
+    (if-let [bad (capsule-paths/invalid-names session-id {})]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil
+                                            "exec" pod-name "-n" namespace "-c" resources/session-writer
+                                            "--" "rm" "-rf" (capsule-paths/session-dir session-id))]
+          (if (zero? (:exit r))
+            (result/ok {:removed? true})
+            (result/err :session-files-failed (:err r))))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
 
   (release-environment! [_this environment-id]
     (try+

@@ -32,6 +32,11 @@
     (.interrupt (Thread/currentThread))
     error))
 
+(def ^{:stratum 0} copy-timeout-ms
+  "Ceiling on one `kubectl cp`, or one session-file `kubectl exec`, as on an
+   OCI capsule's copy (`default-copy-timeout-ms`)."
+  120000)
+
 (defn ^{:stratum 0} executable
   "`path` to kubectl, or the packaged default."
   [path]
@@ -50,6 +55,17 @@
       {:exit 1
        :err (.getMessage error)
        :out ""})))
+
+(defn ^{:stratum 1} run-kubectl-bounded
+  "Run kubectl `args` with `payload` (bytes, or nil) on its stdin, stopped
+   at `timeout-ms`. A run that does not finish (the deadline, an interrupt,
+   stdin or output not confirmed) is a failed reply whose :err names it;
+   an interrupt stays set on the thread."
+  [kubectl-path timeout-ms payload & args]
+  (let [reply (command/run! (deadline/after-ms timeout-ms) (into [(executable kubectl-path)] args) payload)]
+    (if-let [reason (:reason reply)]
+      (assoc reply :err (messages/t :kubernetes/kubectl-stopped {:op (first args) :ms timeout-ms :reason (name reason)}))
+      reply)))
 
 (defn- ^{:stratum 1} probe-ready [executable namespace job-name until]
   (let [listing (command/run! until [executable "get" "pods" "-n" namespace
