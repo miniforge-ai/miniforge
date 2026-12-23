@@ -46,12 +46,13 @@
    refused file was not patched. :violations holds only the violations that
    changed the file, and a file none of them changed is left out, so a
    skipped violation is not counted as fixed. :original is the file's text
-   before the patch, for `restore-patched!`."
+   before the patch, for `restore-patched!`, read exactly: a file whose
+   bytes are not UTF-8 is refused, not patched."
   [repo-path tasks]
   (reduce (fn [acc task]
             (let [file   (get task :task/file)
                   viols  (filterv :auto-fixable? (get task :task/violations))
-                  before (symlink/read-in-repo repo-path file)
+                  before (symlink/read-exact-in-repo repo-path file)
                   result (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))]
               (cond
                 (anomaly/anomaly? result) (update acc :refused conj result)
@@ -83,10 +84,10 @@
 (defn- ^{:stratum 0} doc-before
   "The text of the file at `pr-doc-path` before the run writes its PR doc
    there, for `restore-doc!`: nil when there is none, or the anomaly when
-   it cannot be read, as for a directory."
+   it cannot be read exactly, as for a directory or bytes not UTF-8."
   [repo-path pr-doc-path]
   (when (.exists (io/file (str repo-path) pr-doc-path))
-    (symlink/read-in-repo repo-path pr-doc-path)))
+    (symlink/read-exact-in-repo repo-path pr-doc-path)))
 
 (defn- ^{:stratum 0} restore-doc!
   "Put the PR doc path back as it was before the run wrote it: `before`'s
@@ -95,15 +96,18 @@
    does not depend on the index. The delete runs only when no link lies on
    the path (`symlink/create-refusal`): a delete follows a linked `docs` or
    `docs/pull-requests`, which the git commands give time to put in place.
-   Returns the anomaly when it is not put back."
+   Where no file is, as under a file named `docs`, nothing is deleted:
+   `deleteIfExists` raises there. Returns the anomaly when it is not put
+   back."
   [repo-path pr-doc-path before]
   (if before
     (symlink/write-in-repo! repo-path pr-doc-path before)
     (or (symlink/create-refusal repo-path pr-doc-path)
-        (try (java.nio.file.Files/deleteIfExists (.toPath (io/file (str repo-path) pr-doc-path))) nil
-             (catch java.io.IOException e
-               (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
-                                {:file pr-doc-path :reason :io-error}))))))
+        (let [doc (io/file (str repo-path) pr-doc-path)]
+          (try (when (.exists doc) (java.nio.file.Files/deleteIfExists (.toPath doc))) nil
+               (catch java.io.IOException e
+                 (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
+                                  {:file pr-doc-path :reason :io-error})))))))
 
 (defn- ^{:stratum 0} rollback-refusal
   "The `:fault` anomaly for rule `rule-id`, a fix of which was not undone:

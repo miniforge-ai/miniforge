@@ -262,11 +262,41 @@
     (fn [{:keys [repo]}]
       (let [doc "docs/pull-requests/2026-01-01-fix-210-nil-safe-map-access.md"]
         (.mkdirs (io/file repo doc))
-        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")]
-                                                  {#'git/git! (fn [& _] {:exit 1 :out ""})})]
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")])]
           (is (= [[doc :io-error]] (refused-as result)))
           (is (= [] calls) "no file patched, nothing staged")
           (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
+
+(deftest ^{:stratum 1} a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "docs") "a file")
+      (spit (io/file repo "later.clj") fx/source)
+      (let [tasks [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]]
+        (is (= [["docs/pull-requests/2026-01-01-fix-210-first-rule.md" :io-error]
+                ["docs/pull-requests/2026-01-01-fix-210-later-rule.md" :io-error]]
+               (refused-as (:result (run-execute repo tasks))))
+            "each doc write is refused once, and nothing missing is reported as not undone")
+        (is (= [fx/source fx/source] (mapv #(slurp (io/file repo %)) ["regular.clj" "later.clj"])))))))
+
+(deftest ^{:stratum 1} a-file-that-is-not-utf-8-is-refused-with-its-bytes-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [latin1    #(.getBytes ^String % "ISO-8859-1")
+            bytes     #(vec (java.nio.file.Files/readAllBytes (.toPath (io/file repo %))))
+            add-fails {#'git/git! (fn [_ & args] {:exit (if (some #{"add"} args) 1 0) :out ""})}
+            run       #(refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] add-fails)))]
+        (io/make-parents (io/file repo doc-path))
+        (io/copy (latin1 "# caf\u00e9\n") (io/file repo doc-path))
+        (testing "a PR doc HEAD tracks → refused before patching, its bytes kept"
+          (is (= [[doc-path :not-utf8]] (run)))
+          (is (= (vec (latin1 "# caf\u00e9\n")) (bytes doc-path)))
+          (is (= fx/source (slurp (io/file repo "regular.clj")))))
+        (io/delete-file (io/file repo doc-path))
+        (io/copy (latin1 (str fx/source ";; caf\u00e9\n")) (io/file repo "regular.clj"))
+        (testing "a file to patch → refused, its bytes kept"
+          (is (= [["regular.clj" :not-utf8]] (run)))
+          (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj"))))))))
 
 (deftest ^{:stratum 1} a-pr-gh-does-not-open-is-refused-test
   (fx/with-fixture

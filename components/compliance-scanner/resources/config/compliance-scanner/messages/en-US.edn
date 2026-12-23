@@ -60,4 +60,5 @@
 
   ;; A repo file read or write that failed for a reason other than a link;
   ;; {error} is the I/O error's message
-  :file/io-failed           "{file} could not be read or written: {error}"}}
+  :file/io-failed           "{file} could not be read or written: {error}"
+  :file/not-utf8            "{file} is not UTF-8 text, so it is not read to be rewritten"}}
