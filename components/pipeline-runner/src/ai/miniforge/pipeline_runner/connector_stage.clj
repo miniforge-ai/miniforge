@@ -23,6 +23,7 @@
             [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-runner.delivery :as delivery]
             [ai.miniforge.pipeline-runner.messages :as msg]
+            [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.stage-result
              :refer [stage-result timestamps exception-context anomaly-context]])
   (:import [java.time Instant]))
@@ -154,7 +155,7 @@
               (stage-result id name :failed (anomaly-context connect-result))
               (do
                 (reset! handle (:connection/handle connect-result))
-                (let [ids     (delivery/record-ids input-records)
+                (let [ids     (record-ids (:pipeline/record-id context) input-records)
                       opts    {:publish/mode       (get config :publish-mode
                                                         (:publish/default-mode default-config))
                                :publish/datasets   (:publish/datasets context)

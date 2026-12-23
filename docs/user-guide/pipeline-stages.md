@@ -150,3 +150,32 @@ stage fails with `:error-kind :execution` and lists the failures under
 `:quality/rule-errors`. A rule that fails to run is never counted as a pass,
 and never as a record the rule rejected. Records a rule ran on and rejected
 are domain violations, reported in the stage's quality report.
+
+## Naming records
+
+A pipeline may declare how its records are named: one field, or a vector of
+fields. The values, taken together, must differ from record to record:
+
+```clojure
+{:pipeline/name      "Risk Data Pipeline"
+ :pipeline/record-id [:series :date]
+ ...}
+```
+
+A record's id is the field's value as a string, or the fields' values joined
+with `/`. A `/` inside a joined value is written `%2F`, and a `%` is written
+`%25`, so two records with different values never get one id. Three rules
+follow from the declaration:
+
+1. A stage that produces a record without a value in a declared field fails
+   with `:error-kind :record-identity`.
+2. A validate or publish stage given two records with one id fails the same
+   way, before its rules or its sink see any record. `:record/repeated-ids`
+   on the stage run lists the ids.
+3. A transform that changes a declared field has made a new record.
+
+A validate stage's run lists the records it kept out under
+`:quality/rejections`, each with its id and the rules that kept it out.
+
+Without a declaration each stage names its records by position. A position does
+not hold from one stage to the next.

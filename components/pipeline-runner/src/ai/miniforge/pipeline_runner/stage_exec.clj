@@ -19,29 +19,14 @@
   "The single-stage executor: run one bound stage on its inputs and say how
    it ended as a typed outcome, so a local scheduler or a durable activity
    can call it on its own."
-  (:require [ai.miniforge.pipeline-runner.connector-stage
-             :refer [execute-ingest-stage execute-publish-stage]]
-            [ai.miniforge.pipeline-runner.messages :as msg]
-            [ai.miniforge.pipeline-runner.processing-stage
-             :refer [execute-transform-stage execute-validate-stage]]
+  (:require [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.spawn :refer [with-spawns]]
+            [ai.miniforge.pipeline-runner.stage-dispatch :refer [run-stage]]
             [ai.miniforge.pipeline-runner.stage-result :refer [stage-result]]
             [ai.miniforge.pipeline.interface :as pipeline]
             [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} run-stage
-  "Dispatch to the executor for the stage's :stage/family."
-  [stage-def connectors context {:keys [datasets records]}]
-  (case (:stage/family stage-def)
-    :ingest   (execute-ingest-stage stage-def connectors context)
-    :publish  (execute-publish-stage stage-def
-                                     connectors
-                                     (assoc context :publish/datasets datasets)
-                                     records)
-    :validate (execute-validate-stage stage-def records)
-    (execute-transform-stage stage-def context records)))
 
 (defn- ^{:stratum 0} cancelled?
   "True when the context's :cancelled? fn returns true: the stage must not
@@ -75,11 +60,9 @@
 (defn- ^{:stratum 0} rejected-count
   "Records the stage's quality pack filtered out because an error-severity
    rule rejected them. A warning violation keeps its record, so the report's
-   :report/failed overcounts; the records kept are the measure."
+   :report/failed overcounts."
   [result]
-  (let [report (:quality-report result)
-        kept   (count (:records result))]
-    (if report (- (:report/total report) kept) 0)))
+  (count (:quality/rejections result)))
 
 (defn- ^{:stratum 0} record-artifacts
   "A reference to the records a stage produced, by stage id and count."

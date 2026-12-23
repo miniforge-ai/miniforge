@@ -87,8 +87,9 @@
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
+        record-id    (:pipeline/record-id pipeline-def)
         {:keys [stage-runs cursors failed?]}
-        (run-pipeline-dag run-atom stage-map connectors context)
+        (run-pipeline-dag run-atom stage-map connectors (assoc context :pipeline/record-id record-id))
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
         status       (cond cancelled? :cancelled failed? :failed :else :completed)
@@ -116,6 +117,10 @@
    quality rule and spawn function the pipeline names resolves. A preflight
    failure returns the schema/failure from `preflight/check`, carrying
    :preflight/problems; no connector is opened.
+
+   A pipeline may declare how its records are named, under
+   :pipeline/record-id: a field, or a vector of fields, whose values differ
+   from record to record.
 
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)

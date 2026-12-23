@@ -26,11 +26,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} record-ids
-  "An id for each record: its position among the records given to the sink."
-  [records]
-  (mapv str (range (count records))))
-
 (defn ^{:stratum 0} delivery-counts
   "{:delivered n :failed n :unknown n} for a publish stage's deliveries."
   [deliveries]
