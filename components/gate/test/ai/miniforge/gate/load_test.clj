@@ -37,10 +37,20 @@
   "stderr of a JVM whose required namespace calls a var its dependency lacks."
   "Syntax error compiling at (demo/caller.clj:3:15).\nNo such var: dep/absent\n")
 
+(def ^{:stratum 0} ^:private found-shell
+  "What a stubbed babashka.fs/which answers for a command it finds: the
+   gate reads any non-nil answer as found, so the path itself is not used."
+  "/bin/sh")
+
 (defn- ^{:stratum 0} written-file
   "A :code/files entry as the implement artifact collector writes it."
   [path action]
   {:path path :content "(ns demo.caller)\n" :action action})
+
+(defn- ^{:stratum 0} ran-in-capsule
+  "dag-executor execute!'s answer for a command that ran to EXIT-CODE."
+  [exit-code stdout stderr]
+  {:ok? true :data {:exit-code exit-code :stdout stdout :stderr stderr}})
 
 (defn- ^{:stratum 0} answering-executor
   "An :execution/execute-fn that records each command in CALLS and answers
@@ -58,6 +68,12 @@
    :err  ""})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} only-shell-found
+  "A babashka.fs/which stub that finds `sh` and nothing else, as Windows'
+   lookup does for Git Bash's extension-less `clojure` script."
+  [command]
+  (when (= execution/host-shell command) found-shell))
 
 (deftest ^{:stratum 1} no-clojure-file-runs-nothing-test
   (testing "given a change with no .clj/.cljc file → passes without running a JVM"
@@ -79,10 +95,12 @@
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
-(deftest ^{:stratum 1} host-without-a-load-command-skips-test
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} host-without-a-load-command-skips-test
   (testing "given a host whose PATH has no `sh` → names `sh`; with one → nil"
-    (is (= "sh" (execution/missing-host-command (constantly nil))))
-    (is (nil? (execution/missing-host-command #(when (= "sh" %) "/bin/sh")))))
+    (is (= execution/host-shell (execution/missing-host-command (constantly nil))))
+    (is (nil? (execution/missing-host-command only-shell-found))))
   (testing "given a host run where `sh` is not on PATH → passes with a skip warning naming it"
     (with-redefs [fs/which (constantly nil)]
       (let [result (gate/check-gate :load
@@ -93,7 +111,7 @@
         (is (str/includes? (-> result :warnings first :message) "`sh`")))))
   (testing "given a host run whose PATH lookup finds `sh` but no `clojure`, as Windows' lookup misses an extension-less script → the load still runs"
     (let [calls (atom [])]
-      (with-redefs [fs/which        #(when (= "sh" %) "/bin/sh")
+      (with-redefs [fs/which        only-shell-found
                     run/run-on-host (fn [_ctx command _bound-ms]
                                       (swap! calls conj command)
                                       {:exit 1 :out "" :err load-error})]
@@ -103,7 +121,7 @@
           (is (= 1 (count @calls)))
           (is (false? (:passed? result)))))))
   (testing "given a host run whose `sh` finds no `clojure` → passes with a skip warning naming it"
-    (with-redefs [fs/which        (constantly "/bin/sh")
+    (with-redefs [fs/which        (constantly found-shell)
                   run/run-on-host (constantly (no-clojure-outcome))]
       (let [result (gate/check-gate :load
                                     {:code/files [(written-file caller-path :create)]}
@@ -112,8 +130,8 @@
         (is (= [:load-skipped] (mapv :type (:warnings result))))
         (is (str/includes? (-> result :warnings first :message) "`clojure`")))))
   (testing "given a governed run whose capsule `sh` finds no `clojure` → fails, saying so"
-    (let [{:keys [exit out]} (no-clojure-outcome)
-          answer {:ok? true :data {:exit-code exit :stdout out :stderr ""}}
+    (let [{:keys [exit out err]} (no-clojure-outcome)
+          answer (ran-in-capsule exit out err)
           result (gate/check-gate :load
                                   {:code/files [(written-file caller-path :create)]}
                                   {:execution/execute-fn (answering-executor (atom []) answer)})]
@@ -122,7 +140,7 @@
   (testing "given a governed run on a host without `sh` → the executor still runs the load"
     (with-redefs [fs/which (constantly nil)]
       (let [calls  (atom [])
-            answer {:ok? true :data {:exit-code 1 :stdout "" :stderr load-error}}
+            answer (ran-in-capsule 1 "" load-error)
             result (gate/check-gate :load
                                     {:code/files [(written-file caller-path :create)]}
                                     {:execution/execute-fn (answering-executor calls answer)})]

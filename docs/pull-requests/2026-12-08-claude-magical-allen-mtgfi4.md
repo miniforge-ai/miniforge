@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1307 reportable lines, over the 600-line budget; the override
+This PR is 1416 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -454,12 +454,10 @@ and its rationale are in the PR description.
   test.
 - `projects/miniforge` `run_integration_test.clj`: both streams and the
   exit status are kept, and `sleep 60` is stopped at a 300 ms bound.
-- Ran the test namespaces of workflow, phase, phase-software-factory,
-  workflow-software-factory and cli (2,176 tests): 13 failures, all of which
-  also fail at the merge base, in code this PR does not touch. 9 are in
-  `config-schema-source-scan-test`. The `run-owner-lock-test` failure
-  expects an unreadable directory, but the session ran as root. The 3
-  failures in `resume-records-test` depend on pid liveness.
+- On the merge with main, ran the test namespaces of workflow, phase,
+  phase-software-factory and cli (2,468 tests): 2 failures. Both check a
+  premise that the session, running as root, does not meet: that a
+  mode-000 file or directory is unreadable.
 - `stale-references-test` fails 2 assertions under a POSIX locale
   (`café` → `caf?`) and passes with `LANG=C.UTF-8`. It is untouched.
 

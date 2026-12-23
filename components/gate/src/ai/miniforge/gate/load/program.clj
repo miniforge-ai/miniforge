@@ -343,6 +343,12 @@
   (when (and (not= :delete action) (clojure-source? path))
     path))
 
+(defn ^{:stratum 1} report-and-exit
+  "sh that prints REPORT on a line of its own and exits STATUS, for a
+   check the load script makes before it starts a JVM."
+  [report status]
+  (str "{ echo " (shell-quote/command-line [(readable-str report)]) "; exit " status "; }"))
+
 (defn ^{:stratum 1} no-clojure?
   "True for a run OUTCOME of `load-command` whose sh found no `clojure-cli`."
   [{:keys [exit out]}]
@@ -378,11 +384,9 @@
   (let [cli        (str clojure-cli " -Sdeps " (shell-quote/command-line [(str "{:aliases {" no-main-alias " {:main-opts []}}}")]))
         alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
         killed-pattern (str/join "|" (map #(str % ":[0-9]*") (sort timeout-exit-codes)))
-        report-exit (fn [report status]
-                      (str "{ echo " (shell-quote/command-line [(readable-str report)]) "; exit " status "; }"))
-        script     (str "[ -f deps.edn ] || " (report-exit no-deps-report no-deps-exit-code) "\n"
+        script     (str "[ -f deps.edn ] || " (report-and-exit no-deps-report no-deps-exit-code) "\n"
                         "command -v " clojure-cli " >/dev/null 2>&1 || "
-                        (report-exit no-clojure-report no-clojure-exit-code) "\n"
+                        (report-and-exit no-clojure-report no-clojure-exit-code) "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"
                         cli " -Spath " alias-flag " >/dev/null; status=$?\n"
                         "if [ \"$status\" -eq 0 ]; then\n"
