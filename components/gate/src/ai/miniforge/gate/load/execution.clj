@@ -45,10 +45,12 @@
    [:gate.load/timeout-ms pos-int?]
    [:gate.load/aliases [:vector {:min 1} keyword?]]])
 
-(def ^{:stratum 0} host-commands
-  "The commands `program/load-command` runs on the host: its POSIX `sh`
-   script, and the `clojure` CLI that script calls."
-  ["sh" "clojure"])
+(def ^{:stratum 0} host-shell
+  "The command `program/load-command` runs on the host: its POSIX `sh`
+   script, which looks up `clojure` itself. babashka.fs/which tries only
+   the .com, .exe, .bat and .cmd extensions on Windows, so it misses the
+   extension-less `clojure` script that Git Bash's sh runs."
+  "sh")
 
 (defn ^{:stratum 0} host-skipped
   "A pass that says nothing was loaded: COMMAND is not on the host's PATH."
@@ -60,11 +62,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} missing-host-command
-  "The first of `host-commands` that WHICH finds no executable for, or nil.
-   On native Windows with the Scoop setup, `clojure` is a PowerShell
-   module, which no PATH lookup finds."
+  "`host-shell` when WHICH finds no executable for it, else nil."
   [which]
-  (first (remove which host-commands)))
+  (when-not (which host-shell) host-shell))
+
+(defn ^{:stratum 1} run-result
+  "The gate result for a load run's OUTCOME. A host run whose sh found no
+   `clojure` skips with a warning, as one without `sh` does: on native
+   Windows with the Scoop setup, `clojure` is a PowerShell module, which
+   sh does not find."
+  [outcome capsule? aliases timeout-ms]
+  (if (and (not capsule?) (program/no-clojure? outcome))
+    (host-skipped program/clojure-cli)
+    (program/outcome->result outcome aliases timeout-ms)))
 
 (def ^{:stratum 1} settings
   "The shipped settings over `default-settings`. A malformed or invalid
@@ -78,7 +88,7 @@
 (defn ^{:stratum 2} check-load
   "Require the namespaces ARTIFACT's :code/files wrote, where CTX's checkout
    is. Passes without a run when the change kept no .clj/.cljc file, and
-   with a warning when a host run's commands are not on the host's PATH."
+   with a warning when a host run finds no `sh` or its sh no `clojure`."
   [artifact ctx]
   (let [targets  (into [] (keep program/load-target) (get artifact :code/files []))
         {:gate.load/keys [aliases timeout-ms]} settings
@@ -89,7 +99,7 @@
       (empty? targets) {:passed? true}
       missing          (host-skipped missing)
       :else            (-> (run-fn ctx (program/load-command aliases targets timeout-ms) timeout-ms)
-                           (program/outcome->result aliases timeout-ms)))))
+                           (run-result capsule? aliases timeout-ms)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

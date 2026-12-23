@@ -22,6 +22,9 @@
    `clojure` runs are in projects/miniforge's load-integration-test."
   (:require [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.load.execution :as execution]
+            [ai.miniforge.gate.load.program :as program]
+            [ai.miniforge.gate.load.run :as run]
+            [ai.miniforge.gate.messages :as messages]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -47,6 +50,13 @@
     (swap! calls conj command)
     result))
 
+(defn- ^{:stratum 0} no-clojure-outcome
+  "A run outcome of the load script whose `sh` found no `clojure`."
+  []
+  {:exit program/no-clojure-exit-code
+   :out  (str (pr-str program/no-clojure-report) "\n")
+   :err  ""})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} no-clojure-file-runs-nothing-test
@@ -70,18 +80,46 @@
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
 (deftest ^{:stratum 1} host-without-a-load-command-skips-test
-  (testing "given a host whose PATH has `clojure` but no `sh` → names `sh`"
-    (is (= "sh" (execution/missing-host-command #(when (= "clojure" %) "/usr/bin/clojure"))))
-    (is (nil? (execution/missing-host-command (constantly "/usr/bin/found")))))
+  (testing "given a host whose PATH has no `sh` → names `sh`; with one → nil"
+    (is (= "sh" (execution/missing-host-command (constantly nil))))
+    (is (nil? (execution/missing-host-command #(when (= "sh" %) "/bin/sh")))))
   (testing "given a host run where `sh` is not on PATH → passes with a skip warning naming it"
-    (with-redefs [fs/which #(when (= "clojure" %) "/usr/bin/clojure")]
+    (with-redefs [fs/which (constantly nil)]
       (let [result (gate/check-gate :load
                                     {:code/files [(written-file caller-path :create)]}
                                     {:execution/worktree-path "."})]
         (is (true? (:passed? result)))
         (is (= [:load-skipped] (mapv :type (:warnings result))))
         (is (str/includes? (-> result :warnings first :message) "`sh`")))))
-  (testing "given a governed run on a host with neither command → the executor still runs the load"
+  (testing "given a host run whose PATH lookup finds `sh` but no `clojure`, as Windows' lookup misses an extension-less script → the load still runs"
+    (let [calls (atom [])]
+      (with-redefs [fs/which        #(when (= "sh" %) "/bin/sh")
+                    run/run-on-host (fn [_ctx command _bound-ms]
+                                      (swap! calls conj command)
+                                      {:exit 1 :out "" :err load-error})]
+        (let [result (gate/check-gate :load
+                                      {:code/files [(written-file caller-path :create)]}
+                                      {:execution/worktree-path "."})]
+          (is (= 1 (count @calls)))
+          (is (false? (:passed? result)))))))
+  (testing "given a host run whose `sh` finds no `clojure` → passes with a skip warning naming it"
+    (with-redefs [fs/which        (constantly "/bin/sh")
+                  run/run-on-host (constantly (no-clojure-outcome))]
+      (let [result (gate/check-gate :load
+                                    {:code/files [(written-file caller-path :create)]}
+                                    {:execution/worktree-path "."})]
+        (is (true? (:passed? result)))
+        (is (= [:load-skipped] (mapv :type (:warnings result))))
+        (is (str/includes? (-> result :warnings first :message) "`clojure`")))))
+  (testing "given a governed run whose capsule `sh` finds no `clojure` → fails, saying so"
+    (let [{:keys [exit out]} (no-clojure-outcome)
+          answer {:ok? true :data {:exit-code exit :stdout out :stderr ""}}
+          result (gate/check-gate :load
+                                  {:code/files [(written-file caller-path :create)]}
+                                  {:execution/execute-fn (answering-executor (atom []) answer)})]
+      (is (false? (:passed? result)))
+      (is (= (messages/t :load/no-clojure) (-> result :errors first :message)))))
+  (testing "given a governed run on a host without `sh` → the executor still runs the load"
     (with-redefs [fs/which (constantly nil)]
       (let [calls  (atom [])
             answer {:ok? true :data {:exit-code 1 :stdout "" :stderr load-error}}

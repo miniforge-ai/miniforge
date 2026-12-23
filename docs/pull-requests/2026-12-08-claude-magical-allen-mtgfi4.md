@@ -11,8 +11,9 @@
 Adds a `:load` gate and runs it on every implement. It requires each
 Clojure namespace the implementer wrote, in a JVM on the checkout's
 `clojure -Spath -A:dev:test` classpath, and fails with the JVM's error when
-one does not load. This PR also records the decision on the implement
-`:lint` gate. That change ships in a follow-up PR.
+one does not load. A host run's own `sh` looks up `clojure`. This PR also
+records the decision on the implement `:lint` gate, which #2793 has since
+carried out another way.
 
 ## Motivation
 
@@ -25,12 +26,12 @@ Every implement gate passed. None of them loads code:
 
 - `:syntax` reads the file and `:format` formats it. Both accept a call to a
   var that the required namespace does not define.
-- `:lint` checks only policy packs from ctx `:policy-packs`. No shipped
-  workflow passes packs to implement, so the gate falls back to
-  `check-unused-vars`, a stub that returns `[]`. "Gate :lint passed" is
+- `:lint` checked only policy packs from ctx `:policy-packs`. No shipped
+  workflow passed packs to implement, so the gate fell back to
+  `check-unused-vars`, a stub that returned `[]`. "Gate :lint passed" was
   logged for a check that did not run.
-- The simple workflow has no verify phase. 16 specs in `work/` use it,
-  including 15 rn-* specs.
+- The simple workflow had no verify phase. 16 specs in `work/` used it,
+  including 15 rn-* specs. #2826 has since added verify to it.
 
 ## Decisions
 
@@ -38,12 +39,13 @@ Every implement gate passed. None of them loads code:
 
 Chosen over the other two options:
 
-- **A verify phase in `simple.edn`.** This would catch only runs of the
-  simple workflow, and only by running the whole test suite. `:load`
-  checks exactly the namespaces the change wrote, in seconds. It also runs
-  wherever implement's default gates run, including in canonical-sdlc,
-  where implement's `:on-fail :implement` hands the JVM's error back to
-  the implementer instead of waiting for verify.
+- **A verify phase in `simple.edn`.** #2826 has since added one, and it
+  does not cover this case: verify runs the tests, and a test run loads
+  only the namespaces its tests require. `:load` checks exactly the
+  namespaces the change wrote, in seconds, wherever implement's default
+  gates run. In simple and canonical-sdlc, implement's
+  `:on-fail :implement` hands the JVM's error back to the implementer
+  before verify runs.
 - **Moving the rn-* specs to a full SDLC workflow.** This would not change
   what simple reports for any other spec.
 
@@ -52,32 +54,21 @@ canonical-sdlc's implement override, and in the CLI's inline comment-fix
 workflow. A workflow that overrides implement's `:gates` gets `:load` only
 when it lists the gate.
 
-### 2. Remove the implement `:lint` gate (follow-up PR)
+### 2. The implement `:lint` gate: carried out by #2793
 
-Chosen over delegating to the pre-verify linter runner:
+The decision was to remove `:lint`, which ran no linter, rather than
+delegate it to the pre-verify linter runner. #2793 has since made `:lint`
+run the lint commands a repository declares in `.miniforge/config.edn`,
+which this repository sets to stratum-lint and clj-kondo, and #2797 runs
+it in verify in place of `:pre-verify-lint`. No follow-up remains.
 
-- clj-kondo without an analysis cache also passes run 12's error, a call to
-  a var defined in another namespace. `:load` catches that error.
-- The runner lints the directories in `tech-fingerprints.edn`
-  (`clj-kondo --lint src ...`). Run on an implement artifact in this
-  Polylith workspace, which has no root `src`, it fails with
-  `src: file does not exist`. Delegating needs a file-scoped runner first.
-- Measured while investigating: `:pre-verify-lint` in verify runs no linter.
-  It validates verify's output, `{:verify/tests-passed? bool}`, which
-  carries no `:code/files`, so it detects no technology.
+`:load` still catches run 12's error. clj-kondo, checking against a cache
+of the required namespace, reports a call to a var that namespace lacks as
+a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
+denies on errors only.
 
-Since #2716, implement's default gates and canonical-sdlc's override also
-include `:repo-lint`, which runs the lint commands a repository declares
-in `.miniforge/config.edn` over the changed files. Removing `:lint` leaves
-that gate to run a repository's linters.
-
-The follow-up removes `:lint` from implement's default gates, the
-canonical-sdlc override and the comment-fix workflow. It also makes the
-gate fail with a message naming the fix when ctx carries no policy packs,
-and stops `:lint/description` and the `:lint` capability from claiming
-clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1307 reportable lines, over the 600-line budget; the override and its
-rationale are in the PR description.
+This PR is 1307 reportable lines, over the 600-line budget; the override
+and its rationale are in the PR description.
 
 ## Changes in Detail
 
@@ -91,7 +82,9 @@ rationale are in the PR description.
   `subprocess/drain-stream`, and stops the process tree after the bound.
 - `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
   the `sh` script: without `deps.edn`, print `{:gate.load/no-deps true}`
-  and exit 78; otherwise `clojure -Spath`, then `clojure -M ... -e`, both
+  and exit 78; when sh finds no `clojure` on its PATH, print
+  `{:gate.load/no-clojure true}` and exit 69 (EX_UNAVAILABLE); otherwise
+  `clojure -Spath`, then `clojure -M ... -e`, both
   with the configured aliases and then an alias that `-Sdeps` defines with
   empty `:main-opts`. The JVM thus gets the aliases' paths, deps and
   `:jvm-opts`, and `JAVA_OPTS`, as `clojure -M` gives them, but no alias's
@@ -185,22 +178,25 @@ rationale are in the PR description.
   gate result.
 - `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
   settings live in EDN with a Malli schema: a 10-minute bound and the
-  aliases `[:dev :test]`. A host run first checks that `sh` and `clojure`
-  are on the host's PATH, and skips with a warning when one is not.
+  aliases `[:dev :test]`. A host run first checks that `sh` is on the
+  host's PATH. The script's sh looks up `clojure`, so it finds the
+  extension-less `clojure` script that Git Bash runs on Windows, where
+  babashka.fs/which tries only `.com`, `.exe`, `.bat` and `.cmd`. A host
+  run skips with a warning when `sh` is missing or its sh finds no
+  `clojure`; in a capsule, no `clojure` fails the gate.
 - `gate/load.clj`: registers `:load`. Messages are in `en-US.edn`.
 - Gate lists: `defaults.edn`, `canonical-sdlc-v2.0.0.edn` and
-  `workflow_runner/setup.clj`. Stale gate-list comments in `simple.edn`,
-  `simple-v2.0.0.edn` and the `implement` namespace docstring now point at
-  `defaults.edn`.
+  `workflow_runner/setup.clj`. The stale gate-list comment in the
+  `implement` namespace docstring now points at `defaults.edn`.
 
 ## Behaviour Changes
 
 - A change that writes a namespace that does not load now fails implement.
-  Under simple, the run fails. Under canonical-sdlc, implement retries with
-  the error.
+  Under simple and canonical-sdlc, implement retries with the error.
 - Governed runs need `clojure` in the task image. The `:clojure` image has
   it. On the default Alpine image, `:load` fails for any change that
-  writes Clojure source (`clojure: not found`), as verify's tests would.
+  writes Clojure source, saying `clojure` is not on the PATH, as verify's
+  tests would fail.
 - Each implement attempt that writes Clojure source starts one JVM. A
   dag-executor namespace loaded in 5 s warm in this workspace. On the first
   `clojure -Spath` in a fresh capsule, the CLI fetches the dependencies,
@@ -256,10 +252,11 @@ rationale are in the PR description.
   `date +%s` does not print the time, a JVM `timeout(1)` kills fails with
   its output instead of as timed out.
 - The gate runs a POSIX `sh` script that calls the `clojure` CLI, on the
-  host as in a capsule. A host run where `sh` or `clojure` is not on the
-  host's PATH, such as native Windows with the Scoop setup (`clojure` is a
-  PowerShell module there), loads nothing and passes with a `:load-skipped`
-  warning naming the command, as a checkout without `deps.edn` does. A
+  host as in a capsule. A host run without `sh` on the host's PATH, or
+  whose sh finds no `clojure`, such as native Windows with the Scoop setup
+  (`clojure` is a PowerShell module there), loads nothing and passes with
+  a `:load-skipped` warning naming the command, as a checkout without
+  `deps.edn` does. A
   host whose `sh` finds a `clojure` it cannot run still fails the gate. No
   native Windows launcher: nothing here can test one.
 
@@ -270,14 +267,20 @@ rationale are in the PR description.
   report, also with `timeout(1)`'s 124 or 137), 124 or 137 without that
   report (fails with the output), the JVM's self-stop status without a
   report (fails with the JVM's error), no `deps.edn`,
-  exit 78 without the no-deps marker, a report with files off the
+  exit 78 without the no-deps marker, the no-clojure marker (fails, saying
+  so) and exit 69 without it, a report with files off the
   classpath, exit 0 without a report, and a failure through stderr or
   stdout.
 - `gate/load_test.clj` (unit): no Clojure file → no run. A governed run
   hands the executor one command that names the file and fails with the
   JVM's "No such var" error. A host run without `sh` on PATH passes with a
-  `:load-skipped` warning naming it; a governed run on such a host still
-  hands the executor its command.
+  `:load-skipped` warning naming it. A host run whose PATH lookup finds
+  `sh` but no `clojure`, as on Windows, still runs the load; at the prior
+  head it skipped. One whose sh reports no `clojure` skips, naming it,
+  while a capsule that reports it fails. A governed run on a host without
+  `sh` still hands the executor its command. Mutation checks: looking
+  `clojure` up with `fs/which` again, skipping no host run on the marker,
+  or skipping a capsule run on it, each fails a case.
 - `gate/load/run_test.clj` (unit): a governed command is quoted and
   bounded in the capsule workdir.
 - `projects/miniforge` `load_integration_test.clj`: the run-12
@@ -442,7 +445,10 @@ rationale are in the PR description.
     cases; taking only the first resource for a name fails the `lib`
     case;
   - no `.cpcache` is left;
-  - a checkout without `deps.edn` is skipped.
+  - a checkout without `deps.edn` is skipped;
+  - with no `clojure` on its PATH, the script prints the no-clojure
+    marker and exits 69. Mutation check: without the script's lookup, it
+    fails.
 
   Reverting the newline, the JVM bound or the no-deps marker fails its
   test.
@@ -464,11 +470,9 @@ remove `:load` from the three gate lists.
 
 ## Related Issues/PRs
 
-- Follow-up: the `:lint` removal (decision 2).
-- Follow-up: rn-* specs whose tasks include tests do not run them under
-  simple. Consider a workflow with verify for those specs.
-- Follow-up: consider `:on-fail :implement` in simple, so that a `:load`
-  failure is repaired instead of ending the run.
+- #2793 and #2797: `:lint` runs a repository's declared linters, in
+  implement and verify (decision 2).
+- #2826 and #2996: simple runs verify, and a denied implement runs again.
 
 ## Checklist
 
@@ -476,5 +480,5 @@ remove `:load` from the three gate lists.
 - [x] `:load` on implement defaults, canonical-sdlc and comment-fix
 - [x] Each commit under 200 reportable lines
 - [x] PR over 600 reportable lines carries `MINIFORGE_PR_BUDGET_OVERRIDE`
-- [x] Decision on `:lint` recorded
-- [ ] `:lint` removal (follow-up PR)
+- [x] Decision on `:lint` recorded; #2793 carried it out
+- [x] On Windows, the script's sh looks up `clojure`

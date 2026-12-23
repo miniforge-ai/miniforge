@@ -307,6 +307,10 @@
   :load/no-host-command
   "`{command}` is not on this host's PATH, so the written Clojure namespaces were not loaded."
 
+  ;; Load gate — the load script's sh finds no clojure where the checkout is
+  :load/no-clojure
+  "`clojure` is not on the PATH where the checkout is, so the written Clojure namespaces could not be loaded."
+
   ;; Load gate — a required namespace's file declares another namespace; the
   ;; load JVM appends the {required declared} pairs
   :load/misnamed

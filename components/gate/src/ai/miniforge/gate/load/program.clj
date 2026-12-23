@@ -38,6 +38,20 @@
    `no-deps-exit-code` both: a loaded namespace can exit 78 too."
   {:gate.load/no-deps true})
 
+(def ^{:stratum 0} clojure-cli
+  "The command the load script runs the JVM with, which its sh looks up."
+  "clojure")
+
+(def ^{:stratum 0} no-clojure-exit-code
+  "The load script's status when its sh finds no `clojure-cli` on PATH:
+   sysexits' EX_UNAVAILABLE, which neither sh nor clojure.main exits with."
+  69)
+
+(def ^{:stratum 0} no-clojure-report
+  "What the load script prints when its sh finds no `clojure-cli`. Reading
+   it needs `no-clojure-exit-code` too: a loaded namespace can exit 69."
+  {:gate.load/no-clojure true})
+
 (def ^{:stratum 0} self-stop-exit-code
   "The load JVM's status when it stops itself at its bound: sysexits'
    EX_TEMPFAIL, which timeout(1) does not exit with, so that each of
@@ -119,7 +133,9 @@
      :path    path
      :message message}))
 
-(def ^{:stratum 0} load-program
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
    gate's time bound, `self-stop-exit` to `self-stop-exit-code`,
    `timed-out-report` to itself and `misnamed-message` to :load/misnamed:
@@ -314,8 +330,6 @@
          (.flush report-err)
          (halt 1)))))
 
-;------------------------------------------------------------------------------ Layer 1
-
 (defn ^{:stratum 1} kill-after-seconds
   "Whole seconds after which timeout(1) kills the load JVM:
    `kill-grace-ms` past BOUND-MS."
@@ -329,6 +343,11 @@
   (when (and (not= :delete action) (clojure-source? path))
     path))
 
+(defn ^{:stratum 1} no-clojure?
+  "True for a run OUTCOME of `load-command` whose sh found no `clojure-cli`."
+  [{:keys [exit out]}]
+  (and (= no-clojure-exit-code exit) (= no-clojure-report (report-of out))))
+
 (defn ^{:stratum 1} loaded-result
   "A pass for a completed load REPORT, warning of each path it lists off
    the classpath of ALIASES."
@@ -340,7 +359,9 @@
 
 (defn ^{:stratum 2} load-command
   "argv for a POSIX sh script that prints `no-deps-report` and exits
-   `no-deps-exit-code` without deps.edn, else evaluates `load-program`
+   `no-deps-exit-code` without deps.edn, and prints `no-clojure-report`
+   and exits `no-clojure-exit-code` when its PATH has no `clojure-cli`.
+   Otherwise it evaluates `load-program`
    in `runner-ns` over TARGETS, bounded by BOUND-MS, through `clojure -M`
    with ALIASES and then `no-main-alias`, which -Sdeps defines with empty
    :main-opts: the JVM gets the aliases' paths, deps and :jvm-opts, and
@@ -354,12 +375,14 @@
    with one of `timeout-exit-codes` at or past that time, so a JVM killed
    sooner, as by the OOM killer, fails with its output."
   [aliases targets bound-ms]
-  (let [cli        (str "clojure -Sdeps " (shell-quote/command-line [(str "{:aliases {" no-main-alias " {:main-opts []}}}")]))
+  (let [cli        (str clojure-cli " -Sdeps " (shell-quote/command-line [(str "{:aliases {" no-main-alias " {:main-opts []}}}")]))
         alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
         killed-pattern (str/join "|" (map #(str % ":[0-9]*") (sort timeout-exit-codes)))
-        no-deps    (str "{ echo " (shell-quote/command-line [(readable-str no-deps-report)])
-                        "; exit " no-deps-exit-code "; }")
-        script     (str "[ -f deps.edn ] || " no-deps "\n"
+        report-exit (fn [report status]
+                      (str "{ echo " (shell-quote/command-line [(readable-str report)]) "; exit " status "; }"))
+        script     (str "[ -f deps.edn ] || " (report-exit no-deps-report no-deps-exit-code) "\n"
+                        "command -v " clojure-cli " >/dev/null 2>&1 || "
+                        (report-exit no-clojure-report no-clojure-exit-code) "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"
                         cli " -Spath " alias-flag " >/dev/null; status=$?\n"
                         "if [ \"$status\" -eq 0 ]; then\n"
@@ -387,8 +410,10 @@
 (defn ^{:stratum 2} outcome->result
   "The gate result for a run OUTCOME of `load-command`. The JVM's stderr is
    the failure output, or its stdout when stderr is empty. A run past its
-   bound or `timed-out-report` reads as timed out, whatever the status."
-  [{:keys [exit out err timed-out?]} aliases timeout-ms]
+   bound or `timed-out-report` reads as timed out, whatever the status. A
+   run whose sh found no `clojure-cli` fails; execution skips a host run
+   instead."
+  [{:keys [exit out err timed-out?] :as outcome} aliases timeout-ms]
   (let [report (report-of out)
         output (str/trim (if (str/blank? err) (str out) (str err)))]
     (cond
@@ -397,6 +422,9 @@
 
       (and (= no-deps-exit-code exit) (= no-deps-report report))
       skipped-result
+
+      (no-clojure? outcome)
+      (failed (messages/t :load/no-clojure))
 
       (and (zero? exit) (contains? report :gate.load/not-on-classpath))
       (loaded-result report aliases)

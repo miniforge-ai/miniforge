@@ -26,6 +26,7 @@
             [ai.miniforge.gate.load.run :as run]
             [ai.miniforge.gate.messages :as messages]
             [babashka.fs :as fs]
+            [babashka.process :as process]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -655,3 +656,13 @@
                             [(written-file caller-path unloadable-caller :create)])]
       (is (true? (:passed? result)))
       (is (= [:load-skipped] (mapv :type (:warnings result)))))))
+
+(deftest ^{:stratum 2} a-host-whose-sh-finds-no-clojure-is-not-checked-test
+  (testing "given deps.edn and a PATH without `clojure` → the load script reports that its sh found none"
+    (let [dir  (temp-project! (project-with-caller unloadable-caller))
+          path (str (fs/create-temp-dir {:prefix "mf-load-gate-path-"}))]
+      (try
+        (let [[_ & args] (program/load-command [:dev :test] [caller-path] inner-bound-ms)
+              outcome    (apply process/sh {:dir dir :extra-env {"PATH" path}} (str (fs/which "sh")) args)]
+          (is (program/no-clojure? outcome) (:err outcome)))
+        (finally (fs/delete-tree dir) (fs/delete-tree path))))))

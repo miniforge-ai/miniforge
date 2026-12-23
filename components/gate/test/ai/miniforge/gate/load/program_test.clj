@@ -87,6 +87,15 @@
   (testing "given exit 78 without the no-deps.edn report → a loaded namespace exited 78, so it fails"
     (is (false? (:passed? (sut/outcome->result {:exit sut/no-deps-exit-code :out "" :err ""}
                                                aliases any-bound-ms)))))
+  (testing "given the no-clojure exit and report → fails, saying `clojure` is not on PATH"
+    (is (= (messages/t :load/no-clojure)
+           (-> (sut/outcome->result {:exit sut/no-clojure-exit-code :out (report-line sut/no-clojure-report) :err ""}
+                                    aliases any-bound-ms)
+               :errors first :message))))
+  (testing "given that exit without the no-clojure report → a loaded namespace exited with it, so it fails with its output"
+    (is (= (messages/t :load/failed {:output "boom"})
+           (-> (sut/outcome->result {:exit sut/no-clojure-exit-code :out "" :err "boom"} aliases any-bound-ms)
+               :errors first :message))))
   (testing "given exit 0 and a report → passes, warning of each path off the classpath"
     (let [result (sut/outcome->result {:exit 0 :err ""
                                        :out  (report-line {:gate.load/not-on-classpath [off-classpath-path]})}
@@ -102,6 +111,12 @@
     (is (= (messages/t :load/failed {:output "only out"})
            (-> (sut/outcome->result {:exit 1 :out "only out" :err ""} aliases any-bound-ms)
                :errors first :message)))))
+
+(deftest ^{:stratum 1} no-clojure-reads-the-scripts-report-test
+  (testing "given the no-clojure exit and report → true; either alone → false"
+    (is (true? (sut/no-clojure? {:exit sut/no-clojure-exit-code :out (report-line sut/no-clojure-report)})))
+    (is (false? (sut/no-clojure? {:exit sut/no-clojure-exit-code :out ""})))
+    (is (false? (sut/no-clojure? {:exit 1 :out (report-line sut/no-clojure-report)})))))
 
 (deftest ^{:stratum 1} load-command-ignores-the-callers-printer-test
   (testing "given bounded, unreadable printer bindings → the same command as with the defaults"
