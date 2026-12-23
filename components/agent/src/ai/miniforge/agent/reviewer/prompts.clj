@@ -154,6 +154,7 @@
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
          gate-warnings (:task/gate-warnings input)
+         base-diff (:task/base-diff input)
          review-scope (scope/effective-review-scope input)
          artifact-text (artifact-fmt artifact)]
      (prompts/render-template
@@ -173,7 +174,9 @@
        "has_codex" (not (str/blank? (str codex-landings)))
        "codex_landings" (str codex-landings)
        "has_gate_warnings" (boolean (seq gate-warnings))
-       "gate_warnings" (gate-findings/results->text gate-warnings)}))))
+       "gate_warnings" (gate-findings/results->text gate-warnings)
+       "has_base_diff" (not (str/blank? base-diff))
+       "base_diff" (str base-diff)}))))
 
 ;; Enumeration retry
 (defn ^{:stratum 1} enumeration-retry-prompt

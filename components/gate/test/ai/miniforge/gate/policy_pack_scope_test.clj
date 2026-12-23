@@ -95,6 +95,11 @@
   "Changes form A's body only."
   (str/replace base-content "  1)" "  10)"))
 
+(def ^{:stratum 1} ^:private add-to-a
+  "Adds `(prn :x)` as line 5 inside form A, which then runs from line 3 to
+   7, its `;; tmp` on line 6."
+  (str/replace base-content "  []\n  ;; tmp" "  []\n  (prn :x)\n  ;; tmp"))
+
 (defn- ^{:stratum 1} check
   "The verify policy gate on CONTENT as the change to `path` in REPO
    ([dir base-sha] from `base-worktree`, deleted afterwards), with the
@@ -210,6 +215,40 @@
       (let [result (check (base-worktree base-content) {:content content} {:line 11 :current "(defn c"})]
         (is (not (:passed? result)))
         (is (= [12] (map :line (-> result :errors first :location :matches))))))))
+
+(deftest ^{:stratum 2} a-finding-the-base-already-had-warns-test
+  (testing "inside the edited form, quoting a line the change leaves alone"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current "  ;; tmp"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base"))
+      (is (str/includes? (-> result :warnings first :message) (str path ":6")))))
+  (testing "quoting untouched lines of the edited form on one line, as a judge may"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
+
+(deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
+  (testing "quoting the added line"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "(prn :x)"})))))
+  (testing "quoting lines that run onto the added line"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "  []\n  (prn :x)"})))))
+  (testing "quoting lines that run onto the added line, on one line"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] (prn :x)"})))))
+  (testing "quoting a line the change also added a copy of"
+    (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
+      (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))
+  (testing "quoting lines the change added a one-line copy of"
+    (let [content (str/replace base-content "  1)" "  [] ;; tmp\n  1)")]
+      (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 4 :current "  []\n  ;; tmp"}))))))
+  (testing "quoting the line beside a removed one"
+    (let [content (str/replace base-content "  []\n  ;; tmp\n" "  []\n")]
+      (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  1)"}))))))
+  (testing "quoting nothing the file holds"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 6 :current "(def gone 1)"})))))
+  (testing "quoting untouched code far from the line it cites"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "(defn b"})))))
+  (testing "with no quote"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} 6))))))
 
 (deftest ^{:stratum 2} duplicate-literal-content-blocks-test
   (let [content (str/replace edit-a "  10)" "  {:k 1 :k 2})")]

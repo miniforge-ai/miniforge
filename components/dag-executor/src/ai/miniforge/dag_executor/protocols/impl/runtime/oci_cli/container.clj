@@ -19,6 +19,7 @@
   "Container operations for the OCI-CLI executor: launch arguments, create,
    exec, copy, stop, remove and inspect."
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -116,9 +117,11 @@
   "Build writable tmpfs mounts needed for a read-only container rootfs.
 
    Containers always run with `--read-only`, so common scratch paths must be
-   provided explicitly. We keep `/tmp` writable and also provide a writable
-   workdir scratch mount when the workdir is not already covered by caller
-   mounts.
+   provided explicitly. We keep `/tmp` and `capsule-paths/home` writable,
+   set HOME to the latter (the agent CLIs keep their state there; `-e`
+   wins over the `--env-file` that carries env-config's env), and also
+   provide a writable workdir scratch mount when the workdir is not already
+   covered by caller mounts.
 
    The tmpfs option string is built by `registry/tmpfs-mount-options` from
    the runtime's `:defaults` (`:uid`, `:gid`, `:tmpfs-size`) so a future
@@ -129,15 +132,16 @@
   (let [mounted-paths (into #{}
                             (map :container-path)
                             (get execution-plan :mounts []))
-        scratch-paths (cond-> ["/tmp"]
+        scratch-paths (cond-> ["/tmp" capsule-paths/home]
                         (and workdir
                              (not (contains? mounted-paths workdir))
                              (not= workdir "/tmp"))
                         (conj workdir))
         opts          (registry/tmpfs-mount-options (descriptor/kind descriptor))]
-    (mapcat (fn [path]
-              ["--tmpfs" (str path ":" opts)])
-            scratch-paths)))
+    (concat (mapcat (fn [path]
+                      ["--tmpfs" (str path ":" opts)])
+                    scratch-paths)
+            ["-e" (str "HOME=" capsule-paths/home)])))
 
 ;; ============================================================================
 ;; Container command execution helper
@@ -252,6 +256,11 @@
       (result/ok {:status :unknown :error (:err result)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} container-name-for
+  "The container a task's capsule runs in."
+  [task-id]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
 
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.
