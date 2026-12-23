@@ -227,6 +227,30 @@
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
 
+(deftest ^{:stratum 2} a-form-the-change-only-relabelled-is-not-edited-test
+  (let [b-first   (str "(ns demo.core)\n\n(defn ^{:stratum 1} b\n  []\n  2)\n\n"
+                       "(defn a\n  []\n  ;; tmp\n  1)\n")
+        outside?  #(str/includes? (-> % :warnings first :message) "Outside the forms this change edits")]
+    (testing "form b labelled and moved above form a, as a lint autofix does"
+      (let [result (check (base-worktree base-content) {:content b-first} {:line 5 :current "  2)"})]
+        (is (:passed? result))
+        (is (outside? result)))
+      (is (:passed? (check (base-worktree base-content) {:content b-first} {:line 3 :current "(defn ^{:stratum 1} b"}))))
+    (testing "a label beside other metadata, renumbered as the form moves"
+      (let [base (str/replace base-content "(defn b" "(defn ^{:stratum 0 :private true} b")]
+        (is (:passed? (check (base-worktree base) {:content (str/replace b-first "^{:stratum 1}" "^{:stratum 1 :private true}")}
+                             {:line 5 :current "  2)"})))))
+    (testing "form b labelled and moved, its body changed"
+      (is (not (:passed? (check (base-worktree base-content) {:content (str/replace b-first "  2)" "  3)")}
+                                {:line 5 :current "  3)"})))))
+    (testing "a labelled copy of form b above form a, the original kept"
+      (let [content (str/replace base-content "(defn a" "(defn ^{:stratum 1} b\n  []\n  2)\n\n(defn a")]
+        (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  2)"}))))))
+    (testing "a guard removed from a form as it is labelled: the call it guarded is edited"
+      (let [base    (str base-content "\n(defn c\n  [x]\n  (when (ok? x)\n    (run! x)))\n")
+            content (str base-content "\n(defn ^{:stratum 1} c\n  [x]\n  (run! x))\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content} {:line 14 :current "(run! x))"}))))))))
+
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "(prn :x)"})))))

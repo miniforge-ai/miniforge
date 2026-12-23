@@ -1,0 +1,81 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(gate): a form whose only change is its stratum label is not edited
+
+## Overview
+
+The verify policy gate blocks on a judge finding only inside the forms a change
+edits. A form the base holds with the same text is not edited, wherever the
+change moves it. A form whose stratum label changed did not match its base
+copy, so every judge finding inside it was in scope.
+
+The gate now compares forms with their stratum labels removed from both the
+changed file and its base. A form that only gained, lost or renumbered its
+label matches its base copy and is not edited, so a finding inside it is a
+warning. Any other change to the form keeps it edited.
+
+## Motivation
+
+The `:lint` gate runs stratum-lint with `--fix`. When it relayers a file, it
+writes `^{:stratum N}` on form headers and moves forms between layers. A judge
+finding on such a form's body, code the base already had, then blocked the
+task. The implementer could clear it only by rewriting the base's code, which
+is out of the task's scope and can change its behaviour.
+
+The rule for judge findings is that a finding counts against a task only when
+the task made the code worse than the base. A new label on unchanged code does
+not make it worse.
+
+A first approach compared how often the base and the change hold the quoted
+code. It would also have let through a finding on a call whose guard the
+change removed. The call is re-indented, so git reports it as added, and the
+base holds it as often. Matching whole forms after removing only the labels
+keeps that case blocking, because removing the guard changes the form's text.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. |
+| `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj` | `file-scope` computes the edited lines from the file and its base with labels removed. The placement text, touched lines and line count still come from the real file. Docstrings updated. |
+| `components/gate/test/ai/miniforge/gate/edited_forms_test.clj` | `without-stratum-labels-keeps-every-line-test`. |
+| `components/gate/test/ai/miniforge/gate/policy_pack_scope_test.clj` | `a-form-the-change-only-relabelled-is-not-edited-test`. |
+| This document. | |
+
+`edited-lines` itself is unchanged, and so is the syntax gate, its other caller.
+
+## Testing Plan
+
+- `a-form-the-change-only-relabelled-is-not-edited-test`:
+  - Form `b`, labelled and moved above form `a`, warns on a finding on its body
+    or its header.
+  - So does a label beside other metadata, renumbered as the form moves.
+  - Blocking cases: a labelled and moved form whose body changed, a labelled
+    copy added while the original stays, and a guard removed from a form as it
+    is labelled.
+- The three warning cases fail with `scope.clj` from main. The two blocking
+  cases pass with either version.
+- `without-stratum-labels-keeps-every-line-test` checks both label shapes, a
+  `{:stratum 2}` map that is not metadata, and nil.
+- `policy-pack-scope-test`, `edited-forms-test`, `policy-pack.placement-test`
+  and `git-change-test` pass: 71 tests, 204 assertions.
+
+## Deployment Plan
+
+No configuration or data migration. The change takes effect for the next verify
+run.
+
+## Related Issues/PRs
+
+- Builds on the base-baseline demotion for judge findings and on whole-form
+  matching in `edited-forms`.
+
+## Checklist
+
+- [x] Tests added for the new behaviour
+- [x] Existing tests unchanged
+- [x] Stratum metadata and docstrings on changed functions

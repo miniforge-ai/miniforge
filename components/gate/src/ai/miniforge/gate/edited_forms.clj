@@ -109,6 +109,14 @@
    reader skips, `Character/isWhitespace`, not only ASCII."
   #"[\p{javaWhitespace},)\]}]*")
 
+(def ^{:stratum 0} ^:private stratum-labels
+  "[pattern replacement] pairs that remove the stratum label stratum-lint
+   writes in a form's metadata: a label alone (`^{:stratum 1} `), and a
+   label first in a map with other keys (`^{:stratum 1 :private true}`).
+   Neither crosses a line, so every line keeps its number."
+  [[#"\^\{:stratum \d+\}[ \t]*" ""]
+   [#"\^\{:stratum \d+ " "^{"]])
+
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
   [path]
@@ -249,6 +257,16 @@
     #(> (get found (source %) 0) (get base (source %) 0))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} without-stratum-labels
+  "CONTENT with every stratum label removed (`stratum-labels`), wherever
+   the text occurs, strings and comments included, and each line kept at
+   its number, so that a form whose only change is its label reads as its
+   base copy. Nil for nil."
+  [content]
+  (when content
+    (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
+            content stratum-labels)))
 
 (defn- ^{:stratum 1} unmatched-forms
   "FORMS the base cannot vouch for: every form whose :context and :text

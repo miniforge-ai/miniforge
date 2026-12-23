@@ -124,6 +124,17 @@
   (is (= ["(def x 1)" "(def y 2)"]
          (map :text (edited-forms/form-spans "(def x 1) (def y 2)\n" false)))))
 
+(deftest ^{:stratum 0} without-stratum-labels-keeps-every-line-test
+  (is (= "(defn b\n  []\n  2)\n(def ^:private c 3)\n"
+         (edited-forms/without-stratum-labels "(defn ^{:stratum 1} b\n  []\n  2)\n(def ^{:stratum 0} ^:private c 3)\n"))
+      "a label alone, with the space after it")
+  (is (= "(defn ^{:private true} b [] 2)"
+         (edited-forms/without-stratum-labels "(defn ^{:stratum 2 :private true} b [] 2)"))
+      "a label first in a map with other keys")
+  (is (= "{:stratum 2}" (edited-forms/without-stratum-labels "{:stratum 2}"))
+      "a map that is not metadata keeps its :stratum")
+  (is (nil? (edited-forms/without-stratum-labels nil))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} form-spans-carries-each-unit's-columns-test
