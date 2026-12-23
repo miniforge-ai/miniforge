@@ -188,6 +188,15 @@
                      (split {:review/decision :approved})])]
       (is (= ["real blocker"] (get-in combined [:parsed-content :review/blocking-issues]))))))
 
+(deftest ^{:stratum 0} split-review-records-each-session-decision-test
+  (testing "every split parsed: the merged result holds each session's own decision"
+    (let [split (fn [review] {:parsed-content review :content "review" :tokens 1})
+          combined (r-combine/combine-normalized-review-results
+                    [(split {:review/decision :changes-requested})
+                     (split {})])]
+      (is (= :changes-requested (get-in combined [:parsed-content :review/decision])))
+      (is (= [:changes-requested nil] (:session-decisions combined))))))
+
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
   ;; the run's durable record is their in-session-order concatenation,

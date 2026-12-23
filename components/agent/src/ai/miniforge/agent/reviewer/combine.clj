@@ -66,7 +66,10 @@
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
    all-parseable set is merged into a ReviewArtifact. Either result holds
-   what every split spent (`usage/total`), whichever split it names."
+   what every split spent (`usage/total`), whichever split it names. The
+   merged result's `:session-decisions` holds each split's own
+   `:review/decision`, which the merged review's strongest decision
+   hides."
   [normalized-results]
   (let [{:keys [tokens cost-usd] :as spent} (usage/total normalized-results)
         joined-content (str/join "\n\n--- split reviewer session ---\n\n"
@@ -95,4 +98,6 @@
                 :response-success? true
                 :llm-error nil
                 :parsed-content review
+                :session-decisions (mapv (comp :review/decision :parsed-content)
+                                         normalized-results)
                 :usable? true})))))
