@@ -86,7 +86,8 @@
 (def ^{:stratum 1} fixed-instant (java.util.Date. fixed-instant-ms))
 
 (defn- ^{:stratum 1} workflow-outcome
-  "A workflow entry as meta.loop/record-workflow-outcome! records it."
+  "A workflow entry as the agent's meta.sli-feed/process-event gives it for
+   a :workflow/completed or :workflow/failed event."
   ([status] (workflow-outcome status now))
   ([status timestamp] {:status status :timestamp timestamp}))
 

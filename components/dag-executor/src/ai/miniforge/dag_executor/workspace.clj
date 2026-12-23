@@ -58,6 +58,24 @@
     (not (zero? (get-in r [:data :exit-code] 0))) (get-in r [:data :stderr] fallback)
     :else nil))
 
+;; The capsule's workdir mount is not always the capsule user's: Podman
+;; rejects uid= on a tmpfs, so there the workdir is a root-owned tmpfs while
+;; the capsule runs as uid 1000.
+(defn ^{:stratum 0} safe-workdir-env
+  "`env`, a string->string env, plus one git config entry in command scope
+   (GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n) that sets
+   safe.directory to `workdir` and to nothing wider. git refuses a worktree
+   another user owns (the CVE-2022-24765 check); the exact path keeps that
+   check for every other directory. The entry is numbered after env's
+   GIT_CONFIG_COUNT, else `image-env`'s, so the entries either sets stay in
+   effect. An empty or non-numeric count counts as 0."
+  [env image-env workdir]
+  (let [n (or (parse-long (get (merge image-env env) "GIT_CONFIG_COUNT" "")) 0)]
+    (assoc env
+           "GIT_CONFIG_COUNT" (str (inc n))
+           (str "GIT_CONFIG_KEY_" n) "safe.directory"
+           (str "GIT_CONFIG_VALUE_" n) workdir)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-persist!

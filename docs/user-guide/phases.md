@@ -135,8 +135,40 @@ Each phase has a budget (max iterations, max tokens, max time). When a phase
 fails:
 
 1. If within budget, the phase retries with the error context
-2. If `:on-fail` is set, the pipeline redirects to that phase
+2. If `:on-fail` is set, the pipeline redirects to that phase. A run allows
+   five redirects that can lead back to the failed phase, then fails; a phase
+   that redirects to itself also stops after three failures in a row. This
+   covers phases you add yourself. A redirect that cannot lead back is not
+   limited, so end an undo phase with `:on-success :done` to make sure it
+   always runs
 3. If budget is exhausted, the workflow fails with an evidence bundle
 
 The implement → verify → review loop can iterate multiple times until all
 gates pass or the budget is exhausted.
+
+## Plans Split into Tasks
+
+When the plan splits a spec into a DAG of tasks, each task runs the
+pipeline's implement through release phases on its own branch, and can open
+its own pull request. After the DAG, the run goes on from the phase after
+implement:
+
+- First, the run merges the branches of the tasks no other task depends on
+  and copies the combined changes, uncommitted, into its own checkout, so the
+  phases after it check the plan's work as a whole. If those branches
+  conflict, the changes do not apply to the checkout, or they move a
+  submodule's revision, which uncommitted changes cannot carry, the run
+  fails. A conflict is not resolved: the resolution would be in no task's
+  pull request.
+  A task that finished in an earlier attempt of a resumed run has no branch in
+  this one, and the tasks after it started without its work, so the checkout
+  lacks it and a run that otherwise passes completes with warnings. A task
+  that ran without a worktree has no branch either, so it is left out of the
+  merge.
+- Once the tasks have opened pull requests, a pipeline entry with
+  `:skip-after-dag? true` is skipped, because each task already did that
+  phase's work. canonical-sdlc marks review and release this way. When the
+  tasks opened none, those phases run for the run itself.
+- Once the tasks have opened pull requests, a failed phase ends the run
+  instead of taking its `:on-fail` redirect. Nothing the run does later
+  changes what those pull requests hold.

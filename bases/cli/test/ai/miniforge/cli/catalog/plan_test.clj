@@ -19,7 +19,8 @@
   (:require [clojure.test :refer [deftest is]]
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.fixtures :as f]
-            [ai.miniforge.cli.catalog.plan :as sut]))
+            [ai.miniforge.cli.catalog.plan :as sut]
+            [ai.miniforge.cli.catalog.state :as state]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,6 +47,25 @@
     (is (= prefixes (get-in spec [:spec/intent :scope]))
         "Planning and non-DAG review share the publication roots, not a single cited assessment file.")
     (is (= (:experiment (f/assessment)) (last (:spec/acceptance-criteria spec))))))
+
+(deftest ^{:stratum 0} test-retry-guidance-comes-only-from-the-trusted-template
+  (let [config (state/configuration)
+        {:keys [description retry-guidance]} (:template config)
+        candidate {:card (f/card) :assessment (f/assessment)}
+        original (f/record :status "running")
+        replay (assoc original :retry_history [{:reason "previous output"} {:reason "another attempt"}])
+        build (fn [cfg record] (sut/work-spec cfg candidate record "source evidence"))
+        initial (build config original)
+        retried (build config replay)]
+    (is (seq retry-guidance))
+    (is (= (str description "\n\nsource evidence") (:spec/description initial)))
+    (is (= (:spec/description initial) (:spec/description (build config (assoc original :retry_history [])))))
+    (is (= (str description "\n\n" retry-guidance "\n\nsource evidence") (:spec/description retried)))
+    (is (= replay (get-in retried [:spec/metadata :catalog/attempt])))
+    (is (= (dissoc initial :spec/description :spec/metadata)
+           (dissoc retried :spec/description :spec/metadata)))
+    (is (= (:spec/description initial)
+           (:spec/description (build (update config :template dissoc :retry-guidance) replay))))))
 
 (deftest ^{:stratum 0} test-selection-prefers-eligible-explicit-intent-and-bounds-effort
   (let [other (f/card :id "other" :key "other")

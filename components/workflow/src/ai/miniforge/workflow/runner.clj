@@ -20,6 +20,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.workflow.boundary.runner-lifetime :as lifetime]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
+            [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.run-owner-lock :as owner]
             [ai.miniforge.workflow.runner-callbacks :as callbacks]
             [ai.miniforge.workflow.runner-cleanup :as cleanup]
@@ -83,7 +84,7 @@
 (defn ^{:stratum 1} run-pipeline
   "Execute a workflow pipeline.
 
-   Pipeline: claim the run (owner lock; `:on-run-owned`) -> acquire environment
+   Pipeline: check restore eligibility -> claim the run (owner lock; `:on-run-owned`) -> acquire environment
            -> build context -> admit start -> execute phases -> validate
            -> admit terminal publication -> checkpoint -> cleanup (always).
 
@@ -102,7 +103,8 @@
    ;; Its physical path is pinned here for the lock, the context and a
    ;; restored snapshot alike: an alias of the root retargeted mid-run
    ;; cannot move the checkpoints away from the lock.
-   (let [run-id (effective-run-id opts)
+   (let [_ (when-let [refusal (host-restore/refusal workflow input opts :execute)] (throw+ refusal))
+         run-id (effective-run-id opts)
          restored? (and (:resume-machine-snapshot opts) (:resume-phase-results opts))
          root (owner/physical-root run-id (checkpoint-paths/resolve-checkpoint-root
                                            (cond-> opts
@@ -132,7 +134,8 @@
 (defn ^{:stratum 2} build-initial-context
   "Build the initial execution context from workflow, input, and opts.
 
-   Returns the assembled execution context on success, or an
+   Returns an `:unauthorized` anomaly for controller-only or inconsistent history,
+   the assembled execution context on success, or an
    `:invalid-input` anomaly when `:governed` mode is requested but no
    capsule executor + `:environment-id` were supplied in `opts`. Governed
    mode forbids worktree fallback (N11 §7.4).

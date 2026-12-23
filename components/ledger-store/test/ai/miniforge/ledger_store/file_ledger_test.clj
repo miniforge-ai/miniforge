@@ -98,6 +98,19 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-pinned-probe-is-not-a-lease-record
+  (let [dir (temp-dir)
+        ledger (env/file-ledger dir)
+        _ (store/write-entry! ledger k nil entry)
+        before (store/entries ledger)
+        identity (store/store-identity! ledger true)]
+    (is (= identity (store/store-identity! (env/file-ledger dir) false)))
+    (is (true? (store/probe-pinned! ledger)))
+    (spit (io/file dir ".lease-ledger-probe") "damaged probe")
+    (is (= before (store/entries ledger)))
+    (is (true? (store/probe-pinned! ledger)))
+    (is (= before (store/entries ledger)))))
+
 (deftest ^{:stratum 2} test-a-fresh-store-reads-what-an-earlier-one-wrote
   (let [dir (temp-dir)]
     (is (= {:ledger/revision 1} (store/write-entry! (env/file-ledger dir) k nil entry)))

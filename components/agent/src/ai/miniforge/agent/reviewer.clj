@@ -63,7 +63,8 @@
    context server reads through to the worktree on a cache miss). The
    standards addendum lives in `effective-system` and is counted toward the
    estimate but never trimmed here — bailing pre-flight is preferred to
-   silently dropping enforcement rules. Delegates the ladder to
+   silently dropping enforcement rules. The shed prompt also leaves out
+   `:task/base-diff`, which grows with the change. Delegates the ladder to
    `context-budget/assemble-within-budget`."
   [input effective-system model reserve]
   (let [artifact (or (:task/artifact input) input)]
@@ -73,7 +74,8 @@
       :reserve          reserve
       :build-full       #(reviewer-prompts/build-review-prompt input)
       :build-shed       #(reviewer-prompts/build-review-prompt
-                          input reviewer-prompts/format-artifact-manifest)
+                          (dissoc input :task/base-diff)
+                          reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
 
 (defn- ^{:stratum 0} emit-prompt-size!
