@@ -194,6 +194,12 @@
             (is (= :bootstrap-failed (get-in (acquire!) [:error :code])))
             (is (= 1 (count @removed)))
             (is (empty? (.list (io/file root))))))
+        (testing "given a bootstrap that fails and a container not removed → its directory kept"
+          (with-redefs [oci-git/bootstrap-workspace! (constantly (result/err :bootstrap-failed "no"))
+                        oci-ctr/remove-container (constantly (result/ok {:released? false}))]
+            (is (= :bootstrap-failed (get-in (acquire!) [:error :code])))
+            (is (= 1 (count (.list (io/file root)))))
+            (run! sut/delete-tree! (.listFiles (io/file root)))))
         (testing "given two started capsules → each its directory, and release removes only its own"
           (with-redefs [oci-git/bootstrap-workspace! (constantly (result/ok {}))]
             (let [env-id (get-in (acquire!) [:data :environment-id])
@@ -219,6 +225,26 @@
     (is (not (.exists (io/file dir))))
     (is (.exists (io/file outside "keep.txt")))
     (sut/delete-tree! outside)))
+
+(deftest ^{:stratum 1} test-a-delete-waits-for-a-write-in-progress
+  (testing "given a write in progress → a delete of its container's directory waits, then removes it all"
+    (let [root (temp-dir)
+          container (sut/host-dir root "miniforge-task-1")
+          entered (promise)
+          proceed (promise)
+          create-dir! sut/create-dir!]
+      (sut/claim-dir! container)
+      (with-redefs [sut/create-dir! (fn [d] (deliver entered true) (deref proceed 5000 nil) (create-dir! d))]
+        (let [write (future (sut/write-files! root "miniforge-task-1" "s-1" {"a.json" "{}"}))
+              _ (deref entered 5000 nil)
+              delete (future (sut/delete-tree! container))]
+          (Thread/sleep 200)
+          (is (not (realized? delete)) "the delete waits for the write")
+          (deliver proceed true)
+          (is (:ok? (deref write 5000 nil)))
+          (is (nil? (deref delete 5000 :timeout)))
+          (is (not (.exists (io/file container))))))
+      (sut/delete-tree! root))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

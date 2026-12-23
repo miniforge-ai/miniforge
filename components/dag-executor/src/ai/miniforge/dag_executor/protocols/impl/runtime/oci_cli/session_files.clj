@@ -53,6 +53,13 @@
     (catch UnsupportedOperationException _ nil))
   path)
 
+(def ^{:stratum 0} dir-lock
+  "Held by each change to a session host directory: a claim, a write and a
+   delete. A write made while release deletes the container's directory
+   would otherwise put a directory in it after the delete listed it, so the
+   delete would fail and leave the container's name claimed."
+  (Object.))
+
 (defn ^{:stratum 0} host-dir
   "The host directory of `container-name`'s session files under `root`."
   [root container-name]
@@ -81,11 +88,13 @@
     (str root)))
 
 (defn ^{:stratum 1} delete-tree!
-  "Delete `path` and everything under it, without following links."
+  "Delete `path` and everything under it, without following links, holding
+   `dir-lock`."
   [path]
   (let [dir? #(Files/isDirectory (.toPath ^File %) no-follow)]
-    (doseq [^File f (reverse (tree-seq dir? #(.listFiles ^File %) (io/file path)))]
-      (Files/deleteIfExists (.toPath f)))))
+    (locking dir-lock
+      (doseq [^File f (reverse (tree-seq dir? #(.listFiles ^File %) (io/file path)))]
+        (Files/deleteIfExists (.toPath f))))))
 
 (defn ^{:stratum 1} with-session-mount
   "`env-config` with `container-name`'s session directory under `root`
@@ -119,30 +128,32 @@
   "Create a container's session host directory `dir`, readable by the
    capsule user. Throws FileAlreadyExistsException when it exists: a capsule
    of that name holds it, and its files are not this one's to mount or
-   delete."
+   delete. Holds `dir-lock`."
   [dir]
-  (set-mode! (Files/createDirectory (.toPath (io/file dir)) (make-array FileAttribute 0))
-             "rwxr-xr-x"))
+  (locking dir-lock
+    (set-mode! (Files/createDirectory (.toPath (io/file dir)) (make-array FileAttribute 0))
+               "rwxr-xr-x")))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} write-files!
   "Write `files` to `session-id`'s directory in `container-name`'s session
-   host directory under `root`, readable by all."
+   host directory under `root`, readable by all, holding `dir-lock`."
   [root container-name session-id files]
   (if-let [bad (capsule-paths/invalid-names session-id files)]
     (result/err :invalid-session-files
                 (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
-    (if-let [base (mounted-dir root container-name)]
-      (let [dir (create-dir! (str base "/" session-id))]
-        (doseq [[file-name content] files]
-          (let [path (.resolve ^Path dir ^String file-name)]
-            (Files/deleteIfExists path)
-            (spit (.toFile path) content)
-            (set-mode! path "rw-r--r--")))
-        (result/ok {:dir (capsule-paths/session-dir session-id)}))
-      (result/err :no-session-mount
-                  (messages/t :executor/session-mount-missing {:environment-id container-name})))))
+    (locking dir-lock
+      (if-let [base (mounted-dir root container-name)]
+        (let [dir (create-dir! (str base "/" session-id))]
+          (doseq [[file-name content] files]
+            (let [path (.resolve ^Path dir ^String file-name)]
+              (Files/deleteIfExists path)
+              (spit (.toFile path) content)
+              (set-mode! path "rw-r--r--")))
+          (result/ok {:dir (capsule-paths/session-dir session-id)}))
+        (result/err :no-session-mount
+                    (messages/t :executor/session-mount-missing {:environment-id container-name}))))))
 
 (defn ^{:stratum 2} remove-files!
   "Remove `session-id`'s directory from `container-name`'s session host

@@ -10,9 +10,9 @@
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [clojure.java.io :as io]
-   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -32,8 +32,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} image-present? [executable]
-  (zero? (:exit (shell/sh executable "image" "exists" image))))
+(defn- ^{:stratum 1} image-present?
+  "True when podman has the image; false, so the test skips, when it does
+   not answer within 30 s."
+  [executable]
+  (let [{:keys [descriptor]} (oci-cli/create-oci-cli-executor {:runtime-kind :podman :executable executable})]
+    (zero? (:exit (process/run-runtime-timed 30000 descriptor "image" "exists" image)))))
 
 (defn- ^{:stratum 1} check-capsule [executable]
   (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman :executable executable :image image})

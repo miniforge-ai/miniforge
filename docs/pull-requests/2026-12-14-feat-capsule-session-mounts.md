@@ -49,14 +49,19 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    same name holds it, so acquire fails before it creates a container and leaves that directory alone.
 3. The security gate's host-path allowlist includes that directory, so the mount is not sent for review.
 4. The container's directory is removed when acquire fails after creating it (the create fails or
-   throws, or a later step fails), and on release once the container is gone. The empty root is removed at
-   JVM exit.
+   throws, or a later step fails), and on release, in both cases only once the container is gone: a
+   removal that reports `:released? false` keeps the directory, and so the name's claim. The empty root is
+   removed at JVM exit.
 5. `HOME=/home/agent` on a tmpfs, next to the existing `/tmp` tmpfs. `-e` wins over the `--env-file` that
    carries env-config's env (checked with Podman 5.8.2), so a caller's HOME does not replace it.
 6. `container-name-for` names the container in one place.
 7. A write makes only the session's own directory, never the container's. Once release has removed the
    container's directory, the write fails and makes nothing: making it again would keep the container's
    name claimed until the JVM exits.
+8. A claim, a write and a delete of a session directory hold one lock (`session-files/dir-lock`). A write
+   made while release deletes the container's directory could otherwise add a directory after the delete
+   listed it; the delete would then fail, and release would leave the name claimed after the container was
+   gone.
 
 ### Catalog
 
@@ -97,6 +102,11 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    deletes them. That relies on Podman machine's virtiofs showing the delete at once, as it did in the runs
    here; the test reads the listing and the file, not the directory entry, which virtiofs keeps cached. A
    slower cache would fail that check.
+7. The session mount is not relabeled for SELinux. No mount `build-mount-args` makes carries `:z` or `:Z`,
+   before this PR too, so on a Linux host with SELinux enforcing the capsule may not read its session
+   files. The Podman machine runs here passed without it. Whether `:Z` works on a Podman machine's virtiofs
+   mounts could not be checked with the VM down, so the image contract PR, which runs on Podman, adds the
+   relabel as a registry-declared mount option and tests it there.
 
 ## Testing Plan
 
@@ -118,9 +128,11 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    3. Acquire with the runtime calls stubbed: the gate checks the read-only session mount and the container
       is launched with it; an existing container directory is refused before create, and its files kept; a
       create that fails or throws and a bootstrap that fails leave no directory (the bootstrap failure also
-      removes the container); two started capsules each have their directory, and releasing one removes
+      removes the container), unless the container is not removed, which keeps it; two started capsules each have their
+      directory, and releasing one removes
       only its own; a release whose container is not gone keeps its directory.
-   4. `delete-tree!` removes a link, not what it points to.
+   4. `delete-tree!` removes a link, not what it points to. A delete started while a write is in progress
+      waits for it, then removes the whole directory.
    5. Worktree and Kubernetes are unsupported, and an unavailable executor returns its selection error,
       for writes and removals; host-guarded passes both calls to its delegate.
    6. `build-mount-args`: a trusted plan follows each mount's flag, an untrusted one forces `:ro`; a
@@ -132,6 +144,8 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    file fail; a second acquire for the same task id is refused and the first capsule's file is still
    there; `id -u` is 1000; `/` is not writable; `/tmp` and `$HOME` are; removal and release remove the
    directories. It runs only where Podman and that image are already present, and never pulls or builds.
+   The image check runs through `run-runtime-timed` with a 30 s limit, so a Podman that does not answer
+   skips the test instead of hanging the suite.
    It has no sleeps; each exec is bounded at 30 s and each acquire at the default 120 s.
 
 ### Updated tests
@@ -147,10 +161,13 @@ resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it 
 1. dag-executor brick suite: 53 of 53 namespaces, 598 tests, 2783 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which also errors under babashka on
    main and passes on the JVM.
-2. The session-mount unit tests alone: 6 tests, 55 assertions, 0 failures. The Podman test passed (1 test) on
+2. The session-mount unit tests alone: 7 tests, 61 assertions, 0 failures. Under babashka (1.12.217) the
+   acquire tests that reach a bootstrap failure need `acquisition/without-interrupt` redefined to a direct
+   call: babashka picks the `String` overload of its `Boolean/valueOf`, before this PR too. CI runs them on
+   the JVM. The Podman test passed (1 test) on
    `6fb85c693`, before the merge with main and the last round of review fixes; Podman's VM is down now, so it
    has not run since.
-3. 29 mutants, each run against the tests that cover it, all killed:
+3. 32 mutants, each run against the tests that cover it, all killed:
    1. The session mount read-write.
    2. No session mount.
    3. The session directory left off the gate allowlist (`with-session-mount`).
@@ -180,11 +197,21 @@ resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it 
    27. `mounted-dir` not checking the container name.
    28. Release removing the directory when the container is not gone.
    29. `/` allowed in session ids and file names.
+   30. A failed bootstrap removing the directory when the container is not gone.
+   31. `delete-tree!` not holding `dir-lock`.
+   32. `write-files!` not holding `dir-lock`.
 
 ## Deployment Plan
 
 No config change. Hosts whose container runtime cannot bind-mount `java.io.tmpdir` need it shared first
 (Known Limits, 2).
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 621/600 reportable lines. The overage is merge-gate fixes for three Copilot findings on
+this PR's own code (a failed bootstrap keeps the session directory while the container is there, the bounded image
+check in the Podman test, and one lock over claims, writes and deletes of session directories) with their tests.
+Split from the code they fix, this PR would ship that code with the defects.
 
 ## Related Issues/PRs
 

@@ -154,10 +154,12 @@
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or
-                ;; throws removes the container that started.
+                ;; throws removes the container that started. Its directory,
+                ;; and so its name's claim, is kept while the container is
+                ;; not gone, as in `release-environment!`.
                 (removing-unless-ok
-                 #(do (remove-container descriptor container-name)
-                      (some-> session-dir session-files/delete-tree!))
+                 #(when (get-in (remove-container descriptor container-name) [:data :released?])
+                    (some-> session-dir session-files/delete-tree!))
                  (fn []
                    ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
                    (let [bootstrap-result (bootstrap-workspace! descriptor container-name workdir env-config)]
