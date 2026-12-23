@@ -66,16 +66,14 @@
     (git! repo "remote" "add" "origin" origin)
     (git! repo "rev-parse" "HEAD")))
 
-(defn- ^{:stratum 1} review-during-review
-  "Run `with-pr-worktree` for `sha` in `repo` inside another for the same
-   SHA, as a URL review during `pr review-monitor`'s. Returns the outer
+(defn- ^{:stratum 1} review-inside
+  "The `f` of an outer `with-pr-worktree` call: review `sha` in `repo`
+   again, as a URL review during `pr review-monitor`'s. Returns the outer
    worktree's path, the inner's, and whether the outer's was still there
    when the inner ended."
-  [repo sha]
-  (let [inner #(sched/with-pr-worktree repo pr-number sha :worktree-path)
-        outer (fn [{:keys [worktree-path]}]
-                [worktree-path (get-in (inner) [:data :result]) (fs/exists? worktree-path)])]
-    (get-in (sched/with-pr-worktree repo pr-number sha outer) [:data :result])))
+  [repo sha {:keys [worktree-path]}]
+  (let [inner (sched/with-pr-worktree repo pr-number sha :worktree-path)]
+    [worktree-path (get-in inner [:data :result]) (fs/exists? worktree-path)]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,7 +108,9 @@
       (fs/create-dirs repo)
       (git! repo "init" "-q")
       (git! repo "commit" "-q" "--allow-empty" "-m" "base")
-      (let [[outer inner outer-kept?] (review-during-review repo (serve-pr! dir repo))]
+      (let [sha                       (serve-pr! dir repo)
+            r                         (sched/with-pr-worktree repo pr-number sha (partial review-inside repo sha))
+            [outer inner outer-kept?] (get-in r [:data :result])]
         (is (string? inner))
         (is (not= outer inner))
         (is (true? outer-kept?) "the second review neither replaces nor removes the first's worktree")
