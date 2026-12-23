@@ -20,6 +20,7 @@
    and pluggable execution backends. Nodes run to profile-defined terminal success."
   (:require
    [ai.miniforge.dag-executor.branch-registry :as branch-registry]
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
    [ai.miniforge.dag-executor.state-profile :as state-profile]
@@ -515,6 +516,24 @@
 (def ^{:stratum 0} restore-workspace!
   "Restore workspace state into an execution environment."
   executor/restore-workspace!)
+
+(def ^{:stratum 0} write-session-files!
+  "Write an agent session's config files read-only into an environment:
+   [executor environment-id session-id {file-name content}] -> result with
+   {:dir path-in-environment}. See `protocols.executor/write-session-files!`."
+  executor/write-session-files!)
+
+(def ^{:stratum 0} remove-session-files!
+  "Remove an agent session's config files from an environment."
+  executor/remove-session-files!)
+
+(def ^{:stratum 0} capsule-session-mount
+  "Where session files are mounted, read-only, in every task capsule."
+  capsule-paths/session-mount)
+
+(def ^{:stratum 0} capsule-home
+  "HOME in every task capsule: writable scratch space."
+  capsule-paths/home)
 
 (def ^{:stratum 0} with-environment
   "Execute a function within an acquired environment.

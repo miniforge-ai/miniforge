@@ -37,7 +37,8 @@ Analyzes the spec and codebase to produce a task DAG (directed acyclic graph).
 Each task has a description, type, dependencies, and acceptance criteria.
 
 If the spec is already satisfied by existing code, the planner returns
-`:already-satisfied` with evidence, and the pipeline skips to done.
+`:already-satisfied` with evidence. The run still goes through implement,
+verify and review, which check that claim.
 
 For multi-task plans, tasks execute in parallel where dependencies allow.
 
@@ -96,16 +97,16 @@ Requires a `GITHUB_TOKEN` for PR creation.
 
 ### Observe
 
-**Agent:** None (monitoring loop)
-**Duration:** Up to 72 hours (configurable)
+**Agent:** None
+**Duration:** A few seconds
 
-Monitors the PR after creation:
+Saves the PR to a watch list, then the run ends.
 
-- Polls for CI results and review comments
-- Classifies comments (change request, question, approval, noise)
-- Auto-fixes code based on reviewer feedback
-- Auto-replies to questions
-- Attempts merge when all gates pass
+`mf pr monitor` picks up from that list. It polls your open PRs for new comments
+and classifies them (change request, question, approval, noise). It does not act on them yet
+([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
+merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)). Until
+then, you handle the review comments and merge the PR.
 
 ## Gates
 
@@ -131,17 +132,57 @@ A spec runs canonical-sdlc unless it names another workflow with
 
 ## Failure and Retry
 
-Each phase has a budget (max iterations, max tokens, max time). When a phase
-fails:
+What happens next depends on the failure:
 
-1. If within budget, the phase retries with the error context
-2. If `:on-fail` is set, the pipeline redirects to that phase. A run allows
-   five redirects that can lead back to the failed phase, then fails; a phase
-   that redirects to itself also stops after three failures in a row. This
-   covers phases you add yourself. A redirect that cannot lead back is not
-   limited, so end an undo phase with `:on-success :done` to make sure it
-   always runs
-3. If budget is exhausted, the workflow fails with an evidence bundle
+1. An error in the phase's own work can run the phase again, up to its
+   `:iterations` limit.
+2. A failed check sends the run to the phase named in `:on-fail`, with the
+   errors. In Canonical SDLC, implement, verify and review all return to
+   implement.
+3. A failed check in a phase without `:on-fail` ends the run as failed.
+4. Timeouts and other provider errors get a limited number of retries. Then
+   the run fails. It follows `:on-fail` here only when that phase cannot lead
+   back to the failed one.
+5. A rate limit ends the run at once, unless it hits a task in the task DAG.
+   A plan phase that succeeds with at least one task runs its tasks as a DAG.
+   There a rate-limited task waits up to 30 minutes and runs again, moves to
+   another allowed backend, or pauses the run with a checkpoint to resume later.
+
+Two limits cover every phase, including phases you add yourself:
+
+1. A run fails after three tries of the same phase in a row.
+2. A run allows five redirects that can lead back to the failed phase, then
+   fails. A redirect that cannot lead back is not limited, so end an undo phase
+   with `:on-success :done` to make sure it always runs.
+
+`mf events show <workflow-id>` lists what happened.
 
 The implement → verify → review loop can iterate multiple times until all
-gates pass or the budget is exhausted.
+gates pass or the limit is reached.
+
+## Plans Split into Tasks
+
+When the plan splits a spec into a DAG of tasks, each task runs the
+pipeline's implement through release phases on its own branch, and can open
+its own pull request. After the DAG, the run goes on from the phase after
+implement:
+
+- First, the run merges the branches of the tasks no other task depends on
+  and copies the combined changes, uncommitted, into its own checkout, so the
+  phases after it check the plan's work as a whole. If those branches
+  conflict, the changes do not apply to the checkout, or they move a
+  submodule's revision, which uncommitted changes cannot carry, the run
+  fails. A conflict is not resolved: the resolution would be in no task's
+  pull request.
+  A task that finished in an earlier attempt of a resumed run has no branch in
+  this one, and the tasks after it started without its work, so the checkout
+  lacks it and a run that otherwise passes completes with warnings. A task
+  that ran without a worktree has no branch either, so it is left out of the
+  merge.
+- Once the tasks have opened pull requests, a pipeline entry with
+  `:skip-after-dag? true` is skipped, because each task already did that
+  phase's work. canonical-sdlc marks review and release this way. When the
+  tasks opened none, those phases run for the run itself.
+- Once the tasks have opened pull requests, a failed phase ends the run
+  instead of taking its `:on-fail` redirect. Nothing the run does later
+  changes what those pull requests hold.

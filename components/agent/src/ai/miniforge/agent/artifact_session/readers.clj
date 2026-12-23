@@ -334,11 +334,12 @@
      :answer-log (parsing/answer-log-state present? answers)}))
 
 (defn ^{:stratum 0} allowlist-refused?
-  "True when `response` is `cursor-allowlist-refusal`'s, or an agent result
-   built from it (`result-boundary/error-response` keeps the error's `:type`
-   under `:data`)."
+  "True when `response` is `cursor-allowlist-refusal`'s or a governed
+   session's session-file refusal (the agent CLI never ran), or an agent
+   result built from one (`result-boundary/error-response` keeps the error's
+   `:type` under `:data`)."
   [response]
-  (boolean (some #{"cursor-allowlist-refused"}
+  (boolean (some #{"cursor-allowlist-refused" "session-files-refused"}
                  [(get-in response [:error :type]) (get-in response [:error :data :type])])))
 
 ;------------------------------------------------------------------------------ Layer 1

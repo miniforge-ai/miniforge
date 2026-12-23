@@ -6,6 +6,9 @@
  {:state/run-ended
   "Run {run} has ended {status}; nothing more can be recorded in it."
 
+  :state/not-retryable
+  "Stage {stage} ended as {outcome}, so it is not tried again."
+
   :state/run-unfinished
   "Run {run} cannot end {end}: stage {stage} is {status}."
 
@@ -21,6 +24,12 @@
   :state/child-exists
   "Stage {stage} spawned {child}, which the run already has."
 
+  :record/unreadable
+  "The state of run {run} cannot be read. File: {file}. Problem: {detail}"
+
+  :record/not-written
+  "The state of run {run} could not be written. File: {file}. Problem: {detail}"
+
   :record/not-a-state
   "What the store has, or was given, for run {run} is not a run's state."
 
@@ -30,11 +39,17 @@
   :record/owner-replaced
   "Run {run} has another owner now; this one can record nothing more in it."
 
+  :result/unreadable
+  "The stored result of attempt {attempt} of stage {stage} cannot be read. File: {file}. Problem: {detail}"
+
+  :result/not-written
+  "The result of attempt {attempt} of stage {stage} could not be written. File: {file}. Problem: {detail}"
+
   :result/not-storable
   "What attempt {attempt} of stage {stage} produced does not read back from EDN as it was, so it cannot be stored."
 
   :result/not-as-recorded
-  "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded."
+  "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded. Directory: {file}"
 
   :store/not-a-plan
   "A run is claimed with its admitted plan, and this is not one."

@@ -254,6 +254,13 @@
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
 
+  ;; A Kubernetes capsule has no session mount yet.
+  (write-session-files! [_this _environment-id _session-id _files]
+    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+
+  (remove-session-files! [_this _environment-id _session-id]
+    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+
   (release-environment! [_this environment-id]
     (try+
       ;; Remove from cache

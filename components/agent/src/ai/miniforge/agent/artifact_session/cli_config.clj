@@ -297,7 +297,7 @@
      claude  → --allowedTools \"mcp__context__context_read,Write,...\"
      cursor  → \"Mcp(artifact:context_read)\" in .cursor/cli.json
                (`cursor-permission-allow`)
-     codex   → (currently unused; codex uses its own MCP config)
+     codex   → (unused; codex gets the role's own tools, `codex-supervision`)
 
    Iter-10 failure — bare names like `context_read` were passed to
    --allowedTools without the `mcp__<server>__` prefix, so every MCP
@@ -411,6 +411,13 @@
                                        "command" hook-cmd
                                        "onFailure" "block"}]}]}})
 
+(def ^{:stratum 0} ^:private codex-server-env-vars
+  "The variables Codex must hand on to the context server it starts: it
+   gives an MCP server only the ones named, besides a few such as PATH and
+   HOME. The server reads the first; the miniforge CLI, when it runs the
+   server, reads the second. Codex skips one that is not set."
+  ["MINIFORGE_CODEX_PATH" "MINIFORGE_HOME"])
+
 (defn ^{:stratum 0} role-allowed-tools
   "The tools `role` may call under the shipped tool policy, or none for a
    role it does not list."
@@ -418,6 +425,16 @@
   (tool-supervisor/role-tools @tool-supervisor/tool-policy role))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} codex-supervision
+  "What the llm client starts a Codex session of `role` with: the role's
+   grants (`tool-supervisor/codex-grants`) and, as `:context-server`, how
+   Codex starts miniforge's context server (`server-cmd`, with the
+   variables it hands on). It goes on the command line because Codex does
+   not load an untrusted project's .codex/config.toml."
+  [role server-cmd]
+  (assoc (tool-supervisor/codex-grants role)
+         :context-server (assoc server-cmd :env-vars codex-server-env-vars)))
 
 (defn ^{:stratum 1} cursor-git-dir-deny
   "Cursor `deny` rules for the git dir and common dir of the repository at

@@ -31,6 +31,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.cursors :as cursors]
+   [ai.miniforge.etl.outcomes :as outcomes]
    [ai.miniforge.etl.registry :as registry]
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-plan.interface :as plan]
@@ -131,6 +132,15 @@
         (when interrupted?
           (.interrupt (Thread/currentThread)))))))
 
+(defn- ^{:stratum 0} keep-run!
+  "Write the run's record outcomes, then its cursors. The cursors come
+   second because a record the run left out is not read again once they
+   move past it: until its outcome is on disk, they stay where they were."
+  [logger pipeline-path pipeline result]
+  (->> result
+       (outcomes/keep-outcomes! pipeline-path)
+       (cursors/persist-cursors! logger pipeline-path pipeline)))
+
 (defn- ^{:stratum 0} with-built-in-transforms
   "The runner context with pipeline-runner's built-in transforms registered
    under :transforms. Transforms the caller supplies take precedence."
@@ -230,15 +240,19 @@
    running a pack again under the same key runs it again. `context` is
    passed through to the backend's `execute-pipeline` (intended for
    event-stream, log sinks, etc.); its `:logger`, if any, also carries the
-   cursor store's own logging. A caller interrupted while it waits cancels the run, waits for
-   it to stop, and gets its result, with the thread's interrupt flag set
-   again once the run's cursors are persisted.
+   cursor store's own logging. A caller interrupted while it waits
+   cancels the run, waits for it to stop, and gets its result, with the
+   thread's interrupt flag set again once the run's cursors are persisted.
 
    An `:incremental` pipeline resumes from the watermark its previous
    run persisted and writes a new one when this run succeeds — see
    `etl.cursors` for which modes and outcomes that covers, and note
    that it owns `:pipeline-run/connector-cursors` in the context it
    hands the runner.
+
+   A pipeline that declares a record id also gets a file that says what
+   became of each record, whose path is in the result under
+   :outcomes/path — see `etl.outcomes`.
 
    Returns the pipeline-runner result map: schema/success, or
    schema/failure carrying `:pipeline-run` when execution began. A
@@ -264,7 +278,7 @@
                  (if (schema/failed? primed)
                    primed
                    (persist-uninterrupted
-                    (partial cursors/persist-cursors!
+                    (partial keep-run!
                              logger pipeline-path pipeline
                              (run-on-backend plan
                                              {:bind       bind

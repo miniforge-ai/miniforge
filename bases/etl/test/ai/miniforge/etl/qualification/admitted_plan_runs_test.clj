@@ -105,9 +105,9 @@
   (let [run       (in-temp-dir runs/run-through-local-api admitted)
         issues-id (id-named run "Issues")
         notes-ids (map #(id-named run (str "Notes " %)) ["issue-1" "issue-2"])]
-    (testing "the run → its id is the plan's, and all six stages completed"
+    (testing "the run → its id is the plan's, all six stages completed, and it ends partial for the rejected record"
       (is (= (:plan/run-id admitted) (:run-id run)))
-      (is (= :completed (:status run)))
+      (is (= :partial (:status run)))
       (is (= {:succeeded 6} (frequencies (map :outcome (vals (:stages run)))))))
     (testing "the children → named in the parent's result; in the graph, they wait for it and Check waits for them"
       (is (= notes-ids (:children (stage-named run "Issues"))))

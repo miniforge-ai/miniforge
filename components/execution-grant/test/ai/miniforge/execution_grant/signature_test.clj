@@ -5,6 +5,8 @@
   (:require
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.execution-grant.opsv-issuance-fixtures :as opsv]
+   [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.runtime-signing.interface.protocol :as custody]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
@@ -42,7 +44,22 @@
    :pr/number 7
    :pr/head-sha "0123456789abcdef0123456789abcdef01234567"})
 
+(def ^{:stratum 0} key-service
+  "A custody whose key ids and signatures are not the local adapter's hex."
+  (let [signature {:signature/key-id "keys/runtime/1" :signature/value "c2lnbmVk/+="}]
+    (reify custody/KeyCustody
+      (key-id [_] (:signature/key-id signature))
+      (sign [_ _] signature)
+      (verify [_ _ claimed] (= signature claimed)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} reloaded
+  "`g` as a store gives it back."
+  [g]
+  (let [dir (tmp-dir)]
+    (grant/register! dir g)
+    (grant/current dir (:grant/id g))))
 
 (def ^{:stratum 1} issue-options
   {:principal "runtime:workflow-run/test"
@@ -106,12 +123,40 @@
         (grant/register! dir child)
         (is (grant/signed? (grant/current dir (:grant/id child))))))))
 
+(deftest ^{:stratum 2} a-grant-is-signed-by-the-custody-in-use-test
+  (testing "given another custody, such as a key service → its signature is kept, stored and verified"
+    (with-redefs [signing/runtime-custody (constantly key-service)]
+      (let [g (grant/issue issue-options now)]
+        (is (grant/valid? g))
+        (is (= "keys/runtime/1" (get-in g [:grant/signature :signature/key-id])))
+        (is (grant/signed? (reloaded g))))))
+  (testing "given another runtime's key → its grant does not verify here"
+    (let [g (with-redefs [signing/runtime-custody (constantly (signing/memory-custody))]
+              (grant/issue issue-options now))]
+      (is (grant/valid? g))
+      (is (not (grant/signed? g))))))
+
+(deftest ^{:stratum 2} a-custody-that-cannot-sign-issues-nothing-test
+  (let [g (grant/issue issue-options now)]
+    ;; A directory where the key file should be.
+    (with-redefs [signing/runtime-custody (constantly (signing/file-custody (tmp-dir)))]
+      (is (= :unavailable (:anomaly/type (grant/issue issue-options now))))
+      (is (not (grant/signed? g)) "nor can it verify a grant it signed before"))))
+
+(deftest ^{:stratum 2} a-grant-stored-before-signatures-named-their-key-still-verifies-test
+  (let [stored (reloaded (update (grant/issue issue-options now) :grant/signature :signature/value))]
+    (is (string? (:grant/signature stored)))
+    (is (grant/signed? stored))
+    (is (not (grant/signed? (assoc-in stored [:grant/scope :pr/number] 8))))))
+
 (deftest ^{:stratum 2} a-scope-the-signature-cannot-encode-is-invalid-input-test
   (let [parent (grant/issue issue-options now)]
     (doseq [[label value] unencodable-scope-values]
-      (testing (str "a scope holding a " (name label) " → :invalid-input, not a throw")
-        (is (= :invalid-input
-               (:anomaly/type (grant/issue (assoc-in issue-options [:scope :tag] value) now))))
+      (testing (str "a scope holding a " (name label) " → :invalid-input naming the grant and the fault, not a throw")
+        (let [refused (grant/issue (assoc-in issue-options [:scope :tag] value) now)]
+          (is (= :invalid-input (:anomaly/type refused)))
+          (is (uuid? (get-in refused [:anomaly/data :grant/id])))
+          (is (string? (get-in refused [:anomaly/data :error]))))
         (is (= :invalid-input
                (:anomaly/type (grant/delegate parent {:principal "agent:reviewer"
                                                       :scope (assoc (:grant/scope parent) :tag value)

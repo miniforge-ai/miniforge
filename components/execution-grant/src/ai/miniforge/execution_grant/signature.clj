@@ -22,11 +22,13 @@
 
 (defn- ^{:stratum 0} unsignable
   "The `:invalid-input` anomaly for a grant holding a value the signer
-   cannot encode losslessly, such as a character in its scope."
-  [grant e]
+   cannot encode losslessly, such as a character in its scope, from the
+   signer's own anomaly `refused`."
+  [grant refused]
   (anomaly/sub-anomaly :invalid-input :anomalies.execution-grant/invalid
                        (msg/t :grant/unsignable)
-                       {:grant/id (:grant/id grant) :error (ex-message e)}))
+                       {:grant/id (:grant/id grant)
+                        :error (get-in refused [:anomaly/data :error])}))
 
 (defn- ^{:stratum 0} issued-fields
   "The fields the signature covers, with timestamps normalized to Instants."
@@ -42,25 +44,22 @@
 
 (defn ^{:stratum 1} sign
   "`grant` carrying the runtime signature of its issued fields; the anomaly
-   that kept the runtime key from loading; or an `:invalid-input` anomaly
-   when a field holds a value the signer cannot encode (`Scope` admits any
-   value)."
+   that kept the runtime's custody from signing; or an `:invalid-input`
+   anomaly when a field holds a value the signer cannot encode (`Scope`
+   admits any value)."
   [grant]
-  (let [key-bytes (signing/load-or-create-key!)]
-    (if (anomaly/anomaly? key-bytes)
-      key-bytes
-      ;; Plain try: execution-grant has no slingshot dependency (rule 211,
-      ;; case 1). signing/sign throws only for a value it cannot encode.
-      (try
-        (assoc grant :grant/signature (signing/sign key-bytes (issued-fields grant)))
-        (catch Exception e (unsignable grant e))))))
+  (let [signature (signing/sign (signing/runtime-custody) (issued-fields grant))]
+    (cond
+      (not (anomaly/anomaly? signature)) (assoc grant :grant/signature signature)
+      (= :invalid-input (:anomaly/type signature)) (unsignable grant signature)
+      :else signature)))
 
 (defn ^{:stratum 1} check-signature
-  "Verify the signature or return the anomaly that prevented key access."
+  "Whether `grant` carries this runtime's signature over its issued fields,
+   or the anomaly that kept the runtime's custody from telling."
   [grant]
-  (anomaly/let-ok [key-bytes (signing/load-or-create-key!)]
-    (and (map? grant)
-         (signing/signed? key-bytes (issued-fields grant) (:grant/signature grant)))))
+  (and (map? grant)
+       (signing/check (signing/runtime-custody) (issued-fields grant) (:grant/signature grant))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
