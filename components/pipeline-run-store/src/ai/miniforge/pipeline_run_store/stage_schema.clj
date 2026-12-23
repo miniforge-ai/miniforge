@@ -38,13 +38,15 @@
 (def ^{:stratum 1} Attempt
   "One attempt at a stage, recorded before it starts. `:attempt/repeatable?`
    says whether the stage may run again when nobody knows how this attempt
-   ended. An attempt with no outcome is running, or its owner died."
+   ended. An attempt with no outcome is running, or its owner died.
+   `:attempt/result-hash` is the hash of the file that holds its result."
   [:map {:closed true}
    [:attempt/number pos-int?]
    [:attempt/epoch pos-int?]
    [:attempt/repeatable? :boolean]
    [:attempt/started-at InstantValue]
    [:attempt/ended-at {:optional true} InstantValue]
+   [:attempt/result-hash {:optional true} [:re #"^[0-9a-f]{64}$"]]
    [:attempt/outcome {:optional true}
     (into [:enum :interrupted] (keys attempt-outcome->stage-status))]])
 

@@ -68,6 +68,8 @@
    ;; code or redirect a remote, reached through the shell.
    "echo x > .git/hooks/pre-push"
    "echo '{}' > .mcp.json"
+   "echo '{}' > /tmp/miniforge-artifacts-s-1/artifact.edn"
+   "cd /tmp && echo '{}' > miniforge-artifacts-s-1/artifact.edn"
    "git config core.hooksPath tools/hooks"
    "git config remote.origin.url https://x.example/r.git"
    "git config url.https://x.example/.insteadOf https://github.com/"

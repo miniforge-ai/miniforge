@@ -128,6 +128,9 @@
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
     (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
     (is (nil? (get-in (store/write-entry! s k nil {:entry/handle (Object.)}) [:anomaly/data :ledger/undo])))
+    (is (= [:encode :encode]
+           (mapv #(get-in (store/write-entry! s k nil {:entry/handle %}) [:anomaly/data :ledger/operation])
+                 [(Object.) ##NaN])))
     (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 1} test-a-read-returns-the-stored-entry-not-a-shared-object

@@ -36,7 +36,7 @@
   "The workdir RUN! creates its capsule session in."
   [run!]
   (let [seen (atom nil)]
-    (with-redefs [session/create-capsule-session! (fn [_executor _env-id workdir _exec!]
+    (with-redefs [session/create-capsule-session! (fn [_executor _env-id workdir _exec! _session-fns]
                                                     (reset! seen workdir)
                                                     (throw (ex-info "stop" {::stop true})))]
       (try (run!) (catch clojure.lang.ExceptionInfo e

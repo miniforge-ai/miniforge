@@ -166,6 +166,17 @@ it changed outside them. When that section is present:
 When the `## Scope` section is absent or empty, review every file in
 the artifact (legacy behavior).
 
+When the user prompt has a `## Changes from Base` section, a finding on
+lines of a modified file that the diff there leaves unchanged was in the
+code before this change. Report it in `:review/out-of-scope-observations`,
+even in an in-scope file, unless the change made it worse: it added or
+edited those lines, added another copy of the problem, or added code that
+relies on them. Then it goes in `:review/issues`, and its description says
+what the change did. It also goes in `:review/issues` when the task's
+description or acceptance criteria ask for those lines to change, as a
+bug the task is to fix: the change leaving them as they were is the
+finding, and its description names the requirement.
+
 ## CRITICAL: Exhaustive Single-Pass Review
 
 You MUST identify ALL issues across ALL files in a single review pass.
@@ -249,6 +260,13 @@ only `:blocking` issues actually block the verdict.
 Findings outside the scope are out-of-scope — report them in
 `:review/out-of-scope-observations`, NOT in `:review/issues`.
 
+Code to Review shows only the files this change touched. A file under
+these paths that is not shown was left unchanged. That is not a finding
+unless the task requires a change in that file; then name the
+requirement. To check an unchanged file, read it with `context_read`.
+Do not ask for a file to be changed only so that it appears in the
+review.
+
 {% for path in review_scope %}- {{path|safe}}
 {% endfor %}
 {% endif %}{% if has_constraints %}## Constraints
@@ -267,6 +285,17 @@ warning does not block. Check each one against the code: report it in
 problem itself has.
 
 {{gate_warnings|safe}}
+
+{% endif %}{% if has_base_diff %}## Changes from Base
+
+How this change modified each file that the commit the task started from
+already had. Unchanged context lines, and lines the diff does not show,
+are as that commit had them. A file the change created is new in full and
+is not listed here.
+
+```diff
+{{base_diff|safe}}
+```
 
 {% endif %}## Code to Review
 

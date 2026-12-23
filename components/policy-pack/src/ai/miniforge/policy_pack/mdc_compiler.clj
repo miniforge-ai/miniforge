@@ -52,6 +52,7 @@
      .standards/                                 — source .mdc files (input)"
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
@@ -404,8 +405,9 @@
 (defn ^{:stratum 2} compile-standards-pack
   "Compile all .mdc files from a standards directory into a pack manifest.
 
-   Discovers all .mdc files recursively, compiles each via mdc->rule,
-   assembles into a complete PackManifest.
+   Discovers all .mdc files recursively, through links, reading each real
+   directory once. Compiles each via mdc->rule and assembles a complete
+   PackManifest.
 
    Two files with the same name fail the whole directory: an `:invalid-input`
    anomaly naming the directory and the duplicated names, with no pack. A
@@ -431,8 +433,7 @@
                        (t :mdc/standards-dir-not-found {:dir dir-name})
                        {:standards-dir dir-name})
 
-      (let [mdc-files (->> (file-seq dir)
-                           (filter #(.isFile %))
+      (let [mdc-files (->> (knowledge/files-under dir)
                            (filter #(str/ends-with? (.getName %) ".mdc"))
                            (sort-by #(.getName %)))
 

@@ -40,16 +40,14 @@
       [written (json/parse-string (slurp (:mcp-config-path written)))]
       (finally (session/cleanup-session! written)))))
 
-(defn- ^{:stratum 0} capsule-session
-  "A capsule session of `role`, and the MCP config file it wrote in the
-   capsule, parsed."
-  [role]
-  (let [scripts (atom [])
-        written (session/write-capsule-mcp-config!
-                 {:exec! (fn [_ _ script _] (swap! scripts conj script) {:exit-code 0})
-                  :executor :capsule :environment-id "env-1" :dir "/tmp/session" :workdir "/workspace"
-                  :mcp-config-path "/tmp/session/mcp-config.json" :role role})]
-    [written (some #(some-> (re-find #"(?s)<< 'MCPEOF'\n(.*)\nMCPEOF" %) second json/parse-string) @scripts)]))
+(defn- ^{:stratum 0} recording-writer
+  "A capsule's session-file writer that keeps the files it is given in
+   `files` and answers as an executor does, with a directory outside the
+   checkout."
+  [files]
+  (fn [_executor _env-id _session-id given]
+    (reset! files given)
+    {:ok? true :data {:dir "/run/miniforge-session/s-1"}}))
 
 (defn- ^{:stratum 0} argv
   "What Codex is started with for a call `written` makes."
@@ -64,6 +62,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} capsule-session
+  "A capsule session of `role`, and the MCP config it wrote as a session
+   file, parsed."
+  [role]
+  (let [files (atom nil)
+        written (session/write-capsule-mcp-config!
+                 {:write-session-files! (recording-writer files)
+                  :executor :capsule :environment-id "env-1" :session-id "s-1"
+                  :dir "/tmp/session" :workdir "/workspace" :role role})]
+    [written (json/parse-string (get @files "mcp-config.json"))]))
+
 (defn- ^{:stratum 1} codex-read
   "What `path` reads as through the context server a Codex call `written`
    makes starts with, parsed as the server parses its arguments."
@@ -75,7 +84,9 @@
       (get-in (context-cache/handle-context-read {"path" path}) [:content 0 :text])
       (finally (context-cache/reset-state!)))))
 
-(deftest ^{:stratum 1} codex-starts-with-the-grants-of-the-role-test
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} codex-starts-with-the-grants-of-the-role-test
   (doseq [[where open] {"host" host-session "capsule" capsule-session}]
     (testing (str where ": the reviewer has no shell, writes nothing, and reads through the context server")
       (let [[written config] (open :reviewer)
@@ -95,8 +106,6 @@
       (let [args (argv (first (open nil)))]
         (is (some #{"--sandbox=read-only"} args))
         (is (= [] (setting args "enabled_tools")))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} codex-reads-the-worktree-it-works-in-test
   (testing "a host session whose source root is not its worktree: Codex reads the worktree"
