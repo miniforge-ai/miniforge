@@ -73,7 +73,10 @@ What still denies:
 - any other line the base run did not print, numbers aside: a finding on a
   path the linter was not given, or a tool failure with no position, such as
   a file it could not check;
-- a linter run that timed out or did not end on its own, on either side;
+- a linter run that timed out or did not end on its own, on either side,
+  including one a signal ended, such as an out-of-memory kill: a process
+  killed that way exits 128 plus the signal, after printing only part of
+  its output;
 - a failure that prints no finding at all.
 
 Known limits:
@@ -118,6 +121,8 @@ Known limits:
     denial leaves out the base's finding and shows it as the base's;
   - a finding on a path the linter was not given denies;
   - a failure with no position, beside findings the base has, denies;
+  - a linter killed by SIGKILL after printing only a finding the base has
+    denies, with exit 137;
   - a symlink turned into an over-budget file, beside a file whose base copy
     makes the linter scan `src/`, denies;
   - through an executor, 2,000 base findings are cut to the limit in the
@@ -130,7 +135,8 @@ Known limits:
 - Mutations, each failing a test: excusing a finding the base has once for
   every copy; counting a base symlink as the file; keying the base run's
   findings by every changed file; allowing any kept line that is not a
-  finding; leaving out either cut; comparing lines with their numbers.
+  finding; leaving out either cut; comparing lines with their numbers;
+  comparing a run a signal ended.
 - `tasks/stratum_lint_files_test` (`bb test:stratum-lint-files`, not run in
   CI): a fix that succeeds prints no `rewrote` line. It fails when the
   gate's entry point prints the fix step's output.

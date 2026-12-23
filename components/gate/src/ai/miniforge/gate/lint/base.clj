@@ -57,6 +57,13 @@
   [run]
   (remove str/blank? (str/split-lines (str (get run :out) "\n" (get run :err)))))
 
+(defn- ^{:stratum 0} finished?
+  "True when RUN ended on its own: it exited with a code below 128. A
+   process a signal ended, such as an out-of-memory kill, exits 128 plus
+   the signal, after printing only part of what it would have."
+  [run]
+  (and (= :exited (get run :outcome)) (< (get run :exit) 128)))
+
 (defn- ^{:stratum 0} base-has?
   "True when BASE holds PATH as a regular file. A symlink there is not the
    file the change wrote, and a linter would read its target instead."
@@ -145,7 +152,7 @@
   [ctx export linter base-files]
   (when-let [tree (and (seq base-files) (get @export :tree))]
     (let [run (command/run-linter (tree-ctx ctx tree) linter base-files)]
-      (when (= :exited (get run :outcome))
+      (when (finished? run)
         (vec (output-lines run))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -173,7 +180,7 @@
   [ctx base export linter files run]
   (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
-        findings?  (and (= :exited (get run :outcome)) (some (comp vector? head-key) lines))
+        findings?  (and (finished? run) (some (comp vector? head-key) lines))
         base-files (when findings? (filterv (partial base-has? ctx base) files))
         base-key   (partial line-key (printed-paths base-files))
         base-lines (base-output ctx export linter base-files)

@@ -179,8 +179,9 @@
    lint.sh: an SL003 line for each file named *wide*, a finding for each
    line holding `bad` in a file named *debt* and, when such a file holds
    `stray`, one on a path it was not given, when it holds `fatal`, a
-   failure with no position, and when it holds `scan`, an SL003 line for
-   each src/*wide* path, as a linter that walks a directory does. Also a
+   failure with no position, when it holds `scan`, an SL003 line for each
+   src/*wide* path, as a linter that walks a directory does, and when it
+   holds `killed`, its findings so far and then its own SIGKILL. Also a
    refusal for any file it should never be given (not Clojure), a clean
    exit on any option, as a real linter does for `--version`, and a
    closing summary whose number changes each run."
@@ -195,7 +196,8 @@
                                "      echo \"$f:$n:1: " debt-finding "\"; status=1; done\n"
                                "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi\n"
                                "      if grep -q fatal \"$f\"; then echo \"fatal: cannot check $f\"; status=1; fi\n"
-                               "      if grep -q scan \"$f\"; then for w in src/*wide*; do echo \"$w:40:1: " sl003-finding "\"; status=1; done; fi;;\n"
+                               "      if grep -q scan \"$f\"; then for w in src/*wide*; do echo \"$w:40:1: " sl003-finding "\"; status=1; done; fi\n"
+                               "      if grep -q killed \"$f\"; then kill -9 $$; fi;;\n"
                                "  esac\n"
                                "done\n"
                                "echo \"linted in $$ms\"\n"
@@ -369,6 +371,15 @@
     (testing "given every finding is the base's, but the linter also reports a failure the base run does not → denied"
       (is (= [false :lint-failed nil] (outcome result)))
       (is (str/includes? (-> result :errors first :message) "fatal: cannot check src/debt.clj")))))
+
+(deftest ^{:stratum 2} test-a-linter-a-signal-ended-denies
+  (let [dir    (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base   (git-fixture/head-of dir)
+        _      (write! dir {"src/debt.clj" "(ns debt)\n;; killed\nbad\n"})
+        result (check dir base)]
+    (testing "given a linter killed after printing only a finding the base has → denied"
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (= 137 (-> result :errors first :exit))))))
 
 (deftest ^{:stratum 2} test-a-finding-the-base-reads-through-a-symlink-excuses-nothing
   (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" "(ns debt)\n;; scan\nbad\n"))
