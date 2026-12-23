@@ -18,13 +18,24 @@
 (ns catalog-lint-test
   (:require [babashka.fs :as fs]
             [catalog-lint :as lint]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]])
+  (:import [java.io DataOutputStream]
+           [java.net UnixDomainSocketAddress]
+           [java.nio.channels Channels SocketChannel]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} command
   ["-Sdeps" (pr-str {:deps {'io.github.miniforge-ai/stratum-lint
                             {:git/sha lint/pin :deps/root "clojure"}}}) "-m" "stratum-lint.interface"])
+
+(defn ^{:stratum 0} frame-refused? [socket size data]
+  (with-open [channel (SocketChannel/open (UnixDomainSocketAddress/of (str socket)))]
+    (let [out (DataOutputStream. (Channels/newOutputStream channel))]
+      (.writeInt out size)
+      (.write out ^bytes data)
+      (.shutdownOutput channel)
+      (= -1 (.read (Channels/newInputStream channel))))))
 
 (deftest ^{:stratum 0} deadline-and-shutdown-reap-a-running-tool
   (when (fs/executable? "/bin/sh")
@@ -61,6 +72,25 @@
   (is (thrown? Exception (lint/run-client! (constantly [0 [] nil]) (assoc command 1 "{}"))))
   (is (thrown? Exception (lint/run-client! (constantly nil) command)))
   (is (thrown? Exception (lint/run-client! (constantly [2 [] nil]) command))))
+
+(deftest ^{:stratum 1} broken-frames-never-reach-the-tool-or-block-the-next-request
+  (fs/with-temp-dir [root {:prefix "wire-"}]
+    (let [socket (str (fs/path root "s"))
+          calls (atom 0)
+          valid "[false,[\"x\"]]"
+          raw #(.getBytes ^String % "UTF-8")
+          invalid [(raw "{") (raw (str valid "[]"))
+                   (byte-array (concat (raw "[false,[\"") [-1] (raw "\"]]")))]
+          frames (concat (map #(vector % (byte-array 0)) [-1 0 4194305 Integer/MAX_VALUE])
+                         [[100 (raw valid)]]
+                         (map #(vector (alength ^bytes %) %) invalid))]
+      (with-redefs [lint/execute! (fn [& _] (swap! calls inc) {:exit 0 :out ""})]
+        (lint/serve! socket "/unused"
+                     (fn []
+                       (doseq [[size data] frames]
+                         (is (frame-refused? socket size data))
+                         (is (= [0 [] nil] (lint/connect! socket [false ["x"]])))))))
+      (is (= (count frames) @calls)))))
 
 (deftest ^{:stratum 1} worker-round-trip
   (fs/with-temp-dir [root {:prefix "lint-"}]

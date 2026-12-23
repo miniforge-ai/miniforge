@@ -24,6 +24,7 @@
   (:import [java.io DataInputStream DataOutputStream]
            [java.lang ProcessHandle]
            [java.net StandardProtocolFamily UnixDomainSocketAddress]
+           [java.nio ByteBuffer]
            [java.nio.channels Channels ServerSocketChannel SocketChannel]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -79,7 +80,14 @@
     (when-not (<= 1 size 4194304) (throw (ex-info (str :catalog/lint-size) {})))
     (let [data (byte-array size)]
       (.readFully in data)
-      (json/parse-string-strict (String. data "UTF-8")))))
+      ;; Both peers use the same encoder. Reject invalid UTF-8 and trailing
+      ;; data, including a second value following a valid request.
+      (let [decoder (.newDecoder java.nio.charset.StandardCharsets/UTF_8)
+            body (str (.decode decoder (ByteBuffer/wrap data)))
+            value (json/parse-string-strict body)]
+        (when-not (= body (json/generate-string value))
+          (throw (ex-info (str :catalog/invalid-lint-frame) {})))
+        value))))
 
 (defn ^{:stratum 0} send! [socket value]
   (let [out (DataOutputStream. (Channels/newOutputStream socket))
