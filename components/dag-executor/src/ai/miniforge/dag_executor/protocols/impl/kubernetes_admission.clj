@@ -13,24 +13,28 @@
 (defn- ^{:stratum 0} interrupted []
   (result/err :pod-interrupted (messages/t :kubernetes/pod-interrupted)))
 
-(defn- ^{:stratum 0} cache-environment!
-  [cache {:keys [job-name task-id workdir options]} receipt pod]
-  (let [pod-name (:pod-name pod)
-        metadata (merge receipt pod)
-        configuration (assoc options :metadata metadata)]
-    (swap! cache assoc job-name pod-name)
-    (result/ok (executor/create-environment-record
-                job-name :kubernetes task-id workdir configuration))))
+(defn- ^{:stratum 0} reservation-fields [options]
+  ;; Correlation only. Never accept target identity or authority from options.
+  (let [{:capsule/keys [id generation]} (:capsule/reservation options)]
+    (when (and (uuid? id) (pos-int? generation))
+      {:capsule/id id :capsule/generation generation})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} retain-if-live!
+  [cache {:keys [job-name task-id workdir options]} receipt pod]
+  (let [pod-name (:pod-name pod)
+        metadata (merge receipt pod (reservation-fields options))
+        configuration (assoc options :metadata metadata)]
+    (if (.isInterrupted (Thread/currentThread))
+      (interrupted)
+      (do
+        (swap! cache assoc job-name pod-name)
+        (result/ok (executor/create-environment-record
+                    job-name :kubernetes task-id workdir configuration))))))
+
 (defn- ^{:stratum 1} observed-or-interrupted [observed]
   (if (.isInterrupted (Thread/currentThread)) (interrupted) observed))
-
-(defn- ^{:stratum 1} retain-if-live! [cache context receipt pod]
-  (if (.isInterrupted (Thread/currentThread))
-    (interrupted)
-    (cache-environment! cache context receipt pod)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

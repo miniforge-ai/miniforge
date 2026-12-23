@@ -47,7 +47,7 @@
          (:job-store/events history))))
 
 (defn- ^{:stratum 0} record! [svc run-id revision {:event/keys [control-id] :as event}]
-  (anomaly/let-ok [_ (write/require-ready svc)
+  (anomaly/let-ok [_ (write/require-store-ready svc)
                    saved (control/write-refusal
                           (write/commit! svc #(injected/called :store store/append-event! (:store svc)
                                                                run-id revision event)))]
@@ -83,8 +83,8 @@
       (let [run (:job-store/run stored)
             {:keys [state intent]} (get-in run [:run/controls control-id])]
         (case state
-          :queued (or (write/require-ready svc) (apply! svc stored control-id intent))
-          :applied (or (write/require-ready svc) (verify! svc run control-id))
+          :queued (or (write/require-store-ready svc) (apply! svc stored control-id intent))
+          :applied (or (write/require-store-ready svc) (verify! svc run control-id))
           (control/status run control-id)))
       (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {}))))
 

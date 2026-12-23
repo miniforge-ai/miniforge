@@ -42,7 +42,22 @@
   (entries [store]
     "Every key with an entry: `[{:ledger/key :ledger/entry :ledger/revision}]`."))
 
+(defprotocol ^{:stratum 0} DurableLedger
+  (durable? [store]
+    "True for a store that acknowledges only durable writes."))
+
 (defprotocol ^{:stratum 0} WriteProbe
   (probe-write! [store key]
     "Return true when the reserved key advances. Implement only on adapters
      that keep bounded history for repeated probes."))
+
+(defprotocol ^{:stratum 0} ConfirmEntry
+  (confirm-entry! [store key expected]
+    "Force the exact previously read entry and revision to stable storage.
+     Return the checked value, or an anomaly if it changed or cannot be confirmed."))
+
+(defprotocol ^{:stratum 0} PinnedStore
+  (store-identity! [store create?]
+    "Read the durable physical store identity, initializing it only when requested.")
+  (probe-pinned! [store]
+    "Force a bounded write in the store root without adding a ledger entry."))

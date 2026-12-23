@@ -965,6 +965,19 @@
       (is (str/includes? (:user-prompt r) "context_read"))
       (is (not (str/includes? (:user-prompt r) (apply str (repeat 5000 \x)))))))
 
+  (testing "the full prompt carries the change's diff against its base; the
+            shed prompt leaves it out with the bodies"
+    (let [with-diff (fn [artifact]
+                      (assoc (review-input artifact) :task/base-diff "+(def diff-marker 1)"))
+          full      (assemble-review-within-budget (with-diff (code-artifact 1 100))
+                                                   "system" "codellama-34b" 0)
+          shed      (assemble-review-within-budget (with-diff (code-artifact 1 300000))
+                                                   "system" "codellama-34b" 0)]
+      (is (false? (:shed? full)))
+      (is (str/includes? (:user-prompt full) "diff-marker"))
+      (is (true? (:shed? shed)))
+      (is (not (str/includes? (:user-prompt shed) "diff-marker")))))
+
   (testing "the reserve fires the shed earlier — a prompt that fits the full
             window sheds once the reserve drops the effective window below it"
     (let [input      (review-input (code-artifact 1 50000))
