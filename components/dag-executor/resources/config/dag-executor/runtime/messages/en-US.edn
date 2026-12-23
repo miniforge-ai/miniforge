@@ -49,7 +49,7 @@
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
   :kubernetes/exec-interrupted "kubectl exec was interrupted"
   :kubernetes/exec-failed "kubectl exec failed: {reason}"
-  :kubernetes/kubectl-stopped "kubectl {op} did not finish ({reason}) within its {ms}ms bound — process stopped"
+  :kubernetes/kubectl-stopped "kubectl {op} stopped ({reason}); its bound is {ms}ms"
 
   ;; Session files (write-session-files!)
   :executor/session-names-invalid "Session ids and session file names must be plain names ([A-Za-z0-9][A-Za-z0-9._-]*); refused: {names}"

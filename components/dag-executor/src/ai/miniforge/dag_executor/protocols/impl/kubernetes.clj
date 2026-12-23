@@ -68,9 +68,10 @@
    The `task` container runs 'sleep infinity' to keep the pod alive for
    interactive command execution, as uid 1000 on a read-only root with
    writable /workspace, /tmp and HOME. Its emptyDir volumes are root's, so
-   its env marks the workdir safe for git (`workspace/safe-workdir-env`).
-   The `session-writer` container writes the session files `task` mounts
-   read-only.
+   its env marks the workdir safe for git (`workspace/safe-workdir-env`),
+   and the `git-config` init container writes the image's global git
+   config to HOME. The `session-writer` container, as another user, writes
+   the session files `task` mounts read-only.
 
    The spec matches the canonical template at:
    resources/executor/kubernetes/job-template.yaml"
@@ -101,7 +102,18 @@
                   :securityContext {:runAsUser resources/capsule-uid
                                     :runAsGroup resources/capsule-uid
                                     :fsGroup resources/capsule-uid
-                                    :runAsNonRoot true}
+                                    :runAsNonRoot true
+                                    :seccompProfile {:type "RuntimeDefault"}}
+                  :initContainers
+                  [{:name "git-config"
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command ["sh" "-c" resources/git-config-script]
+                    :env [{:name "HOME" :value capsule-paths/home}]
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "home" :mountPath capsule-paths/home}]}]
                   :containers
                   [{:name "task"
                     :image image
@@ -125,7 +137,8 @@
                     :command resources/keep-alive
                     :resources {:limits {:memory "32Mi" :cpu "50m"}
                                 :requests {:memory "16Mi" :cpu "10m"}}
-                    :securityContext resources/container-security
+                    :securityContext (assoc resources/container-security
+                                            :runAsUser resources/writer-uid :runAsGroup resources/writer-uid)
                     :volumeMounts [{:name "session" :mountPath capsule-paths/session-mount}]}]
                   :volumes [{:name "workspace" :emptyDir {:sizeLimit "1Gi"}}
                             {:name "tmp" :emptyDir {:sizeLimit "512Mi"}}

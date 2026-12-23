@@ -11,11 +11,13 @@
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-task-token :as task-token]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-capture :as capture]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.result :as result]
    [clojure.test :refer [deftest is testing]]
    [clojure.walk :as walk]))
 
@@ -23,7 +25,7 @@
 
 (defn- ^{:stratum 0} pod-spec []
   (get-in (kubernetes/build-job-spec "job-1" "capsules" "docker.io/library/alpine@sha256:1" "/workspace"
-                                     {"HOME" "/root" "A" "1"} {:resources/timeout-seconds 60} "task-1")
+                                     {:HOME "/root" "A" "1"} {:resources/timeout-seconds 60} "task-1")
           [:spec :template]))
 
 (defn- ^{:stratum 0} container [spec container-name]
@@ -44,9 +46,9 @@
         (is (= {:dir (capsule-paths/session-dir "s-1")}
                (:data (proto/write-session-files! executor "job-1" "s-1" {"a.json" "{}" "b.json" "[]"}))))
         (is (= #{["exec" "-i" "pod-1" "-n" "capsules" "-c" "session-writer" "--" "sh" "-c"
-                  "mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "a.json" client/copy-timeout-ms :in "{}"]
+                  "umask 022 && mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "a.json" client/copy-timeout-ms :in "{}"]
                  ["exec" "-i" "pod-1" "-n" "capsules" "-c" "session-writer" "--" "sh" "-c"
-                  "mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "b.json" client/copy-timeout-ms :in "[]"]}
+                  "umask 022 && mkdir -p \"$1\" && cat > \"$1/$2\"" "sh" "/run/miniforge-session/s-1" "b.json" client/copy-timeout-ms :in "[]"]}
                (set @calls))))
       (testing "given removal → rm -rf of the session's directory in the writer"
         (reset! calls [])
@@ -71,7 +73,11 @@
                ((juxt (comp :message :error) (comp :code :error))
                 (proto/write-session-files! executor "job-1" "s-1" {"a.json" "{}"}))))
         (is (= :session-files-failed
-               (get-in (proto/remove-session-files! executor "job-1" "s-1") [:error :code])))))))
+               (get-in (proto/remove-session-files! executor "job-1" "s-1") [:error :code])))))
+    (with-redefs [client/run-kubectl-bounded (fn [& args] (if (some #{"b.json"} args) {:exit 1 :err "full"} {:exit 0}))]
+      (testing "given a later file's exec failing → the write fails with its error"
+        (is (= "full" (get-in (proto/write-session-files! executor "job-1" "s-1" {"a.json" "{}" "b.json" "[]"})
+                              [:error :message])))))))
 
 (deftest ^{:stratum 0} test-kubectl-cp-reaches-the-task-container-within-a-bound
   (let [calls (atom [])]
@@ -82,7 +88,11 @@
         (is (= :copy-failed (get-in (kubernetes/copy-from-pod "k" "ns" "pod-1" "/r" "/l") [:error :code])))
         (is (= [["k" client/copy-timeout-ms nil "cp" "-c" "task" "/l" "ns/pod-1:/r"]
                 ["k" client/copy-timeout-ms nil "cp" "-c" "task" "ns/pod-1:/r" "/l"]]
-               @calls))))))
+               @calls))))
+    (with-redefs [client/run-kubectl-bounded (constantly {:exit 0 :out "" :err ""})]
+      (testing "given a copy that succeeds → ok, in either direction"
+        (is (every? result/ok? [(kubernetes/copy-to-pod "k" "ns" "pod-1" "/l" "/r")
+                               (kubernetes/copy-from-pod "k" "ns" "pod-1" "/r" "/l")]))))))
 
 (deftest ^{:stratum 0} test-a-bounded-kubectl-call-names-why-it-stopped
   (let [seen (atom nil)]
@@ -94,6 +104,7 @@
               [until argv payload] @seen]
           (is (= (messages/t :kubernetes/kubectl-stopped {:op "cp" :ms 250 :reason "deadline"}) (:err reply)))
           (is (= [:deadline ["k" "cp" "a" "b"] 1] [(:reason reply) argv (count payload)]))
+          (is (pos? (:exit reply)) "a stopped run is a failure")
           (is (<= before until after) "the deadline starts with the call"))))
     (testing "given a run that finished → its reply unchanged"
       (with-redefs [command/run! (constantly {:exit 3 :out "o" :err "e"})]
@@ -104,30 +115,42 @@
 (deftest ^{:stratum 1} test-the-pod-runs-as-uid-1000-on-a-read-only-root
   (let [spec (pod-spec)
         task (container spec "task")
-        writer (container spec "session-writer")]
-    (testing "given the pod → uid and gid 1000, not root"
-      (is (= {:runAsUser 1000 :runAsGroup 1000 :fsGroup 1000 :runAsNonRoot true}
+        writer (container spec "session-writer")
+        [init & more] (get-in spec [:spec :initContainers])]
+    (is (and (= "git-config" (:name init)) (nil? more)) "one init container")
+    (testing "given the pod → uid and gid 1000, not root, the runtime's seccomp profile"
+      (is (= {:runAsUser 1000 :runAsGroup 1000 :fsGroup 1000 :runAsNonRoot true :seccompProfile {:type "RuntimeDefault"}}
              (get-in spec [:spec :securityContext]))))
-    (testing "given each container → a read-only root, no escalation, no capabilities"
-      (doseq [c [task writer]]
+    (testing "given each container → a read-only root, no escalation, no capabilities; the writer as uid 1001"
+      (doseq [c [task init (assoc writer :securityContext (dissoc (:securityContext writer) :runAsUser :runAsGroup))]]
         (is (= {:runAsNonRoot true :readOnlyRootFilesystem true :allowPrivilegeEscalation false
                 :capabilities {:drop ["ALL"]}}
-               (:securityContext c)))))
+               (:securityContext c))))
+      (is (= [1001 1001] ((juxt :runAsUser :runAsGroup) (:securityContext writer)))))
+    (testing "given the git-config init container → the image's global git config written to HOME, only HOME mounted"
+      (is (= ["sh" "-c" resources/git-config-script] (:command init)))
+      (is (= [{:name "HOME" :value capsule-paths/home}] (:env init)))
+      (is (= {capsule-paths/home nil} (update-vals (mounts init) :readOnly))))
     (testing "given the task container → writable /workspace, /tmp and HOME, the session mount read-only"
       (is (= {"/workspace" nil "/tmp" nil capsule-paths/home nil capsule-paths/session-mount true}
              (update-vals (mounts task) :readOnly)))
       (is (= [{:name "HOME" :value capsule-paths/home}]
              (filter #(= "HOME" (:name %)) (:env task))) "the caller's HOME is replaced")
       (is (some #{{:name "A" :value "1"}} (:env task))))
-    (testing "given the root-owned workdir volume → the workdir alone is safe for git"
+    (testing "given the root-owned workdir volume → the workdir alone is safe for git, after the caller's entries"
       (is (= #{{:name "GIT_CONFIG_COUNT" :value "1"} {:name "GIT_CONFIG_KEY_0" :value "safe.directory"}
                {:name "GIT_CONFIG_VALUE_0" :value "/workspace"}}
-             (set (filter #(re-find #"^GIT_CONFIG" (:name %)) (:env task))))))
+             (set (filter #(re-find #"^GIT_CONFIG" (:name %)) (:env task)))))
+      (let [env (:env (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" "/workspace"
+                                                                    {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "a.b"} {} "t")
+                                         [:spec :template]) "task"))]
+        (is (= #{{:name "GIT_CONFIG_COUNT" :value "2"} {:name "GIT_CONFIG_KEY_1" :value "safe.directory"}}
+               (set (filter (comp #{"GIT_CONFIG_COUNT" "GIT_CONFIG_KEY_1"} :name) env))))))
     (testing "given the writer → only the session volume, writable"
       (is (= {capsule-paths/session-mount nil} (update-vals (mounts writer) :readOnly))))
     (testing "given the volumes → all emptyDir, and no service account token reaches the pod"
-      (is (= #{"workspace" "tmp" "home" "session"}
-             (set (map :name (filter :emptyDir (get-in spec [:spec :volumes]))))))
+      (is (= #{"workspace" "tmp" "home" "session"} (set (map :name (get-in spec [:spec :volumes])))))
+      (is (every? :emptyDir (get-in spec [:spec :volumes])))
       (is (task-token/mount-disabled? (walk/stringify-keys (:spec spec)))))
     (testing "given kubectl exec and cp → they reach the task container"
       (is (= "task" (get-in spec [:metadata :annotations "kubectl.kubernetes.io/default-container"]))))))

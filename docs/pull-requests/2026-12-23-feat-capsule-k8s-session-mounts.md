@@ -24,6 +24,9 @@ This PR gives the Kubernetes capsule:
 3. `safe.directory` for its workdir, so git works there as uid 1000 (see Motivation).
 4. A deadline on every `kubectl cp` and every session-file `kubectl exec`. They ran with no bound, so a stalled
    copy (the capsule client copies each prompt in with `copy-to!`, #3045) could hang the agent call.
+5. The image's global git config (identity, default branch) in HOME, written by an init container. As root
+   the capsule read it from `/root/.gitconfig`; uid 1000 cannot, so commits in the capsule
+   (`persist-workspace!`) would have had no author.
 
 ## Motivation
 
@@ -36,16 +39,20 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 
 ## Changes in Detail
 
-1. Pod `securityContext`: `runAsUser`, `runAsGroup` and `fsGroup` 1000, `runAsNonRoot: true`. Each
-   container: read-only root, no privilege escalation, every capability dropped.
+1. Pod `securityContext`: `runAsUser`, `runAsGroup` and `fsGroup` 1000, `runAsNonRoot: true`, and
+   `seccompProfile: RuntimeDefault` (a kubelet without `--seccomp-default` otherwise runs it unconfined,
+   where Podman applies its default profile). Each container: read-only root, no privilege escalation, every
+   capability dropped.
 2. emptyDir volumes for `/tmp`, `/home/agent` (HOME is always set to it) and the session files, which the
    task container mounts read-only.
-3. A `session-writer` container (same image, small resources) mounts the session volume read-write.
-   `write-session-files!` runs `kubectl exec -i -c session-writer ... sh -c 'mkdir -p "$1" && cat > "$1/$2"'`
+3. A `session-writer` container (same image, small resources) mounts the session volume read-write. It runs
+   as uid and gid 1001, not the task's 1000, so the task's processes cannot reach it through `/proc` even if
+   the pod's PID namespace were shared. Its script sets `umask 022`, so a session's directory is mode 0755
+   and its files 0644 (group 1000 through `fsGroup`), readable by the task and by no one writable.
+   `write-session-files!` runs `kubectl exec -i -c session-writer ... sh -c 'umask 022 && mkdir -p "$1" && cat > "$1/$2"'`
    with each file's content on stdin; `remove-session-files!` runs `rm -rf` on the session's directory. Both
-   are bounded (item 8). A
-   session id or file name that is not a plain name is refused before anything runs; a pod not in the
-   cache is `:pod-not-found`; a failed exec returns its stderr.
+   are bounded (item 8). A session id or file name that is not a plain name is refused before anything
+   runs; a pod not in the cache is `:pod-not-found`; a failed exec, for any file, returns its stderr.
 4. The task container's env: the caller's (keys as strings), `HOME=/home/agent`, and `safe.directory` for
    the workdir, numbered after any GIT_CONFIG_* entries the caller sets.
 5. The pod is annotated `kubectl.kubernetes.io/default-container: task`, and `kubectl exec` and
@@ -54,9 +61,16 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 7. The catalog drops `:kubernetes/no-session-mount`, now unused.
 8. `client/run-kubectl-bounded` runs kubectl through `deadline-command/run!` with a deadline of
    `client/copy-timeout-ms` (120 s, as an OCI capsule's `default-copy-timeout-ms`), its stdin from bytes. A run
-   that does not finish (the deadline, an interrupt, stdin or output not confirmed) is a failed reply whose
-   `:err` is `:kubernetes/kubectl-stopped`, naming the kubectl subcommand, the bound and the reason; an
-   interrupt stays set on the thread. `copy-to-pod`, `copy-from-pod` and both session-file calls use it.
+   that the transport stops (the deadline, an interrupt, stdin or output not confirmed, the output limit,
+   kubectl failing to start) is a failed reply (non-zero `:exit`) whose `:err` is the
+   `:kubernetes/kubectl-stopped` message, naming the kubectl subcommand, the reason and the bound; an
+   interrupt stays set on the thread. `copy-to-pod`,
+   `copy-from-pod` and both session-file calls use it.
+9. A `git-config` init container (same image, HOME mounted, nothing else) runs
+   `resources/git-config-script` before the task container starts: `git config --global` with the shipped
+   images' identity (`miniforge@miniforge.ai`, `Miniforge Task Runner`) and `init.defaultBranch main`.
+   Global scope, as the image set it, so a repository's own config and `git -c` still win. In an image
+   without git, such as the packaged default (`alpine`), it writes nothing and exits 0.
 
 ## Behavior Changes
 
@@ -66,14 +80,17 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 3. Each pod runs a second, small container, the session writer.
 4. A `kubectl cp`, or a session-file `kubectl exec`, still running after 120 s is stopped and fails
    (`:copy-failed` or `:session-files-failed`, with the `:kubernetes/kubectl-stopped` message).
+5. Each pod runs an init container first. An image without git, such as the packaged default, gets no git
+   config and starts as before.
 
 ## Known Limits
 
 1. The policy hook can still be changed by the agent. The capsule hook runs `bb miniforge hook-eval`, and bb
    reads `bb.edn` from the working directory, which is the agent-writable checkout. The image contract PR
    moves the hook to a fixed-path command that does not read the checkout's `bb.edn`.
-2. The session writer runs the task image, which needs `sh`, `mkdir`, `cat`, `rm` and `sleep`. The image
-   contract PR states this.
+2. The session writer and the init container run the task image, which needs `sh`, `mkdir`, `cat`, `rm`,
+   `sleep` and `git`. The image contract PR states this, and can move the image's git config to a place every
+   user reads, which would make the init container unnecessary.
 3. An image whose own ENV sets GIT_CONFIG_* entries has entry 0 replaced: the pod spec does not read the
    image's ENV, so the workdir entry is numbered after the caller's entries only.
 4. No kind cluster was run for this PR: the local kind clusters belong to other work in progress and were
@@ -83,29 +100,42 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 5. The copy bound is fixed at 120 s, as on the OCI capsule; it is not a setting.
 6. The Podman test cannot tell a read-only root from a root-owned writable one: uid 1000 cannot write `/`
    either way. The unit test checks `readOnlyRootFilesystem` in the spec.
+7. CI has no Podman, so there the Podman test prints SKIP and asserts nothing; it ran locally for this PR
+   (Counts). Kubernetes runs no image in CI.
+8. Only the service account token is checked on the Pod Kubernetes admitted
+   (`kubernetes-pod-observation`). A mutating webhook that changed the security contexts, made the session
+   mount writable or shared the PID namespace would go unnoticed; the writer's own uid (Changes 3) covers the
+   last of these.
 
 ## Testing Plan
 
 ### New tests
 
 1. `dag-executor.kubernetes-session-mount-test` (unit, no cluster):
-   1. Session files with `run-kubectl` stubbed: one exec into the writer per file with the content on
-      stdin, `rm -rf` for removal, names that are not plain refused and nothing run, a missing pod refused
-      for writing and removal, a failed exec returned for both.
-   2. The pod spec: the pod and container security contexts, the task container's mounts (only the session
-      mount read-only), HOME replaced, the caller's env kept, the safe.directory entry for the workdir, the
-      writer's single read-write mount, the emptyDirs, the default-container annotation, and
+   1. Session files with `run-kubectl-bounded` stubbed: one bounded exec into the writer per file with the
+      content on stdin, a bounded `rm -rf` for removal, names that are not plain refused and nothing run, a
+      missing pod refused for writing and removal, a failed exec returned for both, and a write whose second
+      file fails refused with that file's error.
+   2. The pod spec: the pod security context with its seccomp profile, each container's (the writer as uid
+      1001), the one init container (its script, HOME, only the home mount), the task container's mounts (only
+      the session mount read-only), HOME replaced (the caller's given as a keyword), the caller's env kept,
+      the safe.directory entry for the workdir, numbered after a caller's own GIT_CONFIG_* entry, the
+      writer's single read-write mount, every volume an emptyDir, the default-container annotation, and
       `kubernetes-task-token/mount-disabled?` still true with the new volumes (#3192).
-   3. `kubectl cp` in both directions: `-c task`, the copy bound, and a failure returned as `:copy-failed`.
+   3. `kubectl cp` in both directions: `-c task`, the copy bound, a success returned as ok and a failure as
+      `:copy-failed`.
    4. `run-kubectl-bounded` with `deadline-command/run!` stubbed: the deadline starts with the call and is the
-      given bound, the argv and stdin are passed, a stopped run's `:err` is the catalog message with the
-      subcommand, bound and reason, and a finished run's reply is unchanged.
+      given bound, the argv and stdin are passed, a stopped run fails (non-zero `:exit`) and its `:err` is the
+      catalog message with the subcommand, bound and reason, and a finished run's reply is unchanged.
 2. `projects/miniforge/integration/.../kubernetes-pod-images-test` (Podman): for each shipped task image
    present locally (`task-runner`, `task-runner-clojure`), `podman run` with the task container's user,
    read-only root, `no-new-privileges`, dropped capabilities, env, working directory and its emptyDir
-   mounts as root-owned tmpfs (the session mount read-only), all read from `build-job-spec`. In it the
-   root and the session mount are not writable, `/tmp` and `$HOME` are, git clones into the workdir, adds,
-   reads status and commits, and `claude --version` and `codex --version` exit 0. It never pulls.
+   mounts as root-owned tmpfs (the session mount read-only), all read from `build-job-spec`. It first runs
+   the init container's script in the same container, on the same HOME. In it the root and the session
+   mount are not writable, `/tmp` and `$HOME` are, git clones into the workdir, adds, reads status and
+   commits with the identity the script wrote (no `-c user.*`), and `claude --version` and
+   `codex --version` exit 0. A second test runs the init container's command in the packaged default image
+   (`alpine`, no git) as uid 1000: it exits 0. They never pull, and print SKIP for an image not present.
 
 ### Updated tests
 
@@ -116,30 +146,40 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 
 These ran under babashka on this branch (based on main `471893380`); CI runs the brick suite on the JVM.
 
-1. dag-executor brick suite: 55 of 55 namespaces, 606 tests, 2837 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 55 of 55 namespaces, 606 tests, 2848 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which builds a `URLClassLoader` by
    reflection; babashka's native image has no reflection entry for it. This PR does not change that test or
    the code it covers.
-2. The Podman test, with Podman's local `task-runner` and `task-runner-clojure` images (no pull): 1 test, 12
-   assertions, 0 failures.
-3. 12 mutants, each run against the tests that cover it, all killed:
+2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
+   2 tests, 13 assertions, 0 failures.
+3. 22 mutants, each run against the tests that cover it, all killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
-   4. A writable root filesystem (unit test; the Podman test cannot see it, Known Limits 6).
-   5. The pod allowed to run as root (unit test).
-   6. The caller's HOME kept.
-   7. `kubectl cp` to the pod without `-c task`.
-   8. `kubectl cp` from the pod unbounded (`run-kubectl`).
-   9. A stopped run's reason dropped from `:err`.
-   10. A session file written with no stdin.
-   11. The deadline fixed at 1 s instead of the given bound.
-   12. The removal's bound replaced (1 ms).
+   4. No git identity in the init script (Podman test: the commit fails).
+   5. The init script failing in an image without git (Podman test).
+   6. A writable root filesystem (unit test; the Podman test cannot see it, Known Limits 6).
+   7. The pod allowed to run as root.
+   8. No seccomp profile.
+   9. The writer as the task's uid.
+   10. The init container without HOME.
+   11. The caller's HOME kept.
+   12. The caller's keyword keys kept (`update-keys` dropped).
+   13. The safe.directory entry always numbered 0.
+   14. `kubectl cp` to the pod without `-c task`.
+   15. `kubectl cp` from the pod unbounded (`run-kubectl`).
+   16. `copy-to-pod` failing every copy.
+   17. A stopped run's reason dropped from `:err`.
+   18. A stopped run answered with exit 0.
+   19. The deadline fixed at 1 s instead of the given bound.
+   20. A session file written with no stdin.
+   21. Only the first session file's exec checked.
+   22. The removal's bound replaced (1 ms).
 
 ## Deployment Plan
 
-Kubernetes capsule images must run as uid 1000 with a read-only root (Behavior Changes, 1). No config
-change.
+Kubernetes capsule images must run as uid 1000 with a read-only root (Behavior Changes, 1), and the
+cluster must allow the `RuntimeDefault` seccomp profile. No config change.
 
 ## Related Issues/PRs
 

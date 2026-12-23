@@ -24,14 +24,30 @@
   "Keeps a capsule container running until it is told to stop."
   ["sh" "-c" "trap 'exit 0' TERM; sleep infinity & wait"])
 
+(def ^{:stratum 0} writer-uid
+  "The session writer's user and group. Not the task's, so the task's
+   processes cannot reach the writer's even in a shared PID namespace."
+  1001)
+
+(def ^{:stratum 0} git-config-script
+  "Run in HOME by the `git-config` init container before the task starts:
+   the global git config the shipped images set for root (identity,
+   default branch), which uid 1000 cannot read. An image without git (the
+   packaged default, alpine) gets none and still starts."
+  (str "command -v git >/dev/null || exit 0"
+       "; git config --global user.email miniforge@miniforge.ai"
+       " && git config --global user.name 'Miniforge Task Runner'"
+       " && git config --global init.defaultBranch main"))
+
 (def ^{:stratum 0} session-writer
   "The container that writes the session files the task container mounts
    read-only (`write-session-files!`)."
   "session-writer")
 
 (def ^{:stratum 0} write-session-file-script
-  "POSIX sh, run as `sh -c <script> sh <dir> <name>`: stdin to <dir>/<name>."
-  "mkdir -p \"$1\" && cat > \"$1/$2\"")
+  "POSIX sh, run as `sh -c <script> sh <dir> <name>`: stdin to <dir>/<name>,
+   the directory mode 0755 and the file 0644 whatever the runtime's umask."
+  "umask 022 && mkdir -p \"$1\" && cat > \"$1/$2\"")
 
 (defn ^{:stratum 0} default-workdir
   "Preserve the legacy working directory from packaged defaults."

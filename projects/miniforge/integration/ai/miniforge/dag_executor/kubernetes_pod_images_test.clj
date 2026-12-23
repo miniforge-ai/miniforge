@@ -9,7 +9,9 @@
    cluster is used. Runs only where Podman and each image are already
    present: it never pulls or builds an image."
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -25,10 +27,14 @@
       (some #(when (.canExecute (io/file %)) %)
             ["/opt/podman/bin/podman" "/usr/bin/podman" "/usr/local/bin/podman" "/opt/homebrew/bin/podman"])))
 
-(def ^{:stratum 0} probe
-  "Run in the task container: the steps a task takes, each printing its exit."
+(defn- ^{:stratum 0} probe
+  "Run in the task container: the init container's `init-script` (in K8s a
+   container of its own on the same HOME volume), then the steps a task
+   takes, each printing its exit."
+  [init-script]
   (str/join "\n"
             ["s() { name=$1; shift; \"$@\" >/dev/null 2>&1; echo \"$name=$?\"; }"
+             (str "s git-config sh -c '" (str/replace init-script "'" "'\\''") "'")
              "s root-write touch /x"
              "s scratch-write touch /tmp/x \"$HOME/x\""
              "s session-write touch /run/miniforge-session/x"
@@ -37,7 +43,7 @@
              "echo x > f"
              "s add git add -A"
              "s status git status --porcelain"
-             "s commit git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm x"
+             "s commit git -c commit.gpgsign=false commit -qm x"
              "for t in claude codex; do s $t $t --version; done"]))
 
 (defn- ^{:stratum 0} task-container [spec]
@@ -68,6 +74,20 @@
             (mapcat (fn [{:keys [name value]}] ["-e" (str name "=" value)]) (:env c))
             [image "sh" "-s"])))
 
+(deftest ^{:stratum 1} test-the-git-config-init-container-starts-in-an-image-without-git
+  (let [executable (podman)
+        image (:image (defaults/data))]
+    (if-not (and executable (present? executable image))
+      (println "SKIP kubernetes-pod-images-test: podman or" image "is not present")
+      (testing (str "given the packaged default image " image ", which has no git → the init container exits 0")
+        (let [init (first (get-in (kubernetes/build-job-spec "job-1" "capsules" image "/workspace" {}
+                                                             {:resources/timeout-seconds 60} "task-1")
+                                  [:spec :template :spec :initContainers]))
+              r (apply shell/sh executable "run" "--rm" "--pull=never" "--network=none" "--user" "1000:1000"
+                       "--read-only" "--tmpfs" (str capsule-paths/home ":mode=1777") "-e" (str "HOME=" capsule-paths/home)
+                       image (:command init))]
+          (is (zero? (:exit r)) (:err r)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-shipped-images-run-a-task-under-the-pod-spec
@@ -78,7 +98,8 @@
         (testing (str "given " image " under the task container's settings")
           (let [spec (kubernetes/build-job-spec "job-1" "capsules" image "/workspace" {}
                                                 {:resources/timeout-seconds 60} "task-1")
-                r (apply shell/sh executable (concat (run-args spec image) [:in probe]))
+                init (first (get-in spec [:spec :template :spec :initContainers]))
+                r (apply shell/sh executable (concat (run-args spec image) [:in (probe (last (:command init)))]))
                 steps (into {} (keep #(some-> (re-matches #"([a-z-]+)=(\d+)" %) rest vec)) (str/split-lines (:out r)))
                 exit-of #(some-> (get steps %) parse-long)]
             (is (zero? (:exit r)) (:err r))
@@ -86,9 +107,9 @@
               (is (pos? (exit-of "root-write")))
               (is (pos? (exit-of "session-write")))
               (is (zero? (exit-of "scratch-write"))))
-            (testing "→ git clones into the workdir, adds, reads status and commits"
-              (is (= {"bare" 0 "clone" 0 "add" 0 "status" 0 "commit" 0}
-                     (into {} (map (juxt identity exit-of)) ["bare" "clone" "add" "status" "commit"]))))
+            (testing "→ the init container writes the git config; git clones into the workdir, adds, reads status and commits with it"
+              (is (= {"git-config" 0 "bare" 0 "clone" 0 "add" 0 "status" 0 "commit" 0}
+                     (into {} (map (juxt identity exit-of)) ["git-config" "bare" "clone" "add" "status" "commit"]))))
             (testing "→ the agent CLIs start"
               (is (= {"claude" 0 "codex" 0} (into {} (map (juxt identity exit-of)) ["claude" "codex"]))))))))))
 
