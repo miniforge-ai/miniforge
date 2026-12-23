@@ -1102,6 +1102,19 @@
       (is (nil? (:output result)))
       (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
 
+(deftest ^{:stratum 2} test-reviewer-warnings-only-rejection-is-conditional-approval
+  (testing "given a rejection with warnings only, and a retry that still lists no blocker → a conditional approval that keeps the warning"
+    (let [warnings-only (pr-str {:review/decision :changes-requested
+                                 :review/issues [{:severity :warning
+                                                  :description "missing edge case"}]})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      [warnings-only warnings-only])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :success (:status result)))
+      (is (= :conditionally-approved (get-in result [:output :review/decision])))
+      (is (empty? (get-in result [:output :review/blocking-issues])))
+      (is (= ["missing edge case"] (get-in result [:output :review/warnings]))))))
+
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).
 (deftest ^{:stratum 2} test-reviewer-timeout-only-parseable-failure-is-agent-error

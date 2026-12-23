@@ -247,7 +247,7 @@
 
 (deftest ^{:stratum 0} recover-review-enumeration-has-no-review-on-still-malformed-test
   (testing "when the retry ALSO returns a rejection with no blockers,
-            recovery has no review (the raw rejection stands as-is, logged) and keeps what it spent"
+            recovery has no review (the caller keeps the original one) and keeps what it spent"
     (let [stub "```clojure\n{:review/decision :rejected :review/issues []}\n```"]
       (with-redefs [llm/chat (fn [_client _prompt _opts]
                                {:success true :content stub :tokens 7})]
@@ -255,6 +255,28 @@
                (select-keys (llm-response/recover-review-enumeration
                              :stub-client {} nil "orig" "prior")
                             [:parsed-content :tokens])))))))
+
+;------------------------------------------------------------------------------ supported-decision
+(deftest ^{:stratum 0} supported-decision-test
+  (testing "given a rejection with warnings and nits only and no gate blocker → :conditionally-approved"
+    (is (= :conditionally-approved
+           (llm-response/supported-decision :changes-requested
+                                            [{:severity :warning :description "w"}
+                                             {:severity :nit :description "n"}]
+                                            [])))
+    (is (= :conditionally-approved (llm-response/supported-decision :rejected [] []))))
+
+  (testing "given a :blocking issue or a gate blocker → the rejection stands"
+    (is (= :changes-requested
+           (llm-response/supported-decision :changes-requested
+                                            [{:severity :blocking :description "b"}]
+                                            [])))
+    (is (= :rejected (llm-response/supported-decision :rejected [] ["gate blocker"])))
+    (is (= :rejected (llm-response/supported-decision :rejected [] ["blocker the review names as a string"]))))
+
+  (testing "given an approval → it stands"
+    (is (= :approved
+           (llm-response/supported-decision :approved [{:severity :warning :description "w"}] [])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

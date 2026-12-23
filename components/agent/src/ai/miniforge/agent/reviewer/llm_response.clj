@@ -40,7 +40,9 @@
      false `:rejected`.
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
-     the LLM once when a rejection lands without inline blockers"
+     the LLM once when a rejection lands without inline blockers
+   - `supported-decision` — a rejection that still names no blocker is a
+     conditional approval: only :blocking issues block"
   (:require [ai.miniforge.agent.artifact-session :as artifact-session]
             [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
@@ -203,13 +205,29 @@
   (update normalized :parsed-content
           #(when (and % (well-formed-recovery? %)) %)))
 
+(defn ^{:stratum 1} supported-decision
+  "The decision LLM-ISSUES support: LLM-DECISION, or
+   :conditionally-approved when LLM-DECISION rejects but no issue is
+   :blocking and OTHER-BLOCKING is empty. OTHER-BLOCKING holds the
+   blockers named outside LLM-ISSUES: the deterministic gates' blocking
+   issues and the review's own :review/blocking-issues strings, which
+   also carry a timed-out reviewer's timeout text. Only a :blocking
+   issue blocks a review; a reviewer that wants a warning fixed grades it
+   :blocking. Applies after the enumeration retry, so a rejection the
+   retry could not enumerate does not block on warnings alone."
+  [llm-decision llm-issues other-blocking]
+  (if (enumeration-retry? llm-decision llm-issues other-blocking)
+    :conditionally-approved
+    llm-decision))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} recover-review-enumeration
   "Run ONE bounded enumeration-retry turn. Returns its normalized result,
    with the re-parsed ReviewArtifact under `:parsed-content`, or nil there
    when the retry ALSO produced a malformed rejection — in which case the
-   original raw rejection stands as-is."
+   original review stands, and `supported-decision` makes it a conditional
+   approval."
   [llm-client base-opts on-chunk user-prompt prior-content]
   (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
         retry-opts   (assoc base-opts :max-turns

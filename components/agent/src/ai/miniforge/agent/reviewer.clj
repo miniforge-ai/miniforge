@@ -389,7 +389,8 @@
                     ;; review-redirect churn. Re-run the reviewer ONCE with an
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
-                    ;; Otherwise the initial rejection stands as-is.
+                    ;; Otherwise the initial review stands, and with no
+                    ;; blocker it is a conditional approval (supported-decision).
                     enumeration-retry (when (llm-response/enumeration-retry?
                                              initial-llm-decision initial-llm-issues
                                              (:blocking-issues gate-result))
@@ -444,9 +445,19 @@
                                          recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
+                    ;; Only a :blocking issue blocks: a rejection with
+                    ;; warnings and nits alone is a conditional approval.
+                    ;; Blocker strings the review names itself, a timed-out
+                    ;; reviewer's included, keep the rejection.
+                    supported-decision (when llm-decision
+                                         (llm-response/supported-decision
+                                          llm-decision llm-issues
+                                          (into (vec (:blocking-issues gate-result))
+                                                (:review/blocking-issues (or recovered-review llm-review)))))
+
                     ;; Merge decisions: gates can override LLM
-                    final-decision (if llm-decision
-                                     (gates/merge-gate-overrides llm-decision (:decision gate-result) config)
+                    final-decision (if supported-decision
+                                     (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
                     all-blocking (into (vec (:blocking-issues gate-result))
@@ -507,11 +518,12 @@
                     (let [failing-gate-ids (->> gate-feedbacks
                                                 (remove :passed?)
                                                 (mapv :gate-id))
-                          gate-overrode-llm? (and (some? llm-decision)
-                                                  (not= llm-decision final-decision))]
+                          gate-overrode-llm? (and (some? supported-decision)
+                                                  (not= supported-decision final-decision))]
                       (log/info logger :reviewer :reviewer/review-complete
                                 {:data {:decision final-decision
                                         :llm-decision llm-decision
+                                        :supported-decision supported-decision
                                         :timeout-only-review? timeout-only-review?
                                         :backend-adaptive-timeout? backend-adaptive-timeout?
                                         :gates-passed (:passed counts)
