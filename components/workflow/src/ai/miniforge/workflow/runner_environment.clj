@@ -213,9 +213,10 @@
 (defn ^{:stratum 0} refuse-network-access-when-governed!
   "Throw an :anomalies/forbidden anomaly when a governed run's LLM client
    gives the Codex agent network access (`network-access?`, from
-   [:llm :codex :network-access?]). The agent CLI is started by the
-   miniforge process, not inside the capsule, so the capsule's network
-   settings do not bound it; the setting is for local runs only. Called
+   [:llm :codex :network-access?]). In a governed run the agent CLI runs in
+   the task capsule, under the capsule's network settings; this setting
+   lifts the Codex sandbox's own network block inside it, which a governed
+   run keeps, so it is for local runs only. Called
    beside `refuse-local-when-governed-required!`, so it covers the same
    runs: DAG child tasks, resumed runs, chain steps and plan runs."
   [workflow-id execution-mode network-access?]

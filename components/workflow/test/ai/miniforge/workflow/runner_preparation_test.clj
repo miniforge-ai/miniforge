@@ -7,33 +7,20 @@
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} pipeline
   [{:name :a :owned-input-keys #{:a/record}} {:name :b}])
 
-(deftest ^{:stratum 0} the-agent-capsule-exec-runs-in-the-capsule-checkout
-  ;; A runner-acquired capsule records the host worktree as :worktree-path;
-  ;; the capsule's own checkout is :capsule-workdir (/workspace by default).
-  (let [seen (atom nil)
-        copied (atom nil)]
-    (with-redefs [dag-exec/execute! (fn [_executor _env-id cmd _opts]
-                                      (reset! seen cmd)
-                                      {:ok? true :data {:stdout "" :stderr "" :exit-code 0}})
-                  dag-exec/copy-to! (fn [_executor env-id _local remote]
-                                      (reset! copied [env-id remote])
-                                      {:ok? true :data {}})]
-      (let [ctx (preparation/build-initial-context
-                 {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
-                 {:task "x"}
-                 {:execution-mode :governed :executor ::capsule :environment-id "env-1"
-                  :worktree-path "/host/worktrees/task-1" :capsule-workdir "/workspace"}
-                 (constantly nil))]
-        ((:execution/exec-fn ctx) ["true"] {:stdin "p"})
-        (is (= "env-1" (first @copied)) "the prompt is copied into the capsule")
-        (is (= ["/workspace" (second @copied) "true"] (take-last 3 @seen)))))))
+(def ^{:stratum 0} workflow
+  {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]})
+
+(defn- ^{:stratum 0} capsule-type
+  "Drop-in for `dag-exec/executor-type`: the test executors are keywords."
+  [executor]
+  (get {::capsule :docker ::worktree :worktree} executor))
 
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]
@@ -63,40 +50,45 @@
    :resume-phase-results {}
    :resume-reset-terminal? true})
 
-(defn- ^{:stratum 0} context-for
-  "The initial context of a run in `mode` whose LLM client is `client`,
-   with `extra` options (`resume-opts` for a restored run)."
-  ([mode client] (context-for mode client {}))
-  ([mode client extra]
-   (preparation/build-initial-context
-    {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
-    {:task "x"}
-    (cond-> (merge {:execution-mode mode :llm-backend client} extra)
-      (= :governed mode) (assoc :executor ::capsule :environment-id "env-1"
-                                :worktree-path "/host/worktrees/task-1"
-                                :capsule-workdir "/workspace"))
-    (constantly nil))))
+(def ^{:stratum 0} claude-reply
+  "A buffered Claude call's output for a run that ended with \"ok\"."
+  "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}")
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-governed-run-context-carries-a-governed-client
-  (let [calls (atom 0)
-        ctx (context-for :governed (counting-client calls))]
-    (is (llm/client-governed? (:llm-backend ctx)))
-    (is (llm/client-governed? (get-in ctx [:execution/opts :llm-backend])))
-    (is (= :anomalies.llm/host-exec-refused
-           (get-in (llm/complete (:llm-backend ctx) {:prompt "p"}) [:anomaly :anomaly/subtype])))
-    (is (zero? @calls))))
+(defn- ^{:stratum 1} context-for
+  "The initial context of a run in `mode` whose LLM client is `client`,
+   with `extra` options (`resume-opts` for a restored run). A governed
+   run's executor is ::capsule unless `extra` names another."
+  ([mode client] (context-for mode client {}))
+  ([mode client extra]
+   (with-redefs [dag-exec/executor-type capsule-type]
+     (preparation/build-initial-context
+      workflow
+      {:task "x"}
+      (merge (cond-> {:execution-mode mode :llm-backend client}
+               (= :governed mode) (assoc :executor ::capsule :environment-id "env-1"
+                                         :worktree-path "/host/worktrees/task-1"
+                                         :capsule-workdir "/workspace"))
+             extra)
+      (constantly nil)))))
 
-(deftest ^{:stratum 1} a-restored-governed-run-context-carries-a-governed-client
-  (let [ctx (context-for :governed (counting-client (atom 0)) resume-opts)]
-    (is (= (get-in resume-opts [:resume-machine-snapshot :execution/id]) (:execution/id ctx))
-        "the context was restored from the snapshot")
-    (is (llm/client-governed? (:llm-backend ctx)))))
-
-(deftest ^{:stratum 1} a-local-run-context-keeps-its-client
-  (let [client (counting-client (atom 0))]
-    (is (identical? client (:llm-backend (context-for :local client))))))
+(defn- ^{:stratum 1} recording-capsule
+  "Run `f` with the executor's exec functions recording into `calls`;
+   execute! answers with a claude reply, exec-argv with `true` as the
+   runtime's exec argv, which the host starts. The context's capsule takes
+   the functions when it is built, so `f` builds it."
+  [calls f]
+  (with-redefs [dag-exec/execute! (fn [executor env-id cmd _opts]
+                                    (swap! calls conj [:execute! executor env-id cmd])
+                                    {:ok? true :data {:stdout claude-reply :stderr "" :exit-code 0}})
+                dag-exec/exec-argv (fn [executor env-id cmd _opts]
+                                     (swap! calls conj [:exec-argv executor env-id cmd])
+                                     {:ok? true :data {:argv ["sh" "-c" "true"]}})
+                dag-exec/copy-to! (fn [executor env-id _local remote]
+                                    (swap! calls conj [:copy-to! executor env-id remote])
+                                    {:ok? true :data {}})]
+    (f)))
 
 (deftest ^{:stratum 1} a-fresh-run-drops-lifecycle-owned-input
   (is (= {:task "x"} (preparation/admit-input pipeline {:task "x" :a/record {:forged true}} {}))))
@@ -105,6 +97,56 @@
   (let [input {:task "x" :a/record {:phase :a}}]
     (is (= input (preparation/admit-input pipeline input {:resume-phase-results {:a {}}})))
     (is (= input (preparation/admit-input pipeline input {:resume-machine-snapshot {}})))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-governed-run-context-carries-a-capsule-client
+  (let [own (atom 0)
+        client-of (fn [] (let [ctx (context-for :governed (counting-client own))]
+                           (is (identical? (:llm-backend ctx) (get-in ctx [:execution/opts :llm-backend])))
+                           (:llm-backend ctx)))]
+    (is (llm/client-governed? (client-of)))
+    (testing "given a buffered call → it runs in the capsule's checkout through execute!, the client's own exec function never"
+      (let [calls (atom [])
+            response (recording-capsule calls #(llm/complete (client-of) {:prompt "p"}))
+            [_ executor env-id cmd] (last @calls)]
+        (is (= "ok" (:content response)))
+        (is (= [::capsule "env-1"] [executor env-id]))
+        (is (= "/workspace" (nth cmd 4)) "the capsule's checkout, not the host worktree")
+        (is (some #{"claude"} cmd))))
+    (testing "given a streaming call → the host runs only the executor's exec argv"
+      (let [calls (atom [])]
+        (recording-capsule calls #(llm/complete-stream (client-of) {:prompt "p" :empty-stream-fallback? false} identity))
+        (is (= [:exec-argv ::capsule "env-1"] (take 3 (first (filter (comp #{:exec-argv} first) @calls)))))
+        (is (not-any? (comp #{:execute!} first) @calls))))
+    (is (zero? @own))))
+
+(deftest ^{:stratum 2} a-governed-run-context-carries-the-session-file-functions
+  (let [ctx (context-for :governed (counting-client (atom 0)))]
+    (is (identical? dag-exec/write-session-files! (:execution/write-session-files-fn ctx)))
+    (is (identical? dag-exec/remove-session-files! (:execution/remove-session-files-fn ctx)))
+    (is (identical? dag-exec/execute! (:execution/execute-fn ctx)))
+    (is (not (contains? ctx :execution/exec-fn))))
+  (let [ctx (context-for :local (counting-client (atom 0)))]
+    (is (every? nil? ((juxt :execution/write-session-files-fn :execution/remove-session-files-fn
+                            :execution/execute-fn) ctx)))))
+
+(deftest ^{:stratum 2} a-governed-run-on-a-host-executor-is-refused
+  (let [own (atom 0)
+        result (context-for :governed (counting-client own) {:executor ::worktree})]
+    (is (= :invalid-input (:anomaly/type result)))
+    (is (= :worktree (get-in result [:anomaly/data :executor-type])))
+    (is (zero? @own))))
+
+(deftest ^{:stratum 2} a-restored-governed-run-context-carries-a-governed-client
+  (let [ctx (context-for :governed (counting-client (atom 0)) resume-opts)]
+    (is (= (get-in resume-opts [:resume-machine-snapshot :execution/id]) (:execution/id ctx))
+        "the context was restored from the snapshot")
+    (is (llm/client-governed? (:llm-backend ctx)))))
+
+(deftest ^{:stratum 2} a-local-run-context-keeps-its-client
+  (let [client (counting-client (atom 0))]
+    (is (identical? client (:llm-backend (context-for :local client))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.runner-preparation-test))

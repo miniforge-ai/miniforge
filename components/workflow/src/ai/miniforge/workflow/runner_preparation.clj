@@ -89,20 +89,24 @@
     (some (fn [{:keys [refuse-input]}] (when refuse-input (refuse-input input)))
           pipeline)))
 
-(defn- ^{:stratum 0} with-governed-client
-  "`opts` with a governed run's LLM client marked governed
-   (`llm/governed-client`), so no call through it starts the agent CLI as
-   a host process (N11 §6.1). The run's agents, judges and curator take
-   their client from the context built from these opts, or derive it from
-   that one with the mark kept. A local run's opts are returned unchanged."
-  [opts]
-  (cond-> opts
-    (and (= :governed (get opts :execution-mode)) (some? (get opts :llm-backend)))
-    (update :llm-backend llm-impl/governed-client)))
-
 (defn- ^{:stratum 0} governed-capsule? [opts]
   (boolean (and (= :governed (:execution-mode opts))
                 (:executor opts) (:environment-id opts))))
+
+(defn- ^{:stratum 0} capsule
+  "The task capsule of a governed run's `opts`, as `llm/capsule-client`
+   takes it: the executor, environment and the executor's own functions.
+   The workdir is the capsule's own checkout: the host worktree path a
+   runner-acquired capsule records does not exist in it."
+  [opts]
+  {:executor  (get opts :executor)
+   :env-id    (get opts :environment-id)
+   :workdir   (or (get opts :capsule-workdir)
+                  (get opts :worktree-path)
+                  (defaults/default-workdir))
+   :execute!  dag-exec/execute!
+   :copy-to!  dag-exec/copy-to!
+   :exec-argv dag-exec/exec-argv})
 
 (defn- ^{:stratum 0} unowned-run-anomaly
   "With `:require-operator?` set, an anomaly when a fresh run has no valid
@@ -120,20 +124,41 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} with-governed-client
+  "`opts` with a governed run's LLM client set to run the agent CLI in the
+   run's task capsule (`llm/capsule-client`), never as a host process
+   (N11 §6.1, §6.2). The run's agents, judges and curator take their client
+   from the context built from these opts, or derive it from that one,
+   keeping both. A local run's opts are returned unchanged."
+  [opts]
+  (cond-> opts
+    (and (governed-capsule? opts) (some? (get opts :llm-backend)))
+    (update :llm-backend llm-impl/capsule-client (capsule opts))))
+
 (defn- ^{:stratum 1} governed-capsule-missing-anomaly
   "Return an `:invalid-input` anomaly when `:governed` mode is requested
-   without a pre-acquired capsule executor + environment-id, otherwise nil.
+   without a pre-acquired capsule executor + environment-id, or with a
+   host executor (`:worktree`, which a host-guarded wrapper reports too),
+   whose `execute!` would run the agent CLI on this host; otherwise nil.
 
    Governed mode forbids worktree fallback (N11 §7.4); the runner refuses
    to silently downgrade. Check before assembling the execution context."
   [opts]
-  (let [mode (get opts :execution-mode :local)]
-    (when (and (= :governed mode) (not (governed-capsule? opts)))
-      (anomaly/anomaly :invalid-input
-                       (messages/t :governed/no-capsule)
-                       {:execution-mode :governed
-                        :has-executor? (some? (get opts :executor))
-                        :has-environment-id? (some? (get opts :environment-id))}))))
+  (let [mode     (get opts :execution-mode :local)
+        executor (get opts :executor)]
+    (when (= :governed mode)
+      (cond
+        (not (governed-capsule? opts))
+        (anomaly/anomaly :invalid-input
+                         (messages/t :governed/no-capsule)
+                         {:execution-mode :governed
+                          :has-executor? (some? executor)
+                          :has-environment-id? (some? (get opts :environment-id))})
+
+        (= :worktree (dag-exec/executor-type executor))
+        (anomaly/anomaly :invalid-input
+                         (messages/t :governed/host-executor)
+                         {:execution-mode :governed :executor-type :worktree})))))
 
 (defn- ^{:stratum 1} assemble-initial-context
   "Construct the initial execution context map. Caller is responsible for
@@ -144,17 +169,6 @@
         resume-phase-results (:resume-phase-results opts)
         mode      (get opts :execution-mode :local)
         governed? (governed-capsule? opts)
-        capsule-exec-fn (when governed?
-                          (llm-impl/capsule-exec-fn
-                           {:execute! dag-exec/execute!
-                            :copy-to! dag-exec/copy-to!
-                            :executor (get opts :executor)
-                            :env-id   (get opts :environment-id)
-                            ;; The capsule's own checkout: the host worktree path
-                            ;; a runner-acquired capsule records does not exist in it.
-                            :workdir  (or (get opts :capsule-workdir)
-                                          (get opts :worktree-path)
-                                          (defaults/default-workdir))}))
         base-context (if (and resume-machine-snapshot resume-phase-results)
                        (ctx/restore-context workflow input
                                             resume-machine-snapshot
@@ -173,7 +187,8 @@
                :execution/started-at (java.time.Instant/now)
                :execution/environment-metadata environment-metadata
                :execution/execute-fn (when governed? dag-exec/execute!)
-               :execution/exec-fn capsule-exec-fn
+               :execution/write-session-files-fn (when governed? dag-exec/write-session-files!)
+               :execution/remove-session-files-fn (when governed? dag-exec/remove-session-files!)
                :execution/task-branch (when governed?
                                         (str (defaults/task-branch-prefix)
                                              (:environment-id opts)))
@@ -199,7 +214,9 @@
    capsule executor + `:environment-id` were supplied in `opts` (governed
    mode forbids worktree fallback, N11 §7.4), or when `:require-operator?`
    is set and a fresh run has no valid acting context. A governed run's
-   context carries its LLM client marked governed (`with-governed-client`).
+   context carries its LLM client set to run in the capsule
+   (`with-governed-client`), and the executor's session-file functions for
+   the agents' read-only session files (`artifact-session`).
 
    The supplied run-pipeline port is stored unchanged for nested execution;
    context preparation has no dependency on the runner namespace."

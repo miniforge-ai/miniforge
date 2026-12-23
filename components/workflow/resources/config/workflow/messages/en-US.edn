@@ -168,6 +168,7 @@
   :governed/no-capsule      "No capsule executor available for governed workflow"
   :tenancy/operator-required "This run requires an operator identity and has no valid acting context"
   :governed/no-capsule-hint "Start Docker or configure a Kubernetes cluster"
+  :governed/host-executor   "A governed workflow cannot run on a worktree executor: its agent CLI would run on this host"
   :governed/runtime-selection-failed
   "No capsule executor available for governed workflow: container runtime selection failed. {detail}"
   :governed/runtime-selection-hint
