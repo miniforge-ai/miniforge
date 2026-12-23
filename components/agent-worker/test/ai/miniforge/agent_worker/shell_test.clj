@@ -196,9 +196,10 @@
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
 
-(deftest ^{:stratum 0} test-a-cancel-refuses-an-id-that-names-more-than-a-turn
-  (doseq [id ["" "0.7" "1.7" "x.7"]]
-    (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script "/nonexistent" id)))) (pr-str id))))
+(deftest ^{:stratum 0} test-cancel-and-status-refuse-an-id-they-cannot-check
+  (doseq [id ["" "0.7" "1.7" "x.7" "42:7:42:00000000000000000000000000000001"]]
+    (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script "/nonexistent" id)))) (pr-str id))
+    (is (= 1 (:exit (sh/sh "sh" "-c" (shell/status-script "/nonexistent" id)))) (pr-str id))))
 
 (defn- ^{:stratum 0} status-over
   "Exit and output of the status line of turn 42.7 in `dir` over a fake `/proc` that holds `files`, its recorded exit 0."

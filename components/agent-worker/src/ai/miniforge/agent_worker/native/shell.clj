@@ -132,10 +132,10 @@
    `turn-mark` does: Linux lets a process join only a group of its own
    session, and reuses no number while a member remains. It cannot tell when a
    process's tasks or a stat are unreadable, when no member that outlived the
-   wrapper is marked, or while new processes keep outrunning its scan."
+   wrapper is marked, while new processes keep outrunning its scan, or when `id` is not a `process-identity`."
   [dir id]
   (let [[pid start] (str/split id #"\.")]
-    (str "[ -d /proc/self/task ] || exit 1; "
+    (str (when-not (re-matches process-identity id) "exit 1; ") "[ -d /proc/self/task ] || exit 1; "
          "rd() { t=; l=; { while IFS= read -r l || [ -n \"$l\" ]; do t=\"$t$l \"; l=; done < \"$1\"; } 2>/dev/null; }; "
          "mk() { { tr '\\000\\012' '\\012\\040' < \"$1\"; } 2>/dev/null | ( while IFS= read -r l; do [ \"$l\" = "
          (quote-arg (turn-mark dir)) " ] && exit 0; done; exit 1 ); }; "

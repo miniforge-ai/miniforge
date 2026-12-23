@@ -61,7 +61,9 @@ kernel. The local `miniforge/task-runner` and `miniforge/task-runner-clojure` im
 4. Cancel runs that check and then `kill -TERM -<pid>`.
 5. Preflight checks for `setsid` instead of running the Python probe.
 6. `process_group.py` is removed. `launch/pid` and the session's process reference hold the new
-   identity; one in the old format is refused as `launch-failed`, marked `:call/may-still-run?`.
+   identity; a recorded one in the old format is refused as `launch-failed`, marked
+   `:call/may-still-run?`. Status and cancel of a session that still holds one exit nonzero before
+   they read the process table, so the session is not taken for gone.
    The fake environments in the `job-runner-environment` and `agent-environments` tests now answer
    with that identity, and those in `job-runner-environment` recognise the shell status line.
 
@@ -81,7 +83,7 @@ mark. With the Python helper it was reported as gone and could not be cancelled.
 ## Testing Plan
 
 1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 19 tests,
-   97 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
+   103 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
    without the mark, look-alikes of the mark, a turn directory that holds a newline and a space,
    a launch call killed before its wrapper reports, a record the harness deletes, a launch that
    carries a credential, threads that outlive their leading thread, names that hold a newline, and
