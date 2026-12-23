@@ -28,6 +28,11 @@
   "The bound handed to the executor."
   300)
 
+(def ^{:stratum 0} ^:private supervisor-deadline-exit
+  "The status dag-executor's in-capsule supervisor exits with when it stops
+   a command at the deadline (its process/timeout-exit-code)."
+  124)
+
 (defn- ^{:stratum 0} recording-executor
   "An :execution/execute-fn that records each [command opts] in CALLS and
    answers with RESULT, shaped as dag-executor's execute! answers."
@@ -55,4 +60,8 @@
              (sut/run-in-capsule ctx ["true"] short-bound-ms)))))
   (testing "given the executor reports a timeout → timed out"
     (let [ctx {:execution/execute-fn (recording-executor (atom []) {:ok? false :timed-out? true})}]
+      (is (:timed-out? (sut/run-in-capsule ctx ["true"] short-bound-ms)))))
+  (testing "given the executor's deadline status without a flag, as the OCI executor answers → timed out"
+    (let [answer {:ok? true :data {:exit-code supervisor-deadline-exit :stdout "" :stderr "Downloading: clojure"}}
+          ctx    {:execution/execute-fn (recording-executor (atom []) answer)}]
       (is (:timed-out? (sut/run-in-capsule ctx ["true"] short-bound-ms))))))

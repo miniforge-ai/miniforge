@@ -93,7 +93,15 @@
       (is (= 1 (count @calls)))
       (is (str/includes? (first @calls) caller-path))
       (is (false? (:passed? result)))
-      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given an executor that stopped the load at its deadline, exiting 124 with no report → the gate fails as timed out"
+    (let [answer (ran-in-capsule run/deadline-exit-code "" "Downloading: org/clojure/clojure")
+          result (gate/check-gate :load
+                                  {:code/files [(written-file caller-path :create)]}
+                                  {:execution/execute-fn (answering-executor (atom []) answer)})]
+      (is (false? (:passed? result)))
+      (is (= (messages/t :load/timed-out {:timeout-ms (:gate.load/timeout-ms execution/settings)})
+             (-> result :errors first :message))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

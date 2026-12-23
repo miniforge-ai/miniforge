@@ -190,7 +190,8 @@
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
    `timed-out-report` and halts instead: in a capsule the executor's
-   bound stops only the runtime CLI, not this JVM. When a file does not
+   deadline stops the command's process group, and timeout(1) runs this
+   JVM in a group of its own. When a file does not
    read or load, or anything else fails, the JVM prints the error to
    stderr as clojure.main would and halts with status 1, so no hook starts
    a process once the JVM has killed its own. Before each halt, and in a shutdown

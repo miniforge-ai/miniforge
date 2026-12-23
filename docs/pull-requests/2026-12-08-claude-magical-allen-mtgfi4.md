@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1455 reportable lines, over the 600-line budget; the override
+This PR is 1478 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -77,7 +77,10 @@ and its rationale are in the PR description.
   which #2700 extracted from `git-change/run`.
   `run-in-capsule` uses `:execution/execute-fn` in
   `:execution/capsule-workdir`. An executor error that carries no output
-  streams keeps its message as the failure output. `run-on-host` uses babashka.process in
+  streams keeps its message as the failure output. Exit 124 reads as
+  timed out: dag-executor's `execute!` reports a command its in-capsule
+  supervisor stopped at the deadline that way, with no timed-out flag, so
+  a loaded namespace that exits 124 reads as timed out too. `run-on-host` uses babashka.process in
   `:execution/worktree-path`, with the output cap of
   `subprocess/drain-stream`, and stops the process tree after the bound.
 - `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
@@ -169,8 +172,8 @@ and its rationale are in the PR description.
   The report is printed with the printer's defaults bound, so a loaded
   namespace that changes the printer's roots does not change it. The report lists the files that are not on the
   classpath, or says the load timed out. The JVM stops itself because, in
-  a capsule, the executor's bound stops only the runtime CLI, not the
-  command inside the container. It halts rather than exits, so a shutdown
+  a capsule, the executor's deadline stops the command's process group
+  (#2722), and `timeout(1)` runs the JVM in a group of its own. It halts rather than exits, so a shutdown
   hook that a loaded namespace registered does not run. A failed load
   halts too, with status 1, after printing its error to stderr as
   clojure.main would, so no hook starts a process after the JVM has
@@ -250,14 +253,24 @@ and its rationale are in the PR description.
 - A worktree without `deps.edn` is not checked. The gate passes with a
   `:load-skipped` warning.
 - A run stopped at its bound while `-Spath` is running can leave
-  `.cpcache` behind. In a capsule, a `clojure -Spath` that is still
-  resolving dependencies when the executor's bound passes runs until it
-  finishes. Only the load JVM stops itself.
-- A task image without `timeout(1)` has no bound on a classpath
-  `user.clj` that blocks: in a capsule, that JVM outlives the executor's
-  bound. Alpine (BusyBox) and Debian images have `timeout(1)`. Where
-  `date +%s` does not print the time, a JVM `timeout(1)` kills fails with
-  its output instead of as timed out.
+  `.cpcache` behind.
+- In a capsule, `timeout(1)` and the load JVM are outside the process
+  group that the executor stops at its deadline. They run on until the
+  JVM stops itself at its own bound, which starts after `-Spath`, and it
+  kills what it started; a classpath `user.clj` that blocks runs until
+  `timeout(1)` kills the JVM. In the capsule run below that was 6 to 9 s
+  after the gate returned. Where `date +%s` does not print the time, a
+  JVM `timeout(1)` kills fails with its output instead of as timed out.
+- In a governed run on the task image as shipped
+  (`docker.io/miniforge/task-runner-clojure`), `clojure` cannot run, so
+  the gate fails every change that writes a Clojure file, with the CLI's
+  error. The capsule runs as uid 1000 on a read-only root. The image sets
+  `CLJ_CONFIG` under `/root`, which that user cannot read (`mkdir:
+  Permission denied`). With it unset, Java takes `user.home` from
+  `/etc/passwd`, `/home/ubuntu`, so tools.deps cannot write its Maven
+  cache there. Any other `clojure` call in the capsule fails the same
+  way, a verify test command that runs one included. #3036's doc
+  leaves the image's user and paths to a later image contract PR.
 - The gate runs a POSIX `sh` script that calls the `clojure` CLI, on the
   host as in a capsule. A host run without `sh` on the host's PATH, or
   whose sh finds no `clojure`, such as native Windows with the Scoop setup
@@ -285,11 +298,39 @@ and its rationale are in the PR description.
   `sh` but no `clojure`, as on Windows, still runs the load; at the prior
   head it skipped. One whose sh reports no `clojure` skips, naming it,
   while a capsule that reports it fails. A governed run on a host without
-  `sh` still hands the executor its command. Mutation checks: looking
+  `sh` still hands the executor its command. One whose executor stopped
+  the load at its deadline, exiting 124 with no report, fails as timed
+  out. Mutation checks: looking
   `clojure` up with `fs/which` again, skipping no host run on the marker,
   or skipping a capsule run on it, each fails a case.
 - `gate/load/run_test.clj` (unit): a governed command is quoted and
-  bounded in the capsule workdir.
+  bounded in the capsule workdir. The executor's deadline status, 124
+  without a timed-out flag as the OCI executor answers, reads as timed
+  out. Mutation check: without reading 124 as timed out, this case and
+  the `load_test.clj` one fail.
+- Real capsule, on main (f41836d4) with this branch merged in: the gate
+  through `dag/create-docker-executor` and `dag/execute!`, with a temp
+  project per case written into the capsule.
+  `docker.io/miniforge/task-runner-clojure:latest`, built from this
+  repo's Dockerfile with this session's proxy CA added and the claude and
+  codex layers dropped (their hosts are unreachable here), fails every
+  case with `mkdir: Permission denied` (see Known Limits). With
+  `CLJ_CONFIG` and `CLJ_CACHE` unset and the project's `:mvn/local-repo`
+  under the capsule's HOME:
+  - a caller calling a var its dependency lacks fails with "No such var:
+    dep/absent", and one calling a var it has passes;
+  - a stale compiled `demo.dep` that defines that var, over a source that
+    does not, fails with the same error: the class is refused;
+  - a namespace that never finishes loading fails as timed out, also when
+    it started a child process. At 5984e1f2 both failed as not loading,
+    with no output;
+  - one that starts a child process and loads passes, and no process is
+    left in the capsule.
+
+  After a load the executor stopped at its deadline, `timeout(1)`, the
+  JVM and a child the namespace started ran 6 to 9 s more, until the JVM
+  stopped itself. A command the executor stopped at its deadline left
+  nothing in its own process group.
 - `projects/miniforge` `load_integration_test.clj`: the run-12
   reproduction. A written namespace that calls a var its dependency lacks
   fails `:load` with `No such var: dep/absent` from a real `clojure` run.

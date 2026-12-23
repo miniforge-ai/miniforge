@@ -39,6 +39,11 @@
   "How long a stopped run gets to exit on SIGTERM before SIGKILL."
   5000)
 
+(def ^{:stratum 0} deadline-exit-code
+  "The status dag-executor's execute! reports for a command its in-capsule
+   supervisor stopped at the deadline, timeout(1)'s. It sets no :timed-out?."
+  124)
+
 (defn ^{:stratum 0} host-options
   "babashka.process options for a host run, in CTX's worktree when set."
   [ctx]
@@ -54,9 +59,12 @@
     (finally
       (when (.isAlive java-process) (stop!)))))
 
-(defn ^{:stratum 0} run-in-capsule
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} run-in-capsule
   "Run ARGV through CTX's executor, which bounds it by TIMEOUT-MS. An
-   executor error with no streams keeps its message as :err."
+   executor error with no streams keeps its message as :err, and an exit
+   of `deadline-exit-code` reads as timed out."
   [ctx argv timeout-ms]
   (let [exec!     (get ctx :execution/execute-fn)
         workdir   (get ctx :execution/capsule-workdir)
@@ -65,13 +73,12 @@
         r         (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
                          command opts)
         exit      (get-in r [:data :exit-code] (if (:ok? r) 0 1))
-        timed-out (boolean (or (:timed-out? r) (get-in r [:data :timed-out?])))]
+        timed-out (boolean (or (:timed-out? r) (get-in r [:data :timed-out?])
+                               (= deadline-exit-code exit)))]
     {:exit       exit
      :out        (str (get-in r [:data :stdout] ""))
      :err        (str (get-in r [:data :stderr] (get-in r [:error :message] "")))
      :timed-out? timed-out}))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} settled-text
   "DRAIN's text once it reached end of stream or `output-settle-ms` passed."
