@@ -25,6 +25,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [ai.miniforge.compliance-scanner.execute-git :as git]
+            [ai.miniforge.compliance-scanner.execute-patch :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.repo-write-fixtures :as fx]
@@ -50,6 +51,10 @@
   "`[<file> <reason>]` of each refusal in `execute!` result `result`."
   [result]
   (mapv (comp (juxt :file :reason) :anomaly/data) (:files-refused result)))
+
+(def ^{:stratum 0} ^:private disk-full
+  "The message of the `IOException` a write on a full disk (ENOSPC) throws."
+  "No space left on device")
 
 (deftest ^{:stratum 0} pr-doc-filename-is-one-segment-test
   (with-redefs [pr-doc/today-str (constantly "2026-01-01")]
@@ -98,6 +103,19 @@
         (is (= ["status" "--porcelain" "--untracked-files=no"] @seen))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} full-disk
+  "`run-execute` stubs with a `symlink/write-in-repo!` that, for its first
+   `n` writes of `file`, empties the file and returns the `:io-error`
+   `symlink/io-fault` gives for a full disk, as a write that fails part
+   way does. Every other write is made."
+  [file n]
+  (let [write symlink/write-in-repo! left (atom n)]
+    {#'symlink/write-in-repo! (fn [root f text]
+                                (if (and (= file f) (<= 0 (swap! left dec)))
+                                  (do (spit (io/file root f) "")
+                                      (#'symlink/io-fault f (java.io.IOException. ^String disk-full)))
+                                  (write root f text)))}))
 
 (deftest ^{:stratum 1} a-linked-pr-doc-path-opens-no-pr-test
   (doseq [[label rel kind] [["docs/pull-requests is a link" "docs/pull-requests" :dir]
@@ -166,3 +184,34 @@
         (is (= before (fx/tree outside)) "nothing is written outside the repo")
         (is (= [expected] (mapv :pr-doc (:prs result))))
         (is (.isFile (io/file repo expected)))))))
+
+(deftest ^{:stratum 1} a-patch-that-wrote-nothing-is-not-written-back-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (testing "a patch refused as a link"
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")]
+                                                  {#'patch/patch-file! (fn [_ file _] (symlink/refusal file))})]
+          (is (= [["regular.clj" :symlink]] (refused-as result)))
+          (is (not-any? #{[:write "regular.clj"]} calls))))
+      (testing "a file that could not be read"
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access" "gone.clj" :std/clojure)])]
+          (is (= [["gone.clj" :io-error]] (refused-as result)))
+          (is (not-any? #{[:write "gone.clj"]} calls)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-patch-write-that-fails-part-way-is-undone-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [tasks [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]]
+        (testing "the file gets its text back, and the run goes on"
+          (is (= [["regular.clj" :io-error]]
+                 (refused-as (:result (run-execute repo tasks (full-disk "regular.clj" 1))))))
+          (is (= fx/source (slurp (io/file repo "regular.clj"))))
+          (is (not= fx/source (slurp (io/file repo "later.clj"))) "the later rule is fixed"))
+        (spit (io/file repo "later.clj") fx/source)
+        (testing "a file not written back ends the run"
+          (is (= [["regular.clj" :io-error] ["regular.clj" :io-error] ["." :rollback-failed]]
+                 (refused-as (:result (run-execute repo tasks (full-disk "regular.clj" 2))))))
+          (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run"))))))
