@@ -26,6 +26,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  lint-preview:
+    if: >-
+      github.repository == 'miniforge-ai/miniforge' && github.event_name == 'workflow_dispatch' &&
+      github.actor == 'H31MDALLR' && github.ref == 'refs/heads/test/catalog-isolated-stratum-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The two pinned actions fetch only the tool. Revoke before checking out Miniforge.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: reader
+        with:
+          client-id: Iv23liQUf79NZq0mGIr1
+          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
+          owner: miniforge-ai
+          repositories: stratum-lint
+          permission-contents: read
+          skip-token-revoke: true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: miniforge-ai/stratum-lint
+          ref: ccde3a1182a3c68e6579a10bcc18506db3a5e469
+          token: ${{ steps.reader.outputs.token }}
+          path: lint
+          sparse-checkout: clojure/src
+          persist-credentials: false
+      - name: Revoke the lint token before factory setup
+        if: always() && steps.reader.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: gh api --method DELETE installation/token
+      - uses: actions/checkout@v4
+        with:
+          ref: e0cee7663c10df89ef779e4bc671e9a38cec39e1
+          path: source
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: ./source/.github/actions/setup-catalog-runtime
+      - name: Test the pinned linter from a credential-free worker
+        working-directory: source
+        run: bb catalog:isolated prepare
+      - name: Confirm the private service and socket have been retired
+        run: |
+          test ! -e "$RUNNER_TEMP/catalog-isolation/bridge/ipc"
+          running=$(docker ps --quiet --filter ancestor=docker.io/library/node@sha256:43ec2f95b8038531965a53e6f0ac513eaf732ca2e94684e3f68f8720884201a7)
+          test -z "$running"
+
   cycle:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
