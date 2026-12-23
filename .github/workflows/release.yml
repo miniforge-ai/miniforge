@@ -10,6 +10,28 @@ on:
         description: 'Version to release (DateVer: YYYY.MM.DD.N)'
         required: true
         type: string
+  # Continuous release: every push to main whose CI run passed is
+  # released. The gate job filters out pull request runs and failed runs,
+  # which workflow_run also delivers.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# One release at a time, so two runs never take the same DateVer N. A
+# run waiting here is replaced by a newer one, so a burst of merges
+# releases only its newest green commit. Running releases are never
+# cancelled. A run the gate will skip (CI failed, or CI ran for anything
+# but a push to main, such as a pull request from a branch named main)
+# gets a group of its own rather than displace a waiting release.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.conclusion != 'success' ||
+         github.event.workflow_run.event != 'push' ||
+         github.event.workflow_run.head_branch != 'main') &&
+        format('release-skip-{0}', github.run_id) || 'release' }}
+  cancel-in-progress: false
 
 # Read-only by default. Only the `release` job, which creates the tag and
 # GitHub release, gets `contents: write`; the Homebrew and Scoop jobs
@@ -20,19 +42,31 @@ permissions:
 jobs:
   # Refuses to release a commit that is not on main, or whose newest
   # ci.yml push run on main did not pass. Tag pushes and manual
-  # dispatches both release github.sha. `bb release` (tasks/release.clj)
-  # applies the same CI rule before it tags. No checkout or toolchain:
-  # `gh` is preinstalled on the runner.
+  # dispatches release github.sha; a CI run releases the commit it
+  # tested or main's newer green tip (see the last step). Every
+  # later job builds and tags the `sha`
+  # output. `bb release` (tasks/release.clj) applies the same CI rule
+  # before it tags. No checkout or toolchain: `gh` is preinstalled on
+  # the runner.
   gate:
     name: Release gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     permissions:
       contents: read
       actions: read
+      issues: read
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      proceed: ${{ steps.release.outputs.proceed }}
     env:
       GH_TOKEN: ${{ github.token }}
-      SHA: ${{ github.sha }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Commit is on main
         run: |
@@ -74,12 +108,81 @@ jobs:
             sleep 30
           done
 
+      # A tag push or dispatch is someone's decision to release, so it
+      # always proceeds. A continuous release skips, without failing,
+      # while an open issue carries the release-blocker label (or the
+      # label lookup fails). It releases main's tip when the tip's own CI
+      # push run has already passed, and otherwise the commit this CI run
+      # tested. Either way the commit must be newer than the newest
+      # release (that release's commit is its ancestor), so a green
+      # commit ships even while newer merges are still in CI, and older
+      # code never ships after newer code. A commit a v* tag already
+      # names is skipped. If the tags or the comparison cannot be read,
+      # the run fails rather than guess.
+      - name: Decide whether to release
+        id: release
+        run: |
+          set -euo pipefail
+          release_sha=$SHA
+          proceed=true
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            # The issues list, not search: search lags behind a label
+            # just applied. Pull requests are listed too, so drop them.
+            blockers=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/issues" \
+              -f state=open -f labels=release-blocker -f per_page=100 \
+              --jq '.[] | select(.pull_request | not) | .number' | wc -l) || blockers=unknown
+            blockers=${blockers//[[:space:]]/}
+            tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
+            if [[ -n "$tip" && "$tip" != "$SHA" ]]; then
+              tip_ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$tip&event=push&branch=main&per_page=100" \
+                --jq '.workflow_runs | sort_by(.id) | last | "\(.status) \(.conclusion)"') || tip_ci=unknown
+              echo "main is at $tip, past $SHA; tip's newest ci.yml push run: $tip_ci"
+              [[ "$tip_ci" == "completed success" ]] && release_sha=$tip
+            fi
+            if [[ "$blockers" != "0" ]]; then
+              echo "::warning::Release blockers open (${blockers}); not releasing."
+              proceed=false
+            fi
+            if [[ "$proceed" == true ]]; then
+              tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*') || {
+                echo "::error::Could not read existing tags; refusing to release."
+                exit 1
+              }
+              tagged=$(printf '%s\n' "$tags" |
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }')
+              latest_tag=$(printf '%s\n' "$tags" |
+                sed -nE 's#^[0-9a-f]+\trefs/tags/(v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)(\^\{\})?$#\1#p' |
+                sort -uV | tail -n1)
+              if [[ -n "$tagged" ]]; then
+                echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
+                proceed=false
+              elif [[ -n "$latest_tag" ]]; then
+                # An annotated tag's ^{} line names its commit.
+                latest_sha=$(printf '%s\n' "$tags" | awk -v t="refs/tags/$latest_tag" \
+                  '$2 == t "^{}" { peeled = $1 } $2 == t { plain = $1 } END { print (peeled != "" ? peeled : plain) }')
+                order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$latest_sha...$release_sha" --jq .status) || {
+                  echo "::error::Could not compare $release_sha with $latest_tag; refusing to release."
+                  exit 1
+                }
+                echo "$release_sha against $latest_tag ($latest_sha): $order"
+                if [[ "$order" != "ahead" ]]; then
+                  echo "$latest_tag already ships this code or newer; nothing to do."
+                  proceed=false
+                fi
+              fi
+            fi
+          fi
+          echo "sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
+          echo "Release $release_sha: $proceed"
+
   # Resolves the release version once, before any build, so every
   # artifact is stamped with it (MINIFORGE_VERSION -> miniforge/version.edn
   # in the jar, read by `mf version`).
   version:
     name: Determine version
     needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -96,6 +199,16 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             VERSION="$INPUT_VERSION"
             RELEASE_TAG="v${VERSION}"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            # Today's next N, as `bb release` picks it (release/next-datever):
+            # one past the highest whole vYYYY.MM.DD.N tag of the day (UTC).
+            set -o pipefail
+            day=$(date -u +%Y.%m.%d)
+            n=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$day.*" |
+              sed -nE "s#^[0-9a-f]+\trefs/tags/v${day//./\\.}\.([0-9]+)\$#\1#p" |
+              sort -n | tail -n1)
+            VERSION="$day.$(( 10#${n:-0} + 1 ))"   # base 10: a tag may end in .08
+            RELEASE_TAG="v${VERSION}"
           else
             VERSION="${GITHUB_REF#refs/tags/v}"
             RELEASE_TAG="${GITHUB_REF_NAME}"
@@ -111,7 +224,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.os }}-${{ matrix.arch }}
-    needs: version
+    needs: [gate, version]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -126,6 +239,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Set up Java
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
@@ -202,8 +317,10 @@ jobs:
   # see docs/platform-support.md.
   build-windows:
     name: Build windows-x86_64 (preview)
-    needs: version
+    needs: [gate, version]
     runs-on: windows-latest
+    # Publication waits for this optional job even when it fails.
+    timeout-minutes: 15
     continue-on-error: true
     # Set only when every step through the upload succeeded; the scoop
     # job keys on it rather than on needs.build-windows.result, which
@@ -213,6 +330,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Set up Java
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
@@ -220,39 +339,38 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      # Exact toolchain versions live in .github/tool-versions.json.
-      - name: Read pinned tool versions
-        id: tools
+      # setup-clojure stalled saving its tool caches in release run 50395917993.
+      # Install the pinned binaries directly. Java ProcessBuilder needs an
+      # executable on PATH, so deps.clj supplies both CLI names.
+      - name: Install Babashka and deps.clj (Windows)
+        id: windows-tools
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          (Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json).PSObject.Properties |
-            ForEach-Object { "$($_.Name)=$($_.Value)" } >> $env:GITHUB_OUTPUT
-
-      - name: Install Clojure + bb (Windows)
-        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
-        with:
-          cli: ${{ steps.tools.outputs.clojure-cli }}
-          bb: ${{ steps.tools.outputs.babashka }}
-
-      # `bb build:cli` shells out to `clojure` through Java
-      # ProcessBuilder. On GitHub-hosted Windows runners setup-clojure
-      # exposes the Clojure CLI as a PowerShell module, not a real
-      # executable, so install deps.clj as clojure.exe / clj.exe.
-      - name: Install deps.clj shim (Windows)
-        shell: pwsh
-        run: |
-          $toolVersions = Get-Content -Raw ".github/tool-versions.json" | ConvertFrom-Json
-          $depsVersion = $toolVersions.'deps-clj'
-          $depsDir = "$env:USERPROFILE\.deps-clj"
-          New-Item -ItemType Directory -Force -Path $depsDir | Out-Null
-          Invoke-WebRequest `
-            -Uri "https://github.com/borkdude/deps.clj/releases/download/v${depsVersion}/deps.clj-${depsVersion}-windows-amd64.zip" `
-            -OutFile deps.zip
-          Expand-Archive deps.zip -DestinationPath $depsDir -Force
-          Copy-Item "$depsDir\deps.exe" "$depsDir\clojure.exe"
-          Copy-Item "$depsDir\deps.exe" "$depsDir\clj.exe"
-          "$depsDir" >> $env:GITHUB_PATH
-          Write-Host "clojure/clj installed at $depsDir (via deps.clj $depsVersion)"
+          $tools = Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json
+          $bin = Join-Path $env:RUNNER_TEMP 'windows-tools'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          function Install-ReleaseTool($repo, $version, $exe) {
+            $name = $repo.Split('/')[-1]
+            $asset = "$name-$version-windows-amd64.zip"
+            $url = "https://github.com/$repo/releases/download/v$version/$asset"
+            $zip = Join-Path $env:RUNNER_TEMP $asset
+            foreach ($suffix in @('', '.sha256')) {
+              curl.exe -fsSL --retry 2 --max-time 45 "$url$suffix" -o "$zip$suffix"
+              if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset$suffix" }
+            }
+            $expected = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+              throw "Checksum mismatch for $asset"
+            }
+            Expand-Archive -Path $zip -DestinationPath $bin -Force
+            if (!(Test-Path "$bin\$exe" -PathType Leaf)) { throw "Missing $exe in $asset" }
+          }
+          Install-ReleaseTool 'babashka/babashka' $tools.babashka 'bb.exe'
+          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' 'deps.exe'
+          Copy-Item "$bin\deps.exe" "$bin\clojure.exe"
+          Copy-Item "$bin\deps.exe" "$bin\clj.exe"
+          $bin >> $env:GITHUB_PATH
 
       - name: Cache Clojure dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -317,7 +435,7 @@ jobs:
     name: Create GitHub Release
     # Wait on both, but allow release to ship even if the Windows preview
     # build fails — Mac/Linux builds remain the gating dependency.
-    needs: [version, build, build-windows]
+    needs: [gate, version, build, build-windows]
     if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -330,6 +448,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -345,7 +465,7 @@ jobs:
           find artifacts -type f -name 'miniforge-*' -exec cp {} release/ \;
           ls -lh release/
 
-      # The gate checked github.sha, so the release tag must point there.
+      # The gate checked its `sha` output, so the release tag must point there.
       # GitHub ignores target_commitish when the tag already exists (a
       # dispatch reusing a version, or a tag push), so check the tag
       # itself: create it at the gated commit when absent, and refuse to
@@ -354,7 +474,7 @@ jobs:
       - name: Pin the release tag to the gated commit
         env:
           TAG: ${{ needs.version.outputs.release_tag }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.gate.outputs.sha }}
         run: |
           set -euo pipefail
           tag_commit() {
@@ -379,6 +499,26 @@ jobs:
           fi
           echo "Tag $TAG points at the gated commit $SHA."
 
+      # GitHub refuses a release body over 125000 characters, and the
+      # notes it generates list every PR since the last published release:
+      # after a long gap they alone run past that. When they would not fit
+      # beside the template below (about 3000 characters), or cannot be
+      # measured, leave them out and link the comparison with the last
+      # release instead: a failed measurement does not stop the release.
+      - name: Check the generated notes fit
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          length=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq '.body | length') || length=unknown
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || previous=""
+          if [[ "$length" =~ ^[0-9]+$ ]] && (( length <= 120000 )); then fits=true; else fits=false; fi
+          echo "Generated notes: $length characters; fit: $fits; last release: ${previous:-none}."
+          echo "fits=$fits" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v0.1.15
@@ -388,9 +528,19 @@ jobs:
           draft: false
           prerelease: false
           files: release/*
-          generate_release_notes: true
+          generate_release_notes: ${{ steps.notes.outputs.fits == 'true' }}
           body: |
             ## Miniforge ${{ needs.version.outputs.version }}
+
+            ### Before upgrading a durable run-fence store
+
+            **Do not mix old and new writers.** An old writer may lock a
+            replacement file, allowing a stop to commit while a request starts.
+            Disable guarded dispatch, drain launches and stop every controller,
+            recovery worker and maintenance writer sharing the store. Upgrade
+            them together. Keep unknown versions offline. Legacy records need
+            offline migration before guarded use. Before downgrading, disable
+            and drain again. [Upgrade checklist](https://github.com/${{ github.repository }}/blob/${{ needs.version.outputs.release_tag }}/CHANGELOG.md#durable-run-fence-upgrades)
 
             ### Installation
 
@@ -445,13 +595,15 @@ jobs:
             ```
 
             ### Changes
-            See the release notes below for details.
+            ${{ steps.notes.outputs.fits == 'true' && 'See the release notes below for details.' || (steps.notes.outputs.previous != '' && format('Too many changes to list here; see https://github.com/{0}/compare/{1}...{2}', github.repository, steps.notes.outputs.previous, needs.version.outputs.release_tag) || format('Too many changes to list here; see https://github.com/{0}/commits/{1}', github.repository, needs.version.outputs.release_tag)) }}
 
   homebrew:
     name: Update Homebrew Formula
-    needs: release
+    needs: [gate, release]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_run'
 
     steps:
       - name: Generate GitHub App token
@@ -474,6 +626,7 @@ jobs:
       - name: Checkout bb.edn
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           path: miniforge
           sparse-checkout: bb.edn
           sparse-checkout-cone-mode: false
@@ -584,7 +737,8 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       needs.build-windows.outputs.built == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'workflow_run')
 
     steps:
       - name: Generate GitHub App token

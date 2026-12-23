@@ -47,13 +47,15 @@
          (name (get result :execution/status :unknown)))))
 
 (defn ^{:stratum 0} publish-failure-event!
-  "Publish a workflow failure event, swallowing exceptions."
-  [event-stream workflow-id error-type message]
+  "Publish a workflow failure event, swallowing exceptions. A nil
+   FAILURE-CLASS publishes the event without `:failure/class`."
+  [event-stream workflow-id error-type message failure-class]
   (try
     (es/publish! event-stream
                  (es/workflow-failed event-stream workflow-id
                                      {:message message
-                                      :errors [{:type error-type :message message}]}))
+                                      :errors [{:type error-type :message message}]}
+                                     {:failure/class failure-class}))
     (catch Exception _ nil)))
 
 (defn- ^{:stratum 0} best-effort-shutdown?
@@ -80,7 +82,8 @@
 
 (defn ^{:stratum 1} publish-completion-event
   "Publish the run's terminal event: completed, cancelled (N3: never
-   folded into completed or failed) or failed."
+   folded into completed or failed) or failed. A failed event carries the
+   failure class the workflow runner's own failed event would."
   [event-stream workflow-id result]
   (let [outcome (workflow/run-outcome result)
         duration-ms (get-in result [:execution/metrics :duration-ms])
@@ -99,7 +102,8 @@
                                        {:message (failure-message result)
                                         :errors (or (seq (:execution/errors result))
                                                     [{:type :unknown-failure
-                                                      :message (failure-message result)}])})))))
+                                                      :message (failure-message result)}])}
+                                       {:failure/class (workflow/failure-class result)})))))
 
 ;; lifecycle helpers
 ;; Peers; none calls another. `run-workflow!` composes them in the parent.
