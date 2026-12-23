@@ -48,15 +48,19 @@
   [run]
   (and (= :exited (get run :outcome)) (zero? (get run :exit))))
 
+(defn ^{:stratum 0} cut
+  "TEXT cut to LIMIT characters, with a note saying so when it is."
+  [limit text]
+  (if (> (count text) limit)
+    (str (subs text 0 limit) "\n" (messages/t :lint/output-cut {:chars limit}))
+    text))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} output-text
   "RUN's stdout then stderr, trimmed, cut to `max-output-chars`."
   [run]
-  (let [text (str/trim (str/join "\n" (remove str/blank? [(get run :out) (get run :err)])))]
-    (if (> (count text) max-output-chars)
-      (str (subs text 0 max-output-chars) "\n" (messages/t :lint/output-cut {:chars max-output-chars}))
-      text)))
+  (cut max-output-chars (str/trim (str/join "\n" (remove str/blank? [(get run :out) (get run :err)])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

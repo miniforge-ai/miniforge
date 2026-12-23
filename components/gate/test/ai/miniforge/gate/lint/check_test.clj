@@ -23,6 +23,7 @@
    miniforge project's lint-integration-test: it takes real time."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.lint.finding :as finding]
             [clojure.edn :as edn]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -177,9 +178,12 @@
   "Base-commit files of a repo that declares a stratum-lint stand-in,
    lint.sh: an SL003 line for each file named *wide*, a finding for each
    line holding `bad` in a file named *debt* and, when such a file holds
-   `stray`, one on a path it was not given, a refusal for any file it
-   should never be given (not Clojure), and, as a real linter does for
-   `--version`, a clean exit on any option."
+   `stray`, one on a path it was not given, when it holds `fatal`, a
+   failure with no position, and when it holds `scan`, an SL003 line for
+   each src/*wide* path, as a linter that walks a directory does. Also a
+   refusal for any file it should never be given (not Clojure), a clean
+   exit on any option, as a real linter does for `--version`, and a
+   closing summary whose number changes each run."
   {".miniforge/config.edn" (declaration-edn ["sh" "lint.sh"])
    "lint.sh"               (str "status=0\n"
                                "for f in \"$@\"; do\n"
@@ -189,9 +193,12 @@
                                "    *wide*) echo \"$f:40:1: " sl003-finding "\"; status=1;;\n"
                                "    *debt*) for n in $(grep -n bad \"$f\" | cut -d: -f1); do\n"
                                "      echo \"$f:$n:1: " debt-finding "\"; status=1; done\n"
-                               "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi;;\n"
+                               "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi\n"
+                               "      if grep -q fatal \"$f\"; then echo \"fatal: cannot check $f\"; status=1; fi\n"
+                               "      if grep -q scan \"$f\"; then for w in src/*wide*; do echo \"$w:40:1: " sl003-finding "\"; status=1; done; fi;;\n"
                                "  esac\n"
                                "done\n"
+                               "echo \"linted in $$ms\"\n"
                                "exit $status\n")
    "src/narrow.clj"        "(ns narrow)\n"})
 
@@ -353,6 +360,44 @@
     (testing "given every finding on the linted file is the base's, but one more names another path → denied"
       (is (= [false :lint-failed nil] (outcome result)))
       (is (str/includes? (-> result :errors first :message) (str "elsewhere.clj:1:1: " debt-finding))))))
+
+(deftest ^{:stratum 2} test-a-failure-the-base-run-lacks-denies
+  (let [dir    (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))
+        base   (git-fixture/head-of dir)
+        _      (write! dir {"src/debt.clj" "(ns debt)\n;; fatal\nbad\n"})
+        result (check dir base)]
+    (testing "given every finding is the base's, but the linter also reports a failure the base run does not → denied"
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) "fatal: cannot check src/debt.clj")))))
+
+(deftest ^{:stratum 2} test-a-finding-the-base-reads-through-a-symlink-excuses-nothing
+  (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" "(ns debt)\n;; scan\nbad\n"))
+        link (File. ^String dir "src/wide.clj")]
+    (Files/createSymbolicLink (.toPath link) (.toPath (File. "narrow.clj")) (make-array FileAttribute 0))
+    (git-fixture/persist-attempt! dir {})
+    (let [base (git-fixture/head-of dir)]
+      (.delete link)
+      (write! dir {"src/wide.clj" wide-src "src/debt.clj" debt-src})
+      (testing "given a symlink turned into an over-budget file, and a base run that reports that path by scanning src/ → denied"
+        (is (= [false :lint-failed nil] (outcome (check dir base))))))))
+
+(deftest ^{:stratum 2} test-base-findings-past-the-limit-are-cut
+  (let [many  (str/join (repeat 2000 "bad\n"))
+        dir   (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" (str "(ns debt)\n" many)))
+        base  (git-fixture/head-of dir)
+        ctx   {:execution/execute-fn      (host-executor dir (atom []))
+               :execution/capsule-workdir dir}
+        limit (+ finding/max-output-chars 1024)]
+    (write! dir {"src/debt.clj" (str "(ns debt)\n;; moved\n" many)})
+    (testing "given an executor's uncapped output with more base findings than one message holds → the warning is cut at the limit"
+      (let [message (-> (check dir base ctx) :warnings first :message)]
+        (is (str/includes? message "[output cut at"))
+        (is (< (count message) limit))))
+    (write! dir {"src/debt.clj" (str "(ns debt)\n" many "bad\n")})
+    (testing "given one more finding than the base beside them → it is shown, and the base's are cut to fit"
+      (let [message (-> (check dir base ctx) :errors first :message)]
+        (is (str/includes? message (str "src/debt.clj:2002:1: " debt-finding)))
+        (is (< (count message) limit))))))
 
 (deftest ^{:stratum 2} test-a-governed-run-compares-with-the-base-through-the-executor
   (let [dir   (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))

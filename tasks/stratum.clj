@@ -97,11 +97,18 @@
    reserved for what --fix genuinely cannot resolve on its own (a parse
    failure, or a same-file reference cycle) and exits 1 here, for a human
    or the implementer to look at. Any other exit becomes 2. The Clojure
-   CLI's own failures also exit 1 (see `finding-or-tool-error`)."
-  [files]
-  (let [{:keys [exit out err]} (stratum-lint-subprocess :fix files)]
-    (when-not (str/blank? out) (println out))
-    (when-not (str/blank? err) (binding [*out* *err*] (println err)))
+   CLI's own failures also exit 1 (see `finding-or-tool-error`).
+
+   With QUIET-SUCCESS?, a fix that exits 0 prints nothing. The `:lint`
+   gate's entry point (`lint-files!`) passes true: the gate compares a
+   failing run's lines with what the same command prints at the task's
+   base commit, and a `rewrote <path>` line, or a notice the Clojure CLI
+   prints while it fetches the tool, is not a finding the base lacks."
+  [files quiet-success?]
+  (let [{:keys [exit out err]} (stratum-lint-subprocess :fix files)
+        print? (not (and quiet-success? (zero? exit)))]
+    (when (and print? (not (str/blank? out))) (println out))
+    (when (and print? (not (str/blank? err))) (binding [*out* *err*] (println err)))
     (when-not (zero? exit)
       (println (msg/t :severity/error) (msg/t :stratum/autofix-failed {:exit exit}))
       (System/exit (finding-or-tool-error exit)))))
@@ -169,14 +176,15 @@
 
 (defn ^{:stratum 2} lint-files!
   "`bb lint:stratum-files` entry point: --fix, then the plain check, over
-   the explicit `files`. Exits 0 when they are clean or fully fixed, 1
+   the explicit `files`, printing the fix step's output only when it
+   fails. Exits 0 when they are clean or fully fixed, 1
    when findings remain (printed as path:line:col: SLnnn) or --fix cannot
    resolve a file, and 2 when stratum-lint itself fails. With no files it
    runs nothing and exits 0. Rewrites only the given files; never stages
    or commits."
   [files]
   (when (seq files)
-    (run-fix-step! files)
+    (run-fix-step! files true)
     (run-check-step! files)))
 
 (defn ^{:stratum 2} autofix-and-restage!
@@ -184,6 +192,6 @@
    commit when --fix does), re-stage on success, then run the post-fix
    plain check (`post-fix-lint!`)."
   [files]
-  (run-fix-step! files)
+  (run-fix-step! files false)
   (restage! files)
   (post-fix-lint! files))

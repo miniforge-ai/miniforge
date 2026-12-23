@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint.base
-  "Which of a failing linter's findings the task's base commit already
-   has: the linter runs again over the base's copy of its files, in an
+  "Whether a failing linter printed anything the task's base commit does
+   not: the linter runs again over the base's copy of its files, in an
    export of the base tree. Findings compare without line and column,
    which an edit above them moves, and one the base reports N times
-   excuses at most N."
+   excuses at most N. Every other line must be one the base run printed
+   too, numbers aside, so a tool failure the base lacks still denies."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.finding :as finding]
@@ -52,8 +53,9 @@
   (into (set files) (map #(str "./" %)) files))
 
 (defn- ^{:stratum 0} output-lines
+  "RUN's stdout then stderr as lines, blank ones left out."
   [run]
-  (str/split-lines (str (get run :out) "\n" (get run :err))))
+  (remove str/blank? (str/split-lines (str (get run :out) "\n" (get run :err)))))
 
 (defn- ^{:stratum 0} base-has?
   "True when BASE holds PATH as a regular file. A symlink there is not the
@@ -68,9 +70,9 @@
   (assoc ctx :execution/worktree-path tree :execution/capsule-workdir tree))
 
 (defn ^{:stratum 0} split-by-base
-  "LINES as {:kept [..] :excused [..]}, in order. A line KEY-OF reads as a
-   finding is excused while BASE-COUNTS ({key n}) has some of its key
-   left; every other line is kept."
+  "LINES as {:kept [..] :excused [..]}, in order. A line is excused while
+   BASE-COUNTS ({key n}) has some of its KEY-OF key left; every other line
+   is kept."
   [key-of base-counts lines]
   (dissoc (reduce (fn [acc line]
                     (let [k (key-of line)]
@@ -89,7 +91,7 @@
 (defn- ^{:stratum 0} base-warning
   [linter files lines]
   (let [id      (get linter :id)
-        output  (str/join "\n" lines)
+        output  (finding/cut finding/max-output-chars (str/join "\n" lines))
         message (messages/t :lint/base-findings {:linter (name id) :output output})]
     {:type    :lint-base-findings
      :linter  id
@@ -97,9 +99,11 @@
      :message message}))
 
 (defn- ^{:stratum 0} base-noted
-  "ERROR with the base's own finding LINES after its output."
+  "ERROR with the base's own finding LINES after its output, cut to what
+   the per-denial limit leaves after ERROR's message."
   [error lines]
-  (let [output (str/join "\n" lines)]
+  (let [room   (max 0 (- finding/max-output-chars (count (get error :message))))
+        output (finding/cut room (str/join "\n" lines))]
     (update error :message str "\n\n" (messages/t :lint/base-had {:output output}))))
 
 (defn ^{:stratum 0} base-finding?
@@ -115,18 +119,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} finding-like?
-  "True when LINE reads as a finding on any path."
-  [line]
-  (some? (re-matches finding-line line)))
-
-(defn ^{:stratum 1} finding-key
-  "LINE as [path message] when it is a finding on one of the PRINTED
-   paths, else nil."
+(defn ^{:stratum 1} line-key
+  "LINE as the head and base runs compare it: [path message] when it is a
+   finding on one of the PRINTED paths, else the line with each run of
+   digits as N, so a summary's timing and counts do not tell runs apart."
   [printed line]
-  (when-let [[_ path message] (re-matches finding-line line)]
-    (when (contains? printed path)
-      [path message])))
+  (let [[_ path message] (re-matches finding-line line)]
+    (if (contains? printed path)
+      [path message]
+      (str/replace line #"\d+" "N"))))
 
 (defn ^{:stratum 1} export!
   "BASE's tree, written where CTX's checkout is, as {:dir d :tree t}: T
@@ -137,15 +138,15 @@
     (when (str/starts-with? dir "/")
       {:dir dir :tree (str dir "/tree")})))
 
-(defn- ^{:stratum 1} base-findings
-  "The finding lines (by KEY-OF) LINTER reports over BASE-FILES in the
-   base tree that EXPORT (a delay) holds, or nil when there is none or
-   that run did not end on its own."
-  [ctx export linter key-of base-files]
+(defn- ^{:stratum 1} base-output
+  "The lines LINTER prints over BASE-FILES in the base tree that EXPORT
+   (a delay) holds, or nil when there is none or that run did not end on
+   its own."
+  [ctx export linter base-files]
   (when-let [tree (and (seq base-files) (get @export :tree))]
     (let [run (command/run-linter (tree-ctx ctx tree) linter base-files)]
       (when (= :exited (get run :outcome))
-        (filterv key-of (output-lines run))))))
+        (vec (output-lines run))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -163,26 +164,30 @@
 
 (defn ^{:stratum 2} outcome
   "The gate entry for LINTER's failed RUN over FILES, given EXPORT, a
-   delay of the base tree (`with-base-tree`). A warning when the base
-   reports every finding, at least as often, over the files BASE has,
-   and no other line reads as a finding; else an error showing the
-   findings the base lacks, then the base's own. A run that did not end
-   on its own keeps every finding."
+   delay of the base tree (`with-base-tree`). The linter runs again over
+   the FILES that BASE holds as regular files. A warning when that run
+   reports each of RUN's findings at least as often and printed each of
+   its other lines; else an error showing what the base lacks, then the
+   base's own findings. A run that did not end on its own keeps every
+   line."
   [ctx base export linter files run]
-  (let [key-of     (partial finding-key (printed-paths files))
+  (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
-        head-keys  (when (= :exited (get run :outcome)) (keep key-of lines))
-        base-files (when (seq head-keys) (filterv (partial base-has? ctx base) files))
-        base-lines (base-findings ctx export linter key-of base-files)
-        {:keys [kept excused]} (split-by-base key-of (frequencies (map key-of base-lines)) lines)]
+        findings?  (and (= :exited (get run :outcome)) (some (comp vector? head-key) lines))
+        base-files (when findings? (filterv (partial base-has? ctx base) files))
+        base-key   (partial line-key (printed-paths base-files))
+        base-lines (base-output ctx export linter base-files)
+        base-found (filterv (comp vector? base-key) base-lines)
+        printed?   (set (remove vector? (map base-key base-lines)))
+        {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
-      (and (seq excused) (not-any? finding-like? kept)) (base-warning linter files excused)
-      (seq base-lines) (base-noted (finding/run-error linter files (kept-run run kept)) base-lines)
+      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files excused)
+      (seq base-found) (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
       :else (finding/run-error linter files run))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (split-by-base (partial finding-key #{"src/a.clj"})
+  (split-by-base (partial line-key #{"src/a.clj"})
                  {["src/a.clj" "SL003 file uses 4 distinct layers (max 3)"] 1}
                  ["src/a.clj:40:1: SL003 file uses 4 distinct layers (max 3)"])
   :leave-this-here)

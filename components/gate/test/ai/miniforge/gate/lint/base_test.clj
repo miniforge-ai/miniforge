@@ -33,8 +33,8 @@
   "SL003 file uses 4 distinct layers (max 3)")
 
 (def ^{:stratum 0} key-of
-  "Finding keys for the one file src/a.clj and its `./` form."
-  (partial base/finding-key #{"src/a.clj" "./src/a.clj"}))
+  "Line keys for a run over the one file src/a.clj and its `./` form."
+  (partial base/line-key #{"src/a.clj" "./src/a.clj"}))
 
 (def ^{:stratum 0} unreadable-commit
   "A full-length commit id no fixture repo holds."
@@ -66,17 +66,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} finding-key-reads-path-and-message-test
+(deftest ^{:stratum 1} line-key-reads-path-and-message-test
   (testing "given path:line:column: message → [path message], position left out"
     (is (= ["src/a.clj" sl003] (key-of (str "src/a.clj:40:1: " sl003))))
     (is (= ["src/a.clj" sl003] (key-of (str "src/a.clj:7: " sl003)))))
   (testing "given the ./ form a linter prints for an option-like name → its own key"
     (is (= ["./src/a.clj" sl003] (key-of (str "./src/a.clj:40:1: " sl003)))))
-  (testing "given a finding on a file the linter was not given → nil"
-    (is (nil? (key-of (str "src/b.clj:40:1: " sl003)))))
-  (testing "given a summary or explanation line → nil"
-    (is (nil? (key-of "linting took 12ms, errors: 2, warnings: 0")))
-    (is (nil? (key-of "Error: Stratified-design findings remain after autofix.")))))
+  (testing "given a finding on a file the linter was not given → the line, numbers as N"
+    (is (= "src/b.clj:N:N: SLN file uses N distinct layers (max N)"
+           (key-of (str "src/b.clj:40:1: " sl003)))))
+  (testing "given a summary or explanation line → the line, numbers as N"
+    (is (= "linting took Nms, errors: N, warnings: N" (key-of "linting took 12ms, errors: 2, warnings: 0")))
+    (is (= "Error: Stratified-design findings remain after autofix."
+           (key-of "Error: Stratified-design findings remain after autofix.")))))
 
 (deftest ^{:stratum 1} split-by-base-excuses-each-base-finding-once-test
   (let [lines  ["Error: findings remain"

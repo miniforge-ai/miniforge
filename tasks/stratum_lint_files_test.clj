@@ -168,6 +168,8 @@
               (str "lint:stratum-files on a fixable file should exit 0; file: " path))
           (is (not (str/includes? out (msg/t :stratum/findings-remain)))
               "a check that passes prints no findings explanation")
+          (is (not (str/includes? out "rewrote"))
+              "a fix that succeeds prints nothing the :lint gate would compare")
           (is (str/includes? fixed-content "^{:stratum")
               (str "fixed file should contain ^{:stratum metadata; got:\n" fixed-content)))
         (finally
