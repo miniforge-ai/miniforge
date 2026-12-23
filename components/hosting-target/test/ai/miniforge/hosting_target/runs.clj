@@ -32,25 +32,38 @@
   (-> (group-by :criterion/status (filter #(= need (namespace (:criterion/id %))) (vals rows)))
       (update-vals #(set (map (comp name :criterion/id) %)))))
 
+(defn- ^{:stratum 0} adapter-entry
+  "A target file's entry for an adapter: its name, and its settings when
+   given."
+  [[adapter settings]]
+  (cond-> {:adapter/name adapter} settings (assoc :adapter/settings settings)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exit-code!
-  "Run the suite on `file`, its report under `out-dir` and what it prints
-   to `*err*` in `err`: the exit code."
-  [file out-dir err]
-  (binding [*err* err]
-    (sut/qualify! ["bb" "qualify" file] {:out-dir out-dir :build-fn (constantly build)})))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} run
+(defn ^{:stratum 1} run
   "Run the suite on the target file `file`: its `:exit` code, the `:rows`
    of its report by criterion, the whole `:report`, and the text it
    printed as `:out` and `:err`."
   [file directory]
-  (let [out-dir (str (fs/path directory "reports"))
+  (let [options {:out-dir (str (fs/path directory "reports")) :build-fn (constantly build)}
         err (java.io.StringWriter.)
         exit (promise)
-        out (with-out-str (deliver exit (exit-code! file out-dir err)))
+        out (with-out-str (deliver exit (binding [*err* err] (sut/qualify! ["bb" "qualify" file] options))))
         report (report-in directory)]
     {:exit @exit :report report :out out :err (str err) :rows (by-criterion report)}))
+
+(defn ^{:stratum 1} target
+  "The text of a target file with `adapters`, each a name and settings."
+  [adapters]
+  (let [entries (update-vals adapters adapter-entry)]
+    (pr-str {:target/id :owned :target/adapters entries})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-text
+  "Run the suite on a target file that holds `text`."
+  [text]
+  (fs/with-temp-dir [directory {}]
+    (let [file (str (fs/path directory "target.edn"))]
+      (spit file text)
+      (run file directory))))

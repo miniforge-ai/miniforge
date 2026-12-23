@@ -59,13 +59,15 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
 
 ## Testing Plan
 
-1. `hosting-target`: 6 tests. They cover an owner's adapters, each in an empty directory of its
-   own, a target that lets a key be exported, and adapters that throw or fail an assertion when opened. They also cover
-   target files that cannot be used. A canary secret appears in no report. Giving every
-   need the same directory again fails the owner test.
-2. The `qualification` project: the local target's run. It syncs real key files to disk,
-   which takes over 100 ms, so it is a project test, not a component test (rule 310). A
-   `development/test` test pins that `bb test:integration` finds it.
+1. `hosting-target`: 2 tests. Target files that cannot be used run nothing, and each
+   need's fixture reports the checks it declares.
+2. The `qualification` project: 5 tests that run the suite on a target. They sync real
+   files to disk, which takes over 100 ms, so they are project tests, not component tests
+   (rule 310). They cover the local target, an owner's adapters, each in an empty directory
+   of its own, a target that lets a key be exported, and adapters that throw or fail an
+   assertion when opened. A canary secret appears in no report. Giving every need the same
+   directory again fails the owner test. A `development/test` test pins that
+   `bb test:integration` finds them.
 3. `bb-qualify`: a gate that takes an argument, with the right number, too few and too
    many.
 4. 28 mutations of the suite's source; 27 caught. The survivor changes the command that
