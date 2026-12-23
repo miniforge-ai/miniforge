@@ -21,6 +21,7 @@
    in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
+            [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -36,18 +37,19 @@
 (defn- ^{:stratum 0} collect-inputs
   "What the stages upstream of `stage-def` produced: the :records, in the
    order the stage lists those stages, and the same records by stage name
-   under :datasets. Stages spawned by different parents may share a name, and
-   then share a dataset."
-  [stage-def stage-map stage-outputs]
+   under :datasets; and the records that their rules rejected. Stages
+   spawned by different parents may share a name, and then share a dataset."
+  [stage-def stage-map stage-outputs stage-runs]
   (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
                        :let   [records (get stage-outputs dep-id)]
                        :when  records]
                    [(get-in stage-map [dep-id :stage/name]) records])]
-    {:datasets (reduce (fn [datasets [stage-name records]]
-                         (update datasets stage-name (fnil into []) records))
-                       {}
-                       produced)
-     :records  (into [] (mapcat second) produced)}))
+    {:datasets           (reduce (fn [datasets [stage-name records]]
+                                   (update datasets stage-name (fnil into []) records))
+                                 {}
+                                 produced)
+     :records            (into [] (mapcat second) produced)
+     :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
 
 (defn- ^{:stratum 0} naming-publishers
   "`context` with the names of the publish stages in `stage-map`, when
@@ -82,7 +84,7 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs)
+        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
         result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 
@@ -103,4 +105,4 @@
      new-stage-map]))
 
 (comment
-  (collect-inputs {:stage/dependencies []} {} {}))
+  (collect-inputs {:stage/dependencies []} {} {} []))

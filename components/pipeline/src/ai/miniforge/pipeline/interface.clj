@@ -41,7 +41,8 @@
    Required: :pipeline/name, :pipeline/version, :pipeline/stages, :pipeline/mode,
              :pipeline/input-datasets, :pipeline/output-datasets
    Optional: :pipeline/record-id, the field, or the vector of fields, that
-             identifies a record
+             identifies a record; :pipeline/publication, :require-complete
+             (the default) or :allow-partial, which needs a record id
    Returns {:success? true :pipeline ...} or {:success? false :errors [...]}"
   [opts]
   (core/create-pipeline opts))

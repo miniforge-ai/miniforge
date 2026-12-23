@@ -29,7 +29,7 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 0} run-statuses-test
   (testing "N3 §2.4 run statuses"
-    (is (= #{:pending :executing :completed :failed :cancelled}
+    (is (= #{:pending :executing :completed :partial :failed :cancelled}
            runner/run-statuses))))
 
 ;; ---------------------------------------------------------------------------

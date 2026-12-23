@@ -122,9 +122,10 @@ receipt for each id:
 `ai.miniforge.connector.interface` has `receipt` and `publish-result` to build
 the answer, and `acknowledge-all` for a sink that writes every record or none.
 
-The stage completes only when every record is acknowledged. Otherwise it
-fails, and so does the run. Its stage run lists every record under
-`:publish/deliveries` as `:delivered`, `:failed` or `:unknown`:
+The stage completes only when every record is acknowledged, unless the
+pipeline allows partial publication. Otherwise it fails, and so does the run.
+Its stage run lists every record under `:publish/deliveries` as `:delivered`,
+`:failed` or `:unknown`:
 
 1. With one receipt per record, each delivery follows its receipt, and the
    stage's `:error-kind` is `:delivery`.
@@ -196,3 +197,21 @@ one cannot be listed; the stage's error says how many there were.
 
 Without a declaration each stage names its records by position. A position does
 not hold from one stage to the next, so the run lists no outcomes.
+
+## Publishing while records are left out
+
+`:pipeline/publication` says whether a run may publish while it leaves records
+out:
+
+| Policy | A rule rejected a record | Some records were not delivered |
+|--------|--------------------------|---------------------------------|
+| `:require-complete`, the default | The publish stages after that rule fail before they open their sink | The run fails |
+| `:allow-partial` | The accepted records are published and the run ends `:partial`. With none left to publish, the stage fails and its sink is not opened | The run ends `:partial`, or fails when nothing was delivered |
+
+`:allow-partial` needs a `:pipeline/record-id`. The run's record outcomes then
+name each record that was left out, and why.
+
+An incremental pipeline keeps its previous cursor when a delivery failed or is
+unknown, so the next run reads those records again. It also publishes again
+the records that were delivered, so its sink should overwrite by id. A run
+that rejected some records and delivered the rest moves its cursor on.

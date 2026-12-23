@@ -25,6 +25,10 @@
   "Stage {name}: {count} record(s) have no value for the pipeline's record id, {field}"
   :run/record-id-repeated
   "Stage {name}: {count} value(s) of the pipeline's record id, {field}, name more than one record"
+  :run/nothing-left-to-publish
+  "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
+  :run/publication-refused
+  "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"
 
   ;; Spawn decisions (spawn.clj)

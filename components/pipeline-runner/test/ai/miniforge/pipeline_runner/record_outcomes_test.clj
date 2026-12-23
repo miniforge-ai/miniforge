@@ -20,7 +20,7 @@
    what the quality rules said and what each publish stage did with it."
   (:require
    [ai.miniforge.pipeline-runner.record-fixtures
-    :refer [checked-stages quality-pack run sink stage unreachable-sink]]
+    :refer [allow-partial checked-stages quality-pack run sink stage unreachable-sink]]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -134,7 +134,7 @@
   (testing "one record rejected and the sink answering three ways → each record's own outcome, in order"
     (let [records  [{:id "a"} {:id "b" :ok? false} {:id "c"} {:id "d"}]
           outcomes (:pipeline-run/record-outcomes
-                    (run {:pipeline/record-id :id} checked-stages records (sink-answering {"c" :failed "d" :unknown})))]
+                    (run allow-partial checked-stages records (sink-answering {"c" :failed "d" :unknown})))]
       (is (= [{:record/id "a" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :delivered}}
               {:record/id "b" :record/processing :processed :record/verdict :rejected
@@ -156,7 +156,7 @@
              (:pipeline-run/record-outcomes finished)))))
   (testing "the sink cannot be reached → no delivery was attempted, not an unknown one"
     (let [outcomes (:pipeline-run/record-outcomes
-                    (run {:pipeline/record-id :id} checked-stages [{:id "a"} {:id "b" :ok? false}] (unreachable-sink)))]
+                    (run allow-partial checked-stages [{:id "a"} {:id "b" :ok? false}] (unreachable-sink)))]
       (is (= {"a" {"Publish" :not-attempted} "b" {}} (column :record/deliveries outcomes)))
       (is (= {"a" :accepted "b" :rejected} (column :record/verdict outcomes))))))
 

@@ -22,6 +22,7 @@
             [ai.miniforge.pipeline-runner.core :as core]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
             [ai.miniforge.pipeline-runner.scheduler
@@ -94,7 +95,8 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed."
+   stage ends :failed; a run that left records out, as its publication
+   policy allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -107,11 +109,17 @@
         run-atom     (dag/create-run-atom
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
+        policy       (publication/policy pipeline-def)
+        dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
-        (run-pipeline-dag run-atom stage-map connectors (assoc context :pipeline/record-id record-id))
+        (run-pipeline-dag run-atom stage-map connectors dag-context)
+        outcomes     (outcomes-by-record record-id dag-result)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
-        status       (cond cancelled? :cancelled failed? :failed :else :completed)
+        status       (cond
+                       cancelled? :cancelled
+                       failed?    :failed
+                       :else      (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
         message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
@@ -119,7 +127,7 @@
                              :pipeline-run/connector-cursors cursors
                              :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
                              :pipeline-run/completed-at      (Instant/now)}
-                            (outcomes-by-record record-id dag-result))]
+                            outcomes)]
     (if failed?
       (schema/failure :pipeline-run
                       (msg/t message-key {:name (:stage/name stopped)})
@@ -142,6 +150,8 @@
    :pipeline/record-id: a field, or a vector of fields, whose values differ
    from record to record. Its run then lists what became of each record under
    :pipeline-run/record-outcomes; see `record-outcomes/record-outcomes`.
+   Under :pipeline/publication it says whether a run may leave records out;
+   see `publication`.
 
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)

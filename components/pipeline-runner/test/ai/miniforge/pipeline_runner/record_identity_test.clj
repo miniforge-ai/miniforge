@@ -87,7 +87,8 @@
 
 (defn- ^{:stratum 1} run-pipeline
   "Run ingest → validate → publish on the `records` a source gives, in a
-   pipeline that declares `record-id`. Returns [pipeline-run published-ids]."
+   pipeline that declares `record-id` and publishes what its rules let
+   through. Returns [pipeline-run published-ids]."
   [record-id records]
   (let [published         (atom [])
         [extracted valid] [(random-uuid) (random-uuid)]
@@ -100,6 +101,7 @@
                             :pipeline/version         "1.0.0"
                             :pipeline/mode            :full-refresh
                             :pipeline/record-id       record-id
+                            :pipeline/publication     :allow-partial
                             :pipeline/stages          [ingest validate (wired (stage :publish {}) validate valid nil)]
                             :pipeline/input-datasets  []
                             :pipeline/output-datasets []}
@@ -113,7 +115,7 @@
   (testing "ingest → validate → publish under :id → the rejection and the sink use the records' own ids"
     (let [[run published] (run-pipeline :id [{:id "a" :ok? true} {:id "b" :ok? false} {:id "c" :ok? true}])
           [_ validate publish] (:pipeline-run/stage-runs run)]
-      (is (= :completed (:pipeline-run/status run)))
+      (is (= :partial (:pipeline-run/status run)))
       (is (= [{:record/id "b" :rule/ids [:must-be-ok]}] (:quality/rejections validate)))
       (is (= [["a" "c"]] published))
       (is (= ["a" "c"] (map :record/id (:publish/deliveries publish))))))
