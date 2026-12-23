@@ -55,15 +55,17 @@
 
 (defn- ^{:stratum 0} finding-or-tool-error
   "The exit code to report for a nonzero stratum-lint `exit`: 1 stays 1
-   (findings, or in --fix mode a file --fix cannot resolve); anything else
-   becomes 2. 1 does not prove findings: the Clojure CLI also exits 1 when
-   it cannot build the classpath, as when the pinned repository cannot be
-   fetched, and only the printed output tells the two apart. A local, not
-   a def: a same-file def would push this function, and the chain above
-   it, one layer up."
+   (findings, or in --fix mode a file --fix cannot resolve), and so does
+   128 or more, the exit of a run a signal ended, such as an out-of-memory
+   kill, so the `:lint` gate reads it as a run that did not end on its
+   own; anything else becomes 2. 1 does not prove findings: the Clojure
+   CLI also exits 1 when it cannot build the classpath, as when the pinned
+   repository cannot be fetched, and only the printed output tells the
+   two apart. A local, not a def: a same-file def would push this
+   function, and the chain above it, one layer up."
   [exit]
   (let [tool-error-exit-code 2]
-    (if (= 1 exit) 1 tool-error-exit-code)))
+    (if (or (= 1 exit) (<= 128 exit)) exit tool-error-exit-code)))
 
 (defn ^{:stratum 0} restage!
   "Re-stage `files` after autofix; fails the commit if `git add` itself
@@ -96,8 +98,9 @@
    mode: 0 covers \"already clean\" and \"successfully fixed\"; 1 is
    reserved for what --fix genuinely cannot resolve on its own (a parse
    failure, or a same-file reference cycle) and exits 1 here, for a human
-   or the implementer to look at. Any other exit becomes 2. The Clojure
-   CLI's own failures also exit 1 (see `finding-or-tool-error`).
+   or the implementer to look at. A signal's exit, 128 or more, is kept,
+   and any other exit becomes 2. The Clojure CLI's own failures also exit
+   1 (see `finding-or-tool-error`).
 
    With QUIET-SUCCESS?, a fix that exits 0 prints nothing. The `:lint`
    gate's entry point (`lint-files!`) passes true: the gate compares a
@@ -117,15 +120,19 @@
   "Plain check over `files` for `lint-files!`: prints stratum-lint's
    output, under the same explanation `post-fix-lint!` gives when
    stratum-lint exits 1 with findings printed, then exits 1 when
-   stratum-lint exits 1 (findings remain, or the Clojure CLI failed) and
-   2 on any other nonzero exit. The `:lint` gate hands this output to the
-   implementer as its repair instruction."
+   stratum-lint exits 1 (findings remain, or the Clojure CLI failed). On
+   any other nonzero exit it prints that the check could not run, then
+   exits with a signal's exit (128 or more) as it is and 2 otherwise. The
+   `:lint` gate hands this output to the implementer as its repair
+   instruction."
   [files]
   (let [{:keys [exit out err]} (stratum-lint-subprocess :check files)]
     (when (and (= 1 exit) (not (str/blank? out)))
       (println (msg/t :severity/error) (msg/t :stratum/findings-remain)))
     (when-not (str/blank? out) (println out))
     (when-not (str/blank? err) (binding [*out* *err*] (println err)))
+    (when-not (contains? #{0 1} exit)
+      (println (msg/t :severity/error) (msg/t :stratum/post-fix-check-failed {:exit exit})))
     (when-not (zero? exit)
       (System/exit (finding-or-tool-error exit)))))
 
@@ -179,7 +186,8 @@
    the explicit `files`, printing the fix step's output only when it
    fails. Exits 0 when they are clean or fully fixed, 1
    when findings remain (printed as path:line:col: SLnnn) or --fix cannot
-   resolve a file, and 2 when stratum-lint itself fails. With no files it
+   resolve a file, 2 when stratum-lint itself fails, and 128 plus the
+   signal when a signal ended stratum-lint. With no files it
    runs nothing and exits 0. Rewrites only the given files; never stages
    or commits."
   [files]

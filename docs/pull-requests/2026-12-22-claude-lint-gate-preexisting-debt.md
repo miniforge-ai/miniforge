@@ -41,7 +41,7 @@ that rule in the previous two PRs. This PR gives the lint gate the same rule.
 | `gate/lint/check.clj` | `linter-entry` replaces `linter-error`. A failing run goes to `lint.base/outcome`. `declared-result` shares one base export across the linters and returns the warnings beside the errors. |
 | `gate/lint/finding.clj` | `cut`, the per-denial output limit, is public, so the warning and the base's findings in a denial are cut the same way. |
 | `gate/messages/en-US.edn` | `:lint/base-findings` (the warning) and `:lint/base-had` (the base's findings in a denial). |
-| `tasks/stratum.clj` | `bb lint:stratum-files`, the gate's stratum-lint command, prints the fix step's output only when the fix fails. A successful fix printed `rewrote <path>`, which the base run would not print. |
+| `tasks/stratum.clj` | `bb lint:stratum-files`, the gate's stratum-lint command, prints the fix step's output only when the fix fails. A successful fix printed `rewrote <path>`, which the base run would not print. When a signal ends stratum-lint it now exits with that signal's code rather than the tool-error code 2, so the gate sees a run that did not end on its own; on any tool failure the check also says it could not run. |
 
 How the base is read:
 
@@ -76,7 +76,8 @@ What still denies:
 - a linter run that timed out or did not end on its own, on either side,
   including one a signal ended, such as an out-of-memory kill: a process
   killed that way exits 128 plus the signal, after printing only part of
-  its output;
+  its output. `bb lint:stratum-files` keeps that exit for the stratum-lint
+  process it runs, so a kill there denies too;
 - a failure that prints no finding at all.
 
 Known limits:
@@ -139,7 +140,11 @@ Known limits:
   comparing a run a signal ended.
 - `tasks/stratum_lint_files_test` (`bb test:stratum-lint-files`, not run in
   CI): a fix that succeeds prints no `rewrote` line. It fails when the
-  gate's entry point prints the fix step's output.
+  gate's entry point prints the fix step's output. A stratum-lint check
+  that SIGKILL ends after printing a finding exits 137 and says the check
+  could not run. A stand-in `bb` on `PATH` plays stratum-lint. That test
+  fails when the wrapper maps the signal to exit 2, and when it leaves the
+  line out.
 - Both test namespaces build real git repos, like the other `:lint` gate
   tests beside them, so they sit with the component's git tests rather than
   under `projects/` (dewey 310 places tests over 100 ms there).
