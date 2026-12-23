@@ -1,86 +1,57 @@
-;; Reliability Nines — RN-03: Reliability Metric Events
+;; Reliability Nines — RN-03: Reliability and repo-index event shapes
 ;; Tier 1 (Foundation) — no dependencies
-;; Blocks: RN-05, RN-07, RN-16
+;; Blocks: RN-03b, RN-05, RN-07, RN-16
 
-{:spec/title "RN-03: Conform reliability and repo-index events to N3 §3.17 and §3.18"
- :version "2.1.0"
+{:spec/title "RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18"
+ :version "2.2.0"
  :type :enhancement
 
  :spec/description
- "Close the gaps between event-stream's reliability and repo-index events and
-  N3 §3.17 and §3.18, and make the existing emitters of the reliability events
-  supply what the conformed schemas require.
+ "Close the gaps between event-stream's reliability and repo-index event
+  schemas and N3 §3.17 and §3.18. The schemas, constructors and registry
+  entries for the four reliability events exist on main with the N3 field
+  names; this spec changes them and does not add them again.
+  :deployment/id on the reliability events is RN-03b's work.
 
-  Already on main, and not to be redone:
-  - Malli schemas, constructors and registry entries for the four reliability
-    events (reliability/sli-computed, reliability/slo-breach,
-    reliability/error-budget-update, reliability/degradation-mode-changed),
-    with the N3 §3.17 field names except :deployment/id, and their tests in
-    reliability_schema_test.clj.
-  - scope_catalog.clj maps the four reliability event types to the
-    :deployment scope, and repo-index/quality-computed and
-    repo-index/canary-failed to the :repo scope; scope_policy_test.clj covers
-    both scopes.
+  1. Value sets. N3 §3.17 restricts :sli/window and :budget/window to :1h,
+     :7d and :30d, :budget/tier to :standard and :critical, and
+     :degradation/from and :degradation/to to :nominal, :degraded and
+     :safe-mode. Main's schemas accept any keyword there.
+     reliability_schema_test.clj builds sli-computed, error-budget-update and
+     degradation-mode-changed events with :rolling-1h, :rolling-5m,
+     :rolling-30d and :normal; change those to N3 values. N3 gives
+     :slo/window and :slo/tier no value set, so slo-breach keeps any keyword
+     for them. The reliability component's emitters already use N3 values.
 
-  What remains:
+  2. Numeric types. N3 §3.17 types :sli/value, :slo/target, :slo/actual,
+     :budget/remaining and :budget/burn-rate as double; main's schemas take
+     any number. The schemas take doubles only, and the constructors coerce
+     these fields with double, so a caller that passes a long still emits a
+     valid event.
 
-  1. :deployment/id on the reliability events. N3 §3.17 marks :deployment/id
-     (string) REQUIRED on all four. None of their schemas has it, and their
-     constructors do not take it. The constructors live in core.clj and are
-     exposed through interface/events.clj and interface.clj.
-
-     These events have live emitters on main, and each must pass the id:
-     - components/reliability engine.clj compute-cycle! publishes
-       sli-computed, slo-breach and error-budget-update.
-     - components/reliability degradation.clj publish-transition! publishes
-       degradation-mode-changed.
-     - components/agent meta/loop.clj create-meta-loop-context creates both
-       through reliability/create-engine and
-       reliability/create-degradation-manager, and the CLI's
-       workflow_runner/control.clj create-meta-loop-ctx! and
-       opsv_control.clj call it.
-     Their tests call these emitters: the reliability component's
-     engine_test.clj and degradation_test.clj, the agent's meta loop tests and
-     the CLI's meta_loop_feed_test.clj.
-
-     Where the id comes from: create-engine and create-degradation-manager
-     take :deployment/id in their config and put it on every event they emit.
-     create-meta-loop-context passes the :deployment/id in its config to both.
-     The CLI reads it from the user config file (config.clj
-     default-user-config-path, config.edn in the miniforge home) under
-     :deployment/id. When the key is unset, the
-     CLI generates a random UUID string once, saves it there, and uses the
-     saved value on every later run, so one installation keeps one id.
-
-  2. Value domains on the reliability events. N3 §3.17 restricts
-     :sli/window and :budget/window to :1h, :7d and :30d, :budget/tier to
-     :standard and :critical, and :degradation/from and :degradation/to to
-     :nominal, :degraded and :safe-mode. Main's schemas accept any keyword,
-     and reliability_schema_test.clj builds events with :rolling-1h,
-     :rolling-5m, :rolling-30d and :normal, which N3 does not allow. The
-     reliability component already uses the N3 values.
-
-  3. repo-index/quality-computed. N3 §3.18 requires it. Main instead has
-     repo-index/quality-measured, with :index/id and :index/* fields where
-     N3 has :repo/id, :revision/commit-sha and :quality/*. Replace it: the
+  3. repo-index/quality-computed (N3 §3.18) replaces main's
+     repo-index/quality-measured, which has :index/id and :index/* fields
+     where N3 has :repo/id, :revision/commit-sha and :quality/*. The
      RepoIndexQualityMeasured schema, the repo-index-quality-measured
-     constructor and its interface re-exports, its registry entry, its
-     message key in messages/en-US.edn and its default-event-privacy entry in
-     schema.clj all become quality-computed with the N3 §3.18 fields. Nothing
-     emits quality-measured on main.
+     constructor and its re-exports in interface.clj and interface/events.clj,
+     its event-type-registry.edn entry, its message key in messages/en-US.edn
+     and its default-event-privacy entry in schema.clj all become
+     quality-computed with the N3 §3.18 fields. Nothing emits
+     quality-measured on main.
 
-  4. repo-index/canary-failed. N3 §3.18 requires it, and main has no such
-     event. Add its schema, constructor, interface re-exports, registry entry,
-     message key and default-event-privacy entry with the N3 §3.18 fields.
+  4. repo-index/canary-failed (N3 §3.18) does not exist on main. Add its
+     schema, constructor, re-exports, registry entry, message key and
+     default-event-privacy entry.
 
-  5. repo-index/coverage-changed. Main has it; N3 does not define it, and
-     nothing emits it. Remove its schema, constructor, interface re-exports,
-     registry entry, message key and default-event-privacy entry.
+  5. repo-index/coverage-changed exists on main, N3 does not define it, and
+     nothing emits it. Remove its schema, constructor, re-exports, registry
+     entry, message key and default-event-privacy entry.
 
-  6. N3 Annex A.1. Its two repo-index rows record the quality-measured and
-     coverage-changed divergences. Remove both once items 3 to 5 land.
+  6. N3 Annex A.1 has two repo-index rows for the quality-measured and
+     coverage-changed divergences. Remove both.
 
-  Emission beyond the existing emitters in item 1 is RN-16's work."
+  scope_catalog.clj already maps quality-computed and canary-failed to the
+  :repo scope. Emitting the repo-index events is RN-16's work."
 
  :spec/intent
  {:type :feature
@@ -90,58 +61,50 @@
           "components/event-stream/src/ai/miniforge/event_stream/interface/events.clj"
           "components/event-stream/resources/config/event-stream/"
           "components/event-stream/test/ai/miniforge/event_stream/"
-          "components/reliability/src/ai/miniforge/reliability/"
-          "components/reliability/test/ai/miniforge/reliability/"
-          "components/agent/src/ai/miniforge/agent/meta/loop.clj"
-          "components/agent/test/ai/miniforge/agent/meta/"
-          "bases/cli/src/ai/miniforge/cli/config.clj"
-          "bases/cli/src/ai/miniforge/cli/workflow_runner/control.clj"
-          "bases/cli/src/ai/miniforge/cli/workflow_runner/opsv_control.clj"
-          "bases/cli/test/ai/miniforge/cli/"
           "specs/normative/N3-event-stream.md"]}
 
  :normative-refs
  {:primary "N3 §3.17 — Reliability Metric Events"
-  :secondary ["N3 §2.3 — Scope keys"
-              "N3 §3.18 — Repository Intelligence Events"
+  :secondary ["N3 §3.18 — Repository Intelligence Events"
               "N3 Annex A.1 — Name Divergences"]}
 
  :gap-analysis-ref "gap-analysis-reliability-nines.md #11, #12"
  :dag/id :rn-03
  :dag/depends-on []
- :dag/blocks [:rn-04 :rn-05 :rn-07 :rn-16]
+ :dag/blocks [:rn-03b :rn-05 :rn-07 :rn-16]
 
  :spec/constraints
  ["Follow event-stream's existing schema, constructor and registry patterns"
   "Every event keeps the standard envelope fields (:event/id, :event/type, :event/timestamp, :event/version, :event/sequence-number, :message)"
-  "Field names, types and REQUIRED/OPTIONAL markings follow N3 §3.17 and §3.18 exactly"
-  "with-identity adds an optional :repo/id; a schema that requires :repo/id must not also take it from with-identity, because Malli rejects a map schema with the same key twice"
-  "No emitter may send a reliability event without a non-nil :deployment/id (N3 §2.3)"]
+  "Field names, types and REQUIRED/OPTIONAL markings follow N3 §3.17 and §3.18, except :deployment/id, which RN-03b adds"
+  "with-identity adds an optional :repo/id; a schema that requires :repo/id must not also take it from with-identity, because Malli rejects a map schema with the same key twice"]
 
  :spec/acceptance-criteria
- ["Each of the four reliability event schemas rejects an event without :deployment/id"
-  "Each of the four reliability event schemas accepts an event with a string :deployment/id"
-  "The four reliability event schemas reject a :sli/window, :budget/window, :budget/tier, :degradation/from or :degradation/to value outside the N3 §3.17 set"
-  "reliability_schema_test.clj builds its events with N3 §3.17 window, tier and mode values only"
-  "Each of the four reliability event constructors puts the :deployment/id it is given on the event, and the event validates against its schema"
-  "An engine created by create-engine with a :deployment/id in its config emits sli-computed, slo-breach and error-budget-update events that carry that id and validate against their schemas"
-  "A degradation manager created by create-degradation-manager with a :deployment/id in its config emits degradation-mode-changed events that carry that id and validate against their schema"
-  "The CLI's meta-loop context emits with the :deployment/id set in the user config"
-  "With no :deployment/id in the user config, a first meta-loop context creation saves a generated id that a second creation uses"
-  "A repo-index/quality-computed schema validates an event with :repo/id and :revision/commit-sha (strings), :quality/freshness-lag-ms (long) and :quality/coverage-score (double from 0.0 to 1.0), and rejects one missing any of them"
-  "The repo-index-quality-computed constructor's output validates against that schema"
-  "A repo-index/canary-failed schema validates an event with :repo/id and :revision/commit-sha (strings), :canary/expected-recall and :canary/actual-recall (doubles), and rejects one missing any of them"
-  "The repo-index-canary-failed constructor's output validates against that schema"
-  "event-type-registry.edn lists repo-index/quality-computed and repo-index/canary-failed and lists neither repo-index/quality-measured nor repo-index/coverage-changed"
+ ["The sli-computed schema rejects a :sli/window outside :1h, :7d and :30d"
+  "The error-budget-update schema rejects a :budget/window outside :1h, :7d and :30d"
+  "The error-budget-update schema rejects a :budget/tier outside :standard and :critical"
+  "The degradation-mode-changed schema rejects a :degradation/from or :degradation/to outside :nominal, :degraded and :safe-mode"
+  "reliability_schema_test.clj builds no event with :rolling-1h, :rolling-5m, :rolling-30d or :normal"
+  "The sli-computed, slo-breach and error-budget-update schemas each reject a long in a field N3 §3.17 types as double"
+  "The sli-computed, slo-breach and error-budget-update constructors, each given a long for a field N3 §3.17 types as double, return an event that validates against its schema"
+  "The repo-index/quality-computed schema validates an event with string :repo/id and :revision/commit-sha, a long :quality/freshness-lag-ms and a double :quality/coverage-score from 0.0 to 1.0"
+  "The repo-index/quality-computed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :quality/freshness-lag-ms and :quality/coverage-score"
+  "repo-index-quality-computed, called through the event-stream interface with :quality/symbol-coverage and :quality/search-recall, returns an event that carries both and validates against its schema"
+  "The repo-index/canary-failed schema validates an event with string :repo/id and :revision/commit-sha and double :canary/expected-recall and :canary/actual-recall"
+  "The repo-index/canary-failed schema rejects an event missing any one of :repo/id, :revision/commit-sha, :canary/expected-recall and :canary/actual-recall"
+  "repo-index-canary-failed, called through the event-stream interface with :canary/failed-queries, returns an event that carries them and validates against its schema"
+  "The events repo-index-quality-computed and repo-index-canary-failed return carry a non-blank :message from the event-stream message catalog"
+  "The repo-index event types in event-type-registry.edn are exactly repo-index/quality-computed and repo-index/canary-failed"
   "No schema, constructor, interface re-export, message key or default-event-privacy entry for repo-index/quality-measured or repo-index/coverage-changed remains"
-  "N3 Annex A.1 no longer lists the two repo-index rows"]
+  "N3 Annex A.1 lists no repo-index row"]
 
  :spec/priority
  {:tier :medium
   :axes #{:correctness}
   :theme :reliability-taxonomy
-  :rationale "The reliability engine emits all four reliability events without the :deployment/id N3 requires, and RN-16 emits repo-index events whose N3 schemas do not exist yet."
-  :blocks ["rn-05-degradation-modes.spec.edn"
+  :rationale "RN-16 emits repo-index events whose N3 schemas do not exist yet, and main's reliability schemas accept window, tier, mode and numeric values N3 does not allow."
+  :blocks ["rn-03b-reliability-deployment-id.spec.edn"
+           "rn-05-degradation-modes.spec.edn"
            "rn-07-autonomy-model.spec.edn"
            "rn-16-index-quality.spec.edn"]
   :blocked-by []}
