@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1436 reportable lines, over the 600-line budget; the override
+This PR is 1455 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -115,7 +115,8 @@ and its rationale are in the PR description.
   in `src`, or linked from `src`, fails by either of its paths, also when
   the link is named unlike its target and the file declares another
   namespace than its path names, and so does one written through a link
-  to `src`. Only a file under no
+  to `src`. Written paths that resolve to one file load it once, by the
+  first of them. Only a file under no
   classpath directory's own path costs a walk of the classpath
   directories, following links. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
@@ -326,7 +327,11 @@ and its rationale are in the PR description.
     loads once, too, when `demo.client`, written first, names `demo.once`
     in `(:use [demo.once :as-alias once])`, which loads it; at the prior
     head it loaded twice. Mutation check: treating that `:use` as a
-    `:require`, it loads twice and fails;
+    `:require`, it loads twice and fails. It loads once, too, when
+    written at `shared/once.clj` and through `src/demo/once.clj`, a link
+    to it; at 6c14f5eb it loaded twice. Mutation check: without
+    deduplicating the paths by the file they resolve to, it loads twice
+    and fails;
   - a namespace whose thread writes 1 MiB lines through `*out*` and
     `System/out` without end passes, as does one that sets the roots of
     `*print-dup*` and `*print-readably*` and `set!`s `*assert*`. At the

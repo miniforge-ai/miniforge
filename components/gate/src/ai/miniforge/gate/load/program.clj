@@ -147,9 +147,10 @@
    holds it or a link to it, links resolved: a file below a link in a
    classpath directory, or linked from one, counts, by either path and
    whatever the link's name or the file's ns form, and so does one written
-   through a link to a classpath directory.
-   Only a file under no classpath directory's own path costs a walk of
-   the classpath directories. First come the files whose
+   through a link to a classpath directory. Paths that resolve to one
+   file load it once, by the first of them. Only a file under no
+   classpath directory's own path costs a walk of the classpath
+   directories. First come the files whose
    namespace name the classpath resolves to them, each after the written
    namespaces its ns form loads (an :as-alias alone in :require loads
    none, while :use loads each lib it names): its
@@ -219,6 +220,11 @@
                                                                       Integer/MAX_VALUE visitor)))]
                     (or (boolean (some holds? classpath-dirs))
                         (do (run! walk classpath-dirs) @found))))
+         distinct-files (fn [paths]
+                          (first (reduce (fn [[kept seen] path]
+                                           (let [file (real-path (java.io.File. path))]
+                                             (if (seen file) [kept seen] [(conj kept path) (conj seen file)])))
+                                         [[] #{}] paths)))
          ns-form (fn [path]
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]
@@ -319,7 +325,7 @@
                nil)
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [on-cp (filterv on-cp? targets)
-                                     paths (filter ns-form on-cp)]
+                                     paths (distinct-files (filter ns-form on-cp))]
                                  (run! load-fresh (dependency-order (filter named-here paths)))
                                  (run! (fn [path] (load-fresh path) (clear path (second (ns-form path))))
                                        (remove named-here paths))

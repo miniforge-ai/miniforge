@@ -95,6 +95,11 @@
 
 (def ^{:stratum 0} ^:private once-path "src/demo/once.clj")
 
+(def ^{:stratum 0} ^:private shared-once-path
+  "Outside the classpath, where `once-path` links to in the case that
+   writes demo.once by both paths."
+  "shared/once.clj")
+
 (def ^{:stratum 0} ^:private client-source
   "A namespace that requires demo.once."
   "(ns demo.client\n  (:require [demo.once]))\n")
@@ -557,6 +562,15 @@
                             [(written-file client-path client :create)
                              (written-file once-path once-source :create)])]
       (is (true? (:passed? result)) (-> result :errors first :message))))
+  (testing "given demo.once written at shared/once.clj and through src/demo/once.clj, a link to it → it loads once, and the gate passes"
+    (let [dir (temp-project! {"deps.edn" clojure-version-deps "src/demo/.keep" "" shared-once-path once-source})]
+      (try
+        (fs/create-sym-link (fs/path dir once-path) (fs/path dir shared-once-path))
+        (let [result (gate/check-gate :load {:code/files [(written-file once-path once-source :create)
+                                                          (written-file shared-once-path once-source :create)]}
+                                      {:execution/worktree-path dir})]
+          (is (true? (:passed? result)) (-> result :errors first :message)))
+        (finally (fs/delete-tree dir)))))
   (doseq [[shape source] [["a vector" alias-once-source] ["a prefix list" prefix-alias-once-source]]]
     (testing (str "given demo.once written first, naming demo.client with :as-alias in " shape ", and demo.client requiring it → it loads once, and the gate passes")
       (let [result (check-in! {"deps.edn" clojure-version-deps once-path source client-path client-source}
