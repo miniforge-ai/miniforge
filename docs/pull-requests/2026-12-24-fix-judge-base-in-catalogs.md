@@ -41,7 +41,9 @@ is not its task's.
    `delimiter`. `literal-token` finds strings (honouring escaped quotes),
    character literals (so `\"` opens no string, while a backslash before
    an ellipsis starts none and leaves the ellipsis in the code) and line
-   comments; a comment's text counts as code. A delimiter outside the strings may close
+   comments; a comment's text counts as code. Its string repetition is
+   possessive: a backtracking one overflows the stack on a string some
+   thousands of characters long. A delimiter outside the strings may close
    a collection the judge cut short along with the string, so such a quote
    widens to its top-level form.
 2. `placement/entry-units`: for an EDN data file, the spans of its map
@@ -71,12 +73,13 @@ is not its task's.
    string literals, as the first push did, fails the character-literal
    case; dropping the delimiter check fails the nested-vector case; letting
    a character literal take an ellipsis (`\...`, `\…`) fails both of its
-   cases.
+   cases; a backtracking string repetition overflows the stack on the
+   8,000-character string case.
 4. On the dogfood catalogs, the line-65 finding's place is now `[65 65]`,
    and the third verify failure's finding, on an entry the task left
    alone, is its own entry's lines.
 5. `placement-test`, `edited-forms-test`, `policy-pack-scope-test` and the
-   new integration test pass (71 tests, 299 assertions).
+   new integration test pass (71 tests, 300 assertions).
 
 ## Deployment Plan
 

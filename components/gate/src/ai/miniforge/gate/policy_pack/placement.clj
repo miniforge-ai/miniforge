@@ -66,8 +66,11 @@
    backslash escapes, a backslash outside one starts a character literal,
    so `\\\"` opens no string, and a semicolon outside one starts a comment.
    A backslash before an ellipsis starts none: the ellipsis stays in the
-   code, where `string-elided?` finds it."
-  #"\"(?:[^\"\\]|\\.)*\"|\\(?!\.\.\.|…).|;[^\n]*")
+   code, where `string-elided?` finds it. The string's repetition is
+   possessive, as neither alternative can take its closing quote: a
+   backtracking one overflows the stack on a string some thousands of
+   characters long."
+  #"\"(?:[^\"\\]|\\.)*+\"|\\(?!\.\.\.|…).|;[^\n]*")
 
 (def ^{:stratum 0} ^:private delimiter
   "A bracket, brace or parenthesis. Outside a quote's strings it may open

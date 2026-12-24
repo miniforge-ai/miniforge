@@ -71,6 +71,15 @@
    " \"changed\"]"
    " :b \"base\"}"])
 
+(def ^{:stratum 0} ^:private long-lines
+  "EDN data whose first entry holds an 8,000-character string."
+  [(str "{:a/long \"" (apply str (repeat 8000 "x")) "\"") " :a/two \"Second\"}"])
+
+(def ^{:stratum 0} ^:private long-quote
+  "A quote of the first entry of `long-lines`, cut short inside its
+   string."
+  (str ":a/long \"" (apply str (repeat 8000 "x")) "...\""))
+
 (def ^{:stratum 0} ^:private data-file
   "A path read as EDN data, so that its entries are known."
   "messages.edn")
@@ -176,6 +185,8 @@
         "a backslash before an ellipsis leaves the ellipsis outside the strings")
     (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\… \"done\""}))
         "the same, with an ellipsis character")
+    (is (= [[1 1]] (placement/quote-spans long-lines {:file data-file :current long-quote}))
+        "a string thousands of characters long is read whole")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
         "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"
