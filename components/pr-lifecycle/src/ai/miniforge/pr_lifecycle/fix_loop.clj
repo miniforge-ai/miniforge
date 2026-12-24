@@ -150,7 +150,8 @@
    commit that already holds its credential, which would then read as
    unchanged. Git runs with GIT-ENV as its whole environment, so an
    inherited GIT_DIR or GIT_WORK_TREE cannot point the gates at another
-   checkout.
+   checkout. The fix loop runs it again on the fix commit's own files
+   before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
    errors; the secret gate names a file and line, never the match."
   [worktree-path base git-env fix-artifact logger]
@@ -170,6 +171,11 @@
           (log/warn logger :pr-lifecycle :fix/gates-failed
                     {:message message :data {:gates gates}}))
         (dag/err :fix-rejected message {:gates gates})))))
+
+(defn ^{:stratum 0} unreadable-commit
+  "The gate result for a fix commit whose files git cannot read."
+  [sha]
+  (dag/err :fix-rejected (messages/system-t :fix/commit-unreadable {:sha sha})))
 
 (defn ^{:stratum 0} refuse-fix
   "Log the refusal `message-key` (with `params`) as a warning and return
@@ -289,10 +295,10 @@
           (dag/err :fix-apply-failed (.getMessage e)))))))
 
 (defn ^{:stratum 0} commit-fix
-  "Stage the files the fix wrote or deleted, commit them, and push to the
-   PR branch, every git command with hooks disabled: the fix just wrote
-   LLM-proposed files, and a hook they changed must not run inside the
-   loop.
+  "Stage the files the fix wrote or deleted and commit them, every git
+   command with hooks disabled: the fix just wrote LLM-proposed files, and
+   a hook they changed must not run inside the loop. `push-fix` pushes
+   the commit once the fix loop has checked it.
 
    Only `files` are staged, never the whole tree: the worktree can hold
    changes the fix did not make. They are staged and committed under
@@ -308,7 +314,7 @@
    Arguments:
    - worktree-path: Path to git worktree
    - fix-context: Fix context for commit message
-   - branch: Branch name to push to
+   - branch: The PR branch, for the log
    - files: The applied artifact's `:code/files` (`:path`, `:action`)
 
    Returns result with commit SHA."
@@ -337,10 +343,7 @@
                           (fix-stage/move-head! worktree-path env commit))
           install-error (when (dag/ok? committed)
                           (fix-stage/install-index! staged))
-          fixed         (dag/unwrap-or committed nil)
-          push-result   (when (and fixed (nil? install-error))
-                          (release/push-branch! worktree-path branch nil
-                                                git-dir/hooks-disabled-args))]
+          fixed         (dag/unwrap-or committed nil)]
       (cond
         (:error staged)
         (dag/err :stage-failed (:error staged))
@@ -351,12 +354,24 @@
         install-error
         (dag/err :index-update-failed install-error)
 
-        (not (schema/succeeded? push-result))
-        (dag/err :push-failed (:error push-result))
-
         :else
         (dag/ok {:commit-sha (:commit-sha fixed)
                  :branch     branch})))))
+
+(defn ^{:stratum 0} push-fix
+  "Push commit `sha` to the PR branch `branch` by its id, with the hooks
+   directory turned off: the remote gets that commit and the history its objects
+   name, whatever a local ref or a replace ref says by then
+   (`release/push-commit!`). A plain fast-forward push, so a remote
+   branch that moved rejects it. Returns dag/ok, or dag/err
+   :push-failed, whose data holds :timed-out? or :interrupted? when git
+   was stopped, so the push may have reached origin."
+  [worktree-path sha branch]
+  (let [push-result (release/push-commit! worktree-path sha branch nil
+                                          git-dir/hooks-disabled-args)]
+    (if (schema/succeeded? push-result)
+      (dag/ok {:commit-sha sha :branch branch})
+      (dag/err :push-failed (:error push-result) (select-keys push-result [:timed-out? :interrupted?])))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -440,10 +455,18 @@
    applied, then passes `check-fix`, measured from the base, or is taken
    back.
    Every session must leave HEAD and the PR branch where they were,
-   else :fix-head-moved. Each refusal leaves what it found in place for
-   the operator. The gates and these checks run git with
-   `release/local-git-env`, as the commit and push do, and read objects
-   without replace refs, as the push sends them.
+   else :fix-head-moved. A process the session left running can still
+   change the worktree before the commit, so the fix commit must be one
+   commit whose only parent is the base (else :fix-head-moved), and its
+   files must pass the gates again (else :fix-commit-rejected); only then
+   is it pushed, by its id, and a failed push ends the loop with git's
+   error (:fix-push-failed, with :push-outcome-unknown? when git was
+   stopped and the push may have reached origin). Each refusal leaves what it found in place
+   for the operator. The gates, these checks and the push run git with
+   `release/local-git-env`, and the commit (`fix-stage`) with the same
+   repository variables removed; the checks and the push read objects
+   without replace refs. The parent is read from the commit object
+   itself, which grafts do not change.
 
    Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
   [task pr-info failure-info generate-fn context
@@ -570,17 +593,78 @@
                                                (take-back-fix! worktree-path prior-files))))]
 
               (if (dag/ok? apply-result)
-                ;; Commit and push
+                ;; Commit, check that the commit is one commit on the
+                ;; base whose files pass the gates, then push it by its id.
                 (let [commit-result (commit-fix worktree-path fix-context branch logger
-                                                (:code/files artifact))]
-                  (if (dag/ok? commit-result)
+                                                (:code/files artifact))
+                      commit-sha (:commit-sha (dag/unwrap-or commit-result nil))
+                      found (when commit-sha
+                              (fix-head/unpushable-commits worktree-path git-env base commit-sha))
+                      files (when (and commit-sha (nil? found))
+                              (fix-head/commit-files worktree-path git-env base commit-sha))
+                      ;; Each step runs only when the ones before it
+                      ;; passed, so nothing is pushed for an attempt the
+                      ;; cond below refuses.
+                      commit-gates (when files
+                                     (check-fix worktree-path base git-env {:code/files files} logger))
+                      recheck (or commit-gates (unreadable-commit commit-sha))
+                      found-commits (some->> found (str/join ", "))
+                      recheck-error (fix-stage/failure-text recheck)
+                      push-result (when (and files (dag/ok? recheck))
+                                    (push-fix worktree-path commit-sha branch))
+                      push-unknown? (boolean (some (get-in push-result [:error :data] {})
+                                                   [:timed-out? :interrupted?]))]
+                  (cond
+                    (not (dag/ok? commit-result))
+                    (recur (inc attempt)
+                           (conj previous-fixes {:attempt attempt
+                                                 :error (:error commit-result)})
+                           new-metrics)
+
+                    ;; The commit is left in place for the operator; the
+                    ;; next attempt would stop at it anyway, with a less
+                    ;; precise reason.
+                    found
+                    (refuse-fix logger :fix-head-moved :fix/commit-moved
+                                {:sha     commit-sha
+                                 :base    base
+                                 :path    worktree-path
+                                 :commits found-commits}
+                                {:commits         found
+                                 :unpushed-commit commit-sha
+                                 :before          before
+                                 :attempts        attempt
+                                 :metrics         new-metrics})
+
+                    (not (dag/ok? recheck))
+                    (refuse-fix logger :fix-commit-rejected :fix/commit-rejected
+                                {:sha   commit-sha
+                                 :path  worktree-path
+                                 :error recheck-error}
+                                {:unpushed-commit commit-sha
+                                 :before          before
+                                 :attempts        attempt
+                                 :metrics         new-metrics})
+
+                    (not (dag/ok? push-result))
+                    (refuse-fix logger :fix-push-failed (if push-unknown? :fix/push-unknown :fix/push-failed)
+                                {:sha   commit-sha
+                                 :path  worktree-path
+                                 :error (fix-stage/failure-text push-result)}
+                                {:unpushed-commit       commit-sha
+                                 :push-outcome-unknown? push-unknown?
+                                 :before          before
+                                 :attempts        attempt
+                                 :metrics         new-metrics})
+
+                    :else
                     (do
                       (when logger
                         (log/info logger :pr-lifecycle :fix-loop/success
                                   {:message "Fix pushed successfully"
                                    :data {:task-id task-id
                                           :attempt attempt
-                                          :commit-sha (:commit-sha (:data commit-result))}}))
+                                          :commit-sha commit-sha}}))
 
                       ;; Link the fix reply and optionally resolve (non-blocking).
                       (when (:fix/comment-id fix-context)
@@ -598,20 +682,14 @@
                       (when event-bus
                         (events/publish! event-bus
                                          (events/fix-pushed dag-id run-id task-id pr-id
-                                                            (:commit-sha (:data commit-result))
+                                                            commit-sha
                                                             (:fix/type fix-context))
                                          logger))
 
                       {:success? true
-                       :commit-sha (:commit-sha (:data commit-result))
+                       :commit-sha commit-sha
                        :attempts attempt
-                       :metrics new-metrics})
-
-                    ;; Commit/push failed - retry
-                    (recur (inc attempt)
-                           (conj previous-fixes {:attempt attempt
-                                                 :error (:error commit-result)})
-                           new-metrics)))
+                       :metrics new-metrics})))
 
                 ;; Gate check or apply failed - retry
                 (recur (inc attempt)

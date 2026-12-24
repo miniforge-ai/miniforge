@@ -106,6 +106,19 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
+(defn- ^{:stratum 0} commit-refspec
+  "Refspec pushing commit `sha` to the remote branch `branch`. Git
+   matches a push source against local ref names before it reads it as an
+   object id, so a branch named exactly `sha` would be pushed instead;
+   `^{commit}` matches no ref name."
+  [sha branch]
+  (str sha "^{commit}:refs/heads/" branch))
+
+(def ^{:stratum 0} full-commit-id
+  "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
+   64 (SHA-256)."
+  #"[0-9a-f]{40}|[0-9a-f]{64}")
+
 (defn- ^{:stratum 0} ls-remote-sha
   "The commit `git ls-remote` printed for exactly refs/heads/`branch`, or
    nil. ls-remote matches its pattern against the tail of each ref, so it
@@ -295,6 +308,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} validate-commit-sha
+  "Nil when `sha` is a full commit id (`full-commit-id`), else a
+   shell-failure: an abbreviated id or a ref name could name another
+   commit by the time the push runs."
+  [sha]
+  (when-not (re-matches full-commit-id (str sha))
+    (result/shell-failure (msg/t :push/invalid-commit {:sha (pr-str sha)}))))
+
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated on the host. The optional
    `github-token` is injected as GH_TOKEN so the check reflects the
@@ -444,13 +465,12 @@
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} raw-push!
-  "One `git <git-args> push -u origin <branch-refspec>` with GH_TOKEN and
-   `auth-env` (nil, or the fallback's `push-auth/retry-plan` env) injected.
-   Returns a shell-result."
-  [worktree-path branch-name github-token auth-env git-args]
+  "One `git <git-args> push <push-args>` (push-branch!: `-u origin
+   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, or the fallback's
+   `push-auth/retry-plan` env) injected. Returns a shell-result."
+  [worktree-path push-args github-token auth-env git-args]
   (try
-    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push" "-u" "origin"
-                                                                (branch-refspec branch-name)]))
+    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
@@ -475,7 +495,7 @@
    the original failure comes back with the reason no credential was sent
    appended to :error and the message key in :token-retry-skipped. origin
    and .git/config are never modified.
-   Shared by push-branch! and force-push!."
+   Shared by push-branch!, push-commit! and force-push!."
   [worktree-path github-token push!]
   (let [result (push! nil)]
     ;; A push stopped at its deadline or interrupted may have reached
@@ -507,9 +527,9 @@
 (defn- ^{:stratum 1} raw-force-push!
   "One `git push --force-with-lease origin <branch-refspec>` with GH_TOKEN
    and `auth-env` (nil, or the fallback's `push-auth/retry-plan` env)
-   injected. Names origin and the full refspec, the same target as
-   raw-push!, so pushRemote/pushDefault and remote.origin.push cannot send
-   it elsewhere. Returns a shell-result."
+   injected. Names origin and the full refspec, as push-branch!'s
+   raw-push! call does, so pushRemote/pushDefault and remote.origin.push
+   cannot send it elsewhere. Returns a shell-result."
   [worktree-path branch-name github-token auth-env]
   (try
     (let [r (shell/run-bounded ["git" "push" "--force-with-lease" "origin"
@@ -643,19 +663,43 @@
 
    The optional `github-token` drives GH_TOKEN injection and the HTTPS
    fallback; the 2-arity keeps the historical public-interface signature
-   (ambient credentials, no fallback). Optional `git-args` are global git
-   options placed before `push`, such as `[\"-c\" \"core.hooksPath=/dev/null\"]`.
+   (ambient credentials, no fallback).
 
    Returns {:success? bool :error string}"
   ([worktree-path branch-name] (push-branch! worktree-path branch-name nil))
   ([worktree-path branch-name github-token]
-   (push-branch! worktree-path branch-name github-token nil))
-  ([worktree-path branch-name github-token git-args]
    (or
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
      worktree-path github-token
-     #(raw-push! worktree-path branch-name github-token % git-args)))))
+     #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+                 github-token % nil)))))
+
+(defn ^{:stratum 2} push-commit!
+  "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
+   --no-replace-objects push --no-follow-tags --recurse-submodules=no
+   origin <sha>^{commit}:refs/heads/<branch>`): the remote gets that
+   commit and the history its objects name, whatever a local ref names by
+   then. Replace refs are off, as in the fix gates' reads, so no
+   replacement can turn the id into another object. No tag is sent, even
+   with push.followTags set: a tag the gates did not read, its annotation
+   included. Submodule recursion is off, so push.recurseSubmodules=only
+   cannot skip this push and still succeed.
+   A plain fast-forward push, never forced, so a remote branch that moved
+   rejects it; one deleted meanwhile is created again. `sha` must be a
+   full commit id. Token handling as
+   push-branch!.
+   Returns {:success? bool :error string}"
+  [worktree-path sha branch-name github-token git-args]
+  (let [push-git-args (conj (vec git-args) "--no-replace-objects")]
+    (or
+     (validate-safe-branch-name branch-name)
+     (validate-commit-sha sha)
+     (with-https-token-fallback!
+      worktree-path github-token
+      #(raw-push! worktree-path ["--no-follow-tags" "--recurse-submodules=no" "origin"
+                                (commit-refspec sha branch-name)]
+                  github-token % push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting
