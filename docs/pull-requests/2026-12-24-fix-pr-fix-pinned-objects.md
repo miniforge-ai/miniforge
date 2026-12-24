@@ -137,10 +137,10 @@ reads, and tests them as a set.
    the standards' polylith rule puts a test of 100 ms or more in a project and each of these builds real repositories:
    `release-executor.push-config-integration-test`, `release-executor.push-objects-integration-test` and
    `pr-lifecycle.fix-git-integration-test`, with their repository setup in one namespace,
-   `ai.miniforge.git-repo-fixtures`. Under babashka each takes 0.3 to 2.5 seconds. The three brick tests this PR
-   changes, `push-commit-sends-the-named-commit-test`, `a-graft-does-not-hide-commits-test` and
-   `persist-commit-disables-signing-test`, gain one assertion each and stay where main has them; the first two take
-   over 100 ms on main too.
+   `ai.miniforge.git-repo-fixtures`. Under babashka each of their tests takes 0.3 to 2.8 seconds on this machine, more
+   under load. The three brick tests this PR changes, `push-commit-sends-the-named-commit-test`,
+   `a-graft-does-not-hide-commits-test` and `persist-commit-disables-signing-test`, gain one assertion each and stay
+   where main has them; the first two take over 100 ms on main too.
 7. Under babashka, 126 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
    `workflow`; 4 of them are test support namespaces. 1661 tests, 7155 passing. The 3 failures and 3 errors fail the
