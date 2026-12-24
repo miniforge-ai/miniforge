@@ -181,7 +181,10 @@ credentials or the remote.
    session, the gates and the commit have run. The refusal reads as an unreadable config, because the config listing
    runs first with the same options.
 5. The tests push to local bare remotes. Over https, git runs the push's `send-pack` in its remote helper, which
-   inherits the same environment; no test here covers that transport. No test pushes from the store in a SHA-256
+   inherits the same environment; no test here covers that transport. Checked by hand over smart HTTP, with `git
+   http-backend` behind a local CGI server: a store without the fix's blob fails the push ("unable to read") though
+   the repository's own store holds the blob, a store without the shallow file fails it ("could not parse commit"),
+   and the full store with the shallow file pushes. Not checked over ssh. No test pushes from the store in a SHA-256
    repository or onto a deleted remote branch, and `git-env-test`'s case of a branch deleted meanwhile pushes from the
    repository's own object directory with no shallow file, which is not what `push-fix` does.
 6. The copies read each object through `git cat-file --batch` with no deadline, as PR 4d's reads do, so a loose object
