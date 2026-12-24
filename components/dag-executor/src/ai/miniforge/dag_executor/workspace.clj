@@ -78,11 +78,11 @@
 
 (defn- ^{:stratum 0} exact-ref-sha
   "The sha of one `git ls-remote` LINE, `<sha>\\t<ref>`, when its ref is
-   exactly TARGET; nil otherwise."
+   exactly TARGET and its sha is not empty; nil otherwise."
   [target line]
   (let [[sha ref] (str/split line #"\t" 2)]
     (when (= ref target)
-      sha)))
+      (not-empty sha))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
