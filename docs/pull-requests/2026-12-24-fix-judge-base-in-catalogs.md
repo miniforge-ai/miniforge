@@ -41,7 +41,7 @@ is not its task's.
    `delimiter`. `literal-token` finds strings (honouring escaped quotes),
    character literals (so `\"` opens no string, while a backslash before
    an ellipsis starts none and leaves the ellipsis in the code) and line
-   comments; a comment's text counts as code. Its string repetition is
+   comments, opened by `;` or `#!`; a comment's text counts as code. Its string repetition is
    possessive: a backtracking one overflows the stack on a string some
    thousands of characters long. A delimiter outside the strings may close
    a collection the judge cut short along with the string, so such a quote
@@ -74,12 +74,13 @@ is not its task's.
    case; dropping the delimiter check fails the nested-vector case; letting
    a character literal take an ellipsis (`\...`, `\…`) fails both of its
    cases; a backtracking string repetition overflows the stack on the
-   8,000-character string case.
+   8,000-character string case; reading only `;` comments narrows a quote
+   holding a `#!` comment with a double quote in it to `[[1 2]]`.
 4. On the dogfood catalogs, the line-65 finding's place is now `[65 65]`,
    and the third verify failure's finding, on an entry the task left
    alone, is its own entry's lines.
 5. `placement-test`, `edited-forms-test`, `policy-pack-scope-test` and the
-   new integration test pass (71 tests, 300 assertions).
+   new integration test pass (71 tests, 301 assertions).
 
 ## Deployment Plan
 

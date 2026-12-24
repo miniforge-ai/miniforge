@@ -62,6 +62,14 @@
    " :changed \"added\""
    " :new \"done\"}"])
 
+(def ^{:stratum 0} ^:private comment-lines
+  "EDN data whose first line ends in a `#!` comment holding a double
+   quote, with an entry added on line 3 between two alike ones."
+  ["{:a 1 #! say \"x"
+   " :old \"done\""
+   " :changed \"added\""
+   " :new \"done\"}"])
+
 (def ^{:stratum 0} ^:private nested-lines
   "EDN data whose first entry's value is a vector holding a vector, the
    inner one closing on line 2 and the outer on line 4."
@@ -185,6 +193,8 @@
         "a backslash before an ellipsis leaves the ellipsis outside the strings")
     (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\… \"done\""}))
         "the same, with an ellipsis character")
+    (is (= [[1 4]] (placement/quote-spans comment-lines {:file data-file :current "#! say \"x ... \"done\""}))
+        "a double quote in a `#!` comment opens no string, so the ellipsis is outside one")
     (is (= [[1 1]] (placement/quote-spans long-lines {:file data-file :current long-quote}))
         "a string thousands of characters long is read whole")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))

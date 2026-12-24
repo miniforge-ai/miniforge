@@ -64,13 +64,14 @@
   "A string literal, a character literal or a line comment in a quote,
    whichever starts first: a string runs to the next double quote no
    backslash escapes, a backslash outside one starts a character literal,
-   so `\\\"` opens no string, and a semicolon outside one starts a comment.
+   so `\\\"` opens no string, and a semicolon or `#!` outside one starts a
+   comment.
    A backslash before an ellipsis starts none: the ellipsis stays in the
    code, where `string-elided?` finds it. The string's repetition is
    possessive, as neither alternative can take its closing quote: a
    backtracking one overflows the stack on a string some thousands of
    characters long."
-  #"\"(?:[^\"\\]|\\.)*+\"|\\(?!\.\.\.|…).|;[^\n]*")
+  #"\"(?:[^\"\\]|\\.)*+\"|\\(?!\.\.\.|…).|(?:;|#!)[^\n]*")
 
 (def ^{:stratum 0} ^:private delimiter
   "A bracket, brace or parenthesis. Outside a quote's strings it may open
@@ -79,9 +80,10 @@
 
 (defn- ^{:stratum 0} code-text
   "TOKEN, a `literal-token` match, as the code outside a quote's strings
-   keeps it: a comment kept, a string or character literal dropped."
+   keeps it: a string or character literal, opened by a double quote or a
+   backslash, dropped; a comment kept."
   [token]
-  (if (str/starts-with? token ";") token ""))
+  (if (contains? #{\" \\} (first token)) "" token))
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
