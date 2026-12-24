@@ -57,10 +57,11 @@
   (* 1024 1024 1024))
 
 (defn- ^{:stratum 0} endless
-  "A body that never ends."
+  "A body that never ends. A proxy takes every arity of `read` from one fn,
+   so each is given."
   ^InputStream []
   (proxy [InputStream] []
-    (read ([] 0) ([_ _ length] length))))
+    (read ([] 0) ([^bytes buffer] (alength buffer)) ([_ _ length] length))))
 
 (defn- ^{:stratum 0} never-reading!
   "A client of `server` that asks for its root over a socket that holds
@@ -131,7 +132,9 @@
   (try+
     (forward/copy-within! timer 200 (endless) (.getResponseBody exchange) (#'forward/abort-of exchange unread-bytes))
     :whole
-    (catch IOException _ :cut-off)))
+    (catch IOException _ :cut-off)
+    ;; Any other error is the test's own, and is shown rather than hung.
+    (catch Throwable e e)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

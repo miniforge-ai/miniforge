@@ -90,7 +90,7 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 832 of 600 reportable lines. The PR was at 599 when
+MINIFORGE_PR_BUDGET_OVERRIDE: 834 of 600 reportable lines. The PR was at 599 when
 Copilot's reviews asked for twelve fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
