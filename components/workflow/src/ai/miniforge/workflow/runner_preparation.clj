@@ -40,13 +40,18 @@
    Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
    First refuses a run that is not governed when the user config requires
    governed execution, and a governed run whose LLM client gives the Codex
-   agent network access, whether or not its environment was pre-acquired."
+   agent network access, whether or not its environment was pre-acquired.
+   With `:skip-environment?` set, a local run acquires nothing and runs
+   with no worktree, for a workflow whose phases only read and write data;
+   one that also needs an environment is refused
+   (`refuse-skipped-environment-conflict!`)."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
-  (if (and (:executor opts) (:environment-id opts))
+  (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
+  (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
     [nil opts]
     (let [repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))
@@ -75,6 +80,19 @@
   (if (or (not (map? input)) (:resume-machine-snapshot opts) (:resume-phase-results opts))
     input
     (apply dissoc input (mapcat :owned-input-keys pipeline))))
+
+(defn ^{:stratum 0} input-refusal
+  "The anomaly the first pipeline phase to refuse a fresh run's admitted
+   `input` gives through its interceptor's `:refuse-input`, or nil when
+   none refuses. A phase refuses input it cannot work on, such as a review
+   with no declared scope, so the run fails before earlier phases spend
+   work the refusing phase would throw away. A resume is not checked: it continues
+   a checkpointed run, and a refusal would be persisted over that run's
+   checkpoint."
+  [pipeline input opts]
+  (when-not (or (:resume-machine-snapshot opts) (:resume-phase-results opts))
+    (some (fn [{:keys [refuse-input]}] (when refuse-input (refuse-input input)))
+          pipeline)))
 
 (defn- ^{:stratum 0} with-governed-client
   "`opts` with a governed run's LLM client marked governed
@@ -133,14 +151,15 @@
         governed? (governed-capsule? opts)
         capsule-exec-fn (when governed?
                           (llm-impl/capsule-exec-fn
-                           dag-exec/execute!
-                           (get opts :executor)
-                           (get opts :environment-id)
-                           ;; The capsule's own checkout: the host worktree path
-                           ;; a runner-acquired capsule records does not exist in it.
-                           (or (get opts :capsule-workdir)
-                               (get opts :worktree-path)
-                               (defaults/default-workdir))))
+                           {:execute! dag-exec/execute!
+                            :copy-to! dag-exec/copy-to!
+                            :executor (get opts :executor)
+                            :env-id   (get opts :environment-id)
+                            ;; The capsule's own checkout: the host worktree path
+                            ;; a runner-acquired capsule records does not exist in it.
+                            :workdir  (or (get opts :capsule-workdir)
+                                          (get opts :worktree-path)
+                                          (defaults/default-workdir))}))
         base-context (if (and resume-machine-snapshot resume-phase-results)
                        (ctx/restore-context workflow input
                                             resume-machine-snapshot

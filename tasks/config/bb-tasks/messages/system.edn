@@ -10,6 +10,10 @@
   :stratum/restage-failed "Failed to re-stage {file} after autofix:"
   :stratum/partially-staged-check-only "Skipping autofix for partially-staged file(s) — checking only:"
   :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"
-  :stratum/findings-remain "Stratified-design findings remain after autofix (often a namespace split needed for an over-budget file):"
+  :stratum/findings-remain "Stratified-design findings remain after autofix. Autofix computes each definition's :stratum from the same-file definitions it uses, so changing the labels cannot clear SL003 (over the layer budget). Move some definitions to another namespace (using it adds no layers here), or extract a component:"
   :stratum/post-fix-check-failed "Post-fix lint pass could not run — exit code: {exit}"
-  :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"}}
+  :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"
+  :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
+  :release-notes/unknown "unknown"
+  :release-notes/none "none"
+  :release-notes/not-looked-up "not looked up"}}

@@ -41,6 +41,14 @@
   "Available CLI backends."
   impl/backends)
 
+(def ^{:stratum 0} codex-abilities
+  "Everything a Codex call can be granted: `:shell`, `:write`, `:image`
+   (read an image file), `:image-generation` (make or edit an image, which
+   sends the image files it edits to the provider), `:apps` (the tools of the
+   apps connected to a ChatGPT sign-in), `:web` (search it) and `:sub-agents`. A request grants what it names, a set under
+   `[:supervision :codex :abilities]`; Codex starts with the rest turned off."
+  impl/codex-abilities)
+
 (def ^{:stratum 0} create-usage-ledger
   "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
    call a client with the ledger completes adds its tokens and cost; read
@@ -508,11 +516,20 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors.
-   A client built with it keeps the system prompt in argv, not in a temp
-   file the capsule need not see. Its metadata marks it as a capsule exec
-   function, so a caller that wraps it must keep that metadata."
+  "An exec function that runs each buffered agent CLI call in a task
+   capsule, given a capsule map {:executor :env-id :workdir :execute!
+   :copy-to!} (the executor's own functions, passed in). A client built
+   with it keeps the system prompt in argv, not in a temp file the capsule
+   need not see. Its metadata marks it as a capsule exec function, so a
+   caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "The streaming counterpart of `capsule-exec-fn`, for a client's
+   :stream-exec-fn. Its capsule map carries :exec-argv and :copy-to!: the
+   host runs only the executor's exec argv (`podman exec`, `kubectl exec`)
+   and reads its output, and the CLI runs in the capsule."
+  impl/capsule-stream-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.
 ;; See ai.miniforge.llm.cost for the table and the arithmetic; this

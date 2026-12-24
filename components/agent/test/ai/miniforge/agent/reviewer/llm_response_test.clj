@@ -256,6 +256,37 @@
                              :stub-client {} nil "orig" "prior")
                             [:parsed-content :tokens])))))))
 
+;------------------------------------------------------------------------------ warnings-only-rejection?
+(deftest ^{:stratum 0} warnings-only-rejection-test
+  (let [warnings-only {:llm-decision :changes-requested
+                       :decisions    [:changes-requested]
+                       :llm-issues   [{:severity :warning :description "w"}
+                                      {:severity :nit :description "n"}]
+                       :blocking     []}]
+    (testing "given a rejection whose issues are all warnings and nits → true"
+      (is (true? (llm-response/warnings-only-rejection? warnings-only)))
+      (is (true? (llm-response/warnings-only-rejection?
+                  (assoc warnings-only :llm-decision :rejected :decisions [:rejected :approved])))))
+
+    (testing "given a rejection that lists no issue → false"
+      (is (false? (llm-response/warnings-only-rejection? (assoc warnings-only :llm-issues [])))))
+
+    (testing "given a :blocking issue, a gate blocker or a blocker string → false"
+      (is (false? (llm-response/warnings-only-rejection?
+                   (update warnings-only :llm-issues conj {:severity :blocking :description "b"}))))
+      (is (false? (llm-response/warnings-only-rejection?
+                   (assoc warnings-only :blocking ["blocker"])))))
+
+    (testing "given an approval → false"
+      (is (false? (llm-response/warnings-only-rejection?
+                   (assoc warnings-only :llm-decision :conditionally-approved)))))
+
+    (testing "given a session with no ReviewArtifact decision → false"
+      (doseq [decisions [[nil] [:approve] [:changes-requested nil] []]]
+        (is (false? (llm-response/warnings-only-rejection?
+                     (assoc warnings-only :decisions decisions)))
+            (pr-str decisions))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;------------------------------------------------------------------------------ parse-review-response

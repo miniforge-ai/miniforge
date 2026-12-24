@@ -50,19 +50,23 @@
    completing: such a run finishes what is running and starts nothing more."
   [{:run/keys [stages] :as state}]
   (let [incomplete? (some (comp #{:failed :cancelled :unknown} :stage/status) (vals stages))
-        skipped     #(cond-> % (= :pending (:stage/status %)) (assoc :stage/status :skipped))]
+        skipped     #(cond-> %
+                       (= :pending (:stage/status %)) (-> (assoc :stage/status :skipped) (dissoc :stage/retry-at)))]
     (cond-> state
       incomplete? (update :run/stages update-vals skipped))))
 
 (defn- ^{:stratum 0} close-attempt
   "`state` with stage `stage-id`'s last attempt ended with `outcome`, and
-   the stage given `status`."
-  [state stage-id outcome status at]
+   the stage given `status`. `result-hash` is nil when it has no result, and
+   `retry-at` when the stage does not wait to be tried again."
+  [state stage-id {:keys [outcome result-hash status at retry-at]}]
   (let [closed (fn [{:stage/keys [attempts] :as stage}]
-                 (let [attempt (assoc (peek attempts) :attempt/outcome outcome :attempt/ended-at at)]
-                   (assoc stage
-                          :stage/status status
-                          :stage/attempts (conj (pop attempts) attempt))))]
+                 (let [attempt (cond-> (assoc (peek attempts) :attempt/outcome outcome :attempt/ended-at at)
+                                 result-hash (assoc :attempt/result-hash result-hash))]
+                   (cond-> (assoc stage
+                                  :stage/status status
+                                  :stage/attempts (conj (pop attempts) attempt))
+                     retry-at (assoc :stage/retry-at retry-at))))]
     (update-in state [:run/stages stage-id] closed)))
 
 (defn- ^{:stratum 0} known-child
@@ -119,9 +123,9 @@
    ends `:unknown`."
   [at state stage-id]
   (if (:attempt/repeatable? (peek (get-in state [:run/stages stage-id :stage/attempts])))
-    (close-attempt state stage-id :interrupted :pending at)
+    (close-attempt state stage-id {:outcome :interrupted :status :pending :at at})
     (-> state
-        (close-attempt stage-id :interrupted :unknown at)
+        (close-attempt stage-id {:outcome :interrupted :status :unknown :at at})
         (update :run/ended-stages conj stage-id))))
 
 (defn- ^{:stratum 1} ended-refusal
@@ -147,7 +151,9 @@
 (defn ^{:stratum 2} start-attempt
   "`state` with the next attempt at stage `stage-id` running. `repeatable?`
    says whether the stage may run again when nobody knows how this attempt
-   ended. Refused when the stage is not ready."
+   ended. Refused when the stage is not ready. Its `:stage/retry-at` is for
+   the owner to wait for and refuses nothing: a cancelled run ends a stage
+   that waits by one more attempt, and a clock may be set back."
   [state stage-id {:keys [repeatable? at]}]
   (let [stage (get-in state [:run/stages stage-id])
         next-attempt {:attempt/number      (inc (count (:stage/attempts stage)))
@@ -165,15 +171,19 @@
           :else
           (-> state
               (assoc-in [:run/stages stage-id :stage/status] :running)
+              (update-in [:run/stages stage-id] dissoc :stage/retry-at)
               (update-in [:run/stages stage-id :stage/attempts] conj next-attempt))))))
 
 (defn ^{:stratum 2} end-attempt
   "`state` after `attempt`, as `running-attempt` named it, ended with
-   `outcome`. `children` are the definitions of the stages it spawned.
-   Once some stage did not complete, the pending ones are skipped, new
-   children included. Refused when `attempt` is not the one running, because
-   its owner was replaced or its stage has ended, and when it is nil."
-  [state {stage-id :stage/id :as attempt} {:keys [outcome children at]}]
+   `:outcome`. `:children` are the definitions of the stages it spawned, and
+   `:result-hash` is the hash of the file that holds its result, if it has
+   one. With `:retry-at`, which only a transient failure may have, the stage
+   has not ended: it waits to be started again. Once some stage did not
+   complete, the pending ones are skipped, new children included. Refused
+   when `attempt` is not the one running, because its owner was replaced or
+   its stage has ended, and when it is nil."
+  [state {stage-id :stage/id :as attempt} {:keys [outcome children retry-at] :as end}]
   (let [status (get stage/attempt-outcome->stage-status outcome)
         child  (known-child state children)]
     (or (ended-refusal state)
@@ -184,9 +194,15 @@
           child
           (refusal :state/child-exists {:stage stage-id :child child})
 
+          (and retry-at (not= :transient-failure outcome))
+          (refusal :state/not-retryable {:stage stage-id :outcome outcome})
+
+          retry-at
+          (stop-if-incomplete (close-attempt state stage-id (assoc end :status :pending)))
+
           :else
           (let [ended (-> state
-                          (close-attempt stage-id outcome status at)
+                          (close-attempt stage-id (assoc end :status status))
                           (update :run/ended-stages conj stage-id))]
             (stop-if-incomplete (cond-> ended
                                   (= :completed status) (with-children stage-id children))))))))

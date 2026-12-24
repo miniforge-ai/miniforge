@@ -219,7 +219,13 @@
     (let [host-repo (or (get opts :host-repo-path)
                         (get opts :workdir)
                         ".")]
-      (archive/restore-from-bundle! host-repo opts))))
+      (archive/restore-from-bundle! host-repo opts)))
+
+  (write-session-files! [_this _environment-id _session-id _files]
+    (result/err :unsupported (messages/t :executor/session-files-host)))
+
+  (remove-session-files! [_this _environment-id _session-id]
+    (result/err :unsupported (messages/t :executor/session-files-host))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

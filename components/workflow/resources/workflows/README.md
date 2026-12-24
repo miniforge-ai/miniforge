@@ -15,7 +15,7 @@ Financial ETL product workflows now live in
 
 | Workflow ID | Version | Purpose | Notes |
 |-------------|---------|---------|-------|
-| `simple-v2` | 2.0.0 | Lightweight general workflow for local execution | Good default example for demos |
+| `simple-v2` | 2.1.0 | Lightweight general workflow for local execution | Good default example for demos |
 | `simple-test-v1` | 1.0.0 | Integration testing and tutorial flow | Minimal multi-phase example |
 | `minimal-test-v1` | 1.0.0 | Unit and smoke testing flow | Single-phase baseline |
 

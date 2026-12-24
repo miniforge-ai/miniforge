@@ -124,12 +124,12 @@
 
 ;; -- Sink --
 (defn ^{:stratum 2} do-publish
-  "Write records to file. Returns publish-result map."
+  "Write records to file, all or none, and acknowledge every record id."
   [handle records opts]
   (let [handle-state (require-handle handle)]
     (if (anomaly/anomaly? handle-state)
       (handle-anomaly->response handle-state)
       (let [{:file/keys [path format]} handle-state
-            mode    (or (:publish/mode opts) :overwrite)
-            written (writer/write-file path records format mode)]
-        (connector/publish-result written 0)))))
+            mode (or (:publish/mode opts) :overwrite)]
+        (writer/write-file path records format mode)
+        (connector/acknowledge-all (:publish/record-ids opts))))))

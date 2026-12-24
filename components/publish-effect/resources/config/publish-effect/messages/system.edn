@@ -1,0 +1,34 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:publish-effect/messages
+ {:operation/identity-invalid
+  "A write needs the ids of its tenant, its run and its stage. They are UUIDs, and so is the key of an earlier write."
+
+  :operation/target-invalid
+  "A write needs a target, and a revision or none. Neither may be blank or hold half of a surrogate pair."
+
+  :operation/payload-unhashable
+  "What would be written to {target} cannot be hashed, so the write cannot be named: {error}"
+
+  :operation/payload-not-edn
+  "EDN cannot hold it, so other content could have the same hash"
+
+  :operation/payload-key-ambiguous
+  "A key of one of its maps holds a collection other than a vector, which prints as it was built, so equal content could hash two ways"
+
+  :operation/lock-unresolved
+  "The lock of {key} in {directory} cannot be found: {error}"
+
+  :operation/busy
+  "another delivery of it is under way"
+
+  :write/target-moved
+  "{target} is at revision {found}, and the write expects revision {expected}. Nothing was sent."
+
+  :write/revision-unread
+  "The revision of {target} could not be read, so nothing was sent: {error}"
+
+  :write/no-outcome
+  "The service did not say whether it applied the write to {target}."}}
