@@ -155,6 +155,7 @@
   (let [root (temp-dir)
         executor (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman}) :session-root (delay root))
         removed (atom [])
+        attempts (atom [])
         gated (atom nil)
         acquire! #(proto/acquire-environment! executor (random-uuid) {:workdir "/workspace" :acquisition-timeout-ms 0})]
     (with-redefs [oci-image/image-exists? (constantly true)
@@ -163,14 +164,45 @@
                                                  (reset! gated config)
                                                  (result/ok {:launch-plan {:mounts (:mounts config)}}))
                   oci-ctr/stop-container (constantly (result/ok {}))
-                  oci-ctr/remove-container (fn [_ container] (swap! removed conj container) (result/ok {:released? true}))]
-      (testing "given a create that fails or throws → its directory is removed"
+                  oci-ctr/remove-container (fn [_ container] (swap! removed conj container) (result/ok {:released? true}))
+                  oci-ctr/remove-attempt-containers (fn [_ attempt] (swap! attempts conj attempt) (result/ok {:released? true}))]
+      (testing "given a create that fails or throws → its attempt's containers and its directory are removed"
         (with-redefs [oci-ctr/create-container (constantly (result/err :container-create-failed "no"))]
           (is (= :container-create-failed (get-in (acquire!) [:error :code])))
           (is (empty? (.list (io/file root)))))
         (with-redefs [oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))]
           (is (= :acquire-failed (get-in (acquire!) [:error :code])))
-          (is (empty? (.list (io/file root))))))
+          (is (empty? (.list (io/file root)))))
+        (is (= 2 (count (distinct @attempts)))))
+      (testing "given a create that fails and its attempt's container not removed → its directory kept"
+        (let [launched (atom nil)
+              cleaned (atom nil)]
+          (with-redefs [oci-ctr/create-container (fn [_ _ _ _ _ _ _ & {:keys [attempt]}]
+                                                   (reset! launched attempt)
+                                                   (result/err :container-create-failed "start failed"))
+                        oci-ctr/remove-attempt-containers (fn [_ attempt]
+                                                            (reset! cleaned attempt)
+                                                            (result/ok {:released? false}))]
+            (is (= :container-create-failed (get-in (acquire!) [:error :code])))
+            (is (string? @launched))
+            (is (= @launched @cleaned) "the attempt removed is the one launched")
+            (is (= 1 (count (.list (io/file root)))))
+            (run! sut/delete-tree! (.listFiles (io/file root))))))
+      (testing "given a create cut off by an interrupt → its attempt's containers removed out of its reach"
+        (let [cleanup-interrupted (atom nil)]
+          (with-redefs [oci-ctr/create-container (fn [& _]
+                                                   (.interrupt (Thread/currentThread))
+                                                   (result/err :container-create-failed "interrupted"))
+                        oci-ctr/remove-attempt-containers (fn [_ _]
+                                                            (reset! cleanup-interrupted
+                                                                    (.isInterrupted (Thread/currentThread)))
+                                                            (result/ok {:released? true}))]
+            (let [code (get-in (acquire!) [:error :code])
+                  still-interrupted (Thread/interrupted)]
+              (is (= :container-create-failed code))
+              (is (false? @cleanup-interrupted))
+              (is (true? still-interrupted) "the interrupt is kept for the caller")
+              (is (empty? (.list (io/file root))))))))
       (testing "given a launch → the gate checks, and the container gets, the read-only session mount"
         (let [launched (atom nil)]
           (with-redefs [oci-ctr/create-container (fn [& args] (reset! launched (last args)) (result/err :stop "stop"))]
