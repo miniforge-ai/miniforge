@@ -65,7 +65,7 @@
   [{:keys [issued clock client registry timer]} ^HttpExchange exchange]
   (.set (.getResponseHeaders exchange) "Connection" "close")
   (let [{:admission/keys [target answer]} (admission/admit issued (asked exchange) (clock))
-        from-registry (when-not answer (forward/pass-on! client registry exchange target))]
+        from-registry (when-not answer (forward/pass-on! timer client registry exchange target))]
     (if from-registry
       (forward/relay! timer registry exchange from-registry)
       (forward/within! timer (:registry/answer-timeout-ms registry)

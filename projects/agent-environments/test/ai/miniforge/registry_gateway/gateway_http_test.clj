@@ -193,13 +193,13 @@
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
 (deftest ^{:stratum 1} an-admitted-upload-whose-body-never-comes-ends-test
-  (testing "given a credential and a declared body that never comes, to a registry that waits for it → 502 once the upload's time runs out, then the connection closed"
+  (testing "given a credential and a declared body that never comes, to a registry that waits for it → the connection closed unanswered once the answer timeout passes"
     (let [registry (stub/registry!)
           gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000) #(Instant/now))]
       (try
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
               ended (deref (stalling! (:host gateway) (upload-request credential (str prefix "app")) (promise)) 15000 :hung)]
-          (is (str/starts-with? (str (:answer ended)) "HTTP/1.1 502")))
+          (is (= "" (:answer ended))))
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
 (deftest ^{:stratum 1} requests-past-the-limit-are-closed-unanswered-test
@@ -213,6 +213,16 @@
               past (deref (stalling! (:host gateway) unsent-body (promise)) 15000 :hung)]
           (is (= "" (:answer past)))
           (is (not-any? realized? held)))
+        (finally (core/stop! gateway) ((:stop! registry)))))))
+
+(deftest ^{:stratum 1} a-registry-that-sends-no-headers-is-reported-test
+  (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes"
+    (let [registry (stub/registry!)
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
+      (try
+        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
+              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/silent)]
+          (is (= 502 (.statusCode (http/send! credential "GET" uri)))))
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2

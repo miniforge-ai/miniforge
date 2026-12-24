@@ -51,6 +51,11 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       There the abort closes the answer's body, and the server closes a connection whose
       request was not read to its end. The timer and each abort run on daemon platform
       threads, for the reason in item 1.
+   6. A request's body must reach the registry within the answer timeout too. The JDK
+      client's timeout does not end a send whose body stalls: its worker reads the body
+      before the send can fail. So a second past the timeout the timer closes the
+      exchange. No answer has begun, so the server closes the connection unread. Where
+      the client's timeout can end the send, it does first, and the client gets 502.
 3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`. An IPv6 listen
    address is advertised in brackets, as clients name it.
 4. `options.clj`: `start!` checks its options against a schema before it allocates
@@ -109,24 +114,25 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       answer's body, or with the gateway's own answers sent outside the timeout, they
       hang.
    7. Over real sockets, a client with a credential begins an upload and declares a body
-      it never sends, to a registry that waits for it. The JDK client's timer runs from
-      before the body is sent, so the upload ends at the answer timeout. The client gets
-      502, and its connection closes within the answer timeout after. Without the
-      client's timeout it hangs.
-   8. Over real sockets, with a limit of 2, two clients hold their requests open. A third
+      it never sends, to a registry that waits for it. Its connection is closed unanswered
+      a second past the answer timeout. Without the gateway's deadline on the upload it
+      hangs.
+   8. A registry that never answers a request whose body is whole gets the client 502.
+      With no second between the two timeouts, the gateway's cut-off can win the race.
+   9. Over real sockets, with a limit of 2, two clients hold their requests open. A third
       connection is closed unanswered while they are held. Without the limit it gets its
       401 and hangs.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 961 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for seventeen fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 987 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for eighteen fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
 not a map, a timer and aborts that such clients can starve, logins no header carries,
-answers sent outside the timeout, request bodies that never come, and no limit on
-requests served at once. The component is
+answers sent outside the timeout, request bodies that never come, uploads that stall,
+and no limit on requests served at once. The component is
 new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
@@ -149,9 +155,7 @@ Merge to main. Nothing starts a gateway by itself.
    the request first, so the abort waits on it. The registry must answer such a request
    without reading its body, and the client must have credentials.
 7. Clients that hold `:gateway/max-requests` requests open refuse every other client until
-   their answers' time runs out. Such a client without credentials is held one answer
-   timeout. An upload whose body never comes is held two: one for the upload, one for
-   the answer.
+   their answer timeout runs out.
 
 ## Related Issues/PRs
 

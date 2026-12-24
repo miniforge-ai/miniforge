@@ -34,6 +34,12 @@
   "Statuses whose answers have no body."
   #{204 304})
 
+(def ^{:private true :stratum 0} cut-off-grace-ms
+  "How long past the JDK client's own timeout the gateway waits before it
+   cuts off a send. Where that timeout can end the send, it does first, so
+   a registry that sends no headers still gets the client a 502."
+  1000)
+
 (def ^{:private true :stratum 0} gateway-refused
   "Statuses that say the registry refused the gateway itself."
   #{401 403})
@@ -167,8 +173,15 @@
 
 (defn ^{:stratum 2} pass-on!
   "Ask the registry for `target` on the client's behalf, and return its
-   answer, or nil."
-  [client registry ^HttpExchange exchange target]
+   answer, or nil. The request's body must reach the registry, and the
+   registry's headers come back, within the answer timeout. The JDK
+   client's own timeout does not end a send whose body stalls: its worker
+   reads the body before the send can fail, and returns only when a read
+   does. So just past the timeout `timer` closes the exchange. No answer
+   has begun, so that closes the connection unread, the read fails, and
+   the send with it. What the gateway sends after fails too."
+  [timer client {:registry/keys [answer-timeout-ms] :as registry} ^HttpExchange exchange target]
   (let [headers (forwarded (.getRequestHeaders exchange))
-        method (.getRequestMethod exchange)]
-    (ask! client (request-to registry method target (body-of exchange) headers))))
+        method (.getRequestMethod exchange)
+        request (request-to registry method target (body-of exchange) headers)]
+    (within! timer (+ answer-timeout-ms cut-off-grace-ms) (partial ask! client request) #(.close exchange))))

@@ -29,6 +29,11 @@
    then sends nothing, as a registry that hangs does."
   "stalled")
 
+(def ^{:stratum 0} silent
+  "The name of a manifest whose request the registry never answers, as a
+   registry that hangs before its headers does."
+  "silent")
+
 (def ^{:private true :stratum 0} stall-ms
   "How long a stalled answer sends nothing: past any gateway's test timeout."
   60000)
@@ -95,6 +100,7 @@
       (= "/v2/" path) {:status 200}
       (str/ends-with? path broken-off) {:status 200 :content (.getBytes "part") :cut-short 10}
       (str/ends-with? path stalled) {:status 200 :content (.getBytes "part") :cut-short 10 :stalls? true}
+      (str/ends-with? path silent) (do (Thread/sleep (long stall-ms)) {:status 404})
       (str/ends-with? path "/blobs/uploads/") (upload! held here (str path (random-uuid)) nil content)
       (str/includes? path "/blobs/uploads/")
       (upload! held here path (second (re-find #"digest=(.+)$" (.getQuery uri))) content)
