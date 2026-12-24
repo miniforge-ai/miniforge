@@ -126,14 +126,16 @@
    `repo-path` and it, is a symbolic link, nothing is read or written and an
    `:invalid-input` anomaly naming `file` is returned: the link can point
    outside the repo. The read and the write each check again
-   (`symlink/read-in-repo`, `symlink/write-in-repo!`), so a link put in
-   place of `file`, or of a directory above it, after that check gives the
-   same anomaly. Any other I/O error, such as a missing file, gives a
-   `:fault` anomaly."
+   (`symlink/read-exact-in-repo`, `symlink/write-in-repo!`), so a link put
+   in place of `file`, or of a directory above it, after that check gives
+   the same anomaly. The read is exact because its text is written back: a
+   file whose bytes are not UTF-8 gives the `:not-utf8` anomaly and is not
+   written, even when it changed after the run read it. Any other I/O
+   error, such as a missing file, gives a `:fault` anomaly."
   [repo-path file violations]
   (if (symlink/symlinked? repo-path file)
     (symlink/refusal file)
-    (let [content (symlink/read-in-repo repo-path file)]
+    (let [content (symlink/read-exact-in-repo repo-path file)]
       (if (anomaly/anomaly? content)
         content
         (let [{patched :content applied :applied} (patch-file-content content violations)]
