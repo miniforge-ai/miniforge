@@ -31,6 +31,7 @@
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.cli.workflow-runner :as runner]
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
@@ -231,10 +232,13 @@
         (let [boom (ex-info "terminal gone" {})
               real-move fs/move
               moves (atom 0)
+              cycles (atom 0)
               err (java.io.StringWriter.)
               out (binding [*err* err]
                     (run-spec-at! (constantly {:execution/status :completed}) spec {:quiet true}
                                   {#'kanban/finish-spec! kanban/finish-spec!
+                                   #'runner/trigger-meta-loop-after-workflow!
+                                   #(swap! cycles inc)
                                    #'display/print-result (fn [& _] (throw boom))
                                    #'fs/move (fn [& args]
                                                (if (= 1 (swap! moves inc))
@@ -242,7 +246,8 @@
                                                  (throw (java.io.IOException. "disk full"))))}))]
           (is (identical? boom (:thrown out)) "the move's failure does not replace the run's exception")
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
-          (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
+          (is (str/includes? (str err) "disk full") "the failure is warned about on stderr")
+          (is (= 1 @cycles) "the completed run's meta-loop cycle still runs"))))))
 
 (deftest ^{:stratum 1} an-interrupted-run-leaves-its-spec-in-progress-test
   (testing "an interruption is a cancellation, so the spec stays where a cancelled run's does"

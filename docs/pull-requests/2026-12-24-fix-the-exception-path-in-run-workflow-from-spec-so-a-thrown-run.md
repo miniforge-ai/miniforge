@@ -86,7 +86,7 @@ resume of the run looked for the spec where it no longer belonged.
    the pipeline. An interrupted run has no class and is left in progress.
 4. The runner wraps the pipeline (`result-recorder`) to record the result
    it returned. One function, `settle-spec!`, settles the spec on both
-   paths and says whether the meta-loop cycle runs:
+   paths:
    1. a run that returned is finished from its result (`finish-spec!`),
       also when publishing or printing the result threw afterwards;
    2. an interrupted run's spec stays in progress;
@@ -99,7 +99,9 @@ resume of the run looked for the spec where it no longer belonged.
 
    On the throw path the runner calls it through `try-filing!`, so a
    failure there (a move to `work/done/` that fails) is warned about and
-   the run's own exception is still rethrown.
+   the run's own exception is still rethrown. Whether the meta-loop cycle
+   runs is decided apart from the filing (`cycle-runs?`): not for a cancel
+   (a returned cancelled result, or an interrupt), as before.
 5. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
    which repoints the manifest and warns when it cannot. `finish-spec!`
    keeps its behaviour; its nested conditionals are now one guard.
@@ -138,24 +140,26 @@ lock was released.
       printing the result throws. The caller gets that exception, the spec
       is in `work/done/`, and the manifest names it.
    9. As 8, with the move to `work/done/` failing. The caller still gets
-      the printing's exception, the spec stays in `work/in-progress/`, and
-      stderr carries the failure.
+      the printing's exception, the spec stays in `work/in-progress/`,
+      stderr carries the failure, and the meta-loop cycle still runs.
 2. `run_owner_lock_test`: `run-pipeline` calls `:on-run-thrown` once, with
    the run id, the root's real path and the throw, while this process
    still owns the run, rethrows the run's exception, and releases the lock
    afterwards. A throwing `:on-run-owned` callback reaches it the same way;
    a refused start never calls it. `busy?` is true only for a
    second claim of a held run.
-3. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
+3. `meta_loop_feed_test` gains a returned cancelled run, after which no
+   cycle starts.
+4. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
    `work/` is not moved; the spec moves with or without a manifest; an
    anomaly from `record-spec-path!` and a failed move are warned about.
-4. On the JVM: `thrown-run-spec-test`, `kanban-test`,
+5. On the JVM: `thrown-run-spec-test`, `kanban-test`,
    `spec-kanban-tracking-test`, `run-identity-test`, `meta-loop-feed-test`,
    `runner-control-wiring-test`, `manifest-wiring-test`, `resume-test`,
    `resume-spec-drift-test`, `run-owner-lock-test`, `host-restore-test` and
-   `runner-test`, 150 tests, 947 assertions, 0 failures. Stratum lint
+   `runner-test`, 151 tests, 949 assertions, 0 failures. Stratum lint
    passes on the changed sources.
-5. Mutations of the final code, each failing a test:
+6. Mutations of the final code, each failing a test:
    1. The catch filing again after the run threw as its owner: 1
       failure.
    2. The callback filing an interrupted run: 2 failures.
@@ -164,7 +168,10 @@ lock was released.
       failure.
    5. The runner not recording the returned result: 3 failures.
    6. The throw path settling the spec without `try-filing!`: 2 failures.
-   7. Earlier rounds, on the code as it stood then: no filing call (4
+   7. The cycle skipped when the filing failed: 1 failure.
+   8. The cycle decided from the throw alone, ignoring a returned
+      result: 1 failure.
+   9. Earlier rounds, on the code as it stood then: no filing call (4
       failures), a failed move escaping (2), filing a busy refusal (2),
       the generated id instead of the owned one (1), the options' root
       instead of the pinned one (2).
