@@ -48,6 +48,39 @@
    until a writer comes, and a device such as /dev/zero never ends."
   "test -f \"$1\" && exec cat -- \"$1\"")
 
+(def ^{:stratum 0} checkout-file-cat
+  "A POSIX sh script printing $1, a path relative to the working
+   directory, only when it resolves (`realpath`, links followed) to a
+   regular file under that directory; anything else exits nonzero
+   unopened. `./` keeps a name that starts with `-` from being read as an
+   option (busybox `realpath` takes no `--`). `$(...)` drops trailing line
+   breaks, so a resolved path that comes out cut short can name a link;
+   `[ ! -L ]` refuses it, since `realpath` itself never prints one."
+  (str "root=$(realpath .) && f=$(realpath \"./$1\") && [ ! -L \"$f\" ] && "
+       "case \"$f\" in \"$root\"/*) test -f \"$f\" && exec cat \"$f\" ;; *) exit 3 ;; esac"))
+
+(def ^{:stratum 0} capsule-read-timeout-ms
+  "How long `capsule-file-text` lets one read run in the capsule. Without a
+   deadline a FIFO swapped in by a process the agent left running would
+   hold the phase or gate until the executor's own bound."
+  60000)
+
+(defn- ^{:stratum 0} completed-stdout
+  "An executor result's stdout when the command ran and exited 0, else nil."
+  [result]
+  (when (and (:ok? result) (= 0 (get-in result [:data :exit-code])))
+    (get-in result [:data :stdout] "")))
+
+(defn ^{:stratum 0} checkout-relative-path?
+  "True when PATH is a non-blank string naming a file under the checkout:
+   not absolute, with no `..` segment and no line break."
+  [path]
+  (and (string? path)
+       (not (str/blank? path))
+       (not (str/starts-with? path "/"))
+       (not (re-find #"[\r\n]" path))
+       (not-any? #{".."} (str/split path #"/"))))
+
 (defn ^{:stratum 0} checkout?
   "True when CTX names a checkout to read: an executor (a governed run) or
    a worktree path (a local run)."
@@ -190,6 +223,31 @@
    (following links) or cannot be read."
   [ctx path]
   (run ctx ["sh" "-c" regular-file-cat "sh" path]))
+
+(defn ^{:stratum 1} capsule-file-text
+  "PATH's content in a governed CTX's capsule checkout: `checkout-file-cat`
+   run through :execution/execute-fn in :execution/capsule-workdir (the
+   executor's default when absent), so only a regular file that resolves
+   inside the checkout is read. Nil, with nothing run, for a path that is
+   not `checkout-relative-path?`; nil when the read fails, exits nonzero,
+   outlasts `capsule-read-timeout-ms` or throws. Unlike `run`, an interrupt
+   is passed on (the thread's flag set again) and an Error is rethrown."
+  [ctx path]
+  (when (checkout-relative-path? path)
+    (let [wd (get ctx :execution/capsule-workdir)]
+      (try+
+        (completed-stdout
+         ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
+          (shell-quote/command-line ["sh" "-c" checkout-file-cat "sh" path])
+          (cond-> {:timeout-ms capsule-read-timeout-ms} wd (assoc :workdir wd))))
+        (catch InterruptedException _
+          (.interrupt (Thread/currentThread))
+          nil)
+        (catch Error e
+          (throw e))
+        ;; Object, not Exception: try+ hands a thrown ex-info's data map to
+        ;; the selectors, which an Exception selector does not match.
+        (catch Object _ nil)))))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git

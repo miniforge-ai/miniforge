@@ -24,8 +24,10 @@
    Split out of `release` (rule 210); the definitions moved unchanged."
   (:require [ai.miniforge.workspace.interface :as workspace]
             [ai.miniforge.agent.interface :as agent]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.phase-software-factory.release-worktree :as release-worktree]
             [ai.miniforge.response.interface :as response]))
@@ -57,23 +59,6 @@
   [ctx]
   (workspace/resolve-execution-workdir ctx "release"))
 
-(defn- ^{:stratum 0} capsule-target
-  "The capsule a governed run executes in, as {:execute-fn :executor
-   :env-id :workdir}, or nil for a host run. `:workdir` is the capsule's own
-   checkout (`:execution/capsule-workdir`): the host worktree path
-   `worktree-path` does not exist inside the capsule."
-  [ctx worktree-path]
-  (let [execute-fn (get ctx :execution/execute-fn)
-        executor   (get ctx :execution/executor)
-        env-id     (get ctx :execution/environment-id)]
-    (when (and (= :governed (get ctx :execution/mode)) execute-fn executor env-id)
-      {:execute-fn execute-fn
-       :executor   executor
-       :env-id     env-id
-       ;; The runner sets the key on every run, nil without a capsule
-       ;; checkout, so a get default would never apply.
-       :workdir    (or (get ctx :execution/capsule-workdir) worktree-path)})))
-
 (defn- ^{:stratum 0} rehydrate-committed-files
   "Read content for the `:code/file-paths` recorded by the implement
    phase. Used when implement's boundary commit has cleaned the
@@ -90,23 +75,28 @@
      `.miniforge/session-id` does not count as releasable work
      (matches the iter-23 empty-diff PR guard).
 
-   Host-mode only: `agent/rehydrate-files` reads the host
-   filesystem. In governed (capsule) mode the worktree lives
-   inside a Docker/K8s container and the host cannot reach it
-   directly. A capsule-aware variant is a follow-up; today the
-   capsule path falls through to `git-dirty-files-capsule`, which
-   matches the pre-fix behavior in that mode."
-  [implement-artifact worktree-path]
+   A governed run (`capsule`, from `capsule-checkout/capsule-target`)
+   reads them from the capsule's checkout: the agent edited that one, and
+   the host worktree still holds the base. A file it cannot read there
+   returns `capsule-checkout/rehydrate-files`'s anomaly, which
+   `release-worktree/release-files-result` passes on as committed data
+   (a non-empty map) and `release-files!` raises as it raises zero-files:
+   a release of part of the change is not made."
+  [implement-artifact worktree-path capsule]
   (when-let [paths (and implement-artifact
                         worktree-path
                         (seq (:code/file-paths implement-artifact)))]
-    (let [files (try
-                  (agent/rehydrate-files worktree-path paths
-                                         (:code/file-actions implement-artifact))
-                  (catch Exception _ nil))]
-      (->> (or files [])
-           (filter agent/substantive-file?)
-           vec))))
+    (let [actions (:code/file-actions implement-artifact)
+          files   (if capsule
+                    (capsule-checkout/rehydrate-files capsule paths actions)
+                    (try
+                      (agent/rehydrate-files worktree-path paths actions)
+                      (catch Exception _ nil)))]
+      (if (anomaly/anomaly? files)
+        files
+        (->> (or files [])
+             (filter agent/substantive-file?)
+             vec)))))
 
 (defn- ^{:stratum 0} unresolved-known-issues
   "The review's unresolved non-blocking issues to record on the PR. Prefer the
@@ -158,7 +148,7 @@
    recorded files carry the release."
   [ctx]
   (let [wt      (ctx-worktree-path ctx)
-        capsule (capsule-target ctx wt)
+        capsule (capsule-checkout/capsule-target ctx wt)
         dirty   (release-worktree/dirty-scan wt capsule)]
     (if (and (vector? dirty) (empty? dirty))
       (release-worktree/committed-since-base ctx wt capsule)
@@ -177,8 +167,9 @@
         (`lightweight-curated-artifact`). After implement's boundary
         commit lands on the task branch the worktree is clean at HEAD,
         so `git-dirty-files` returns empty even though the files exist
-        as committed content. Reading the recorded paths off disk is
-        the same pattern review_task.clj/rehydrate-from-paths uses.
+        as committed content. Reading the recorded paths from the
+        checkout (the capsule's, for a governed run) is the same
+        pattern review_task.clj/rehydrate-from-paths uses.
      2. `git-dirty-files` (or its capsule-aware twin) for files the
         agent wrote to the worktree but the boundary did not commit
         (legacy / partial-write path).
@@ -203,8 +194,8 @@
         impl-status   (:status impl-result)]
     (log-already-implemented! ctx impl-status)
     (let [worktree-path  (ctx-worktree-path ctx)
-          capsule        (capsule-target ctx worktree-path)
-          committed      (rehydrate-committed-files impl-artifact worktree-path)
+          capsule        (capsule-checkout/capsule-target ctx worktree-path)
+          committed      (rehydrate-committed-files impl-artifact worktree-path capsule)
           dirty          (when (empty? committed)
                            (if (some? probe)
                              probe

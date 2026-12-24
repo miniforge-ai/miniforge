@@ -513,7 +513,9 @@
                     (partial run-tests-in-capsule! execute-fn
                              (get ctx :execution/executor)
                              (get ctx :execution/environment-id)
-                             worktree-path
+                             ;; The capsule's own checkout: the host worktree
+                             ;; path does not exist inside it.
+                             (or (get ctx :execution/capsule-workdir) worktree-path)
                              :test-cmd test-cmd
                              :timeout-ms timeout-ms)
                     (partial run-tests! worktree-path
