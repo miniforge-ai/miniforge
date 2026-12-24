@@ -81,6 +81,14 @@
   "Reviewer text making an uncited exemption claim a blocking issue."
   #"is a\s+blocking issue unless it cites a rule or a repository file that grants\s+the exemption")
 
+(def ^{:stratum 0} warnings-never-block
+  "Reviewer text saying that only blocking issues block a review."
+  #"Only `:blocking` issues block\. Warnings and nits never do")
+
+(def ^{:stratum 0} warnings-block-rule
+  "Reviewer text letting several warnings justify :changes-requested."
+  #"multiple warning")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -169,3 +177,9 @@
   (testing "given the reviewer prompt → an uncited exemption claim is a blocking issue"
     (is (re-find uncited-exemption-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
+  (testing "given the reviewer prompt → only :blocking issues block, and no rule lets warnings block"
+    (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
+      (is (re-find warnings-never-block system))
+      (is (nil? (re-find warnings-block-rule system))))))
