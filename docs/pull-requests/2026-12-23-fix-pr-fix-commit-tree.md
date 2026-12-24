@@ -49,15 +49,16 @@ loop built.
    when cleanup would change the fix loop's message: for an affected file name that is empty, ends in whitespace or
    holds a newline, or with `commit.cleanup=strip` and a `core.commentChar` that starts one of its lines, such as `-`
    for the lines that start with a dash, or `f` for its subject. A `MERGE_HEAD` in the git dir is not read, so the fix
-   commit is never a merge, and the merge state files (`MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`) and
-   `SQUASH_MSG`, which `git commit` removes, stay for the operator; `CHERRY_PICK_HEAD` and `REVERT_HEAD` are not read
-   or removed either, so during a cherry-pick the author is the configured one, where `git commit` takes the picked
-   commit's. No `COMMIT_EDITMSG` is written, no `gc --auto` runs, and the reflog entry reads `commit: fix loop`, not
-   the subject.
+   commit is never a merge, and the merge state files (`MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`),
+   `SQUASH_MSG` and `MERGE_AUTOSTASH`, which `git commit` removes (applying the autostash), stay for the operator;
+   `CHERRY_PICK_HEAD` and `REVERT_HEAD` are not read or removed either, so during a cherry-pick the author is the
+   configured one, where `git commit` takes the picked commit's. No `COMMIT_EDITMSG` is written, no `gc --auto` runs,
+   and the reflog entry reads `commit: fix loop`, not the subject.
 4. The commit steps return dag results. Staging and the commit steps return a thrown exception, `ex-info` included, as
    an error, and one with no message (an interrupt) by its class (`fix-stage/error-text`), so `commit-fix` releases
-   the lock or installs it as the index. An `Error` thrown while it holds the lock (out of memory, for example) leaves
-   `index.lock` for the operator, as on main.
+   the lock or installs it as the index. On main an `ex-info` thrown while staging left the stage function with the
+   lock held: slingshot's `catch Exception` does not match an `ex-info`. An `Error` thrown while it holds the lock
+   (out of memory, for example) leaves `index.lock` for the operator, as on main.
 5. `release/commit-changes!` loses its git-args and extra-env arities; only main's fix loop called them.
 
 ## Testing Plan
@@ -102,7 +103,7 @@ loop built.
    release-executor's `git-env-test`, `git-test` and `release-write-redaction-test`, and
    `worktree-persist-commit-test`): 152 tests, 657 assertions, no failures or errors.
 7. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), under
-   babashka, all 27 killed: HEAD moved without its old value (RC2); a fix that changes nothing committed (RC3); the
+   babashka, all 28 killed: HEAD moved without its old value (RC2); a fix that changes nothing committed (RC3); the
    fix commit not signed under `commit.gpgSign` (RC4); a failed HEAD move ignored (RC5); an unreadable
    `commit.gpgSign` ignored (GS1); the parent read from HEAD when the commit is built, not at staging (RC6);
    commit-tree's (E1) or update-ref's (E2) error dropped, or git's stderr not kept (E3); an exception with no message
@@ -112,8 +113,9 @@ loop built.
    refresh ignored (RR2); the lock filled from HEAD as `read-tree` finds it (HS1), the index checked against HEAD
    (HS2), a fix that changes nothing compared with HEAD's tree (HS3), or staging returning HEAD as it ends (HS4), each
    in place of the head read once; an exception (TH1) or an `ex-info` (TH2) thrown while staging keeping the lock, or
-   one thrown inside `commit-tree!` (TH3) or `move-head!` (TH4) read as success; the push running hooks (H1); the
-   branch pushed after a failed commit step (PB1); a failed push reported as committed (PF1).
+   one thrown inside `commit-tree!` (TH3) or `move-head!` (TH4) read as success, or `move-head!` moving HEAD anyway
+   when one is thrown (TH5); the push running hooks (H1); the branch pushed after a failed commit step (PB1); a failed
+   push reported as committed (PF1).
 
 ## Deployment Plan
 
@@ -160,10 +162,10 @@ ran for `git add` and `git commit` on main; PR 4c turns it off for the fix path.
 the branch, as main's `git add`, `git commit` and push ran them. A clean filter the configuration defines runs at `git
 add` and at the refresh, for each file whose stat data `read-tree` cleared, as `git commit`'s refresh ran it, and
 wherever git writes the index (`git add`, the refresh, `write-tree`) for an entry still racily clean, and `commit-tree
--S` runs the configured signing program (`gpg.program`, or `gpg.ssh.program` and `gpg.ssh.defaultKeyCommand` with
-`gpg.format=ssh`, or `gpg.x509.program`), as `git commit` did. PR 4c refuses the push while the repository's config
-defines a hook, PR 7b (`fix/pr-fix-config-guard-gates`) compares the config before staging and the commit, and PR 8
-(`fix/pr-fix-config-approval`) has an operator approve it before the fix loop runs.
+-S` runs the configured signing program (`gpg.program` or `gpg.openpgp.program`, or `gpg.ssh.program` and
+`gpg.ssh.defaultKeyCommand` with `gpg.format=ssh`, or `gpg.x509.program`), as `git commit` did. PR 4c refuses the push
+while the repository's config defines a hook, PR 7b (`fix/pr-fix-config-guard-gates`) compares the config before
+staging and the commit, and PR 8 (`fix/pr-fix-config-approval`) has an operator approve it before the fix loop runs.
 
 `fix-stage/stage-files!` and `fix-stage/install-index!` keep main's results, `{:error msg}` and a message or nil; the
 commit steps this PR adds return dag results. No test throws inside `install-index!`, and none checks that git's error
@@ -223,7 +225,8 @@ the split.
   `commit-tree-records-the-message-redacted-test` call `fix-stage/commit-tree!`, which main lacks. These two and the
   `git diff-files` check hold the commit steps to what `git commit` did (mutants RT1, RD1 and RR1).
   `staging-builds-on-the-head-it-read-test` also calls `commit-tree!`, and pins the single HEAD read (HS1 to HS4).
-  `a-commit-step-that-throws-returns-an-error-test`'s staging checks pass on main, which also releases the lock on a
-  thrown exception; its checks of `commit-tree!` and `move-head!`, which main lacks, stand on mutants TH3 and TH4
+  `a-commit-step-that-throws-returns-an-error-test`'s staging checks for an exception pass on main, which releases
+  the lock on one; those for an `ex-info` fail on main. Its checks of `commit-tree!` and `move-head!`, which main
+  lacks, stand on mutants TH3 and TH4.
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
 - [ ] Copilot review comments answered

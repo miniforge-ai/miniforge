@@ -234,9 +234,10 @@
           (is (not (fs/exists? lock))))
         (testing (str kind " while building the commit or moving HEAD: :commit-failed, and HEAD stays")
           (let [staged (fix-stage/stage-files! dir files)
+                other  (empty-tree-commit! dir head)
                 steps  (with-redefs [fix-stage/git-result (fn [& _] (throw thrown))]
                          [(fix-stage/commit-tree! dir (System/getenv) staged "fix: a")
-                          (fix-stage/move-head! dir (System/getenv) {:commit-sha head :parent head})])]
+                          (fix-stage/move-head! dir (System/getenv) {:commit-sha other :parent head})])]
             (fix-stage/discard-index! staged)
             (is (:lock staged))
             (doseq [step steps]
