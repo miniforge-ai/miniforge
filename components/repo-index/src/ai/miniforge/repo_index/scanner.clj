@@ -18,51 +18,14 @@
 (ns ai.miniforge.repo-index.scanner
   "Walk git tree via `git ls-tree` to build a repo index.
 
-   Config-driven language detection and generated-file patterns."
+   HEAD's blobs come from `repo-index.scanner-git`; language detection and
+   generated-file patterns, config-driven, from `repo-index.scanner-classify`."
   (:require [ai.miniforge.repo-index.factory :as factory]
-            [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [ai.miniforge.repo-index.scanner-classify :as classify]
+            [ai.miniforge.repo-index.scanner-git :as scanner-git]
+            [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Configuration (loaded from EDN resource)
-(def ^{:stratum 0} ^:private config-path "config/repo-index/scanner.edn")
-
-;; Git commands
-(defn- ^{:stratum 0} run-git-command
-  "Execute a git command in repo-root and return trimmed stdout, or nil on failure.
-
-   Clears git environment overrides (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE)
-   so the command operates on repo-root rather than any inherited worktree context."
-  [repo-root args]
-  (try
-    (let [pb  (ProcessBuilder. ^java.util.List args)
-          _   (.directory pb (io/file repo-root))
-          env (.environment pb)
-          _   (doto env
-                (.remove "GIT_DIR")
-                (.remove "GIT_WORK_TREE")
-                (.remove "GIT_INDEX_FILE"))
-          proc (.start pb)
-          output (slurp (.getInputStream proc))
-          exit-code (.waitFor proc)]
-      (when (zero? exit-code)
-        (str/trim output)))
-    (catch Exception _
-      nil)))
-
-;; Parsing
-(defn- ^{:stratum 0} parse-ls-tree-line
-  "Parse a single line of `git ls-tree -r --long` output.
-   Format: <mode> <type> <sha> <size> <path>
-   Returns nil for non-blob entries."
-  [line]
-  (when-let [m (re-find #"^(\d+)\s+(blob)\s+([0-9a-f]+)\s+(\d+)\s+(.+)$" line)]
-    (let [[_ _mode _type blob-sha size-str path] m]
-      {:path path
-       :blob-sha blob-sha
-       :size (parse-long size-str)})))
 
 (defn- ^{:stratum 0} count-lines
   "Count lines in a file. Returns 0 for binary/unreadable files."
@@ -85,70 +48,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} load-scanner-config []
-  (if-let [res (io/resource config-path)]
-    (get (edn/read-string (slurp res)) :repo-index/scanner {})
-    {}))
-
-(defn- ^{:stratum 1} run-git-ls-tree
-  "Execute `git ls-tree -r --long HEAD` and return raw output lines."
-  [repo-root]
-  (when-let [output (run-git-command repo-root ["git" "ls-tree" "-r" "--long" "HEAD"])]
-    (str/split-lines output)))
-
-(defn- ^{:stratum 1} run-git-rev-parse-tree
-  "Get the tree SHA for HEAD."
-  [repo-root]
-  (run-git-command repo-root ["git" "rev-parse" "HEAD^{tree}"]))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} ^:private scanner-config (delay (load-scanner-config)))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn- ^{:stratum 3} extension->language []
-  (get @scanner-config :extension->language {}))
-
-(defn- ^{:stratum 3} special-filenames []
-  (get @scanner-config :special-filenames {}))
-
-(defn- ^{:stratum 3} generated-path-patterns []
-  (->> (get @scanner-config :generated-path-patterns [])
-       (mapv re-pattern)))
-
-;------------------------------------------------------------------------------ Layer 4
-
-;; Language detection
-(defn- ^{:stratum 4} detect-language
-  "Detect language from file path extension or special filename."
-  [path]
-  (let [filename (last (str/split path #"/"))
-        lower-filename (str/lower-case filename)]
-    (or (get (special-filenames) lower-filename)
-        (when-let [ext (last (re-find #"\.(\w+)$" filename))]
-          (get (extension->language) (str/lower-case ext))))))
-
-;; Generated file detection
-(defn- ^{:stratum 4} generated-by-path?
-  "Check if a file path matches known generated file patterns."
-  [path]
-  (boolean (some #(re-find % path) (generated-path-patterns))))
-
-;------------------------------------------------------------------------------ Layer 5
-
-(defn- ^{:stratum 5} enrich-blob-entry
+(defn- ^{:stratum 1} enrich-blob-entry
   "Enrich a parsed blob entry with language, line count, and generated? flag."
   [repo-root {:keys [path blob-sha size]}]
   (factory/->file-record path blob-sha size
                          (or (count-lines repo-root path) 0)
-                         (detect-language path)
-                         (generated-by-path? path)))
+                         (classify/detect-language path)
+                         (classify/generated-by-path? path)))
 
-;------------------------------------------------------------------------------ Layer 6
+;------------------------------------------------------------------------------ Layer 2
 
 ;; Public scan
-(defn ^{:stratum 6} scan
+(defn ^{:stratum 2} scan
   "Scan a git repository and build a repo index.
 
    Arguments:
@@ -157,11 +68,9 @@
    Returns:
    - RepoIndex map, or nil if not a git repo / scan fails"
   [repo-root]
-  (when-let [tree-sha (run-git-rev-parse-tree repo-root)]
-    (when-let [ls-tree-lines (run-git-ls-tree repo-root)]
-      (let [entries (->> ls-tree-lines
-                         (keep parse-ls-tree-line)
-                         (mapv (partial enrich-blob-entry repo-root)))]
+  (when-let [tree-sha (scanner-git/tree-sha repo-root)]
+    (when-let [blobs (scanner-git/blob-entries repo-root)]
+      (let [entries (mapv (partial enrich-blob-entry repo-root) blobs)]
         (factory/->repo-index tree-sha repo-root entries
                               (compute-language-frequencies entries))))))
 
