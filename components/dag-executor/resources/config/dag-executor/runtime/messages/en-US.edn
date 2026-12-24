@@ -74,6 +74,7 @@
   :state/log-metrics-updated    "Run metrics updated"
 
   ;; Workspace git operations
+  :workspace/invalid-branch   "Branch must be a non-empty string not starting with '-': {branch}"
   :workspace/checkout-failed  "git checkout failed"
   :workspace/rev-parse-failed "git rev-parse failed"
   :workspace/restore-failed   "Workspace restore failed: {message}"}}

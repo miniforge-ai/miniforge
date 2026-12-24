@@ -116,7 +116,7 @@
   [exec-fn {:keys [branch message remote push?]
             :or {branch "task/unknown" message "phase checkpoint" remote "origin" push? true}}]
   (if (not (safe-branch? branch))
-    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
+    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
     (try
       (let [add-r (exec-fn "git add -A")
             status-r (when-not (failed-step add-r "") (exec-fn "git status --porcelain"))
@@ -188,7 +188,7 @@
    Returns result monad with {:restored? bool :commit-sha string :branch string}"
   [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
   (if (not (safe-branch? branch))
-    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
+    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
     (try
       (let [fetch-r (exec-fn (fetch-cmd remote branch))]
         (if-let [e (failed-step fetch-r "git fetch failed")]
