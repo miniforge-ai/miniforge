@@ -73,11 +73,9 @@
 
 (defn- ^{:stratum 0} cycle-runs?
   "Whether the meta-loop cycle runs after a run that ended as OUTCOME (see
-   `settle-spec!`). Not for a cancel, a returned cancelled result or an
-   interrupted throw, whose failed event names no class: its terminal event
-   adds no workflow entry (N3: consumers that count failures do not count
-   it), and the entries its earlier events added wait for the next run's
-   cycle."
+   `settle-spec!`): not after a cancel (a returned cancelled result, or an
+   interrupt, whose failed event names no class). N3: consumers that count
+   failures do not count it; its entries wait for the next run's cycle."
   [{:run/keys [result thrown throwable]}]
   (if result
     (not= :cancelled (workflow/run-outcome result))
@@ -87,16 +85,12 @@
   "Settle a run's work spec from OUTCOME, how the run ended: the result it
    returned (`:run/result`), or what it threw (`:run/thrown`, carried by
    `:run/throwable`) and whether it threw as its owner
-   (`:run/threw-as-owner?`).
-
-   1. A returned run's spec is finished from its result (`finish-spec!`),
-      also when publishing or printing the result threw afterwards.
-   2. An interrupted run was cancelled, and its spec stays where it is.
-   3. A run that threw as its owner had its spec filed under the owner lock
-      (`thrown-spec-filer`). The lock's busy refusal leaves the spec alone:
-      another process runs the id, possibly from the same file.
-   4. A run that threw before taking the lock has no manifest of its own:
-      only the file moves."
+   (`:run/threw-as-owner?`). A returned run's spec is finished from its
+   result, also when publishing or printing it threw afterwards. An
+   interrupted run's spec stays; one that threw as its owner was filed under
+   the owner lock (`thrown-spec-filer`); the lock's busy refusal leaves it to
+   the live run. A run that threw before taking the lock has no manifest of
+   its own, so only the file moves."
   [provenance {:run/keys [result thrown throwable threw-as-owner?]}]
   (cond
     result (spec-kanban/finish-spec! provenance result)
