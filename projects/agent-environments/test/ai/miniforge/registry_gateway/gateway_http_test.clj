@@ -51,6 +51,10 @@
   (let [[host path] (str/split repository #"/" 2)]
     (image/push! stub/owner (str (behind host) "/" path))))
 
+(def ^{:private true :stratum 0} carriers
+  "How many platform threads carry virtual ones, as the JDK counts them."
+  (Integer/getInteger "jdk.virtualThreadScheduler.parallelism" (.availableProcessors (Runtime/getRuntime))))
+
 (def ^{:private true :stratum 0} unread-bytes
   "The stated length of an answer that its client reads none of: past what
    any connection holds in flight."
@@ -138,19 +142,23 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-write-to-a-client-that-reads-nothing-ends-at-the-timeout-test
-  (testing "given an answer of stated length and a client that reads none of it, over a real socket → the copy ends at the timeout, as the exchange is closed"
+(deftest ^{:stratum 2} writes-to-clients-that-read-nothing-end-at-the-timeout-test
+  (testing "given more clients that read none of an answer of stated length than there are carriers of virtual threads, over real sockets → each copy ends at the timeout, as the exchange is closed"
     (let [timer (forward/timer)
           executor (Executors/newVirtualThreadPerTaskExecutor)
-          copied (promise)
+          copies (vec (repeatedly (inc carriers) promise))
+          served (atom -1)
           server (doto (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-                   (.createContext "/" (reify HttpHandler (handle [_ exchange] (deliver copied (copied-into! timer exchange)))))
+                   (.createContext "/" (reify HttpHandler
+                                         (handle [_ exchange] (deliver (copies (swap! served inc)) (copied-into! timer exchange)))))
                    (.setExecutor executor)
-                   (.start))]
+                   (.start))
+          sockets (mapv (fn [_] (never-reading! server)) copies)
+          until (+ (System/currentTimeMillis) 10000)]
       (try
-        (with-open [_ (never-reading! server)]
-          (is (= :cut-off (deref copied 5000 :hung))))
-        (finally (.stop server 0) (.shutdownNow executor) (.shutdownNow timer))))))
+        (is (= (repeat (count copies) :cut-off)
+               (mapv #(deref % (max 0 (- until (System/currentTimeMillis))) :hung) copies)))
+        (finally (run! #(.close ^Socket %) sockets) (.stop server 0) (.shutdownNow executor) (.shutdownNow timer))))))
 
 (deftest ^{:stratum 2} a-registry-that-does-not-answer-is-reported-test
   (doseq [[situation break!] {"stopped" stopped "taking another password" taking-another-password}]

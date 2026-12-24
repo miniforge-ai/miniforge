@@ -44,7 +44,9 @@
                            ["a registry port that is not a number" {:registry/url "http://registry:bad"}]
                            ["a registry port no host has" {:registry/url "http://registry:70000"}]
                            ["a path under the registry's host, which the gateway does not serve" {:registry/url "http://registry/registry"}]
-                           ["a login in the registry's URL" {:registry/url "http://user:secret@registry"}]]]
+                           ["a login in the registry's URL" {:registry/url "http://user:secret@registry"}]
+                           ["a registry login that ends in a line break, which no header carries"
+                            {:registry/url "http://127.0.0.1:5000" :registry/authorization "Basic c2VjcmV0\n"}]]]
     (testing (str "given " given " → an invalid-input anomaly, before anything is served")
       (is (= :invalid-input (:anomaly/type (sut/start! options)))))))
 

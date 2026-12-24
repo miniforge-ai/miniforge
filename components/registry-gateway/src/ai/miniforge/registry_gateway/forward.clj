@@ -65,20 +65,23 @@
       (.build)))
 
 (defn ^{:stratum 0} timer
-  "What closes a body the registry stops sending: one virtual thread, so a
+  "What closes a body the registry stops sending: one daemon thread, so a
    gateway never stopped does not keep the JVM up, and a close that is
-   called off is dropped."
+   called off is dropped. It is a platform thread: on JDK 21 a virtual
+   thread blocked in the HTTP server's synchronized write holds its
+   carrier, and enough clients that stop reading would leave none."
   ^ScheduledThreadPoolExecutor []
-  (doto (ScheduledThreadPoolExecutor. 1 (.factory (Thread/ofVirtual))) (.setRemoveOnCancelPolicy true)))
+  (doto (ScheduledThreadPoolExecutor. 1 (.factory (.daemon (Thread/ofPlatform) true))) (.setRemoveOnCancelPolicy true)))
 
 (defn ^{:stratum 0} copy-within!
   "Copy `body` to `out`. A copy not ended `ms` from now is stopped, which
    ends it with an IOException: the answer timeout stops once the
    registry's headers arrive, so it cannot end a body that stalls. `body`
-   is closed, which ends a read, and `abort!` runs on a thread of its own,
-   to end a write to a client that stopped taking the body."
+   is closed, which ends a read, and `abort!` runs on a daemon platform
+   thread of its own, as the timer does, to end a write to a client that
+   stopped taking the body."
   [^ScheduledExecutorService timer ms ^InputStream body out abort!]
-  (let [expire (fn [] (.close body) (Thread/startVirtualThread ^Runnable abort!))
+  (let [expire (fn [] (.close body) (.start (.daemon (Thread/ofPlatform) true) ^Runnable abort!))
         closing (.schedule timer ^Runnable expire (long ms) TimeUnit/MILLISECONDS)]
     (try (io/copy body out) (finally (.cancel closing false)))))
 

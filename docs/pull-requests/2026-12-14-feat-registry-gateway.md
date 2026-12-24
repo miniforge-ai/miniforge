@@ -39,12 +39,15 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       ends once headers arrive, so a timer closes a body that stalls, and the client gets
       an error. Past the timeout the timer also closes the exchange, on a thread of its
       own, when the body's length is known. That closes the connection, which ends a write
-      to a client that stopped taking the body.
+      to a client that stopped taking the body. The timer and each close run on daemon
+      platform threads: on JDK 21 a virtual thread blocked in the server's write holds its
+      carrier, so enough such clients would leave none for a virtual one.
 3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`. An IPv6 listen
    address is advertised in brackets, as clients name it.
 4. `options.clj`: `start!` checks its options against a schema before it allocates
    anything, and returns an `:invalid-input` anomaly for options that are not valid,
-   options that are not a map among them. The
+   options that are not a map among them. A registry login must be a value a header
+   can carry, with no line break. The
    registry's URL must be the HTTP(S) URL of its root: a host, any port a number in range,
    and no path, query or login. A slash at its end is dropped. The connect
    and answer timeouts come from `config/registry-gateway/gateway.edn`, and the options
@@ -67,7 +70,8 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 1. `components/registry-gateway/test`, without serving: options that are not valid start
    nothing, among them options that are not a map, a host with a space, a port that is
-   not a number or out of range, a path and a login; a registry URL ending in a slash is
+   not a number or out of range, a path and a login, and a registry login that ends in a
+   line break; a registry URL ending in a slash is
    asked at `/v2/`; the shipped timeout and one the options give; an IPv6 address is
    advertised in brackets; a `Link` to the registry's own address becomes the gateway's.
    A copy to a client that takes nothing more ends at its timeout, as the write is
@@ -84,19 +88,20 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    4. An answer that breaks off, one that stalls after its headers, a registry that is
       down, a registry that takes another password, an address in use, and a stopped
       gateway.
-   5. Over a real socket, a client that reads none of an answer of stated length is cut
-      off at the answer timeout: closing the exchange ends the stuck write. Without the
-      abort, the copy of an endless body hangs.
+   5. Over real sockets, more clients that read none of an answer of stated length than
+      there are carriers of virtual threads are each cut off at the answer timeout:
+      closing the exchange ends the stuck write. Without the abort, or with the timer or
+      the abort on a virtual thread, the copies of an endless body hang.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 834 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for twelve fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 851 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for fourteen fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
-URLs with a path, bodies that stall, clients that stop taking a body, and options that
-are not a map. The component is new, so a split would ship a
-gateway with these faults.
+URLs with a path, bodies that stall, clients that stop taking a body, options that are
+not a map, a timer and aborts that such clients can starve, and logins no header
+carries. The component is new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
 
@@ -113,6 +118,9 @@ Merge to main. Nothing starts a gateway by itself.
 5. A client that stops taking a body of unstated length still holds its connection. The
    JDK server's close of a chunked body writes its last chunk first, so it waits on the
    stuck write. Registries state the length of layers and manifests.
+6. Until the answer timeout passes, a client that stops reading holds a thread that
+   carries virtual ones, on JDK 21. As many such clients as the machine has processors
+   stall every other request until then.
 
 ## Related Issues/PRs
 

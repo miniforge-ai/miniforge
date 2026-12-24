@@ -31,6 +31,12 @@
           (contains? #{"" "/"} (.getRawPath uri)) (every? nil? [(.getRawQuery uri) (.getRawFragment uri) (.getRawUserInfo uri)])))
    (catch URISyntaxException _ false)))
 
+(def ^{:private true :stratum 0} header-value
+  "What the JDK's HTTP client sends as a header's value: tabs, spaces,
+   visible ASCII and the bytes past it, and no line break. Anchored at both
+   ends, as `$` also matches before a last line break."
+  #"\A[\t\x20-\x7E\x80-\xFF]*\z")
+
 (def ^{:private true :stratum 0} defaults
   "The timeouts a gateway uses unless its options give others. The answer
    timeout counts the upload of a request's body, and apart from it the
@@ -43,7 +49,7 @@
   "A gateway's options. The registry's address is the URL of its root."
   [:map
    [:registry/url [:and :string [:fn {:error/message "must be an http(s) URL of a registry's host, and nothing more"} registry-root?]]]
-   [:registry/authorization {:optional true} :string]
+   [:registry/authorization {:optional true} [:re {:error/message "must be a header value: tabs and visible characters, no line break"} header-value]]
    [:registry/connect-timeout-ms pos-int?]
    [:registry/answer-timeout-ms pos-int?]
    [:gateway/address {:optional true} :string]
