@@ -128,7 +128,7 @@ spec:
           # agent reads but cannot change
           volumeMounts:
             - name: workspace
-              mountPath: /workspace
+              mountPath: "{{WORKDIR}}"
             - name: tmp
               mountPath: /tmp
             - name: home

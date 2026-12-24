@@ -80,6 +80,9 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
     records (`identity/containers-ready?`), and refuses the Pod with `:kubernetes/containers-not-ready`.
 11. The caller's env values are made strings before the workdir's git entry is added, as
     `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
+12. The workspace volume is mounted at the workdir (`:workdir`, else `/workspace`), which is also the
+    working directory and the safe directory. On the read-only root, a checkout at any other path would be
+    unwritable. The job template mounts it at `{{WORKDIR}}`.
 
 ## Behavior Changes
 
@@ -93,6 +96,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    config and starts as before.
 6. Acquisition waits for both containers to be ready, not only for the Running phase, and fails when one
    has terminated.
+7. A capsule whose workdir is not `/workspace` has its workspace volume at the workdir, and no volume at
+   `/workspace`.
 
 ## Known Limits
 
@@ -173,6 +178,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    `task` is not ready, whose writer has terminated, with `task` missing, or with no container states, is
    refused with `:kubernetes/containers-not-ready`.
 7. `kubernetes-pod-fixtures`: the observed Pod carries both containers, ready and running.
+8. `kubernetes-session-mount-test`: a workdir of `/repo` is the workspace mount, the working directory and
+   the safe directory, and `/workspace` is not mounted.
 
 ### Counts and mutants
 
@@ -184,7 +191,7 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    the code it covers.
 2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
    2 tests, 13 assertions, 0 failures.
-3. 34 mutants, each run against the tests that cover it, all killed:
+3. 35 mutants, each run against the tests that cover it, all killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
@@ -219,6 +226,7 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    32. A terminated container ignored at admission.
    33. Readiness ignored at admission.
    34. One ready container enough at admission.
+   35. The workspace volume always at `/workspace`.
 
 ## Deployment Plan
 

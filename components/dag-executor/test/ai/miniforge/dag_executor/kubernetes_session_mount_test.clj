@@ -146,6 +146,13 @@
                                          [:spec :template]) "task"))]
         (is (= #{{:name "GIT_CONFIG_COUNT" :value "2"} {:name "GIT_CONFIG_KEY_1" :value "safe.directory"}}
                (set (filter (comp #{"GIT_CONFIG_COUNT" "GIT_CONFIG_KEY_1"} :name) env))))))
+    (testing "given a workdir other than /workspace → the workspace volume is mounted there, the working and safe directory"
+      (let [task (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" "/repo" {} {} "t") [:spec :template])
+                            "task")]
+        (is (= "/repo" (:workingDir task)))
+        (is (= "workspace" (:name (get (mounts task) "/repo"))))
+        (is (not (contains? (mounts task) "/workspace")))
+        (is (some #{{:name "GIT_CONFIG_VALUE_0" :value "/repo"}} (:env task)))))
     (testing "given the writer → only the session volume, writable"
       (is (= {capsule-paths/session-mount nil} (update-vals (mounts writer) :readOnly))))
     (testing "given the volumes → all emptyDir, and no service account token reaches the pod"

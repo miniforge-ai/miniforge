@@ -67,7 +67,8 @@
 
    The `task` container runs 'sleep infinity' to keep the pod alive for
    interactive command execution, as uid 1000 on a read-only root with
-   writable /workspace, /tmp and HOME. Its emptyDir volumes are root's, so
+   writable /tmp, HOME and the workdir (`workdir`, else /workspace), where
+   the workspace volume is mounted. Its emptyDir volumes are root's, so
    its env marks the workdir safe for git (`workspace/safe-workdir-env`),
    and the `git-config` init container writes the image's global git
    config to HOME. The `session-writer` container, as another user, writes
@@ -126,7 +127,7 @@
                               (workspace/safe-workdir-env {} (or workdir (resources/default-workdir)))))
                     :resources (resources/build-resource-spec resources)
                     :securityContext resources/container-security
-                    :volumeMounts [{:name "workspace" :mountPath "/workspace"}
+                    :volumeMounts [{:name "workspace" :mountPath (or workdir (resources/default-workdir))}
                                    {:name "tmp" :mountPath "/tmp"}
                                    {:name "home" :mountPath capsule-paths/home}
                                    {:name "session" :mountPath capsule-paths/session-mount
