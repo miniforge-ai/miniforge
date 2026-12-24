@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment-kubernetes.confining-cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.other-principals :as others]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -164,6 +165,16 @@
          (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
          (allowed? call) (cond (collection-delete? call) deleted-of-all raw? cluster/missing :else cluster/admitted)
          :else (fx/failed-with "Error from server: admission webhook \"guard\" denied the request: no"))))))
+
+(deftest ^{:stratum 1} a-provider-that-cannot-be-named-leaves-the-identity-unknown-test
+  (let [answering (fn [answer] {:run (fn [_ _] answer)})
+        principal-named (answering (fx/result 0 an-account))]
+    (doseq [[how answer] [["refused its name" cluster/refused] ["given an empty name" (fx/result 0 "")]
+                          ["named anonymous" (fx/result 0 "system:anonymous")]]]
+      (testing (str "given a provider " how " → the principal's identity is unknown, and nothing is thrown")
+        (is (= :answer/unknown (get (others/identified (answering answer) principal-named) ["identity"])))))
+    (testing "given a provider named, and a principal named otherwise → the identity is admitted"
+      (is (= :answer/admitted (get (others/identified (answering (fx/result 0 cluster/provider-user)) principal-named) ["identity"]))))))
 
 (deftest ^{:stratum 1} no-one-to-ask-as-leaves-the-check-unrun-test
   (is (= :check/unrun (:check/outcome (result-for {})) (:check/outcome (result-for nil)))))

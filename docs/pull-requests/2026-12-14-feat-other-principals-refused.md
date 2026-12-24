@@ -120,7 +120,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 1. **The owner names the principals.** No account can list whom an owner trusts. Without
    one the check is unrun.
 2. **A principal must be someone.** A caller without credentials is refused everything,
-   so it shows nothing. It fails the check, and so does the provider's own account.
+   so it shows nothing. It fails the check, and so does the provider's own account. So
+   does each principal where the provider itself cannot be named.
 3. **Changes are dry runs.** Patching and deleting go through permission and admission,
    and store nothing. kubectl sends no updates, so permission is asked for those. Where it
    is given, admission's answer to the patch decides. A delete of all is sent itself, in
@@ -142,7 +143,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Testing Plan
 
-1. Sixteen unit tests run the check against scripted API servers. A principal that may do
+1. Seventeen unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
    1. Grants that name the provider's pod, a Deployment, a Secret and a role to bind are
       tried by those names.
@@ -156,7 +157,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 75 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 76 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -177,7 +178,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    So were seven changes to constrained impersonation: counting it with no grant to act,
    dropping a grant of every verb, the account's namespace, the authentication group, the
    installed accounts by name, or the node mode for a pod's own node, and taking one
-   mode's grant to act for another's.
+   mode's grant to act for another's. So was taking a provider that cannot be named for
+   one that differs from the principal.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -197,14 +199,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1469 of 600 reportable lines. The lines past 600 are the last
-twenty-four review fixes: emptied roles, bindings across the cluster, pods under the
+MINIFORGE_PR_BUDGET_OVERRIDE: 1485 of 600 reportable lines. The lines past 600 are the last
+twenty-five review fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
 scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
 role rewrites and makes, workloads without the provider's labels, each account's token and
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
-changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets, and
-constrained impersonation.
+changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
+constrained impersonation, and a provider that cannot be named.
 Each probes one more way past contract item 6. Split off, the check would ship passing
 principals that it knows can get past it.
 

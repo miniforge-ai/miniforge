@@ -224,6 +224,11 @@
   [permitted verb tried answer]
   (if (= :answer/admitted (permitted verb) (permitted tried)) answer (permitted verb)))
 
+(def ^{:private true :stratum 0} no-one
+  "What a caller is named that the check cannot tell from another: no name,
+   an empty one, or the anonymous user."
+  #{nil "" "system:anonymous"})
+
 (defn- ^{:stratum 0} user-of [{:keys [run]}]
   (let [{:kubectl/keys [exit out]} (run ["auth" "whoami" "-o" "jsonpath={.status.userInfo.username}"] nil)]
     (when (= 0 exit) out)))
@@ -440,13 +445,14 @@
                (update-vals asked (constantly :answer/refused))))))
 
 (defn ^{:stratum 1} identified
-  "Admitted when `other` is someone, and not the provider that `t` is, and
-   when the cluster names the groups that hold it, which a binding may name
-   too. A caller without credentials is refused everything, which shows
-   nothing."
+  "Admitted when `other` is someone, and not the provider that `t` is, which
+   must be someone too, and when the cluster names the groups that hold it,
+   which a binding may name too. A caller without credentials is refused
+   everything, which shows nothing."
   [t other]
-  (let [user (user-of other)]
-    {["identity"] (if (contains? #{nil "" "system:anonymous" (user-of t)} user) :answer/unknown :answer/admitted)
+  (let [user (user-of other)
+        provider (user-of t)]
+    {["identity"] (if (or (contains? no-one user) (contains? no-one provider) (= user provider)) :answer/unknown :answer/admitted)
      ["groups"] (if (groups-of other) :answer/admitted :answer/unknown)}))
 
 (defn ^{:stratum 1} listed
