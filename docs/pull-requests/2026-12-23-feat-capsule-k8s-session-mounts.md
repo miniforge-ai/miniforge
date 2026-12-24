@@ -81,7 +81,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 11. The caller's env values are made strings before the workdir's git entry is added, as
     `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
 12. The workspace volume is mounted at the workdir (`:workdir`, else `/workspace`, in its normal form,
-    `resources/capsule-workdir`), which is also the working directory and the safe directory. On the
+    `resources/capsule-workdir`), which is also the working directory, the safe directory and the acquired
+    environment's `:workdir`. On the
     read-only root, a checkout at any other path would be unwritable. The job template mounts it at
     `{{WORKDIR}}`. `acquire-environment!` refuses, before any kubectl call, a workdir the volume cannot be
     mounted at (`resources/workdir-refusal`, `:workdir-refused`): a relative path, `/tmp`, HOME or the
@@ -128,10 +129,10 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    either way. The unit test checks `readOnlyRootFilesystem` in the spec.
 7. CI has no Podman, so there the Podman test prints SKIP and asserts nothing; it ran locally for this PR
    (Counts). Kubernetes runs no image in CI.
-8. Only the service account token is checked on the Pod Kubernetes admitted
-   (`kubernetes-pod-observation`). A mutating webhook that changed the security contexts, made the session
-   mount writable or shared the PID namespace would go unnoticed; the writer's own uid (Changes 3) covers the
-   last of these.
+8. Of the Pod's security fields, only the service account token is checked on the Pod Kubernetes admitted
+   (`kubernetes-pod-observation`, which also checks the owner and both containers' readiness). A mutating
+   webhook that changed the security contexts, made the session mount writable or shared the PID namespace
+   would go unnoticed; the writer's own uid (Changes 3) covers the last of these.
 9. The `task-runner-clojure` image sets `CLJ_CONFIG=/root/.clojure` and `CLJ_CACHE=/root/.clojure/.cpcache`,
    which uid 1000 cannot use, so its `clojure` CLI does not start in the capsule. This is not new to
    Kubernetes: the OCI capsule runs the same image as uid 1000 (the runtime registry's `:uid`). Checked on
@@ -139,6 +140,10 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    HOME it exits 0. The image contract PR moves both into HOME.
 10. A Pod refused because a container ended (Changes 10) is not deleted at acquisition, as a Pod that times
     out is not: acquisition has no cleanup step. Its Job ends at `activeDeadlineSeconds`, the task timeout.
+11. The workdir check compares paths as strings, so it cannot see symlinks in the image. Where the image
+    links `/var/run` to `/run` (Debian and Alpine layouts), a workdir of `/var/run/miniforge-session` is not
+    refused, and the runtime would mount the writable workspace over the read-only session mount. Only an
+    operator's `:workdir` setting can name such a path; the default is `/workspace`.
 
 ## Testing Plan
 
@@ -192,22 +197,27 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    and marked safe as `/repo`, and `/workspace` is not mounted; no workdir mounts it at `/workspace`.
    `test-a-workdir-the-volume-cannot-mount-at-is-refused`: each refused kind of workdir fails acquisition
    with `:kubernetes/workdir-refused` and runs no kubectl, among them `//tmp`, `/a/../tmp`, `/x/..`, `/..`,
-   `relative` and the empty string; `/repo`, `/repo/`, `/tmp/repo`, `/tmp/./x`, a path under HOME, `/tmpx`
-   and `/run/miniforge-sessionx` are not refused. The segments and normal form are checked directly too.
+   `/run` (above the session mount only), `relative` and the empty string; `/repo`, `/repo/`, `/tmp/repo`,
+   `/tmp/./x`, a path under HOME, `/tmpx` and `/run/miniforge-sessionx` are not refused. The segments and
+   normal form are checked directly too, `/a//b/./` giving `/a/b`.
 9. `kubernetes-readiness-test`: a Failed Pod with terminated containers is reported by its phase
-   (`:kubernetes/pod-ended`), not by a container.
+   (`:kubernetes/pod-ended`), not by a container. The tests' readiness deadline is 60 s, not 1 s: every case
+   ends on a read, so the deadline only bounds a regression and no case depends on timing.
+10. `kubernetes-admission-test/test-the-environment-records-the-workdir-the-pod-uses`: the acquired
+    environment's `:workdir`, which the capsule client runs the CLI in, is the normal form the Pod mounts
+    (`/repo` for `/repo/` and `//x/../repo/.`, `/workspace` for none).
 
 ### Counts and mutants
 
 These ran under babashka on this branch (based on main `471893380`); CI runs the brick suite on the JVM.
 
-1. dag-executor brick suite: 55 of 55 namespaces, 609 tests, 2898 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 55 of 55 namespaces, 610 tests, 2932 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which builds a `URLClassLoader` by
    reflection; babashka's native image has no reflection entry for it. This PR does not change that test or
    the code it covers.
 2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
    2 tests, 13 assertions, 0 failures.
-3. 49 mutants, each run against the tests that cover it; all but one killed:
+3. 52 mutants, each run against the tests that cover it; all but one killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
@@ -260,14 +270,18 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
        follows POSIX rules and gives the same answer for every case; it differs only on a Windows host, where
        `/workspace` is not absolute. No test on a POSIX host can tell them apart, which is why the check no
        longer uses the host's file system.
+   50. The environment record given the workdir unnormalized.
+   51. The "at or above a mount" check without the session mount.
+   52. The normal form joined without `/`.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 629/600 reportable lines. The PR was at 595 when the merge-gate review found a
+MINIFORGE_PR_BUDGET_OVERRIDE: 642/600 reportable lines. The PR was at 595 when the merge-gate review found a
 defect in its own workdir check: it read the container path with the host's file system rules, so on a
 Windows host every workdir, the default included, was refused. The 34-line fix changes code this PR adds and
 cannot land apart from it. It also moves the workdir check to `kubernetes-job-resources`, since
-`kubernetes.clj` would otherwise pass the three-layer limit (SL003).
+`kubernetes.clj` would otherwise pass the three-layer limit (SL003). The review of that fix added 13 lines:
+the environment record takes the same normalized workdir as the Pod, and three tests close gaps it found.
 
 ## Deployment Plan
 

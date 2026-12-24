@@ -219,7 +219,7 @@
                                    task-id)
           context {:job-name job-name
                    :task-id task-id
-                   :workdir workdir
+                   :workdir (resources/capsule-workdir workdir)
                    :namespace namespace
                    :options env-config}]
       (cond

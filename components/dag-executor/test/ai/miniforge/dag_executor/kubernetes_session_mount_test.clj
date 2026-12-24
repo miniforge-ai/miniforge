@@ -113,7 +113,7 @@
 (deftest ^{:stratum 0} test-a-workdir-the-volume-cannot-mount-at-is-refused
   (testing "given a capsule mount, a directory above one, a path under the session mount, or a relative path → refused before any kubectl call"
     (with-redefs [command/run! (fn [& _] (throw (AssertionError. "kubectl ran")))]
-      (doseq [workdir ["/tmp" "/tmp/" "//tmp" "/a/../tmp" capsule-paths/home "/home" "/" "/x/.." capsule-paths/session-mount
+      (doseq [workdir ["/tmp" "/tmp/" "//tmp" "/a/../tmp" capsule-paths/home "/home" "/run" "/" "/x/.." capsule-paths/session-mount
                        (str capsule-paths/session-mount "/repo") "repo" "relative" "" "/.." "/a/../.." "/home/agent/../agent"]]
         (let [refused (proto/acquire-environment! (kubernetes/create-kubernetes-executor {:namespace "capsules"})
                                                   (random-uuid) {:workdir workdir})]
@@ -128,6 +128,7 @@
   (testing "given a path to normalize → its POSIX form, the separator `/` whatever the host's"
     (is (= ["tmp" "x"] (resources/workdir-segments "/tmp/./x")))
     (is (= "/repo" (resources/capsule-workdir "//x/../repo/.")))
+    (is (= "/a/b" (resources/capsule-workdir "/a//b/./")))
     (is (= "/workspace" (resources/capsule-workdir nil)))
     (is (nil? (resources/capsule-workdir "/..")))))
 

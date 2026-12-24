@@ -41,8 +41,10 @@
   42)
 
 (def ^{:stratum 0 :private true} readiness-settings
-  "Mocked commands return immediately; keep this packet away from incidental expiry."
-  {:kubernetes/pod-ready-timeout-ms 1000
+  "Mocked commands return immediately and every case ends on a read, so
+   the deadline only bounds a regression that never ends; no case depends
+   on a pause staying under it."
+  {:kubernetes/pod-ready-timeout-ms 60000
    :kubernetes/pod-ready-poll-interval-ms 20})
 
 (def ^{:stratum 0 :private true} phase-cases
