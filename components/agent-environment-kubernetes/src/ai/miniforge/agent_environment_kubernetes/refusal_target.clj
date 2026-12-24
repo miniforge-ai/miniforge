@@ -21,6 +21,7 @@
    stored."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
@@ -46,12 +47,17 @@
 
 (def ^{:private true :stratum 0} reviewed-explicitly
   "The API group and resource of each resource that `kubectl auth can-i`
-   may ask about wrongly, by its word for it. Users and groups may resolve
-   to a custom resource of that name. No API serves signers, so kubectl
-   asks of the core group under the whole word, which no grant names."
+   may ask about wrongly, by its word for it, and whether it has a
+   namespace. Users and groups may resolve to a custom resource of that
+   name. No API serves signers, nor the kinds constrained impersonation
+   asks of in the authentication group, so kubectl asks of the core group
+   under the whole word, which no grant names."
   {"users" ["" "users"]
    "groups" ["" "groups"]
-   "signers.certificates.k8s.io" ["certificates.k8s.io" "signers"]})
+   "signers.certificates.k8s.io" ["certificates.k8s.io" "signers"]
+   "users.authentication.k8s.io" ["authentication.k8s.io" "users"]
+   "nodes.authentication.k8s.io" ["authentication.k8s.io" "nodes"]
+   "serviceaccounts.authentication.k8s.io" ["authentication.k8s.io" "serviceaccounts" true]})
 
 (def ^{:private true :stratum 0} marker
   "The name each change asked for here marks an object with."
@@ -135,8 +141,10 @@
                (fn [args]
                  (let [[verb kind :as asked] (replace {:own (:target/namespace placed)} args)
                        [resource name] (str/split kind #"/" 2)]
-                   (if-let [[group as] (reviewed-explicitly resource)]
-                     (reviewed run (cond-> {:verb verb :group group :resource as} name (assoc :name name)))
+                   (if-let [[group as namespaced?] (reviewed-explicitly resource)]
+                     (reviewed run (cond-> {:verb verb :group group :resource as}
+                                     name (assoc :name name)
+                                     namespaced? (assoc :namespace (grants/scope asked))))
                      (let [said (str (:kubectl/out (run (into ["auth" "can-i"] asked) nil)))]
                        (cond
                          (str/starts-with? said "yes") :answer/admitted

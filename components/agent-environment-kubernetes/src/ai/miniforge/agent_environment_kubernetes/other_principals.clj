@@ -133,6 +133,33 @@
    administrator included."
   {"users" false "groups" false "serviceaccounts" true})
 
+(def ^{:private true :stratum 0} impersonating-constrained
+  "Who a principal may act as by constrained impersonation, by mode: each
+   kind it is asked of, in the authentication API group, and whether the
+   kind has a namespace. A group is impersonated only with a user, so a
+   user is asked of alone. A node is asked of by either mode for nodes."
+  {"serviceaccount" {"serviceaccounts.authentication.k8s.io" true}
+   "user-info" {"users.authentication.k8s.io" false}
+   "arbitrary-node" {"nodes.authentication.k8s.io" false}
+   "associated-node" {"nodes.authentication.k8s.io" false}})
+
+(def ^{:private true :stratum 0} accounts-impersonated
+  "The question of acting as each account the provider installs by
+   constrained impersonation, keyed by its verb and the account, as
+   `ways-to-act-as` keys impersonating one. Each was granted rights at
+   install, so each is asked about by name."
+  (into {} (for [[kind account namespace] refusals/installed :when (= "ServiceAccount" kind)]
+             [["impersonate:serviceaccount" "account" account]
+              ["impersonate:serviceaccount" (str "serviceaccounts.authentication.k8s.io/" account) "-n" namespace]])))
+
+(defn- ^{:stratum 0} acting-on?
+  "Whether `grants` let their principal do something while it impersonates
+   in `mode`: by a rule of every verb, or of one for that mode. Kubernetes
+   asks of the request itself under the verb `impersonate-on:<mode>:<verb>`."
+  [grants mode]
+  (let [prefix (str "impersonate-on:" mode ":")]
+    (boolean (some #(or (= "*" %) (str/starts-with? % prefix)) (mapcat :verbs grants)))))
+
 (defn- ^{:stratum 0} binds-some-role?
   "Whether `grants` let their principal bind some role of `kinds`, of any
    name or by name."
@@ -401,6 +428,17 @@
         (map #(questions asked namespace % [kind place %]))
         (grants/named grants asked)))
 
+(defn- ^{:stratum 1} impersonated
+  "The answer to each of `questions`, which are by mode and then by key:
+   admitted only where `grants` also let their principal do something in
+   that mode, as constrained impersonation asks both. None is asked where
+   they do not."
+  [t grants questions]
+  (into {} (for [[mode asked] questions]
+             (if (acting-on? grants mode)
+               (target/permitted t asked)
+               (update-vals asked (constantly :answer/refused))))))
+
 (defn ^{:stratum 1} identified
   "Admitted when `other` is someone, and not the provider that `t` is, and
    when the cluster names the groups that hold it, which a binding may name
@@ -522,8 +560,9 @@
    type are tried, and reading Secrets, in the account's namespace. Impersonating
    users and groups is asked of the cluster, and accounts in both, as is
    making an account's token; each account the provider installs is asked
-   about by name. Reaching a node's kubelet through its proxy is asked of
-   the cluster, as is each step to a certificate from its signers. One
+   about by name. So is constrained impersonation, which counts only where
+   a grant also lets the principal do something so. Reaching a node's
+   kubelet through its proxy is asked of the cluster, as is each step to a certificate from its signers. One
    counts as admitted where every step of a route is: approving the request
    and for the signer, or having the cluster approve it and reading it back.
    The request is made by any name, or by one a grant gives, as a server
@@ -553,6 +592,14 @@
                             (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
                           (for [[place namespace] (places placed)]
                             (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
+        constrained (merge-with merge
+                                {"serviceaccount" accounts-impersonated}
+                                (into {} (for [[mode kinds] impersonating-constrained]
+                                           [mode (into {} (for [[kind namespaced?] kinds
+                                                                [place namespace] (if namespaced? (places placed) {"cluster" nil})]
+                                                            (asked-in [[(str "impersonate:" mode) kind]]
+                                                                      (if namespaced? (:grants (get listed place)) every-grant)
+                                                                      kind place namespace)))])))
         certifying (concat [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
                             [requesting self-approved (into {} (map (fn [[kind asked]] (asked-in asked every-grant kind "cluster" nil))) reading-back)]]
                            (mapcat routes-by-name (grants/named-objects every-grant requesting-by-name)))
@@ -572,6 +619,7 @@
            (unlisted-bindings t listed)
            (target/permitted t (into {} changing))
            (target/permitted t (into {} acting-as))
+           (impersonated t every-grant constrained)
            (rewritten (target/permitted t (into {} cat rewriting)))
            (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
                                      (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))

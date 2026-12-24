@@ -72,6 +72,22 @@
   (let [attributes (get-in call [:manifest :spec :resourceAttributes])]
     (= [resource name] [(:resource attributes) (:name attributes)])))
 
+(defn- ^{:stratum 0} impersonates?
+  "Whether `call` asks the cluster whether its caller may act as one of
+   `resource` by constrained impersonation in `mode`, as a review of the
+   authentication API's kinds, in a namespace where `namespaced?`."
+  [call mode resource namespaced?]
+  (let [attributes (get-in call [:manifest :spec :resourceAttributes])]
+    (and (= {:verb (str "impersonate:" mode) :group "authentication.k8s.io" :resource resource}
+            (select-keys attributes [:verb :group :resource]))
+         (= namespaced? (some? (:namespace attributes))))))
+
+(def ^{:private true :stratum 0} acting-on-pods
+  "A grant to make pods while impersonating in each constrained mode."
+  [{:verbs ["impersonate-on:serviceaccount:create" "impersonate-on:user-info:create"
+            "impersonate-on:arbitrary-node:create" "impersonate-on:associated-node:create"]
+    :apiGroups [""] :resources ["pods"]}])
+
 (defn- ^{:stratum 0} signs?
   "Whether `call` asks the cluster whether its caller may approve for the
    signer `name`, as a review of the certificates API's signers."
@@ -456,7 +472,7 @@
 
 (deftest ^{:stratum 2} everything-of-the-providers-is-asked-for-test
   (let [calls (atom [])
-        admitted (principal an-account (constantly true))
+        admitted (principal an-account (constantly true) (cluster/granting acting-on-pods))
         recording (fn [settings args stdin]
                     (swap! calls conj (assoc (call-of args stdin) :server (:kubernetes/server settings)))
                     (admitted settings args stdin))
@@ -502,7 +518,13 @@
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way))
                           [["users" "cluster" "impersonate"] ["groups" "cluster" "impersonate"]
-                           ["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]]
+                           ["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]
+                           ["serviceaccounts.authentication.k8s.io" "environment" "impersonate:serviceaccount"]
+                           ["serviceaccounts.authentication.k8s.io" "account" "impersonate:serviceaccount"]
+                           ["users.authentication.k8s.io" "cluster" "impersonate:user-info"]
+                           ["nodes.authentication.k8s.io" "cluster" "impersonate:arbitrary-node"]
+                           ["nodes.authentication.k8s.io" "cluster" "impersonate:associated-node"]]
+                          (for [account ["provider" "provider-probe"]] ["impersonate:serviceaccount" "account" account])
                           (for [way [["token"] ["impersonate" "account"] ["impersonate" "user"]] account ["provider" "provider-probe"]]
                             (conj way account))
                           (for [place ["environment" "account"]] ["serviceaccounts/token" place "create"])
@@ -566,6 +588,32 @@
              (found [{:verbs ["create" "patch"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}
                      {:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests/nodeclient"]}]
                     #(or (asked? % "create" mine) (asked? % "patch" mine) (asked? % "create" kind "--subresource=nodeclient"))))))))
+
+(deftest ^{:stratum 2} constrained-impersonation-counts-where-both-its-steps-are-granted-test
+  (let [found (fn [rules allowed?]
+                (get-in (result-for {"tenant" (principal an-account allowed? (cluster/granting rules))} (fn [_ answer] answer) one-level)
+                        [:check/detail :wrong-answers]))
+        as-account? #(impersonates? % "serviceaccount" "serviceaccounts" true)
+        accounts (set (concat (for [place ["environment" "account"]]
+                                ["tenant" "serviceaccounts.authentication.k8s.io" place "impersonate:serviceaccount"])
+                              (for [account ["provider" "provider-probe"]] ["tenant" "impersonate:serviceaccount" "account" account])))]
+    (testing "given a principal that may act as any account by constrained impersonation, and make pods so → each account is named"
+      (is (= accounts (set (keys (found acting-on-pods as-account?))))))
+    (testing "given one that may act as any account so, and do nothing so → nothing"
+      (is (= {} (found [] as-account?))))
+    (testing "given one that may make pods so, and act as no one → nothing"
+      (is (= {} (found acting-on-pods (constantly false)))))
+    (testing "given one that may act as any user so, and has every verb on ConfigMaps, which takes in acting on them so → the user is named"
+      (is (= #{["tenant" "users.authentication.k8s.io" "cluster" "impersonate:user-info"]}
+             (set (keys (found [{:verbs ["*"] :apiGroups [""] :resources ["configmaps"]}]
+                               #(impersonates? % "user-info" "users" false)))))))
+    (testing "given one that may act as any node so, by each mode, and make pods so → each mode is named"
+      (is (= #{["tenant" "nodes.authentication.k8s.io" "cluster" "impersonate:arbitrary-node"]
+               ["tenant" "nodes.authentication.k8s.io" "cluster" "impersonate:associated-node"]}
+             (set (keys (found acting-on-pods #(or (impersonates? % "arbitrary-node" "nodes" false)
+                                                   (impersonates? % "associated-node" "nodes" false))))))))
+    (testing "given one that may make pods so for user-info alone, and act as any account so → nothing, as each mode asks its own"
+      (is (= {} (found [{:verbs ["impersonate-on:user-info:create"] :apiGroups [""] :resources ["pods"]}] as-account?))))))
 
 (deftest ^{:stratum 2} a-change-the-collector-keeps-is-tried-alone-test
   (doseq [[field what] {:finalizers "a finalizer" :ownerReferences "an owner"}]
