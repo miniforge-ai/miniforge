@@ -119,8 +119,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    `write-nofollow!` returns nil.
 5. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
    `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
-   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed`, `:file/not-utf8`
-   and `:file/not-regular` are new.
+   `:execute/rollback-failed` names no single cause, since a failed commit gives it too.
+   `:execute/checkout-failed`, `:file/not-utf8` and `:file/not-regular` are new.
 
 ## Behavior Changes
 

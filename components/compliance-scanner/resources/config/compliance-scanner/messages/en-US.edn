@@ -52,7 +52,7 @@
   :execute/push-failed "{rule}: no PR opened, because git did not push branch {branch}; the fix is committed on that local branch"
   :execute/pr-failed "{rule}: no PR opened, because gh pr create printed no PR URL; branch {branch} was pushed and stays on the remote"
   :execute/checkout-failed "{rule}: no fix applied, because git did not check out {ref}, as when a file the current branch ignores is at a path {ref} tracks"
-  :execute/rollback-failed "{rule}: a fix could not be undone after its PR doc was refused or its commit failed, so no later rule was run"
+  :execute/rollback-failed "{rule}: a fix could not be undone, so no later rule was run"
 
   ;; Execute phase — the repo could not be switched back to where the run
   ;; started; {ref} is the branch or commit
