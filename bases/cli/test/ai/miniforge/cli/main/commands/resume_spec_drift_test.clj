@@ -64,7 +64,7 @@
                                                                               {:phase :implement}]}})
                           ;; As the runner: the owner hook runs once the run is claimed.
                           sut/run-pipeline (fn [_ _ o]
-                                             ((:on-run-owned o) (:workflow-id o))
+                                             ((:on-run-owned o) (:workflow-id o) (:checkpoint/root o))
                                              (reset! run-opts o)
                                              {:execution/status :completed})]
               (with-out-str

@@ -169,14 +169,26 @@
         (is (some? (:opts @seen)))
         (is (nil? (:snapshot @seen)))))))
 
+(deftest ^{:stratum 0} busy?-names-only-the-live-owner-refusal-test
+  (fs/with-temp-dir [root {:prefix "run-owner-busy-"}]
+    (let [id (random-uuid)
+          held (owner/acquire! root id)]
+      (try
+        (is (owner/busy? (owner/acquire! root id)) "a second claim of a held run")
+        (is (not (owner/busy? held)) "the held lock itself")
+        (is (not (owner/busy? (anomaly/anomaly :conflict "other" {}))) "a conflict naming no owner")
+        (is (not (owner/busy? (anomaly/anomaly :unavailable "io" {:run/owner {}}))) "another anomaly type")
+        (finally (owner/release! held))))))
+
 (deftest ^{:stratum 0} run-pipeline-calls-on-run-owned-only-as-the-owner-test
   (fs/with-temp-dir [root {:prefix "run-owner-pipeline-"}]
     (let [workflow {:workflow/id :owner-test :workflow/pipeline []}]
       (testing "the owner: called once with the run id, the lock held, before anything is acquired"
         (let [id (random-uuid)
               calls (atom [])
-              record-owner (fn [run-id]
-                             (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))]))]
+              record-owner (fn [run-id pinned-root]
+                             (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))
+                                                (= (str (fs/real-path root)) pinned-root)]))]
           (with-redefs-fn {#'ai.miniforge.workflow.runner/acquire-environment
                            (fn [& _] (swap! calls conj :acquired) (throw (ex-info "stop here" {})))}
             #(try (runner/run-pipeline workflow {}
@@ -184,12 +196,12 @@
                                         :checkpoint/root (str root)
                                         :on-run-owned record-owner})
                   (catch clojure.lang.ExceptionInfo _ nil)))
-          (is (= [[id (str id)] :acquired] @calls))))
+          (is (= [[id (str id) true] :acquired] @calls))))
       (testing "a start refused because the run is live: never called"
         (let [id (random-uuid)
               held (owner/acquire! root id)
               called (atom false)
-              record-call (fn [_] (reset! called true))]
+              record-call (fn [& _] (reset! called true))]
           (try
             (is (= :conflict
                    (try+ (runner/run-pipeline workflow {}

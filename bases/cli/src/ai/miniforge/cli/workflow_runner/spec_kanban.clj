@@ -140,10 +140,9 @@
                      checkpointed under, or nil when it held none: a
                      manifest under the id it asked for is then another
                      run's, so only the file moves.
-   - `run-opts`    — the options the pipeline ran with. `record-spec-path!`
-                     resolves the checkpoint root from them as the pipeline
-                     did, so a root given through the run's execution options
-                     is the one searched.
+   - `run-opts`    — options `record-spec-path!` resolves the checkpoint
+                     root from: the runner passes the root the pipeline
+                     pinned as `:checkpoint/root`.
 
    A spec not under work/ is not moved. A run with no manifest only moves the
    file (`record-spec-path!` returns nil); a manifest that could not be

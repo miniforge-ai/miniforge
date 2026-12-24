@@ -84,7 +84,7 @@
                 manifest (atom nil)
                 run-pipeline (fn [_workflow _input opts]
                                ;; As run-pipeline does once it holds the run's owner lock.
-                               ((:on-run-owned opts) (:workflow-id opts))
+                               ((:on-run-owned opts) (:workflow-id opts) (:checkpoint/root opts))
                                (reset! manifest (write-manifest! (:checkpoint/root opts)
                                                                  (:workflow-id opts) "in-progress"))
                                (throw boom))
@@ -126,7 +126,7 @@
           (let [run-id (random-uuid)
                 manifest (write-manifest! (str checkpoints) run-id "in-progress")
                 run-pipeline (fn [_workflow _input opts]
-                               ((:on-run-owned opts) (:workflow-id opts))
+                               ((:on-run-owned opts) (:workflow-id opts) (:checkpoint/root opts))
                                (throw (ex-info "boom" {})))]
             (run-spec-at! run-pipeline spec
                           {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
@@ -136,21 +136,48 @@
                    (:workflow/spec-path (read-string (slurp manifest))))
                 "the manifest under the id the run owned follows the spec")))))))
 
-(deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-manifest-alone-test
-  (testing "another process holds the run id's owner lock, so the start is refused"
+(deftest ^{:stratum 1} the-manifest-repointed-is-under-the-root-the-run-pinned-test
+  (testing "the root alias is retargeted while the run holds its pinned physical path"
+    (with-work-spec
+      (fn [root spec]
+        (fs/with-temp-dir [pinned {:prefix "thrown-run-pinned-"}]
+          (fs/with-temp-dir [alias-target {:prefix "thrown-run-alias-"}]
+            (let [run-id (random-uuid)
+                  ours (write-manifest! (str pinned) run-id "in-progress")
+                  other (write-manifest! (str alias-target) run-id "other.spec.edn")
+                  run-pipeline (fn [_workflow _input opts]
+                                 ((:on-run-owned opts) (:workflow-id opts) (str pinned))
+                                 (throw (ex-info "boom" {})))]
+              (run-spec-at! run-pipeline spec
+                            {:quiet true :execution-opts {:checkpoint/root (str alias-target)
+                                                          :workflow-id run-id}}
+                            {})
+              (is (= (str (fs/absolutize (str root "/work/failed/thrown.spec.edn")))
+                     (:workflow/spec-path (read-string (slurp ours))))
+                  "the manifest under the pinned root follows the spec")
+              (is (= "other.spec.edn" (:workflow/spec-path (read-string (slurp other))))
+                  "the manifest under the alias's current target is left alone"))))))))
+
+(deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-spec-and-manifest-alone-test
+  (testing "another process holds the run id's owner lock, so the start is refused and the spec stays"
     (with-work-spec
       (fn [root spec]
         (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
           (let [run-id (random-uuid)
                 manifest (write-manifest! (str checkpoints) run-id "live-owner.spec.edn")
                 ;; As run-pipeline does when the owner lock is busy: it throws
-                ;; the lock's anomaly and never calls :on-run-owned.
-                refused (fn [& _] (throw+ (anomaly/anomaly :conflict "the run is live" {})))
+                ;; the lock's anomaly, which names the live owner, and never
+                ;; calls :on-run-owned.
+                refused (fn [& _] (throw+ (anomaly/anomaly :conflict "the run is live"
+                                                           {:workflow/run-id run-id
+                                                            :run/owner {:owner/pid 1}})))
                 out (run-spec-at! refused spec
                                   {:quiet true :execution-opts {:checkpoint/root (str checkpoints)}}
                                   {} {:spec/metadata {:session-id run-id}})]
             (is (some? (:thrown out)) "the refusal reaches the caller")
-            (is (fs/exists? (str root "/work/failed/thrown.spec.edn")) "this attempt's own spec is filed")
+            (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn"))
+                "the spec stays where the live run may be running it")
+            (is (not (fs/exists? (str root "/work/failed/thrown.spec.edn"))))
             (is (= "live-owner.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
                 "the live run's manifest still names its own spec")))))))
 

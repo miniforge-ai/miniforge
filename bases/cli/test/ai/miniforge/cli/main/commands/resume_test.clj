@@ -311,7 +311,7 @@
                   sut/run-pipeline (fn [workflow input run-opts]
                                      (when (::owner-busy opts)
                                        (throw (ex-info "run is live" {::refused true})))
-                                     ((:on-run-owned run-opts) (:workflow-id run-opts))
+                                     ((:on-run-owned run-opts) (:workflow-id run-opts) (:checkpoint/root run-opts))
                                      (swap! captured assoc :workflow workflow :input input :opts run-opts)
                                      {:execution/status (get opts ::status :completed)})]
       (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (merge {:quiet true} opts))

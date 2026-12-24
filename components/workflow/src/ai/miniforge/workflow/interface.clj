@@ -247,10 +247,11 @@
      refused :workflow/started does.
    - :checkpoint/root - where checkpoints are written; the default is the
      configured root under the user's home.
-   - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is
-     held and before anything else runs. A start refused because the run
-     is live never calls it, so what a caller publishes there (a resume's
-     event) is published only by the run's owner.
+   - :on-run-owned - `(fn [run-id checkpoint-root])`, called once the run's
+     owner lock is held and before anything else runs, with the physical
+     path of the checkpoint root the run pinned. A start refused because the
+     run is live never calls it, so what a caller publishes there (a
+     resume's event) is published only by the run's owner.
    - :skip-environment? - true runs a local workflow with no execution
      environment: no worktree is acquired, so the run needs no git
      checkout. For workflows whose phases only read and write data. Off by
@@ -319,6 +320,11 @@
    it holds the run, else the root its events announce, else nil. Args:
    [workflow-run-id events-dir]."
   checkpoint-gc/run-checkpoint-root)
+
+(def ^{:stratum 0} run-owner-busy?
+  "True when `x` is the anomaly run-pipeline throws because another process
+   holds the run's owner lock: the run is live elsewhere."
+  run-owner-lock/busy?)
 
 (defn ^{:stratum 0} run-owner
   "The process running a run, from the owner lock run-pipeline holds for

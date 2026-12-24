@@ -304,18 +304,21 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              ;; The id the pipeline holds the owner lock for, set once it
-              ;; holds it. That id is the one the run checkpoints under, which
-              ;; the run's :execution-opts can set in place of WORKFLOW-ID. A
-              ;; start refused because another process runs the id never sets
-              ;; it: the manifest under the id is that process's.
-              owned-id (atom nil)
+              ;; The id the pipeline holds the owner lock for and the
+              ;; checkpoint root it pinned, set once it holds the lock. The
+              ;; run checkpoints under both: the run's :execution-opts can
+              ;; set the id in place of WORKFLOW-ID, and an alias of the root
+              ;; retargeted mid-run does not move the run's checkpoints. A
+              ;; start refused before the lock never sets it: a manifest
+              ;; under the id is then another run's.
+              owned (atom nil)
               result (try+
                        (execution/execute-with-events {:run-pipeline run-pipeline
                                                        :workflow workflow
                                                        :workflow-input run-input
                                                        :context (assoc context :on-run-owned
-                                                                       (fn [run-id] (reset! owned-id run-id)))
+                                                                       (fn [run-id root]
+                                                                         (reset! owned {:run-id run-id :root root})))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -325,18 +328,22 @@
                        (catch Object thrown
                          ;; A run that threw a classified failure failed: it
                          ;; has no result for finish-spec!, so its spec would
-                         ;; stay in work/in-progress/. The pipeline ran with
-                         ;; CONTEXT, so its checkpoint root is resolved from
-                         ;; that. It has also
-                         ;; fed its entry, so its cycle runs as a returned
-                         ;; run's does. An interrupted run's failed event
-                         ;; names no class: it was cancelled, so it feeds
-                         ;; nothing and its spec stays where it is, as a
-                         ;; returned cancelled run's does.
+                         ;; stay in work/in-progress/. Its manifest is the one
+                         ;; under the id and root the pipeline owned. A start
+                         ;; refused because another process runs the id
+                         ;; leaves the spec where it is: the live run may be
+                         ;; running the same file. A classified failure has
+                         ;; also fed its entry, so its cycle runs as a
+                         ;; returned run's does. An interrupted run's failed
+                         ;; event names no class: it was cancelled, so it
+                         ;; feeds nothing and its spec stays where it is, as
+                         ;; a returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
-                           (spec-kanban/finish-spec-on-throw! provenance
-                                                               (some-> @owned-id str)
-                                                               context)
+                           (when-not (workflow/run-owner-busy? thrown)
+                             (let [{:keys [run-id root]} @owned]
+                               (spec-kanban/finish-spec-on-throw! provenance
+                                                                   (some-> run-id str)
+                                                                   {:checkpoint/root root})))
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
               status (workflow/run-outcome result)]
