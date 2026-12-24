@@ -95,6 +95,15 @@
      :metrics (get verify-phase-result :metrics
                    (get-in verify-phase-result [:result :metrics]))}))
 
+(defn- ^{:stratum 0} carries-files?
+  "True when M carries implement's files: any :code/files for a host run,
+   a non-empty one for a governed run (`capsule`), where an empty one would
+   send the reviewer a change it has not seen."
+  [capsule m]
+  (if capsule
+    (boolean (seq (:code/files m)))
+    (boolean (:code/files m))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} resolve-implement-artifact
@@ -130,10 +139,10 @@
                                                               worktree-path)))]
     (or
      (rehydrate-from-paths outer-artifact worktree-path capsule)
-     (when (:code/files outer-artifact)        outer-artifact)
-     (when (:code/files inner-artifact)        inner-artifact)
-     (when (:code/files implement-phase-result) implement-phase-result)
-     (when (:code/files inner-output)          inner-output)
+     (when (carries-files? capsule outer-artifact)         outer-artifact)
+     (when (carries-files? capsule inner-artifact)         inner-artifact)
+     (when (carries-files? capsule implement-phase-result) implement-phase-result)
+     (when (carries-files? capsule inner-output)           inner-output)
      (when (and outer-artifact worktree-artifact)
        (merge worktree-artifact outer-artifact))
      worktree-artifact

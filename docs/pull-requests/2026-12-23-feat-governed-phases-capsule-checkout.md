@@ -45,12 +45,13 @@ phases and gates whose reads are now traced to the capsule or the artifact.
    2. `checkout-file-cat`: the sh script below, run as `sh -c SCRIPT sh PATH`. It prints the file only when it
       resolves, links followed, to a regular file under the working directory. `./` keeps a name that starts
       with `-` from being read as an option; busybox `realpath` (alpine) takes no `--`. `$(...)` drops trailing
-      line breaks, so a resolved path can come out cut short and name a link; `[ ! -L ]` refuses it, since
-      `realpath` never prints a link. `test -f` keeps a FIFO from being opened.
+      line breaks, which would cut a resolved name that ends in one down to another file's, a link out or a
+      regular sibling. The `x` sentinel keeps them, `${f%?x}` drops only `realpath`'s own, and a resolved path
+      with a line break left exits 4. `test -f` keeps a FIFO from being opened.
 
       ```sh
-      root=$(realpath .) && f=$(realpath "./$1") && [ ! -L "$f" ] &&
-        case "$f" in "$root"/*) test -f "$f" && exec cat "$f" ;; *) exit 3 ;; esac
+      root=$(realpath .) && f=$(realpath "./$1" && printf x) && f=${f%?x} &&
+        case "$f" in *"<line break>"*) exit 4 ;; "$root"/*) test -f "$f" && exec cat "$f" ;; *) exit 3 ;; esac
       ```
 
    3. `capsule-file-text`: runs the script through `:execution/execute-fn` in `:execution/capsule-workdir`
@@ -72,7 +73,8 @@ phases and gates whose reads are now traced to the capsule or the artifact.
       host worktree path, and returns the anomaly when one cannot be read.
    2. `resolve-implement-artifact` passes the anomaly on. A governed run does not fall back to a snapshot of
       the host worktree (`collect-worktree-files`, `collect-written-files`); content implement carried is still
-      used. With neither recorded paths nor carried files it returns a `:not-found` anomaly.
+      used, but only when it is not empty (`carries-files?`). With neither recorded paths nor carried files it
+      returns a `:not-found` anomaly.
    3. `build-review-task` returns the anomaly as `:refusal`, and `enter-review` then stores
       `(response/failure message {:data ...})` without invoking the reviewer. `leave-review` reads that as the
       terminal `:review/reviewer-failed` verdict, with no redirect.
@@ -156,19 +158,20 @@ Each applies to a governed run only.
    host worktree (a local shell in each):
    1. `capsule-target` is nil without governed mode, an execute function, an executor or an environment id; its
       workdir is the capsule's checkout, else the host path when the runner set the key nil.
-   2. `rehydrate-files` reads the capsule's content and keeps each action; a deletion is empty; a name with a
-      space, `$` and `'`, a name starting with `-`, and a link inside the checkout are read. A missing file, a
-      directory, the link out of the checkout, and a link whose target's name ends in a line break (cut short
-      to a link out) each give the anomaly naming that path. A FIFO with a writer waiting is not opened. An
-      absolute path, a `..` path, a path with a line break, a blank path, nil and a keyword give the anomaly and
-      run nothing. An executor error, an exit 0 without `:ok?`, a throw and an interrupt read nothing, the
-      interrupt leaves the thread's flag set, and an `AssertionError` is rethrown. A read runs in the capsule's
-      checkout with a positive `:timeout-ms`.
+   2. `rehydrate-files` reads the capsule's content and keeps each action; a deletion is empty; a name with a space, `$`
+      and `'`, a name starting with `-`, and a link inside the checkout are read. A missing file, a directory, the link
+      out of the checkout, and two links whose target's name ends in a line break, one cut short to a link out and one
+      to a regular sibling, each give the anomaly naming that path. A FIFO with a writer waiting is not opened. An
+      absolute path, a `..` path, a path with a line break, a blank path, nil and a keyword give the anomaly and run
+      nothing. An executor error, an exit 0 without `:ok?`, a throw and an interrupt read nothing, the interrupt leaves
+      the thread's flag set, and an `AssertionError` is rethrown. A read runs in the capsule's checkout with a positive
+      `:timeout-ms`.
    3. A governed release carries the capsule's files, a host run of the same context the host's, and a recorded
       file the capsule lacks raises the anomaly with its path.
    4. A governed review rehydrates from the capsule, with or without a host worktree path; with no recorded
       paths it reads nothing from the host (the host collectors throw if called), uses files implement carried,
-      and refuses with `:not-found` when there are none; a recorded file it cannot read gives the anomaly.
+      and refuses with `:not-found` when there are none or the carried `:code/files` is empty; a recorded file it
+      cannot read gives the anomaly.
    5. `enter-review` with a recorded file the capsule lacks stores a failure naming the file and never invokes
       the reviewer. That `leave-review` then ends the run with `:review/reviewer-failed` is traced
       (`review-convergence/reviewer-failed?`), not tested here.
@@ -185,25 +188,25 @@ Each applies to a governed run only.
 
 `checkout-file-cat` in `podman run --rm --network=none` on `alpine` (`sha256:e7a1a92a5bfe…`), `task-runner`
 (`sha256:5fd897525cb6…`) and `task-runner-clojure` (`sha256:b0f682679b6e…`), the same in all three: a file and a
-link inside the checkout print it (exit 0), a link to `/etc/hostname` exits 3, a directory, a missing file, a
-FIFO and the cut-short link exit 1, and a file named `-n` prints it.
+link inside the checkout print it (exit 0), a link to `/etc/hostname` exits 3, a directory, a missing file and a
+FIFO exit 1, the two links to names ending in a line break exit 4, and a file named `-n` prints it.
 
 ### Counts
 
 Items 1, 2 and 4 ran under babashka, item 3 on the JVM; CI runs the bricks on the JVM.
 
 1. The namespaces the changes touch (`capsule-checkout-test`, `review-artifact-resolution-test`,
-   `review-reviewer-failure-test`, `verify-test`, `policy-pack-test`, `governed-host-reads-test`): 71 tests, 268
+   `review-reviewer-failure-test`, `verify-test`, `policy-pack-test`, `governed-host-reads-test`): 71 tests, 270
    assertions, 0 failures.
-2. 28 mutants, each run against those namespaces; all killed:
-   1. `checkout-file-cat` accepting any resolved path, not resolving links, without `[ ! -L ]`, or without
-      `test -f`.
+2. 30 mutants, each run against those namespaces; all killed:
+   1. `checkout-file-cat` accepting any resolved path, not resolving links, without the sentinel, without the
+      line-break check, or without `test -f`.
    2. `checkout-relative-path?` taking `..`, a line break, an absolute path, or a non-string.
    3. `capsule-file-text` swallowing an `Error`, losing the interrupt flag, without a deadline, without its path
       check, or ignoring `:ok?`; `read-file` dropping the workdir.
    4. `rehydrate-files` returning the readable part.
    5. Review dropping the anomaly, needing a host worktree path, collecting the host worktree, accepting no
-      files, not returning `:refusal`, or invoking the reviewer on one.
+      files or an empty carried `:code/files`, not returning `:refusal`, or invoking the reviewer on one.
    6. Release building from the readable part.
    7. The policy-pack read accepting a missing file, following a link out (`git-change/file-text`), or the gate
       passing on the anomaly.

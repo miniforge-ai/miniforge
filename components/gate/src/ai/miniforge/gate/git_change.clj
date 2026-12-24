@@ -54,10 +54,11 @@
    regular file under that directory; anything else exits nonzero
    unopened. `./` keeps a name that starts with `-` from being read as an
    option (busybox `realpath` takes no `--`). `$(...)` drops trailing line
-   breaks, so a resolved path that comes out cut short can name a link;
-   `[ ! -L ]` refuses it, since `realpath` itself never prints one."
-  (str "root=$(realpath .) && f=$(realpath \"./$1\") && [ ! -L \"$f\" ] && "
-       "case \"$f\" in \"$root\"/*) test -f \"$f\" && exec cat \"$f\" ;; *) exit 3 ;; esac"))
+   breaks, which would cut a resolved name ending in one down to another
+   file's; the `x` sentinel keeps them, `${f%?x}` drops only `realpath`'s
+   own, and a resolved path with a line break left is refused (exit 4)."
+  (str "root=$(realpath .) && f=$(realpath \"./$1\" && printf x) && f=${f%?x} && "
+       "case \"$f\" in *\"\n\"*) exit 4 ;; \"$root\"/*) test -f \"$f\" && exec cat \"$f\" ;; *) exit 3 ;; esac"))
 
 (def ^{:stratum 0} capsule-read-timeout-ms
   "How long `capsule-file-text` lets one read run in the capsule. Without a

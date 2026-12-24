@@ -136,12 +136,15 @@
               "a link inside the checkout is followed"))
         ;; A link whose target's name ends in a line break, which `$(...)`
         ;; drops, so the resolved path names src/t: a link out of the checkout.
-        (write! capsule {"src/t\n" "inside"})
+        (write! capsule {"src/t\n" "inside" "src/t2\n" "forbidden" "src/t2" "sibling"})
+        ;; And one whose cut-short name is a regular sibling: the read must
+        ;; not return the sibling's content for it.
+        (fs/create-sym-link (fs/path capsule "src/e.clj") (fs/path "t2\n"))
         (fs/create-sym-link (fs/path capsule "src/x.clj") (fs/path capsule "src/t\n"))
         (fs/create-sym-link (fs/path capsule "src/t") (fs/path host "src/a.clj"))
         (is (zero? (:exit (shell/sh "mkfifo" (str capsule "/src/pipe.clj")))))
         (testing "given a file it cannot read → the anomaly names it, and no partial change is returned"
-          (doseq [path ["missing.clj" "src" "src/out.clj" "src/x.clj"]]
+          (doseq [path ["missing.clj" "src" "src/out.clj" "src/x.clj" "src/e.clj"]]
             (let [result (sut/rehydrate-files target ["src/a.clj" path] nil)]
               (is (= [:unavailable [path]] [(:anomaly/type result) (get-in result [:anomaly/data :paths])])
                   (str path " (a link out of the checkout is not followed)")))))
@@ -212,6 +215,8 @@
           (with-redefs [agent/collect-worktree-files (fn [& _] (throw (ex-info "host read" {})))
                         agent/collect-written-files  (fn [& _] (throw (ex-info "host read" {})))]
             (is (= :not-found (:anomaly/type (resolve {:status :completed}))))
+            (is (= :not-found (:anomaly/type (resolve {:result {:artifact {:status :completed :code/files []}}})))
+                "an empty carried :code/files is no files")
             (is (= {:status :completed :code/files capsule-files}
                    (resolve {:result {:artifact {:status :completed :code/files capsule-files}}}))
                 "content implement carried is still used")))
