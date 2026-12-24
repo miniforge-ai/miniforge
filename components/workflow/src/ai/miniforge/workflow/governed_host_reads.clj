@@ -41,9 +41,11 @@
    :quality-check — the artifact's quality issues.
    :release-ready — the release output's readiness.
    :policy-pack — the artifact, against the context's packs.
+   :stale-references — git in the capsule's checkout (`git-change/run`), and the changed files there, confined to it (`git-change/capsule-file-text`).
    :noop — checks nothing."
   #{:plan-complete :codex-consultation :syntax :lint :no-secrets :policy-verify :policy-review
-    :tests-pass :test :coverage :review-approved :quality-check :release-ready :policy-pack :noop})
+    :tests-pass :test :coverage :review-approved :quality-check :release-ready :policy-pack
+    :stale-references :noop})
 
 (defn ^{:stratum 0} governed?
   "True when `ctx` shows any sign of a governed run: mode :governed, an LLM
