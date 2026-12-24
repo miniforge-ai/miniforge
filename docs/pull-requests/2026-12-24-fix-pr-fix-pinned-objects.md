@@ -113,8 +113,8 @@ reads, and tests them as a set.
       message.
    3. `push-commit-refuses-a-config-it-cannot-list-test`: a config listing that fails, or cannot start (its
       `run-bounded` redefined), stops the push with the listing's error text, and no push starts after a start
-      failure. An interrupt during the listing refuses the push with the interrupt's message and no `:interrupted?`,
-      starts no push, and sets the interrupt flag again. The remote branch never moves.
+      failure. An interrupt during the listing refuses the push with the interrupted listing's message and no
+      `:interrupted?`, starts no push, and sets the interrupt flag again. The remote branch never moves.
    4. `push-commit-refuses-a-config-that-includes-a-fifo-test`: with `include.path` naming a FIFO no process writes and
       a 1-second deadline, the push is refused with the deadline's message and no `:timed-out?`, and the remote branch
       never moves. If the push has not returned after 30 seconds the test opens the FIFO itself, so a listing with no
@@ -137,8 +137,8 @@ reads, and tests them as a set.
    the standards' polylith rule puts a test of 100 ms or more in a project and each of these builds real repositories:
    `release-executor.push-config-integration-test`, `release-executor.push-objects-integration-test` and
    `pr-lifecycle.fix-git-integration-test`, with their repository setup in one namespace,
-   `ai.miniforge.git-repo-fixtures`. Under babashka they take 0.4 to 2.5 seconds each on an idle machine. The three
-   brick tests this PR changes, `push-commit-sends-the-named-commit-test`, `a-graft-does-not-hide-commits-test` and
+   `ai.miniforge.git-repo-fixtures`. Under babashka each takes 0.3 to 2.5 seconds. The three brick tests this PR
+   changes, `push-commit-sends-the-named-commit-test`, `a-graft-does-not-hide-commits-test` and
    `persist-commit-disables-signing-test`, gain one assertion each and stay where main has them; the first two take
    over 100 ms on main too.
 7. Under babashka, 126 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
@@ -153,11 +153,11 @@ reads, and tests them as a set.
    assertions, no failures or errors. The three project test namespaces, through the miniforge project's test aliases
    as `bb test:integration` runs them: 9 tests, 66 assertions, no failures or errors. They pass under babashka too.
 8. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run, the project
-   tests from `projects/miniforge/test`), under babashka, 32 of 33 killed: the definition without
-   `--no-replace-objects` (RO2), `core.commitGraph=false` (CG1) or `pack.useBitmaps=false` (BM1), or printing git's
-   graft hint (AD1); the push reading root trees from the commit-graph file (CG2); the push without
-   `pinned-object-env` (GR1); `fix-head` without the definition's args (N5) or its environment (GF1); staging and the
-   commit without its args (RO1); the task worktree's git (H13c), the fix path's git (H13) without
+   tests from `projects/miniforge/test`), under babashka, 33 of 34 killed: the definition without
+   `--no-replace-objects` (RO2), `GIT_GRAFT_FILE` (GE0), `core.commitGraph=false` (CG1) or `pack.useBitmaps=false`
+   (BM1), or printing git's graft hint (AD1); the push reading root trees from the commit-graph file (CG2); the push
+   without `pinned-object-env` (GR1); `fix-head` without the definition's args (N5) or its environment (GF1); staging
+   and the commit without its args (RO1); the task worktree's git (H13c), the fix path's git (H13) without
    `protocol.ext.allow=never`, or the fix's push without the fix path's git args, `protocol.ext.allow=never` among
    them (X1); the fix loop's `ls-remote` without the fix path's git args (H13d); the push not checking the
    configuration for hooks (CH1), a hook from any configuration scope stopping it (CH2), a hook in the worktree's
@@ -305,13 +305,14 @@ PR #2263, with review fixes added. This is PR 4c; PR 4b (#3286) is merged, so it
 - [x] New assertions fail on PR 4b, apart from those listed here, which pass there.
   `push-config-integration-test` and `push-objects-integration-test` do not load on PR 4b, which lacks the definition
   and the listing's deadline. Their entries come from a run with PR 4b's `release-executor.git` and test-only stand-ins
-  for those three names. Mutants CH1 to CH15, CG1, CG2, BM1, RO2, GR1, NV1 and NS1 stand in for the assertions that
+  for those three names. Mutants CH1 to CH15, CG1, CG2, BM1, RO2, GE0, GR1, NV1 and NS1 stand in for the assertions that
   fail there.
   1. `git-env-test/push-commit-sends-the-named-commit-test`'s check that a rejected push's error has no graft hint,
      since PR 4b sets no `GIT_GRAFT_FILE`.
-  2. In the parents test, the walk assertion for the bitmap and the push assertion for the replace ref (Testing Plan
-     1), and the setup and outcome checks: git's own walk sees the second parent, the push succeeds and the remote
-     names the fix.
+  2. In the parents test, the four walk assertions, which read through the definition itself, so the stand-ins supply
+     it: RO2, GE0 and CG1 fail the replace ref's, the graft's and the commit-graph file's, and the bitmap's passes
+     without the definition too (Testing Plan 1). Also the push assertion for the replace ref, and the setup and
+     outcome checks: git's own walk sees the second parent, the push succeeds and the remote names the fix.
   3. In the tree test, the checks that the push succeeds, that the remote names the fix, and that git's own push to a
      second remote sends the blob.
   4. In `push-config-integration-test`:
