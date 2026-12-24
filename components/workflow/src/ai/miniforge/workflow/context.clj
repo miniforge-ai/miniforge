@@ -117,6 +117,15 @@
                                  never mint their own. Never persisted
                                  (checkpoint-store-records whitelists keys).
 
+   ### Policy Judge
+   :execution/judge-verdicts   — Atom of the LLM judge's answers in this
+                                 run, by rule and file content. The policy
+                                 gates read and add to it, so a file
+                                 unchanged since an earlier round or phase
+                                 keeps its verdict. Never persisted: a
+                                 resumed run starts with none. Not in the
+                                 run's result (`returned-context` drops it).
+
    ### Pass-Through from opts
    :llm-backend    — LLM backend configuration
    :artifact-store — Artifact persistence store
@@ -144,6 +153,13 @@
   "True for a run that ended :cancelled (N2 2.2)."
   [ctx]
   (= :cancelled (:execution/status ctx)))
+
+(defn ^{:stratum 0} returned-context
+  "CTX as a run returns it to its caller: without :execution/judge-verdicts,
+   which only the run's gates read and which holds every file revision they
+   judged."
+  [ctx]
+  (dissoc ctx :execution/judge-verdicts))
 
 ;------------------------------------------------------------------------------ Internal helpers
 (def ^{:stratum 0} execution-passthrough-option-keys
@@ -438,6 +454,7 @@
        ;; owner rather than an error.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
       (passthrough-option-values opts)))))
@@ -480,6 +497,7 @@
        ;; :execution/acting, for a later reader to pick up by mistake.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
       (passthrough-option-values opts)))))
 
