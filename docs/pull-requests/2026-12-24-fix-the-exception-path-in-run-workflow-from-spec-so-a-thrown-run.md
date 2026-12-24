@@ -85,11 +85,14 @@ resume of the run looked for the spec where it no longer belonged.
       retargeted mid-run does not move the run's checkpoints. As generated,
       the call passed the generated id and `(get opts :checkpoint/root)`,
       which also missed a root given through `:execution-opts`.
-3. In the workflow component, `run-pipeline` now calls `:on-run-owned` with
+3. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
+   which repoints the manifest and warns when it cannot. `finish-spec!`
+   keeps its behaviour; its nested conditionals are now one guard.
+4. In the workflow component, `run-pipeline` now calls `:on-run-owned` with
    the run id and the pinned checkpoint root, and the interface exposes
    `run-owner-busy?` and `with-run-owner`. The one production callback, resume's
    `publish-as-owner!`, takes and ignores the root.
-4. `spec-run-harness/run-spec!` takes an optional spec and options, so a
+5. `spec-run-harness/run-spec!` takes an optional spec and options, so a
    test can run a real work spec through `run-workflow-from-spec!`.
 
 ## Testing Plan

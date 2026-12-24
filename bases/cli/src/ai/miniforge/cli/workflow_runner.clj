@@ -49,6 +49,22 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} owner-recorder
+  "An `:on-run-owned` callback that keeps, in OWNED, the id the pipeline
+   holds the owner lock for and the checkpoint root it pinned, as the owner
+   `spec-kanban/finish-spec-on-throw!` takes."
+  [owned]
+  (fn [run-id root]
+    (reset! owned {:run-id (str run-id) :checkpoint-root root})))
+
+(defn- ^{:stratum 0} file-thrown-spec!
+  "File a thrown run's spec under work/failed/, except after a start the
+   owner lock refused because another process runs the id: that run may be
+   running the same spec file."
+  [provenance owner thrown]
+  (when-not (workflow/run-owner-busy? thrown)
+    (spec-kanban/finish-spec-on-throw! provenance owner)))
+
 ;; Meta-loop context — process-scoped, accumulates metrics across workflows
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
   "Run a meta-loop cycle over the metrics the run's events fed through the
@@ -316,9 +332,7 @@
                        (execution/execute-with-events {:run-pipeline run-pipeline
                                                        :workflow workflow
                                                        :workflow-input run-input
-                                                       :context (assoc context :on-run-owned
-                                                                       (fn [run-id root]
-                                                                         (reset! owned {:run-id run-id :root root})))
+                                                       :context (assoc context :on-run-owned (owner-recorder owned))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -339,11 +353,7 @@
                          ;; feeds nothing and its spec stays where it is, as
                          ;; a returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
-                           (when-not (workflow/run-owner-busy? thrown)
-                             (spec-kanban/finish-spec-on-throw!
-                              provenance
-                              (when-let [{:keys [run-id root]} @owned]
-                                {:run-id (str run-id) :checkpoint-root root})))
+                           (file-thrown-spec! provenance @owned thrown)
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
               status (workflow/run-outcome result)]

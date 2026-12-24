@@ -49,6 +49,21 @@
   (when-let [source (:source-file provenance)]
     (str/starts-with? (str source) "work/")))
 
+(defn- ^{:stratum 0} warn-unrecorded!
+  "Warn on stderr that the manifest could not be pointed at NEW-PATH, the
+   RECORDED anomaly saying why: a later resume would look for the spec at
+   its old place."
+  [new-path recorded]
+  (binding [*out* *err*]
+    (println (messages/t :workflow-runner/spec-path-not-recorded
+                         {:path (str new-path) :error (:anomaly/message recorded)}))))
+
+(defn- ^{:stratum 0} warn-not-filed!
+  "Warn on stderr that a thrown run's spec could not be filed, for ERROR."
+  [error]
+  (binding [*out* *err*]
+    (println (messages/t :workflow-runner/finish-spec-on-throw-failed {:error error}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} move-spec!
@@ -63,6 +78,21 @@
         (let [target (str target-dir "/" (fs/file-name source))]
           (fs/move source target {:replace-existing true})
           target)))))
+
+(defn- ^{:stratum 1} record-spec-move!
+  "Point run RUN-ID's checkpoint manifest, under CHECKPOINT-ROOT (nil: the
+   default root), at the spec's new place NEW-PATH, warning when it could
+   not be. Without a run id there is no manifest of this run's: nothing is
+   recorded. A run with no manifest is left as it is (`record-spec-path!`
+   returns nil)."
+  [run-id checkpoint-root new-path]
+  (let [recorded (when run-id
+                   (workflow/record-spec-path! (str run-id)
+                                               (str (fs/absolutize new-path))
+                                               (cond-> {} checkpoint-root
+                                                       (assoc :checkpoint/root checkpoint-root))))]
+    (when (anomaly/anomaly? recorded)
+      (warn-unrecorded! new-path recorded))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -115,17 +145,9 @@
    would look for the spec at its old place."
   [provenance result]
   (when-let [new-path (some->> (completion-folder result) (move-spec! provenance))]
-    (when-let [run-id (:execution/id result)]
-      ;; Under the root the run checkpointed to, which a per-execution
-      ;; :checkpoint/root moves away from the default.
-      (let [recorded (workflow/record-spec-path! (str run-id) (str (fs/absolutize new-path))
-                                                 (if-let [root (:execution/checkpoint-root result)]
-                                                   {:checkpoint/root root}
-                                                   {}))]
-        (when (anomaly/anomaly? recorded)
-          (binding [*out* *err*]
-            (println (messages/t :workflow-runner/spec-path-not-recorded
-                                 {:path (str new-path) :error (:anomaly/message recorded)}))))))
+    ;; Under the root the run checkpointed to, which a per-execution
+    ;; :checkpoint/root moves away from the default.
+    (record-spec-move! (:execution/id result) (:execution/checkpoint-root result) new-path)
     new-path))
 
 (defn ^{:stratum 2} finish-spec-on-throw!
@@ -153,30 +175,17 @@
    kept on the thread."
   [provenance {:keys [run-id checkpoint-root] :as owner}]
   (try+
-    (when (work-spec? provenance)
-      (let [finish! (fn []
-                      (when-let [new-path (move-spec! provenance :failed)]
-                        (when owner
-                          (let [recorded (workflow/record-spec-path! run-id
-                                                                     (str (fs/absolutize new-path))
-                                                                     {:checkpoint/root checkpoint-root})]
-                            (when (anomaly/anomaly? recorded)
-                              (binding [*out* *err*]
-                                (println (messages/t :workflow-runner/spec-path-not-recorded
-                                                     {:path (str new-path) :error (:anomaly/message recorded)}))))))))]
-        (if owner
-          (workflow/with-run-owner checkpoint-root run-id finish!)
-          (finish!))))
+    (let [fail! #(some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root))]
+      (cond
+        (not (work-spec? provenance)) nil
+        owner (workflow/with-run-owner checkpoint-root run-id fail!)
+        :else (fail!)))
     nil
     (catch InterruptedException ie
       (.interrupt (Thread/currentThread))
-      (binding [*out* *err*]
-        (println (messages/t :workflow-runner/finish-spec-on-throw-failed
-                             {:error (ex-message ie)})))
+      (warn-not-filed! (ex-message ie))
       nil)
     (catch Object _
-      (binding [*out* *err*]
-        (println (messages/t :workflow-runner/finish-spec-on-throw-failed
-                             {:error (or (:anomaly/message (:object &throw-context))
-                                         (ex-message (:throwable &throw-context)))})))
+      (warn-not-filed! (or (:anomaly/message (:object &throw-context))
+                           (ex-message (:throwable &throw-context))))
       nil)))
