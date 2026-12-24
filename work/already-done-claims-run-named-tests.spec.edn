@@ -49,7 +49,17 @@
      (components/gate/resources/config/gate/messages/en-US.edn).
 
   Matching a named test to a criterion uses the criterion text the claim
-  gives; a criterion with no claim entry is reported by its text."
+  gives; a criterion with no claim entry is reported by its text.
+
+  Scope: Clojure worktrees, the ones verify's `infer-test-command` gives
+  its Clojure command because it finds neither Cargo.toml nor
+  package.json. In a Cargo or npm worktree the claim's tests are not
+  clojure.test vars, so verify keeps today's check there (gate/test.clj
+  `check-phase-test-result`): verify runs that worktree's test command
+  (`cargo test --workspace` or `npm test`), and the claim passes when at
+  least one test ran and none failed. Native named-test runners for those
+  targets are a later spec; npm has no single way to run named tests
+  (jest -t, vitest -t and mocha --grep differ)."
 
  :spec/intent
  {:type :feature
@@ -68,6 +78,7 @@
  ["Nothing from a claim is evaluated as code: test names are qualified symbols checked against a token pattern before they reach a command line"
   "Named tests run where verify's test command runs (host worktree or capsule), not in the miniforge process"
   "A task that is not reported already done keeps today's verify behaviour"
+  "Named-test verification covers Clojure worktrees only; Cargo and npm worktrees keep today's already-done check"
   "User-facing gate messages come from the gate message catalog"]
 
  :spec/acceptance-criteria
@@ -76,7 +87,8 @@
   "An already-done claim naming a test var that does not resolve fails, and the message names the var"
   "An already-done claim whose named tests all pass passes the :tests-pass gate, and verify ran only those vars"
   "An already-done claim with one failing named test fails the :tests-pass gate and lists that test among the failures"
-  "A claimed test name that is not a qualified symbol is rejected before any command runs"]
+  "A claimed test name that is not a qualified symbol is rejected before any command runs"
+  "In a worktree with Cargo.toml or package.json, an already-done claim is judged as today: verify runs that worktree's test command, and the claim passes when at least one test ran and none failed"]
 
  :spec/priority
  {:tier :high

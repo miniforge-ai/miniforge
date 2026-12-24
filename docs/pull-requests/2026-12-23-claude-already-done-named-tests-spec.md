@@ -13,6 +13,10 @@ reports a task already done must name, for each acceptance criterion, the test
 var that shows it holds. Verify then runs exactly those vars, and the
 `:tests-pass` gate passes the claim only when every named test ran and passed.
 
+The spec covers Clojure worktrees, whose tests are `clojure.test` vars. In a
+Cargo or npm worktree, where verify runs `cargo test --workspace` or `npm test`
+(`infer-test-command`), an already-done claim keeps today's check.
+
 ## Motivation
 
 Today verify accepts an already-done claim when the change-aware test command
