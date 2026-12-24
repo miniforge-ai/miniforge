@@ -34,7 +34,7 @@ Version 1.0.0 did not match N2:
 
 | File | Change |
 |------|--------|
-| `work/rn-13-success-predicates.spec.edn` | Version 2.0.0: N2 §13.6.5 shape and six types; pure evaluator that returns an evaluation record and never throws; `:custom-fn` looks up `:fn-ref` in a caller-supplied registry; `plan-task->dag-task` carries `:task/capabilities`; `dag_task_execution.clj` evaluates the predicate after a successful sub-workflow and fails the task with `:success-predicate-failed`; the record goes on the task result so the `:dag/task-completed` and `:dag/task-failed` events carry it. Eight acceptance criteria. `:spec/priority` medium, theme `reliability-taxonomy`, replacing the legacy `:priority`; `:workflow/type :simple` becomes `:spec/workflow-type :canonical-sdlc` |
+| `work/rn-13-success-predicates.spec.edn` | Version 2.0.0: N2 §13.6.5 shape and six types; pure evaluator that returns an evaluation record and never throws; `:custom-fn` looks up `:fn-ref` in a caller-supplied registry; `plan-task->dag-task` carries `:task/capabilities`; `dag_task_execution.clj` evaluates the predicate after a successful sub-workflow and fails the task with `:success-predicate-failed`; the record goes on the task result so the `:dag/task-completed` and `:dag/task-failed` events carry it. The producers that do not yet keep a predicate's inputs are changed: implement's stored artifact gets `:artifact/type :code`, `record-phase-artifacts` keeps each phase artifact's type and `:code/file-paths`, and verify keeps the test process's `:exit-code` in its result's `:metrics`. Ten acceptance criteria, one of them a wiring test on the result shapes the phases store. `:spec/priority` medium, theme `reliability-taxonomy`, replacing the legacy `:priority`; `:workflow/type :simple` becomes `:spec/workflow-type :canonical-sdlc` |
 | `work/QUEUE.md` | Regenerated |
 | `docs/pull-requests/2026-12-23-claude-rn-13-n2-predicates.md` | This doc |
 
@@ -44,11 +44,17 @@ Version 1.0.0 did not match N2:
   taxonomy.
 - Each name the spec cites exists on main: `plan-task->dag-task` (it keeps
   only named keys, so `:task/capabilities` is dropped), `workflow-result->dag-result`
-  and `run-mini-workflow` in `dag_task_execution.clj`, `:artifact/type` from
-  `artifact/build-artifact`, `:code/files` entries with `:path`, the verify
-  test result's `:passed?` and `:exit-code`, and `emit-dag-task-completed!` /
-  `emit-dag-task-failed!`, which put the result's `:data` / `:error` in
-  `:dag/result`.
+  and `run-mini-workflow` in `dag_task_execution.clj`, and
+  `emit-dag-task-completed!` / `emit-dag-task-failed!`, which put the
+  result's `:data` / `:error` in `:dag/result`.
+- The predicate inputs were traced to what a sub-workflow result holds on
+  main. `record-phase-artifacts` in `execution_lifecycle.clj` keeps only
+  `:status`, `:environment-id`, `:summary` and `:metrics`;
+  `lightweight-curated-artifact` in `implement_result.clj` replaces
+  `:code/files` with `:code/file-paths` and sets no `:artifact/type`; and
+  verify's stored result holds `:verify/tests-passed?` and test counts, while
+  the exit code stays in `enter-verify`'s local test-results map. The spec
+  names the producer change for each.
 - `run-scheduler` has no caller outside dag-executor's interface and tests.
 
 ## Deployment Plan

@@ -56,24 +56,44 @@
      registered function that throws fails the predicate, with the
      exception message as the reason.
 
-  3. Wiring, in the workflow component. A plan task's :task/capabilities
+  3. Producers. A sub-workflow result does not hold every input today.
+     record-phase-artifacts (workflow execution_lifecycle.clj) keeps
+     only :status, :environment-id, :summary and :metrics of each phase
+     result, so :execution/artifacts has no :artifact/type and no file
+     paths. Implement's stored artifact (implement_result.clj
+     lightweight-curated-artifact, under the phase result's :artifact)
+     has :code/file-paths but no :artifact/type. Verify's stored result
+     has [:result :output :verify/tests-passed?] and test counts in
+     [:result :metrics], but not the test process's exit code, which
+     exists only in enter-verify's local test-results map. So:
+     implement's stored artifact gets :artifact/type :code;
+     record-phase-artifacts also keeps the :artifact/type and
+     :code/file-paths of the phase result's :artifact, so the paths of
+     every implement round stay in :execution/artifacts
+     (:execution/phase-results keeps only each phase's latest round); and
+     verify puts the exit code of a test process that exited in its
+     result's :metrics under :exit-code.
+
+  4. Wiring, in the workflow component. A plan task's :task/capabilities
      map is carried into its DAG task; dag_plan.clj plan-task->dag-task
      drops it today. In dag_task_execution.clj, where a sub-workflow
      result becomes the DAG task's result, a task whose sub-workflow
      succeeded and whose :task/capabilities holds :cap/success-predicate
      has the predicate evaluated first. The evaluation input comes from
      the sub-workflow result: :output is the DAG task result data;
-     :artifact-types are the :artifact/type values of the run's
-     :execution/artifacts; :changed-files are the :path values in the
-     :code/files of those artifacts' :artifact/content; :test-results holds :verify, the
-     verify phase's test result; :exit-code is that test run's exit
-     code. The predicate-function registry comes from the execution
-     context under :dag/predicate-fns; with none, every :custom-fn
-     predicate fails as unknown. A failed predicate makes the task a
-     dag/err with code :success-predicate-failed although the
-     sub-workflow succeeded.
+     :artifact-types are the :artifact/type values in the run's
+     :execution/artifacts; :changed-files are the :code/file-paths of
+     those entries, together; :test-results holds :verify as {:passed?
+     the value at [:execution/phase-results :verify :result :output
+     :verify/tests-passed?]}; :exit-code is the value at
+     [:execution/phase-results :verify :result :metrics :exit-code]. An
+     input whose source is absent is left out, so a predicate on it fails.
+     The predicate-function registry comes from the execution context
+     under :dag/predicate-fns; with none, every :custom-fn predicate
+     fails as unknown. A failed predicate makes the task a dag/err with
+     code :success-predicate-failed although the sub-workflow succeeded.
 
-  4. Evidence. The evaluation record goes on the task's result data under
+  5. Evidence. The evaluation record goes on the task's result data under
      :task/success-predicate-result: the dag/ok data when the predicate
      passed, the dag/err data when it failed. The :dag/task-completed and
      :dag/task-failed events then carry it in :dag/result.
@@ -86,7 +106,11 @@
           "components/dag-executor/test/ai/miniforge/dag_executor/"
           "components/workflow/src/ai/miniforge/workflow/dag_plan.clj"
           "components/workflow/src/ai/miniforge/workflow/dag_task_execution.clj"
-          "components/workflow/test/ai/miniforge/workflow/"]}
+          "components/workflow/src/ai/miniforge/workflow/execution_lifecycle.clj"
+          "components/workflow/test/ai/miniforge/workflow/"
+          "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_result.clj"
+          "components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"]}
 
  :normative-refs
  {:primary "N2 §13.6.5 — Success Predicates"
@@ -112,7 +136,9 @@
   "A workflow DAG task whose sub-workflow succeeds and whose :cap/success-predicate fails ends as a dag/err with code :success-predicate-failed, and its error data holds the evaluation record"
   "A workflow DAG task whose predicate passes ends as dag/ok with the evaluation record under :task/success-predicate-result"
   "A plan task's :task/capabilities reaches the DAG task that plan-task->dag-task builds"
-  "A workflow DAG task with no :cap/success-predicate gets the same result it gets on main"]
+  "A workflow DAG task with no :cap/success-predicate gets the same result it gets on main"
+  "Verify's stored result holds :exit-code in its :metrics: 0 after a test run that passed, and the process's exit code after one that failed"
+  "A wiring test builds the sub-workflow result with process-phase-result from implement and verify phase results of the shapes those phases store, and :artifact-exists {:artifact-type :code}, :file-changed on a path implement wrote, :exit-code {:expected 0} and :test-passed {:suite :verify} each pass on it"]
 
  :spec/priority
  {:tier :medium
