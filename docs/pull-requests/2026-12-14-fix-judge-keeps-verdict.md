@@ -50,7 +50,9 @@ The review phase has the same problem: `:policy-review` judges the files
       passes included. An Error, and an interrupt of the judge or of the thread
       waiting on it, still propagates and stops the batch.
 2. `gate`: the judge the policy gates build gets the run's
-   `:execution/judge-verdicts`.
+   `:execution/judge-verdicts`. A judge batch that throws, such as on an
+   interrupt, is remembered for that gate evaluation like a result: each rule's
+   check rethrows it, and the judge is not asked again for the next rule.
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
    It is not in checkpoints, so a resumed run judges its files anew, and can
    still get another answer. It is not in the run's result either:
@@ -83,6 +85,8 @@ file again and may report something it missed before.
 4. `unchanged-file-keeps-its-verdict-test` runs the gates with a judge that
    finds something from its second call on: a second verify round still passes,
    and review blocks only on the rule verify does not have.
+   `interrupted-judge-is-not-asked-again-test` interrupts the judge while it
+   judges for two rules: one call is made, and both rules block.
 5. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
    start with their own empty store and that a checkpoint does not hold it.
    `run-pipeline-returns-execution-output-test` checks that the result does not

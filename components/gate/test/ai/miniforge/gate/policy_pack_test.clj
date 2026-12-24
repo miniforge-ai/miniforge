@@ -264,6 +264,22 @@
       (is (not (:passed? result)))
       (is (= 2 (count (:errors result))) "both rules block"))))
 
+(deftest ^{:stratum 1} interrupted-judge-is-not-asked-again-test
+  (testing "given a judge interrupted while judging for two acting rules → one call, and both rules block"
+    (let [calls       (atom 0)
+          interrupted (fn [_client _request]
+                        (swap! calls inc)
+                        (throw (InterruptedException. "process wait interrupted")))
+          ctx         (assoc (ctx-with
+                              [(pack (semantic-rule :id :test/sem-a :phases #{:verify})
+                                     (semantic-rule :id :test/sem-b :phases #{:verify}))])
+                             :llm-backend ::client
+                             :complete-fn interrupted)
+          result      (sut/check-policy-verify dirty-code-artifact ctx)]
+      (is (= 1 @calls) "the second rule reports the interrupted batch instead of calling the judge again")
+      (is (not (:passed? result)))
+      (is (= 2 (count (:errors result))) "both rules block"))))
+
 (deftest ^{:stratum 1} unchanged-file-keeps-its-verdict-test
   (let [judge-fails-after (fn [clean-answers]
                             (let [asked (atom 0)]
