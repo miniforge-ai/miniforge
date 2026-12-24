@@ -12,13 +12,14 @@
    [ai.miniforge.registry-gateway.registry-stub :as stub]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
   (:import
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
-   [java.io ByteArrayInputStream InputStream IOException]
-   [java.net InetSocketAddress Socket]
+   [java.io ByteArrayInputStream ByteArrayOutputStream InputStream IOException]
+   [java.net InetSocketAddress Socket SocketTimeoutException]
    [java.time Instant]
    [java.util Arrays]
    [java.util.concurrent Executors]))
@@ -75,11 +76,35 @@
     (doto (.getOutputStream socket) (.write (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8")) (.flush))
     socket))
 
+(def ^{:private true :stratum 0} unsent-body
+  "A request with no credential that declares a body it never sends."
+  "POST /v2/app/blobs/uploads/ HTTP/1.1\r\nHost: here\r\nContent-Length: 10\r\n\r\n")
+
 (defn- ^{:stratum 0} token-refused
   [host scope]
   (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} stalling!
+  "A client of the gateway at `host` that sends `unsent-body`, delivers
+   `answered` at the first byte back, and reads to the end. The future
+   gives what it read and when it ended, or `:hung` if nothing comes for
+   10 s."
+  [host answered]
+  (let [[address port] (str/split host #":")
+        socket (doto (Socket. ^String address (int (parse-long port))) (.setSoTimeout 10000))]
+    (.write (.getOutputStream socket) (.getBytes ^String unsent-body "UTF-8"))
+    (future
+      (with-open [socket socket]
+        (try+
+          (let [in (.getInputStream socket)
+                read (ByteArrayOutputStream.)]
+            (loop [b (.read in)]
+              (if (neg? b)
+                {:answer (str read) :ended (System/nanoTime)}
+                (do (deliver answered true) (.write read b) (recur (.read in))))))
+          (catch SocketTimeoutException _ :hung))))))
 
 (defn- ^{:stratum 1} with-gateway
   "`(f gateway registry)` with both running."
@@ -134,7 +159,7 @@
   [timer ^HttpExchange exchange]
   (.sendResponseHeaders exchange 200 unread-bytes)
   (try+
-    (forward/copy-within! timer 200 (endless) (.getResponseBody exchange) (#'forward/abort-of exchange unread-bytes))
+    (forward/within! timer 200 #(io/copy (endless) (.getResponseBody exchange)) (partial forward/abort! exchange))
     :whole
     (catch IOException _ :cut-off)
     ;; Returned, so the assertion shows it, where a throw would read as hung.
@@ -159,6 +184,24 @@
         (is (= (repeat (count copies) :cut-off)
                (mapv #(deref % (max 0 (- until (System/currentTimeMillis))) :hung) copies)))
         (finally (run! #(.close ^Socket %) sockets) (.stop server 0) (.shutdownNow executor) (.shutdownNow timer))))))
+
+(deftest ^{:stratum 2} requests-whose-bodies-never-come-end-at-the-timeout-test
+  (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the answer timeout, and a request in the meantime is answered first"
+    (let [registry (stub/registry!)
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000) #(Instant/now))]
+      (try
+        (let [answered (vec (repeatedly (inc carriers) promise))
+              clients (mapv (partial stalling! (:host gateway)) answered)
+              _ (run! #(deref % 10000 nil) answered)
+              asked (http/send! nil "GET" (str "http://" (:host gateway) "/v2/"))
+              meanwhile (System/nanoTime)
+              ends (mapv #(deref % 15000 :hung) clients)]
+          (is (not-any? #{:hung} ends))
+          (is (every? #(str/starts-with? (str (:answer %)) "HTTP/1.1 401") ends))
+          (is (every? #(str/includes? (str (:answer %)) "Connection: close") ends))
+          (is (= 401 (.statusCode asked)))
+          (is (every? #(< meanwhile (get % :ended Long/MIN_VALUE)) ends)))
+        (finally (core/stop! gateway) ((:stop! registry)))))))
 
 (deftest ^{:stratum 2} a-registry-that-does-not-answer-is-reported-test
   (doseq [[situation break!] {"stopped" stopped "taking another password" taking-another-password}]

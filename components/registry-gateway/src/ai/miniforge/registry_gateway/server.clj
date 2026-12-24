@@ -45,22 +45,32 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} answer!
-  [{:keys [issued clock client registry timer]} exchange]
-  (let [{:admission/keys [target answer]} (admission/admit issued (asked exchange) (clock))]
-    (if answer
-      (send-json! exchange answer)
-      (if-let [from-registry (forward/pass-on! client registry exchange target)]
-        (forward/relay! timer registry exchange from-registry)
-        (send-json! exchange (admission/refusal :refusal/unreachable))))))
+  "Answer `exchange`, then close its connection, so a client cannot pile up
+   answers it does not read. An answer the gateway gives itself is sent
+   within the registry's answer timeout too, its close included: the
+   server's close reads the rest of a request's body, which a client may
+   declare and never send."
+  [{:keys [issued clock client registry timer]} ^HttpExchange exchange]
+  (.set (.getResponseHeaders exchange) "Connection" "close")
+  (let [{:admission/keys [target answer]} (admission/admit issued (asked exchange) (clock))
+        from-registry (when-not answer (forward/pass-on! client registry exchange target))]
+    (if from-registry
+      (forward/relay! timer registry exchange from-registry)
+      (forward/within! timer (:registry/answer-timeout-ms registry)
+                       (partial send-json! exchange (or answer (admission/refusal :refusal/unreachable)))
+                       (partial forward/abort! exchange)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} listen!
   "Serve `address` and `port`, any free one for 0, and return the port and
-   a function that stops serving. Throws when it cannot bind."
+   a function that stops serving. Throws when it cannot bind. Each request
+   gets a daemon platform thread: on JDK 21 a virtual thread blocked in the
+   server's synchronized streams holds its carrier, so a few stuck clients
+   would stall every other request."
   [address port context]
   (let [server (HttpServer/create (InetSocketAddress. ^String address (int port)) default-backlog)
-        ^ExecutorService executor (Executors/newVirtualThreadPerTaskExecutor)]
+        ^ExecutorService executor (Executors/newCachedThreadPool (.factory (.daemon (Thread/ofPlatform) true)))]
     (doto server
       (.createContext "/" (reify HttpHandler (handle [_ exchange] (answer! context exchange))))
       (.setExecutor executor)

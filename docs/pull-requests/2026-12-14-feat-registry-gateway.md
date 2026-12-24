@@ -25,8 +25,12 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Changes in Detail
 
-1. `server.clj`: the JDK's HTTP server, one virtual thread per request. Each request goes
-   through `registry-admission`.
+1. `server.clj`: the JDK's HTTP server, one daemon platform thread per request. On JDK 21
+   a virtual thread blocked in the server's synchronized streams holds its carrier, so a
+   few stuck clients would stall every other request. Each request goes through
+   `registry-admission`. Every answer closes its connection, so a client cannot pile up
+   answers it does not read until a write blocks. An answer the gateway gives itself is
+   sent within the answer timeout too, as in item 2.5.
 2. `forward.clj`: passes an admitted request on and the answer back.
    1. Bodies are streamed, so a layer of any size is never held in memory.
    2. Only named headers pass, in either direction. The run's credential never reaches the
@@ -35,13 +39,16 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       gateway, so a page of tags or referrers leads back through it.
    4. A 401 or 403 from the registry means it refused the gateway. The client gets 502, so
       it does not take its own credential for a bad one.
-   5. An answer's body must arrive within the answer timeout. The JDK client's timeout
-      ends once headers arrive, so a timer closes a body that stalls, and the client gets
-      an error. Past the timeout the timer also closes the exchange, on a thread of its
-      own, when the body's length is known. That closes the connection, which ends a write
-      to a client that stopped taking the body. The timer and each close run on daemon
-      platform threads: on JDK 21 a virtual thread blocked in the server's write holds its
-      carrier, so enough such clients would leave none for a virtual one.
+   5. An answer must be sent within the answer timeout, from its headers to the end of
+      the exchange. The JDK client's timeout ends once headers arrive, so a timer closes a
+      body that stalls, and the client gets an error. Past the timeout the timer also
+      aborts the exchange, on a thread of its own, unless the answer is chunked. Closing
+      the exchange closes the connection while an answer of known length is unfinished,
+      which ends a write to a client that stopped taking it. The server's own close reads
+      the rest of the request's body first, which a client may declare and never send.
+      There the abort closes the answer's body, and the server closes a connection whose
+      request was not read to its end. The timer and each abort run on daemon platform
+      threads, for the reason in item 1.
 3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`. An IPv6 listen
    address is advertised in brackets, as clients name it.
 4. `options.clj`: `start!` checks its options against a schema before it allocates
@@ -92,16 +99,23 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       there are carriers of virtual threads are each cut off at the answer timeout:
       closing the exchange ends the stuck write. Without the abort, or with the timer or
       the abort on a virtual thread, the copies of an endless body hang.
+   6. Over real sockets, more clients than carriers send no credential and declare a body
+      they never send. Each gets its 401, with `Connection: close`, and its connection
+      closes at the answer timeout. A request sent meanwhile is answered before any of
+      them closes. On virtual threads it waits for them. Without the abort's close of the
+      answer's body, or with the gateway's own answers sent outside the timeout, they
+      hang.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 851 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for fourteen fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 912 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for sixteen fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
-not a map, a timer and aborts that such clients can starve, and logins no header
-carries. The component is new, so a split would ship a gateway with these faults.
+not a map, a timer and aborts that such clients can starve, logins no header carries,
+answers sent outside the timeout, and request bodies that never come. The component is
+new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
 
@@ -115,12 +129,13 @@ Merge to main. Nothing starts a gateway by itself.
 3. The registry must serve layers itself. One that redirects a pull to a storage service
    does not work: the gateway passes the redirect on without the service's host.
 4. It has not been run against a real registry. The tests use a stub.
-5. A client that stops taking a body of unstated length still holds its connection. The
-   JDK server's close of a chunked body writes its last chunk first, so it waits on the
-   stuck write. Registries state the length of layers and manifests.
-6. Until the answer timeout passes, a client that stops reading holds a thread that
-   carries virtual ones, on JDK 21. As many such clients as the machine has processors
-   stall every other request until then.
+5. A client that stops taking a body of unstated length still holds its connection and
+   its thread. The JDK server's close of a chunked body writes its last chunk first, so
+   it waits on the stuck write. Registries state the length of layers and manifests.
+6. A client that declares a body it never sends, and stops reading a long answer, holds
+   its threads until it closes the connection. Closing the exchange reads the rest of
+   the request first, so the abort waits on it. The registry must answer such a request
+   without reading its body, and the client must have credentials.
 
 ## Related Issues/PRs
 

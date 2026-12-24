@@ -6,7 +6,8 @@
    are streamed, so an image layer is never held in memory."
   (:require
    [clojure.java.io :as io]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
    [com.sun.net.httpserver Headers HttpExchange]
    [java.io IOException InputStream]
@@ -65,33 +66,44 @@
       (.build)))
 
 (defn ^{:stratum 0} timer
-  "What closes a body the registry stops sending: one daemon thread, so a
-   gateway never stopped does not keep the JVM up, and a close that is
+  "What ends an answer that its time runs out on: one daemon thread, so a
+   gateway never stopped does not keep the JVM up, and an end that is
    called off is dropped. It is a platform thread: on JDK 21 a virtual
-   thread blocked in the HTTP server's synchronized write holds its
-   carrier, and enough clients that stop reading would leave none."
+   thread blocked in the HTTP server's synchronized streams holds its
+   carrier, and enough stuck clients would leave none."
   ^ScheduledThreadPoolExecutor []
   (doto (ScheduledThreadPoolExecutor. 1 (.factory (.daemon (Thread/ofPlatform) true))) (.setRemoveOnCancelPolicy true)))
 
-(defn ^{:stratum 0} copy-within!
-  "Copy `body` to `out`. A copy not ended `ms` from now is stopped, which
-   ends it with an IOException: the answer timeout stops once the
-   registry's headers arrive, so it cannot end a body that stalls. `body`
-   is closed, which ends a read, and `abort!` runs on a daemon platform
-   thread of its own, as the timer does, to end a write to a client that
-   stopped taking the body."
-  [^ScheduledExecutorService timer ms ^InputStream body out abort!]
-  (let [expire (fn [] (.close body) (.start (.daemon (Thread/ofPlatform) true) ^Runnable abort!))
+(defn ^{:stratum 0} within!
+  "Run `send!`. If it has not returned `ms` from now, `stop!` runs on a
+   daemon platform thread of its own, as the timer does, so a stop that
+   blocks holds neither."
+  [^ScheduledExecutorService timer ms send! stop!]
+  (let [expire #(.start (.daemon (Thread/ofPlatform) true) ^Runnable stop!)
         closing (.schedule timer ^Runnable expire (long ms) TimeUnit/MILLISECONDS)]
-    (try (io/copy body out) (finally (.cancel closing false)))))
+    (try (send!) (finally (.cancel closing false)))))
 
-(defn- ^{:stratum 0} abort-of
-  "What ends a write to `exchange`'s client that stopped taking a body of
-   `length`. Closing the exchange closes the connection while a body of
-   known length is unfinished. A chunked body's close waits for the stuck
-   write instead, so for one nothing is done."
-  [^HttpExchange exchange length]
-  (if (pos? length) #(.close exchange) (constantly nil)))
+(defn ^{:stratum 0} abort!
+  "End `exchange` for a client that stopped taking its answer, or never
+   sent the body it declared. Closing the exchange closes the connection
+   while an answer of known length is unfinished. Where the server's own
+   close of it is reading the rest of the request, it returns at once;
+   closing the answer's body then tells the server the answer is done, and
+   the server closes a connection whose request was not read to its end.
+   A chunked answer's close waits on a stuck write, so the gateway does
+   not abort one."
+  [^HttpExchange exchange]
+  (.close exchange)
+  (try+ (.close (.getResponseBody exchange)) (catch IOException _ nil)))
+
+(defn- ^{:stratum 0} sent!
+  "Send `status` with a body of `length`, as `sendResponseHeaders` takes
+   it, then `body` when there is one, and end the exchange."
+  [^HttpExchange exchange status length ^InputStream body]
+  (.sendResponseHeaders exchange status length)
+  (when-not (= -1 length)
+    (io/copy body (.getResponseBody exchange)))
+  (.close exchange))
 
 (defn ^{:stratum 0} request-to
   "A request for `target` of the registry at `url`, sent with the gateway's
@@ -131,10 +143,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} relay!
-  "Send the registry's `answer` to the client, its body within the
-   registry's answer timeout, closed by `timer` past it. One that breaks off
-   throws, and the server then closes the connection, so the client does not
-   take the part it got for the whole."
+  "Send the registry's `answer` to the client within the registry's answer
+   timeout, from its headers to the exchange's end. The JDK client's
+   timeout ends once headers arrive, so past it `timer` closes the
+   registry's body and aborts the exchange. One that breaks off throws, and
+   the server then closes the connection, so the client does not take the
+   part it got for the whole."
   [timer {:registry/keys [answer-timeout-ms]} ^HttpExchange exchange ^HttpResponse answer]
   (let [from (.headers answer)
         to (.getResponseHeaders exchange)
@@ -149,11 +163,9 @@
     (when (and head? (nat-int? length))
       (.set to "Content-Length" (str length)))
     (with-open [^InputStream body (.body answer)]
-      (if (or head? (zero? length) (contains? bodiless status))
-        (.sendResponseHeaders exchange status -1)
-        (do (.sendResponseHeaders exchange status (max 0 length))
-            (copy-within! timer answer-timeout-ms body (.getResponseBody exchange) (abort-of exchange length)))))
-    (.close exchange)))
+      (let [sent (if (or head? (zero? length) (contains? bodiless status)) -1 (max 0 length))
+            ended! (if (zero? sent) (constantly nil) (partial abort! exchange))]
+        (within! timer answer-timeout-ms (partial sent! exchange status sent body) (juxt #(.close body) ended!))))))
 
 (defn ^{:stratum 2} pass-on!
   "Ask the registry for `target` on the client's behalf, and return its
