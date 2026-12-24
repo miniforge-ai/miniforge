@@ -118,7 +118,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       a second past the answer timeout. Without the gateway's deadline on the upload it
       hangs.
    8. A registry that never answers a request whose body is whole gets the client 502.
-      With no second between the two timeouts, the gateway's cut-off can win the race.
+      With the gateway's cut-off 200 ms before the client's timeout, it gets a closed
+      connection instead. With no time between them the client's timeout still came first
+      here; the second keeps that order when threads are slow.
    9. Over real sockets, with a limit of 2, two clients hold their requests open. A third
       connection is closed unanswered while they are held. Without the limit it gets its
       401 and hangs.
