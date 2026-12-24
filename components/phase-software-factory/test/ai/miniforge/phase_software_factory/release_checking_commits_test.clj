@@ -27,6 +27,7 @@
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
+   [ai.miniforge.phase-software-factory.release-committed-work-support :as support]
    [ai.miniforge.phase-software-factory.release-committed-work-test :as committed]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,8 +39,8 @@
   (let [file (io/file dir path)]
     (io/make-parents file)
     (spit file content)
-    (committed/git! dir "add" "--" path)
-    (committed/git! dir "commit" "-q" "-m"
+    (support/git! dir "add" "--" path)
+    (support/git! dir "commit" "-q" "-m"
                     (boundary-commit/with-phase-trailers
                       (str (name (last phases)) " phase completed") phases))))
 
@@ -56,27 +57,25 @@
     {:ok? true :data {:exit-code 128 :stdout "" :stderr "fatal: log failed"}}
     {:ok? true :data {:exit-code 0 :stdout committed/some-sha}}))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} with-base-repo
+(defn ^{:stratum 0} with-base-repo
   "Call `f` with a repo holding one base commit, and that commit's sha."
   [f]
   (let [dir (str (fs/create-temp-dir {:prefix "release-checking-"}))]
     (try
-      (committed/git! dir "init" "-q")
-      (f dir (committed/commit-file! dir "README.md" "# base\n"))
+      (support/git! dir "init" "-q")
+      (f dir (support/commit-file! dir "README.md" "# base\n"))
       (finally
         (fs/delete-tree dir)))))
 
-(defn ^{:stratum 1} release-from
+(defn ^{:stratum 0} release-from
   "Run release's :enter for an :already-implemented task based at `base`."
   [dir base]
   (committed/enter-release
    (committed/release-ctx dir :already-implemented {:base-sha base})))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 2} checking-phase-by-products-alone-still-skip-test
+(deftest ^{:stratum 1} checking-phase-by-products-alone-still-skip-test
   (testing "files committed only at verify and review boundaries are not work:
             an already-implemented task skips"
     (with-base-repo
@@ -87,7 +86,7 @@
           (is (nil? prepared) "release must skip, not publish by-products")
           (is (= :completed (get-in result [:phase :status]))))))))
 
-(deftest ^{:stratum 2} implement-work-is-released-without-by-products-test
+(deftest ^{:stratum 1} implement-work-is-released-without-by-products-test
   (testing "implement's committed work is released; a later checking phase's
             by-product is left out of the release's files"
     (with-base-repo
@@ -98,7 +97,7 @@
           (is (some? prepared))
           (is (= #{"src/été b.clj"} (committed/released-paths prepared))))))))
 
-(deftest ^{:stratum 2} path-a-checking-phase-rewrote-keeps-its-latest-content-test
+(deftest ^{:stratum 1} path-a-checking-phase-rewrote-keeps-its-latest-content-test
   (testing "a file implement wrote and verify then rewrote is released with
             the content on the branch"
     (with-base-repo
@@ -109,16 +108,16 @@
           (is (= "(ns feature) ; formatted\n"
                  (:content (get (committed/released-files prepared) "src/feature.clj")))))))))
 
-(deftest ^{:stratum 2} commits-without-a-phase-trailer-count-test
+(deftest ^{:stratum 1} commits-without-a-phase-trailer-count-test
   (testing "the agent's own commits, and boundary commits made before the
             trailer existed, carry no phase and count as work"
     (with-base-repo
       (fn [dir base]
-        (committed/commit-file! dir "src/feature.clj" "(ns feature)\n")
+        (support/commit-file! dir "src/feature.clj" "(ns feature)\n")
         (let [{:keys [prepared]} (release-from dir base)]
           (is (= #{"src/feature.clj"} (committed/released-paths prepared))))))))
 
-(deftest ^{:stratum 2} capsule-scan-reads-the-phase-trailers-test
+(deftest ^{:stratum 1} capsule-scan-reads-the-phase-trailers-test
   (testing "a governed run's scan, run under sh -c, leaves out a checking
             phase's by-product and releases implement's work"
     (with-base-repo
@@ -129,13 +128,13 @@
                                   (committed/capsule-ctx dir base shell-execute))]
           (is (= #{"src/feature.clj"} (committed/released-paths prepared))))))))
 
-(deftest ^{:stratum 2} failed-boundary-log-is-raised-not-skipped-test
+(deftest ^{:stratum 1} failed-boundary-log-is-raised-not-skipped-test
   (testing "a committed scan whose git log fails raises the git error"
     (let [ex (committed/enter-error (committed/capsule-ctx "/workspace" committed/some-sha failing-log))]
       (is (= :release/git-status-failed (:type (ex-data ex))))
       (is (str/includes? (str (ex-message ex)) "log failed")))))
 
-(deftest ^{:stratum 2} work-a-checking-boundary-swept-up-is-released-test
+(deftest ^{:stratum 1} work-a-checking-boundary-swept-up-is-released-test
   (testing "implement's work committed at verify's boundary, after
             implement's own persist failed, names both phases and is released"
     (with-base-repo
@@ -145,7 +144,7 @@
         (let [{:keys [prepared]} (release-from dir base)]
           (is (= #{"src/feature.clj"} (committed/released-paths prepared))))))))
 
-(deftest ^{:stratum 2} path-with-control-characters-is-released-test
+(deftest ^{:stratum 1} path-with-control-characters-is-released-test
   (testing "a path holding an ASCII record separator is matched exactly"
     (with-base-repo
       (fn [dir base]
@@ -154,15 +153,15 @@
         (let [{:keys [prepared]} (release-from dir base)]
           (is (= #{"src/a\u001eb.clj"} (committed/released-paths prepared))))))))
 
-(deftest ^{:stratum 2} file-a-merge-brought-in-is-released-test
+(deftest ^{:stratum 1} file-a-merge-brought-in-is-released-test
   (testing "a file only a merge commit brought into the branch counts, and a
             checking phase's by-product on the branch stays out"
     (with-base-repo
       (fn [dir base]
-        (committed/git! dir "checkout" "-q" "-b" "side")
-        (committed/commit-file! dir "src/merged.clj" "(ns merged)\n")
-        (committed/git! dir "checkout" "-q" "-")
+        (support/git! dir "checkout" "-q" "-b" "side")
+        (support/commit-file! dir "src/merged.clj" "(ns merged)\n")
+        (support/git! dir "checkout" "-q" "-")
         (boundary-commit! dir [:verify] "coverage/report.json" "{}")
-        (committed/git! dir "merge" "-q" "--no-ff" "side" "-m" "merge side")
+        (support/git! dir "merge" "-q" "--no-ff" "side" "-m" "merge side")
         (let [{:keys [prepared]} (release-from dir base)]
           (is (= #{"src/merged.clj"} (committed/released-paths prepared))))))))
