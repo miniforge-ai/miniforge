@@ -24,7 +24,9 @@
    writes to HOME (`~/.codex/config.toml`, `~/.claude.json`,
    `~/.cursor/cli-config.json`) is not the next CLI's. A prompt on stdin
    goes in as a file: the in-capsule supervisor gives the command an empty
-   stdin. The executor comes in a `capsule` map, so this
+   stdin. The opts' `:capsule-files` ({capsule-path content}, the system
+   prompt file) are written in the capsule before the call and removed
+   after it. The executor comes in a `capsule` map, so this
    component does not depend on the executor's:
    {:executor e :env-id id :workdir path
     :execute!  (fn [executor env-id command opts]) -> result
@@ -63,6 +65,10 @@
        "if ( { rm -f \"$p\"; HOME=$h exec \"$@\"; } < \"$p\" ); then s=0; else s=$?; fi; "
        "rm -rf \"$p\" \"$h\"; exit $s"))
 
+(def ^{:stratum 0} removal-timeout-ms
+  "The most time `remove-files!` waits for the capsule's `rm`."
+  30000)
+
 (def ^{:stratum 0} capsule-meta
   "The metadata `completion/capsule-exec?` reads."
   {::completion/capsule-exec? true})
@@ -97,24 +103,43 @@
     (into ["sh" "-c" run-in-workdir-reading "sh" workdir prompt-path] cmd)
     (into ["sh" "-c" run-in-workdir "sh" workdir] cmd)))
 
-(defn ^{:stratum 1} copy-prompt!
-  "Copy `stdin` to `path` in the capsule through a host file only this user
-   can read, removed afterwards. nil when it was copied (or there is no
-   path), else the failed exec result, also when the host file cannot be
-   made or written (a full temporary directory)."
-  [{:keys [executor env-id copy-to!]} stdin path]
-  (when path
+(defn ^{:stratum 1} copy-files!
+  "Copy each [path content] of `files` to its path in the capsule, in
+   order, through a host file only this user can read, removed afterwards.
+   nil when all were copied (or there are none), else the first failed exec
+   result, also when a host file cannot be made or written (a full temporary
+   directory); the files before it stay, for `remove-files!`."
+  [{:keys [executor env-id copy-to!]} files]
+  (some (fn [[path content]]
+          (try+
+            (let [local (Files/createTempFile "miniforge-prompt-" ".txt" (make-array FileAttribute 0))]
+              (try+
+                (spit (.toFile local) content)
+                (let [copied (copy-to! executor env-id (str local) path)]
+                  (when-not (:ok? copied)
+                    (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
+                (finally
+                  (Files/deleteIfExists local))))
+            (catch java.io.IOException e
+              (failure :capsule/prompt-copy-failed {:reason (str e)}))))
+        files))
+
+(defn ^{:stratum 1} remove-files!
+  "Remove `paths` from the capsule. A failed removal is ignored: the files
+   are under the capsule's /tmp, which goes with the capsule. An interrupt
+   is passed on (the thread's flag set again), and an Error is rethrown."
+  [{:keys [executor env-id execute!]} paths]
+  (when (seq paths)
     (try+
-      (let [local (Files/createTempFile "miniforge-prompt-" ".txt" (make-array FileAttribute 0))]
-        (try+
-          (spit (.toFile local) stdin)
-          (let [copied (copy-to! executor env-id (str local) path)]
-            (when-not (:ok? copied)
-              (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
-          (finally
-            (Files/deleteIfExists local))))
-      (catch java.io.IOException e
-        (failure :capsule/prompt-copy-failed {:reason (str e)})))))
+      (execute! executor env-id (into ["rm" "-f" "--"] paths) {:timeout-ms removal-timeout-ms})
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        nil)
+      (catch Error e
+        (throw e))
+      ;; Object, not Exception: try+ hands a thrown ex-info's data map to
+      ;; the selectors, which an Exception selector does not match.
+      (catch Object _ nil))))
 
 (defn ^{:stratum 1} env-refusal
   "The failed result for a call whose opts carry `env` entries, or nil. An
@@ -138,22 +163,25 @@
   (with-meta
    (fn capsule-exec
      ([cmd] (capsule-exec cmd {}))
-     ([cmd {:keys [env stdin]}]
+     ([cmd {:keys [env stdin capsule-files]}]
       (let [path (prompt-path stdin)]
         (or (env-refusal env)
-            (copy-prompt! capsule stdin path)
-            (let [result (execute! executor env-id (capsule-command workdir path cmd)
-                                   {:timeout-ms (completion/default-exec-timeout-ms)})
-                  exit (get-in result [:data :exit-code])]
-              (cond
-                (not (:ok? result))
-                (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
+            (try+
+              (or (copy-files! capsule (cond-> (vec capsule-files) path (conj [path stdin])))
+                  (let [result (execute! executor env-id (capsule-command workdir path cmd)
+                                         {:timeout-ms (completion/default-exec-timeout-ms)})
+                        exit (get-in result [:data :exit-code])]
+                    (cond
+                      (not (:ok? result))
+                      (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
 
-                (not (int? exit))
-                (failure :capsule/exec-result-malformed {:result (pr-str result)})
+                      (not (int? exit))
+                      (failure :capsule/exec-result-malformed {:result (pr-str result)})
 
-                :else
-                {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit}))))))
+                      :else
+                      {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit})))
+              (finally
+                (remove-files! capsule (keys capsule-files))))))))
    capsule-meta))
 
 (defn ^{:stratum 2} capsule-stream-exec-fn
@@ -170,7 +198,7 @@
   (with-meta
    (fn capsule-stream
      ([cmd on-line] (capsule-stream cmd on-line {}))
-     ([cmd on-line {:keys [env stdin progress-monitor] :as opts}]
+     ([cmd on-line {:keys [env stdin progress-monitor capsule-files] :as opts}]
       (let [path     (prompt-path stdin)
             deadline (stream-deadline-ms progress-monitor)
             argv     (when-not (seq env)
@@ -178,15 +206,19 @@
         (or (env-refusal env)
             (when-not (:ok? argv)
               (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
-            (copy-prompt! capsule stdin path)
-            (let [argv (get-in argv [:data :argv])]
-              ;; Only a missing or non-positive limit changes; the start
-              ;; time and progress stay.
-              (some-> progress-monitor (swap! assoc :max-total-ms deadline))
-              (stream-exec/stream-exec-fn argv on-line
-                                          (-> opts
-                                              (dissoc :workdir :stdin :env :backend-key :network-monitor-opts)
-                                              (assoc :runtime-exec (first argv)))))))))
+            (try+
+              (or (copy-files! capsule (cond-> (vec capsule-files) path (conj [path stdin])))
+                  (let [argv (get-in argv [:data :argv])]
+                    ;; Only a missing or non-positive limit changes; the start
+                    ;; time and progress stay.
+                    (some-> progress-monitor (swap! assoc :max-total-ms deadline))
+                    (stream-exec/stream-exec-fn argv on-line
+                                                (-> opts
+                                                    (dissoc :workdir :stdin :env :backend-key :network-monitor-opts
+                                                            :capsule-files)
+                                                    (assoc :runtime-exec (first argv))))))
+              (finally
+                (remove-files! capsule (keys capsule-files))))))))
    capsule-meta))
 
 ;------------------------------------------------------------------------------ Rich Comment
