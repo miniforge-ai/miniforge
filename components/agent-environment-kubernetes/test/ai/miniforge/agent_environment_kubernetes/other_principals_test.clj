@@ -285,7 +285,15 @@
           makes? #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io/team") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
           maker (principal an-account makes? (cluster/granting rules))]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/admitted}
-             (get-in (result-for {"tenant" maker} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (get-in (result-for {"tenant" maker} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))
+      (testing ", but the cluster gives no answer to escalating that one → the make is unknown, not refused"
+        (let [creator (principal an-account #(asked? % "create" "clusterroles.rbac.authorization.k8s.io") (cluster/granting rules))
+              unanswered (fn [settings args stdin]
+                           (if (asked? (call-of args stdin) "escalate" "clusterroles.rbac.authorization.k8s.io/team")
+                             (fx/result 1 "")
+                             (creator settings args stdin)))]
+          (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
+                 (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))))
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
         patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io"] (:args %))

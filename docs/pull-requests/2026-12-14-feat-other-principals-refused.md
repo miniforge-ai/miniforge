@@ -49,7 +49,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       only to one that may escalate the role too. A role bound to the principal then gives
       it whatever it writes there, and a ClusterRole made with an aggregation label adds
       its rules to roles such as `edit`. A make of any name counts as admitted where any
-      role of its kind may be escalated, as the maker picks the name.
+      role of its kind may be escalated, as the maker picks the name, and as unknown
+      where one of them gets no answer.
    4. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
@@ -137,7 +138,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 966 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 979 of 600 reportable lines. The lines past 600 are the last
 twelve review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role

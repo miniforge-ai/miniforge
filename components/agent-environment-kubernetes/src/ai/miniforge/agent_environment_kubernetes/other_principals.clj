@@ -87,14 +87,19 @@
 (defn- ^{:stratum 0} escalation
   "The answer to escalating the role that the question `k` in `answers` is
    about. A create of any name may give its role the name of any role of
-   its kind and place that may be escalated."
+   its kind and place that may be escalated: admitted where one is, refused
+   only where all are, and unknown otherwise."
   [answers k]
   (let [role (pop k)
         own (get answers (conj role "escalate") :answer/unknown)
-        named (for [[[kind place _ verb :as asked] answer] answers
-                    :when (and (= 4 (count asked)) (= "escalate" verb) (= role [kind place]))]
-                answer)]
-    (if (and (= "create" (peek k)) (= 2 (count role)) (some #{:answer/admitted} named)) :answer/admitted own)))
+        all (into #{own} (for [[[kind place _ verb :as asked] answer] answers
+                               :when (and (= 4 (count asked)) (= "escalate" verb) (= role [kind place]))]
+                           answer))]
+    (cond
+      (not (and (= "create" (peek k)) (= 2 (count role)))) own
+      (contains? all :answer/admitted) :answer/admitted
+      (= #{:answer/refused} all) :answer/refused
+      :else :answer/unknown)))
 
 (def ^{:private true :stratum 0} scalable
   "The controllers with a scale subresource, by which `kubectl scale` starts
