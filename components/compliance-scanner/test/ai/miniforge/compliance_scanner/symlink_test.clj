@@ -195,7 +195,7 @@
                         (Files/createSymbolicLink (.toPath (io/file repo rel)) (.toPath (io/file target))
                                                   (make-array FileAttribute 0)))
             read-then (fn [& relink-args]
-                        (let [read-file symlink/read-in-repo]
+                        (let [read-file symlink/read-exact-in-repo]
                           (fn [root path] (let [content (read-file root path)] (apply relink! relink-args) content))))
             refused   (fn [file result]
                         (is (anomaly/anomaly? result))
@@ -210,11 +210,11 @@
             (refused "sub/inner.clj" (execute-patch/patch-file! repo "sub/inner.clj" fix)))
           (testing "a link put in between the read and the write, at the file or at a directory
                     above it, is refused by the write"
-            (with-redefs [symlink/read-in-repo (read-then "regular.clj" "../outside.clj")]
+            (with-redefs [symlink/read-exact-in-repo (read-then "regular.clj" "../outside.clj")]
               (refused "regular.clj" (execute-patch/patch-file! repo "regular.clj" fix)))
             (io/make-parents (io/file repo "d/inner.clj"))
             (spit (io/file repo "d/inner.clj") source)
-            (with-redefs [symlink/read-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
+            (with-redefs [symlink/read-exact-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
               (refused "d/inner.clj" (execute-patch/patch-file! repo "d/inner.clj" fix))))
           (testing "any other I/O error is a :fault anomaly, not reported as a link"
             (let [result (execute-patch/patch-file! repo "missing.clj" fix)]

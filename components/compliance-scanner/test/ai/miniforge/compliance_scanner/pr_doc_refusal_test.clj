@@ -26,6 +26,7 @@
             [clojure.string :as str]
             [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.execute-git :as git]
+            [ai.miniforge.compliance-scanner.execute-patch :as execute-patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.repo-write-fixtures :as fx]
@@ -331,7 +332,12 @@
         (io/copy (latin1 (str fx/source ";; caf\u00e9\n")) (io/file repo "regular.clj"))
         (testing "a file to patch → refused, its bytes kept"
           (is (= [["regular.clj" :not-utf8]] (run)))
-          (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj"))))))))
+          (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj"))))
+        (testing "the patch's own read, as of a file changed after the run read it → refused, its bytes kept"
+          (let [violations (:task/violations (task "210" "Nil-safe map access"))]
+            (is (= :not-utf8 (get-in (execute-patch/patch-file! repo "regular.clj" violations)
+                                     [:anomaly/data :reason])))
+            (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj")))))))))
 
 (deftest ^{:stratum 1} a-pr-gh-does-not-open-is-refused-test
   (fx/with-fixture

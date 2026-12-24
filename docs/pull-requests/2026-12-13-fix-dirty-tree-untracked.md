@@ -54,8 +54,9 @@ open.
 MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two Copilot findings from
 merge-gate reviews: on 2bbf73a41, the files execute writes back were read with a lenient UTF-8 decode;
 on 7c0f241a9, a FIFO at the PR doc path hung the run. It also fixes a delete guard that 741647009, in
-this PR, added and that a fresh review found to fail open on a stat error. Each fix changes the restore
-paths this PR adds and cannot land apart from them.
+this PR, added and that a fresh review found to fail open on a stat error, and `patch-file!`'s own read,
+which the merge-gate review of a0578efe7 found still lenient. Each fix changes the restore paths this PR
+adds and cannot land apart from them.
 
 ## Motivation
 
@@ -112,7 +113,10 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    `read-in-repo` still replaces such bytes, for the scan and the semantic judge, which write nothing
    back. In `execute.clj`, `doc-before` and the `:original` read in `patch-tasks!` use
    `read-exact-in-repo`. A PR doc that is not UTF-8 refuses the rule before any write; a file to patch
-   that is not UTF-8 is refused and not written, and the rule's other files are fixed.
+   that is not UTF-8 is refused and not written, and the rule's other files are fixed. In
+   `execute_patch.clj`, `patch-file!` reads with `read-exact-in-repo` too, since it writes its text
+   back: a file whose bytes stop being UTF-8 after the `:original` read is refused, not written with
+   each bad byte replaced.
 4. `symlink.clj`: `irregular?` is new: the path exists and is neither a regular file nor a link,
    checked with `NOFOLLOW_LINKS`. `create-refusal`, `read-in-repo`, `read-exact-in-repo` and
    `write-in-repo!` check it after the link checks and before any open, and give `not-regular-refusal`
@@ -224,7 +228,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
     `:reset-failed`, the ignored doc keeps its text, and the repo stays on `work`, unpatched.
 12. `pr_doc_refusal_test.clj`, `a-file-that-is-not-utf-8-is-refused-with-its-bytes-test`, with `git add`
     failing: a Latin-1 PR doc that HEAD tracks, then a Latin-1 file to patch, are each refused as
-    `:not-utf8` and keep their bytes.
+    `:not-utf8` and keep their bytes. `patch-file!` itself, called on the Latin-1 file as after a
+    change since the run read it, gives `:not-utf8` and keeps its bytes.
 13. `pr_doc_refusal_test.clj`, `a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test`: with a
     file at `docs`, each rule's doc write is one `:io-error` refusal, its patched file is restored, and
     the run goes on to the next rule.
@@ -246,6 +251,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
 and `scan-execute-test`, and the semantic analyzer's `judge-test`: 229 tests, 1011 assertions, 0 failures, 0 errors.
+
+After `patch-file!`'s read was made exact, the `compliance-scanner` suite under Babashka: 175 tests, 647
+assertions, 0 failures, 0 errors.
 
 ### Mutants
 
@@ -290,6 +298,8 @@ Each mutant was applied in memory and `pr-doc-refusal-test`, `execute-repo-confi
 36. U6, a doc that cannot be stat'd is taken as gone: 2 failures.
 37. U7, a doc under a directory that cannot be searched is taken as gone: 1 failure.
 38. U8, only the doc's own directory is checked for a file: 1 failure.
+39. U9, `patch-file!` reads leniently, run under Babashka on disk: 2 failures in `pr-doc-refusal-test`, 4 in
+    `symlink-test`.
 
 ## Deployment Plan
 
