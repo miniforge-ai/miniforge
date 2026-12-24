@@ -67,24 +67,25 @@
    file has content."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
+        checkout (repo/checkout ctx)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git worktree "rev-parse" "--git-dir")))
+        git-ok? (and worktree (some? (repo/git checkout "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
-        base (when git-ok? (repo/change-base worktree artifact ctx))
+        base (when git-ok? (repo/change-base checkout artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
         ;; already carries against the base — see repo/worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (repo/worktree-changed-paths worktree base)))))
+                                     (when git-ok? (repo/worktree-changed-paths checkout base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (repo/before-content worktree base path)]
+                                     (when-let [b (repo/before-content checkout base path)]
                                        [path b])))
                           paths))
         after-of (when (and git-ok? (seq paths))
                    (into {} (keep (fn [path]
                                     (when-let [a (or (get artifact-content path)
-                                                     (repo/after-content worktree path))]
+                                                     (repo/after-content checkout path))]
                                       [path a])))
                          paths))
         before-code (update-vals before-of refs/code-text)
@@ -96,7 +97,7 @@
                           ;; so its bare tokens match nothing.
                           :let [own-component (some refs/component-dir producer-paths)
                                 consumers (delay (into #{}
-                                                       (comp (mapcat #(repo/referencing-files worktree paths %))
+                                                       (comp (mapcat #(repo/referencing-files checkout paths %))
                                                              (remove refs/test-path?)
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
@@ -106,9 +107,9 @@
                                             (constantly true)
                                             @consumers)
                                 hits (into [] (comp (filter in-scope?)
-                                                    (keep #(repo/first-hit worktree token %))
+                                                    (keep #(repo/first-hit checkout token %))
                                                     (take refs/max-files-per-token))
-                                           (repo/referencing-files worktree paths token))
+                                           (repo/referencing-files checkout paths token))
                                 files (mapv :file hits)
                                 survives-in (->> after-code
                                                  (keep (fn [[path a]]
