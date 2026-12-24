@@ -240,6 +240,16 @@ artifact.**
   exempts the code, or that tells reviewers what not to flag is a
   blocking issue unless it cites a rule or a repository file that grants
   the exemption. Suggest such a comment only when you can name that file.
+- Layer placement in Clojure files is the `:lint` gate's to judge. It
+  runs stratum-lint, which sets each def's layer from its same-file call
+  depth and rewrites the `Layer N` headings and `^{:stratum n}` metadata
+  to match, so a placement you ask for comes back the next round. Do not
+  raise a `:blocking` issue about which layer a def sits in, whether a
+  pure or stateful def belongs in a given layer, or whether a heading
+  label or docstring describes its layer; a docstring that misdescribes
+  its def's layer is a `:nit`. Still block on a def that calls a def in
+  a higher layer of the same file, and on a file with more than three
+  layers (rule 210 exempts pass-through interface files).
 
 Output your review as a Clojure map inside a ```clojure code block."
 
