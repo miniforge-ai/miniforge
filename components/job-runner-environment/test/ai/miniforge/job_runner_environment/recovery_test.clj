@@ -664,7 +664,7 @@
         (let [{:keys [options environment]} (fixture/runtime root
                                              (fn [command answer]
                                                (let [script (last (:exec/argv command))]
-                                                 (if (and (not completed?) (str/includes? script "1-2") (str/includes? script "'status'"))
+                                                 (if (and (not completed?) (str/includes? script "1-2") (str/includes? script "if live; then"))
                                                    (assoc answer :exec/stdout "1\n") answer))))
               admitted (atom nil)
               authority (authority-for options)
@@ -781,7 +781,7 @@
             inspecting (promise)
             release-inspection (promise)
             answer! (fn [command answer]
-                      (when (and @block-inspection? (str/includes? (last (:exec/argv command)) "'status'"))
+                      (when (and @block-inspection? (str/includes? (last (:exec/argv command)) "if live; then"))
                         (deliver inspecting true)
                         (deref release-inspection 15000 nil))
                       answer)
@@ -874,7 +874,7 @@
             on-final (atom nil)
             {:keys [options commands environment]} (fixture/runtime root
                                                     (fn [command answer]
-                                                      (when (str/includes? (last (:exec/argv command)) "'status'")
+                                                      (when (str/includes? (last (:exec/argv command)) "if live; then")
                                                         (when-let [verify! (first (reset-vals! on-final nil))]
                                                           (verify!)))
                                                       answer))
