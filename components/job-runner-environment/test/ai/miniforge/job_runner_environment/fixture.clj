@@ -35,7 +35,7 @@
   {:model/profile :native-codex-responses :model/destination :openai/responses
    :model/id "fixture-model" :model/policy-revision "fixture-v1" :model/max-input-chars 10000})
 
-(def ^{:stratum 0} pid "4242:123:42:00000000000000000000000000000001")
+(def ^{:stratum 0} pid "4242.100")
 
 (defn ^{:stratum 0} with-root [f]
   (let [root (.toFile (Files/createTempDirectory "job-placement" (make-array java.nio.file.attribute.FileAttribute 0)))]
@@ -69,7 +69,7 @@
     {:exec/exit 0 :exec/stderr ""
      :exec/stdout (cond
                     (str/includes? script "; then p=$(") (str pid "\n")
-                    (str/includes? script "'status'") "0\n"
+                    (str/includes? script "if live; then") "0\n"
                     :else "")}))
 
 (defn ^{:stratum 1} plan [root run-id resources]
