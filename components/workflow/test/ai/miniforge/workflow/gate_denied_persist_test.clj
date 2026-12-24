@@ -24,6 +24,7 @@
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.workflow.context :as ctx]
+            [ai.miniforge.workflow.governed-host-reads :as host-reads]
             [ai.miniforge.workflow.phase-test-support :as phase-test-support]
             [ai.miniforge.workflow.runner-phase-step :as phase-step]
             [clojure.java.shell :as shell]
@@ -71,7 +72,10 @@
 
 (defn ^{:stratum 1} governed-phase!
   "Run one governed PHASE (implement by default) with GATES over ARTIFACT,
-   merging EXTRA into the context. Returns the commands the capsule's
+   merging EXTRA into the context. The governed guard
+   (`governed-host-reads/refusal`) is off unless EXTRA's ::guarded? is
+   true: these tests are about the persist after a phase its gates judged,
+   and their gates read a host repo. Returns the commands the capsule's
    git-persist! ran, each as one string."
   ([gates artifact]
    (governed-phase! phase-test-support/runner-test-implement gates artifact {}))
@@ -92,8 +96,9 @@
                        ;; the file sink.
                        :event-stream (events/create-event-stream
                                       {:sinks [(events/durable-sink (fn [_event] nil))]}))]
-    (with-redefs [dag/persist-workspace! (fn [_ _ opts] (workspace/git-persist! exec! opts))]
-      (phase-step/execute-phase [(writer phase gates artifact)] (merge context extra) {} nil))
+    (with-redefs [dag/persist-workspace! (fn [_ _ opts] (workspace/git-persist! exec! opts))
+                  host-reads/refusal (if (::guarded? extra) host-reads/refusal (constantly nil))]
+      (phase-step/execute-phase [(writer phase gates artifact)] (merge context (dissoc extra ::guarded?)) {} nil))
     @cmds)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -128,6 +133,15 @@
       (spit (str dir "/config.py") "x = 1\n")
       (is (some #(str/includes? % "git push")
                 (governed-phase! phase-test-support/runner-test-plan [] {:plan/tasks []} extra))))))
+
+(deftest ^{:stratum 2} a-phase-the-guard-refuses-commits-and-pushes-nothing-test
+  (testing "the phase never runs, so its boundary has nothing to publish"
+    (is (= [] (governed-phase! phase-test-support/runner-test-implement [:no-secrets]
+                               {:code/files [{:path "a.py" :content "x = 1\n"}]} {::guarded? true}))))
+  (testing "control: the same phase pushes when the guard allows it"
+    (is (some #(str/includes? % "git push")
+              (governed-phase! phase-test-support/runner-test-implement [:no-secrets]
+                               {:code/files [{:path "a.py" :content "x = 1\n"}]} {})))))
 
 (deftest ^{:stratum 2} an-unscannable-worktree-is-held-not-pushed-test
   (testing "a later phase whose worktree git cannot read commits locally and pushes nothing"
