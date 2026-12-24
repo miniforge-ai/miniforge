@@ -254,7 +254,12 @@
       (let [base    (str base-content "\n(def message \"^{:stratum 0}\")\n")
             content (str base-content "\n(def message \"^{:stratum 1}\")\n")]
         (is (not (:passed? (check (base-worktree base) {:content content}
-                                  {:line 12 :current "(def message \"^{:stratum 1}\")"}))))))))
+                                  {:line 12 :current "(def message \"^{:stratum 1}\")"}))))))
+    (testing "a label in a string after a #! comment holding a quote, changed: the literal's value is edited"
+      (let [base    (str base-content "\n(def message\n  #! a \"\n  \"^{:stratum 0}\")\n")
+            content (str base-content "\n(def message\n  #! a \"\n  \"^{:stratum 1}\")\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content}
+                                  {:line 14 :current "  \"^{:stratum 1}\")"}))))))))
 
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"

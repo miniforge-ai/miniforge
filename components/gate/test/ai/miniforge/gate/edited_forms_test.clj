@@ -139,6 +139,12 @@
   (is (= "(def q \\\") (defn z [] 3)"
          (edited-forms/without-stratum-labels "(def q \\\") (defn ^{:stratum 1} z [] 3)"))
       "a quote character literal opens no string")
+  (is (= "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn f [] 1)"
+         (edited-forms/without-stratum-labels "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn ^{:stratum 1} f [] 1)"))
+      "a quote in a #! comment opens no string")
+  (is (= "(def a#!b 1) (defn g [] 2)"
+         (edited-forms/without-stratum-labels "(def a#!b 1) (defn ^{:stratum 1} g [] 2)"))
+      "a #! inside a symbol opens no comment")
   (let [long-string (str "(def s \"" (str/join (repeat 20000 "a\\\"b")) "\")")]
     (is (= (str long-string " (defn f [] 1)")
            (edited-forms/without-stratum-labels (str long-string " (defn ^{:stratum 1} f [] 1)")))

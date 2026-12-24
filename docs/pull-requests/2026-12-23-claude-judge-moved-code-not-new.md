@@ -42,7 +42,7 @@ keeps that case blocking, because removing the guard changes the form's text.
 
 | File | Change |
 |------|--------|
-| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. `source-tokens` splits the source into strings and regex literals, line comments, character literals and other code, and labels are removed from the code alone. A string is matched with possessive runs, because a repeated alternation overflows the regex engine's stack on a long string. |
+| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. `source-tokens` splits the source into strings and regex literals, line comments (`;`, and `#!` where a form can begin), character literals and other code, and labels are removed from the code alone. A string is matched with possessive runs, because a repeated alternation overflows the regex engine's stack on a long string. |
 | `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj` | `file-scope` computes the edited lines from the file and its base with labels removed. The placement text, touched lines and line count still come from the real file. Docstrings updated. |
 | `components/gate/test/ai/miniforge/gate/edited_forms_test.clj` | `without-stratum-labels-keeps-every-line-test`. |
 | `components/gate/test/ai/miniforge/gate/policy_pack_scope_test.clj` | `a-form-the-change-only-relabelled-is-not-edited-test`. |
@@ -58,19 +58,22 @@ keeps that case blocking, because removing the guard changes the form's text.
   - So does a label beside other metadata, renumbered as the form moves.
   - Blocking cases: a labelled and moved form whose body changed, a labelled
     copy added while the original stays, a guard removed from a form as it is
-    labelled, and a label written inside a string literal that the change
-    renumbered.
+    labelled, a label written inside a string literal that the change
+    renumbered, and the same after a `#!` comment holding a quote.
 - The three warning cases fail with `scope.clj` from main, and the blocking
   cases pass with it.
 - `without-stratum-labels-keeps-every-line-test` checks both label shapes, a
   `{:stratum 2}` map that is not metadata, a label kept inside a string, a
   regex literal and a comment, a label removed after a `\"` character
-  literal, a 20,000-escape string read without a stack overflow, and nil.
+  literal, a quote in a `#!` comment that opens no string, a `#!` inside a
+  symbol that opens no comment, a 20,000-escape string read without a stack
+  overflow, and nil.
 - The string-literal blocking case and the strings-and-comments assertion fail
   with this PR's first `edited_forms.clj`, which replaced labels across the
-  whole file.
+  whole file. The two `#!` quote cases fail with its second, which read `#!`
+  as code.
 - `policy-pack-scope-test`, `edited-forms-test`, `policy-pack.placement-test`
-  and `git-change-test` pass: 71 tests, 208 assertions.
+  and `git-change-test` pass: 71 tests, 211 assertions.
 
 ## Deployment Plan
 

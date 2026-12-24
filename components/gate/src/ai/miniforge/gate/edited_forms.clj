@@ -120,12 +120,17 @@
 (def ^{:stratum 0} ^:private source-tokens
   "The tokens of Clojure source a stratum label can fall between: a string
    or regex body, to its closing quote or, with none, the end of the text;
-   a line comment; a character literal; and a run of any other code, the
-   one kind that can hold metadata. A label holds no quote, backslash or
-   semicolon, so it is never split across two tokens. A string is matched
-   with possessive runs, not a repeated alternation, which the regex
-   engine would follow by recursion and overflow the stack on a long one."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|;[^\n]*|\\.?|[^\"\\;]+")
+   a line comment, which opens with `;`, or with `#!` where a form can
+   begin (at the start, or after whitespace, a comma or a delimiter, as
+   `stale-references.lexical` reads it), and ends at a newline or carriage
+   return, as the reader's does; a character literal; a `#` that opens no
+   comment; and a run of any other code, the one kind that can hold
+   metadata. A label holds no quote,
+   backslash, semicolon or `#`, so it is never split across two tokens. A
+   string is matched with possessive runs, not a repeated alternation,
+   which the regex engine would follow by recursion and overflow the stack
+   on a long one."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|(?:;|(?<![^\p{javaWhitespace},\";@^`~()\[\]{}\\])#!)[^\r\n]*+|\\.?|#|[^\"\\;#]++")
 
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
@@ -279,7 +284,7 @@
   (when content
     (apply str
            (map (fn [token]
-                  (if (#{\" \; \\} (first token))
+                  (if (or (#{\" \; \\} (first token)) (str/starts-with? token "#!"))
                     token
                     (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
                             token stratum-labels)))
