@@ -19,7 +19,9 @@
   "The line an LLM-judge finding is about. The judge reads a file without
    line numbers and counts them itself, so the :line it cites can sit a line
    or two from the code it quotes under :current."
-  (:require [clojure.string :as str]))
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.gate.edited-forms :as edited-forms]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,12 +40,6 @@
   "An ellipsis where the judge left part of a quote out, with the
    whitespace on either side of it."
   #"\s*(?:\.\.\.|…)\s*")
-
-(def ^{:stratum 0} ^:private unit-start
-  "A line with text in its first column, which starts a top-level unit of
-   a file, such as a top-level form or a top-level key. The unit runs to
-   the next such line."
-  #"^\S")
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -72,17 +68,6 @@
       (when-let [at (str/index-of text part pos)]
         (recur (+ at (count part)) more)))))
 
-(defn- ^{:stratum 0} last-in-unit
-  "END, the offset just past a place TEXT holds PART, moved to just past
-   the last place that holds PART before the next of BOUNDS (offsets where
-   units start) after END, or before the end of TEXT. END when there is no
-   PART."
-  [text bounds part end]
-  (if part
-    (let [limit (or (first (subseq bounds > end)) (count text))]
-      (+ (str/last-index-of text part (- limit (count part))) (count part)))
-    end))
-
 (defn- ^{:stratum 0} joined
   "The texts of NUMBERED, [line-number text] pairs, joined by single
    spaces."
@@ -103,11 +88,24 @@
   [starts pos]
   (some-> (first (rsubseq starts <= pos)) val))
 
-(defn- ^{:stratum 0} unit-offsets
-  "The offsets of STARTS (from `line-starts`) whose line number is in
-   UNIT-LINES, as a sorted set."
-  [starts unit-lines]
-  (into (sorted-set) (comp (filter (comp unit-lines val)) (map key)) starts))
+(defn- ^{:stratum 0} top-level-forms
+  "The spans of the top-level forms of LINES, the content of FILE, from
+   `edited-forms/form-spans`, when FILE is read as forms
+   (`edited-forms/form-file?`) and its content reads; nil otherwise."
+  [file lines]
+  (when (edited-forms/form-file? file)
+    (let [spans (edited-forms/form-spans (str/join "\n" lines) false {})]
+      (when-not (anomaly/anomaly? spans) spans))))
+
+(defn- ^{:stratum 0} widened
+  "SPAN, the [first last] lines of a quote matched with part of it left
+   out, run on to the end of the top-level form of FORMS (from
+   `top-level-forms`) that holds its last line, or to LAST-LINE, the
+   file's last, when FORMS is nil or none holds that line. The nearest
+   place that holds the quote's end can close an inner form; where the
+   forms are not known, the quote is not known to end sooner."
+  [forms last-line [from to]]
+  [from (or (some #(when (<= (:start %) to (:end %)) (:end %)) forms) last-line)])
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
@@ -138,6 +136,12 @@
        (map #(str/trim (str/replace % trailing-elision "")))
        (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
 
+(defn- ^{:stratum 1} collapsed-quote
+  "QUOTE on one line: its whitespace collapsed (`collapsed`) and a trailing
+   elision dropped; nil when nothing is left."
+  [quote]
+  (-> (collapsed quote) (str/replace trailing-elision "") collapsed not-empty))
+
 (defn- ^{:stratum 1} quote-parts
   "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
    the judge kept: split at each `elision`, blank parts dropped. Nil when
@@ -161,27 +165,19 @@
   (->> (map vector (iterate inc 1) (map collapsed lines))
        (remove (comp empty? second))))
 
-(defn- ^{:stratum 1} unit-lines
-  "The line numbers of LINES that start a unit (`unit-start`), as a set."
-  [lines]
-  (set (keep-indexed #(when (re-find unit-start %2) (inc %1)) lines)))
-
 (defn- ^{:stratum 1} joined-spans
   "[first last] for each place the `joined` text of NUMBERED (from
-   `collapsed-lines`) holds PARTS, a quote on one line as `quote-parts`
-   gives it. From each place holding the first part, the nearest places
-   after it hold the rest in order (`end-of-parts`), and the place runs on
-   to the last place holding the last part in the same unit, the lines from
-   one of UNIT-LINES to the next (`last-in-unit`). The lines the place
-   starts and ends on."
-  [numbered unit-lines [lead & more]]
+   `collapsed-lines`) holds PARTS, a quote on one line whole
+   (`collapsed-quote`) or split where the judge left text out
+   (`quote-parts`): from each place holding the first part, the nearest
+   places after it holding the rest in order (`end-of-parts`). The lines
+   the place starts and ends on."
+  [numbered [lead & more]]
   (let [text   (joined numbered)
-        starts (line-starts numbered)
-        bounds (unit-offsets starts unit-lines)]
-    (for [at    (occurrences text lead)
-          :let  [near (end-of-parts text (+ at (count lead)) more)]
-          :when near
-          :let  [end (last-in-unit text bounds (last more) near)]]
+        starts (line-starts numbered)]
+    (for [at   (occurrences text lead)
+          :let [end (end-of-parts text (+ at (count lead)) more)]
+          :when end]
       [(line-at starts at) (line-at starts (dec end))])))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -206,13 +202,21 @@
    file the quote can be about. A place is a run of consecutive lines that
    holds the quote line for line (`line-runs`), or lines that hold it once
    whitespace is collapsed (`joined-spans`), since a judge may quote a form
-   that spans lines on one line and leave part of it out. None when it has
+   that spans lines on one line. Only when nothing holds the quote as
+   written is it read as having parts left out at its ellipses, as a judge
+   may cut a long form short: then each place holds its parts in order and
+   runs on to the end of its top-level form in FILE (`widened`), since an
+   ellipsis in the code itself is not one the judge wrote. None when it has
    no quote or nothing holds it."
-  [lines {:keys [current]}]
-  (->> (concat (some->> (quote-lines current) (line-runs lines))
-               (some->> (quote-parts current) (joined-spans (collapsed-lines lines) (unit-lines lines))))
-       distinct
-       sort))
+  [lines {:keys [file current]}]
+  (let [numbered (collapsed-lines lines)
+        held     (concat (some->> (quote-lines current) (line-runs lines))
+                         (some->> (collapsed-quote current) vector (joined-spans numbered)))
+        elided   (when (empty? held) (some->> (quote-parts current) (joined-spans numbered)))]
+    (->> (or (seq held)
+             (some->> (seq elided) (map (partial widened (top-level-forms file lines) (count lines)))))
+         distinct
+         sort)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
