@@ -129,9 +129,11 @@
     new-path))
 
 (defn ^{:stratum 2} finish-spec-on-throw!
-  "`finish-spec!` for a run that threw, so it has no result: moves the spec
-   to work/failed/ and points the run's checkpoint manifest there. Returns
-   nil and never throws, so the caller can rethrow the run's own exception.
+  "`finish-spec!` for a run that failed by throwing, so it has no result:
+   moves the spec to work/failed/ and points the run's checkpoint manifest
+   there. Returns nil and never throws, so the caller can rethrow the run's
+   own exception. Not for an interrupted run: that is a cancellation, whose
+   spec stays where it is, as `finish-spec!` leaves a cancelled run's.
 
    - `provenance`  — the run's spec provenance, as `start-spec!` returned it.
    - `workflow-id` — the id the pipeline adopted as its `:execution/id`, or

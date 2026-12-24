@@ -18,13 +18,17 @@ that threw skipped `finish-spec!`: the spec stayed in `work/in-progress/`,
 the launching checkout was left with a tracked file deleted, and the next
 `bb dogfood` refused the dirty tree.
 
-Now the pipeline call's catch files the spec under `work/failed/`
-(`finish-spec-on-throw!`), points the run's checkpoint manifest there, and
-rethrows the run's own exception.
+Now, when the run fails by throwing, the pipeline call's catch files the
+spec under `work/failed/` (`finish-spec-on-throw!`), points the run's
+checkpoint manifest there, and rethrows the run's own exception. An
+interrupted run is a cancellation (`execution/thrown-failure-class` gives it
+no class), and its spec stays in `work/in-progress/`, as a returned
+cancelled run's does.
 
 Miniforge wrote this change in dogfood run 8, from
 `work/spec-kanban-thrown-run.spec.edn`. The supervising session then fixed
-the checkpoint root the throw path searched and added runner-level tests.
+the checkpoint root the throw path searched, kept interrupted runs in
+progress, and added runner-level tests.
 
 ## Motivation
 
@@ -52,7 +56,10 @@ someone had to restore the spec by hand, and stale copies collected in
    `context`, the options it gave the pipeline, then rethrows. As generated,
    the call passed `(get opts :checkpoint/root)`, which misses a root given
    through `:execution-opts`; the manifest under that root would have kept
-   pointing at `work/in-progress/`.
+   pointing at `work/in-progress/`. It calls it only for a thrown failure
+   that has a class, the same test that already decides whether the
+   meta-loop cycle runs; as generated it also filed interrupted runs under
+   `work/failed/`.
 3. `spec-run-harness/run-spec!` takes an optional spec and options, so a
    test can run a real work spec through `run-workflow-from-spec!`.
 
@@ -66,16 +73,19 @@ someone had to restore the spec by hand, and stale copies collected in
    2. The move to `work/failed/` fails. The caller still gets the identical
       exception, the spec stays in `work/in-progress/`, and stderr carries
       the failure.
+   3. The pipeline throws an `InterruptedException`. The caller gets it,
+      and the spec stays in `work/in-progress/`.
 2. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
    `work/` is not moved; the spec moves with or without a manifest; an
    anomaly from `record-spec-path!` and a failed move are warned about.
 3. On the JVM: `thrown-run-spec-test`, `kanban-test`,
    `spec-kanban-tracking-test`, `run-identity-test` and
-   `meta-loop-feed-test`, 31 tests, 71 assertions, 0 failures.
+   `meta-loop-feed-test`, 32 tests, 74 assertions, 0 failures.
 4. Mutations, each failing a test:
    1. The call site reading `(get opts :checkpoint/root)` again: 1 failure.
    2. No call in the catch: 4 failures.
    3. A failed move escaping `finish-spec-on-throw!`: 2 failures.
+   4. Filing an interrupted run under `work/failed/`: 2 failures.
 
 ## Deployment Plan
 

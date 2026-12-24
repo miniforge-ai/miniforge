@@ -316,18 +316,20 @@
                                                        :opts opts
                                                        :usage-ledger usage-ledger})
                        (catch Object thrown
-                         ;; A thrown run has no result for finish-spec!, so
-                         ;; its spec would stay in work/in-progress/ and leave
-                         ;; the checkout dirty. The pipeline ran with CONTEXT,
-                         ;; so its checkpoint root is resolved from that.
-                         (spec-kanban/finish-spec-on-throw! provenance
-                                                             (str workflow-id)
-                                                             context)
-                         ;; A run that threw a classified failure has fed its
-                         ;; entry, so its cycle runs as a returned run's does.
-                         ;; An interrupted run's failed event names no class
-                         ;; and feeds nothing.
+                         ;; A run that threw a classified failure failed: it
+                         ;; has no result for finish-spec!, so its spec would
+                         ;; stay in work/in-progress/ and leave the checkout
+                         ;; dirty. The pipeline ran with CONTEXT, so its
+                         ;; checkpoint root is resolved from that. It has also
+                         ;; fed its entry, so its cycle runs as a returned
+                         ;; run's does. An interrupted run's failed event
+                         ;; names no class: it was cancelled, so it feeds
+                         ;; nothing and its spec stays where it is, as a
+                         ;; returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
+                           (spec-kanban/finish-spec-on-throw! provenance
+                                                               (str workflow-id)
+                                                               context)
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
               status (workflow/run-outcome result)]

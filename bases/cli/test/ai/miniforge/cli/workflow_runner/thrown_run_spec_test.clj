@@ -19,6 +19,8 @@
   "A spec-driven run whose pipeline throws, through `run-workflow-from-spec!`:
    its work spec is filed under work/failed/, its manifest under the run's
    own checkpoint root follows it, and the caller gets the run's exception.
+   An interrupted run is a cancellation, and its spec stays in
+   work/in-progress/.
 
    Layer 0: with-work-spec
    Layer 1: tests"
@@ -105,5 +107,15 @@
           (is (identical? boom (:thrown out)) "the move's failure does not replace it")
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
           (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
+
+(deftest ^{:stratum 1} an-interrupted-run-leaves-its-spec-in-progress-test
+  (testing "an interruption is a cancellation, so the spec stays where a cancelled run's does"
+    (with-work-spec
+      (fn [root spec]
+        (let [interrupted (InterruptedException. "run interrupted")
+              out (run-spec-at! (fn [& _] (throw interrupted)) spec {:quiet true} {})]
+          (is (identical? interrupted (:thrown out)) "the caller gets the run's own exception")
+          (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays in work/in-progress/")
+          (is (not (fs/exists? (str root "/work/failed/thrown.spec.edn")))))))))
 
 (comment ::thrown-run-spec)
