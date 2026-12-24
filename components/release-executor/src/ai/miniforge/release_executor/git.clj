@@ -31,6 +31,7 @@
    (`config-hooks-failure`), which a FIFO in the config can block. Other
    local git calls use process/shell directly."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
@@ -165,16 +166,6 @@
   "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
    64 (SHA-256)."
   #"[0-9a-f]{40}|[0-9a-f]{64}")
-
-(defn- ^{:stratum 0} ls-remote-sha
-  "The commit `git ls-remote` printed for exactly refs/heads/`branch`, or
-   nil. ls-remote matches its pattern against the tail of each ref, so it
-   also prints a ref such as refs/heads/x/refs/heads/`branch`, which sorts
-   first."
-  [out branch]
-  (some (fn [line] (let [[sha ref] (str/split line #"\t")]
-                     (when (= ref (str "refs/heads/" branch)) (not-empty sha))))
-        (str/split-lines out)))
 
 (def ^{:stratum 0} config-list-timeout-ms
   "Deadline for `config-hooks-failure`'s listing of the repository's
@@ -687,7 +678,7 @@
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
-   (`ls-remote-sha`)."
+   (`dag/ls-remote-sha`)."
   [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
@@ -702,7 +693,7 @@
          (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
                r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
-             (result/shell-success {:sha (ls-remote-sha (get r :out "") branch)})
+             (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))
