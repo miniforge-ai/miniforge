@@ -88,9 +88,8 @@
            -> build context -> admit start -> execute phases -> validate
            -> admit terminal publication -> checkpoint -> cleanup (always).
 
-   `:on-run-owned`, when given, is called with the run id and the
-   checkpoint root's pinned physical path once the owner lock is held,
-   before anything else. A refused run never calls it.
+   `:on-run-owned`, when given, is called with the run id once the owner
+   lock is held, before anything else. A refused run never calls it.
 
    `:on-run-thrown`, when given, is called as
    `(on-run-thrown run-id checkpoint-root thrown throwable)` when the run
@@ -128,7 +127,7 @@
         ;; as the run's owner (a resume's event) is published here, so a
         ;; refused start publishes nothing.
         (when-let [on-run-owned (:on-run-owned opts)]
-          (on-run-owned run-id root))
+          (on-run-owned run-id))
         (try+
           (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
                 owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)

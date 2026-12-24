@@ -163,23 +163,18 @@
                     it held none. A manifest under the id it asked for is
                     then another run's, so only the file moves.
 
-   With an owner, the move and the repoint run under the run's owner lock,
-   taken again: the pipeline released it when it threw, and a retry that
-   claimed the id since owns the spec and the manifest. A lock that is busy
-   or cannot be taken leaves both alone and is warned about on stderr.
+   Given an owner, call it while the run still holds its owner lock
+   (run-pipeline's `:on-run-thrown`): a retry that claimed the run would own
+   the spec and the manifest.
 
    A spec not under work/ is not moved. A run with no manifest only moves the
    file (`record-spec-path!` returns nil); a manifest that could not be
    updated is warned about on stderr, as `finish-spec!` does. A failure to
    move the spec is also warned about on stderr; an interrupt during it is
    kept on the thread."
-  [provenance {:keys [run-id checkpoint-root] :as owner}]
+  [provenance {:keys [run-id checkpoint-root]}]
   (try+
-    (let [fail! #(some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root))]
-      (cond
-        (not (work-spec? provenance)) nil
-        owner (workflow/with-run-owner checkpoint-root run-id fail!)
-        :else (fail!)))
+    (some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root))
     nil
     (catch InterruptedException ie
       (.interrupt (Thread/currentThread))

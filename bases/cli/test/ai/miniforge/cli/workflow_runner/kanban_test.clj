@@ -172,8 +172,7 @@
           recorded (atom nil)]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))
-                        workflow/with-run-owner (fn [_root _id f] (f))]
+          (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))]
             (kanban/finish-spec-on-throw! updated {:run-id "exec-100" :checkpoint-root "/tmp/checkpoints"}))
           (is (= "exec-100" (first @recorded))
               "workflow-id passed to record-spec-path!")
@@ -189,8 +188,7 @@
           err (java.io.StringWriter.)]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          (with-redefs [workflow/record-spec-path! (fn [& _] nil)
-                        workflow/with-run-owner (fn [_root _id f] (f))]
+          (with-redefs [workflow/record-spec-path! (fn [& _] nil)]
             (binding [*err* err]
               (kanban/finish-spec-on-throw! updated {:run-id "exec-no-manifest" :checkpoint-root "/tmp/checkpoints"})))
           (is (fs/exists? (str *test-dir* "/work/failed/no-manifest-throw.spec.edn"))
@@ -206,8 +204,7 @@
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
           (with-redefs [workflow/record-spec-path! (fn [& _]
-                                                     (anomaly/anomaly :fault "lock busy" {}))
-                        workflow/with-run-owner (fn [_root _id f] (f))]
+                                                     (anomaly/anomaly :fault "lock busy" {}))]
             (binding [*err* err]
               (is (nil? (kanban/finish-spec-on-throw! updated {:run-id "exec-repoint-fail" :checkpoint-root "/tmp/checkpoints"}))
                   "returns nil when repoint returns an anomaly")))
@@ -230,24 +227,5 @@
                   "returns nil on move failure"))))
         (is (pos? (count (str err)))
             "something was printed to stderr")))))
-
-(deftest ^{:stratum 2} finish-spec-on-throw-leaves-a-retrys-spec-alone-test
-  (testing "a retry holds the run's owner lock again: nothing moves, and the refusal is warned about"
-    (let [spec-path (create-work-spec! "retry-owned.spec.edn")
-          provenance {:source-file spec-path}
-          err (java.io.StringWriter.)
-          run-id (str (random-uuid))
-          repointed (atom false)]
-      (with-test-kanban
-        (let [updated (kanban/move-spec-to-in-progress! provenance)
-              root (str *test-dir* "/checkpoints")]
-          (with-redefs [workflow/record-spec-path! (fn [& _] (reset! repointed true) nil)]
-            (workflow/with-run-owner root run-id
-              (fn []
-                (binding [*err* err]
-                  (kanban/finish-spec-on-throw! updated {:run-id run-id :checkpoint-root root})))))
-          (is (fs/exists? (:source-file updated)) "the spec stays where the retry runs it")
-          (is (not @repointed) "the retry's manifest is not repointed")
-          (is (str/includes? (str err) run-id) "the warning names the run the retry holds"))))))
 
 (use-fixtures :each with-temp-work-dir)

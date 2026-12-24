@@ -221,9 +221,8 @@
       (testing "the owner: called once with the run id, the lock held, before anything is acquired"
         (let [id (random-uuid)
               calls (atom [])
-              record-owner (fn [run-id pinned-root]
-                             (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))
-                                                (= (str (fs/real-path root)) pinned-root)]))]
+              record-owner (fn [run-id]
+                             (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))]))]
           (with-redefs-fn {#'ai.miniforge.workflow.runner/acquire-environment
                            (fn [& _] (swap! calls conj :acquired) (throw (ex-info "stop here" {})))}
             #(try (runner/run-pipeline workflow {}
@@ -231,12 +230,12 @@
                                         :checkpoint/root (str root)
                                         :on-run-owned record-owner})
                   (catch clojure.lang.ExceptionInfo _ nil)))
-          (is (= [[id (str id) true] :acquired] @calls))))
+          (is (= [[id (str id)] :acquired] @calls))))
       (testing "a start refused because the run is live: never called"
         (let [id (random-uuid)
               held (owner/acquire! root id)
               called (atom false)
-              record-call (fn [& _] (reset! called true))]
+              record-call (fn [_] (reset! called true))]
           (try
             (is (= :conflict
                    (try+ (runner/run-pipeline workflow {}

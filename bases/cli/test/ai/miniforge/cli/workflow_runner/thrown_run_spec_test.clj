@@ -20,7 +20,8 @@
    its work spec is filed under work/failed/, its manifest under the run's
    own checkpoint root follows it, and the caller gets the run's exception.
    An interrupted run is a cancellation, and its spec stays in
-   work/in-progress/.
+   work/in-progress/. The fake pipelines call `:on-run-thrown` as
+   run-pipeline does when a run throws while it holds its owner lock.
 
    Layer 0: with-work-spec
    Layer 1: tests"
@@ -31,7 +32,6 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
-   [ai.miniforge.workflow.interface :as workflow]
    [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -74,22 +74,27 @@
     (spit (str path) (pr-str {:workflow/id run-id :workflow/spec-path spec-path :workflow/spec-hash "h"}))
     (str path)))
 
+(defn- ^{:stratum 0} owner-throwing
+  "A fake run-pipeline that, as the run's owner under ROOT-FN's root,
+   calls BEFORE with its options, reports THROWN to `:on-run-thrown` and
+   throws it."
+  [root-fn thrown before]
+  (fn [_workflow _input opts]
+    (before opts)
+    ((:on-run-thrown opts) (:workflow-id opts) (root-fn opts) thrown thrown)
+    (throw thrown)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-thrown-run-files-its-spec-and-rethrows-its-own-exception-test
-  (testing "the pipeline wrote a manifest under the run's own root, then threw"
+  (testing "the pipeline wrote a manifest under the run's own root, then threw as its owner"
     (with-work-spec
       (fn [root spec]
         (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
           (let [boom (ex-info "pipeline exploded" {:cause :test})
                 manifest (atom nil)
-                run-pipeline (fn [_workflow _input opts]
-                               ;; As run-pipeline does once it holds the run's owner lock.
-                               ((:on-run-owned opts) (:workflow-id opts) (:checkpoint/root opts))
-                               (reset! manifest (write-manifest! (:checkpoint/root opts)
-                                                                 (:workflow-id opts) "in-progress"))
-                               (throw boom))
-                out (run-spec-at! run-pipeline spec
+                write! #(reset! manifest (write-manifest! (:checkpoint/root %) (:workflow-id %) "in-progress"))
+                out (run-spec-at! (owner-throwing :checkpoint/root boom write!) spec
                                   {:quiet true :execution-opts {:checkpoint/root (str checkpoints)}}
                                   {})
                 failed (str root "/work/failed/thrown.spec.edn")]
@@ -101,8 +106,8 @@
                    (:workflow/spec-path (read-string (slurp @manifest))))
                 "the manifest under that root points at work/failed/")))))))
 
-(deftest ^{:stratum 1} a-failed-move-still-rethrows-the-runs-exception-test
-  (testing "the move to work/failed/ fails after the move to in-progress succeeded"
+(deftest ^{:stratum 1} a-failed-move-is-warned-about-once-and-the-run-rethrown-test
+  (testing "the move to work/failed/ fails under the owner lock; the catch does not retry it"
     (with-work-spec
       (fn [root spec]
         (let [boom (ex-info "pipeline exploded" {})
@@ -110,13 +115,14 @@
               moves (atom 0)
               err (java.io.StringWriter.)
               out (binding [*err* err]
-                    (run-spec-at! (fn [& _] (throw boom)) spec {:quiet true}
+                    (run-spec-at! (owner-throwing :checkpoint/root boom identity) spec {:quiet true}
                                   {#'fs/move (fn [& args]
                                                (if (= 1 (swap! moves inc))
                                                  (apply real-move args)
                                                  (throw (java.io.IOException. "disk full"))))}))]
           (is (identical? boom (:thrown out)) "the move's failure does not replace it")
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
+          (is (= 2 @moves) "one move to in-progress, one attempt at work/failed/")
           (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
 
 (deftest ^{:stratum 1} a-run-id-set-by-execution-opts-is-the-manifest-repointed-test
@@ -125,11 +131,8 @@
       (fn [root spec]
         (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
           (let [run-id (random-uuid)
-                manifest (write-manifest! (str checkpoints) run-id "in-progress")
-                run-pipeline (fn [_workflow _input opts]
-                               ((:on-run-owned opts) (:workflow-id opts) (:checkpoint/root opts))
-                               (throw (ex-info "boom" {})))]
-            (run-spec-at! run-pipeline spec
+                manifest (write-manifest! (str checkpoints) run-id "in-progress")]
+            (run-spec-at! (owner-throwing :checkpoint/root (ex-info "boom" {}) identity) spec
                           {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
                                                         :workflow-id run-id}}
                           {})
@@ -145,11 +148,8 @@
           (fs/with-temp-dir [alias-target {:prefix "thrown-run-alias-"}]
             (let [run-id (random-uuid)
                   ours (write-manifest! (str pinned) run-id "in-progress")
-                  other (write-manifest! (str alias-target) run-id "other.spec.edn")
-                  run-pipeline (fn [_workflow _input opts]
-                                 ((:on-run-owned opts) (:workflow-id opts) (str pinned))
-                                 (throw (ex-info "boom" {})))]
-              (run-spec-at! run-pipeline spec
+                  other (write-manifest! (str alias-target) run-id "other.spec.edn")]
+              (run-spec-at! (owner-throwing (constantly (str pinned)) (ex-info "boom" {}) identity) spec
                             {:quiet true :execution-opts {:checkpoint/root (str alias-target)
                                                           :workflow-id run-id}}
                             {})
@@ -159,26 +159,21 @@
               (is (= "other.spec.edn" (:workflow/spec-path (read-string (slurp other))))
                   "the manifest under the alias's current target is left alone"))))))))
 
-(deftest ^{:stratum 1} a-retry-that-claimed-the-run-keeps-its-spec-and-manifest-test
-  (testing "the pipeline owned the run, released it when it threw, and a retry claimed it before cleanup"
+(deftest ^{:stratum 1} a-run-that-threw-before-owning-only-moves-its-spec-test
+  (testing "the pipeline threw before taking the owner lock: a manifest under the id is another run's"
     (with-work-spec
       (fn [root spec]
         (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
           (let [run-id (random-uuid)
-                manifest (write-manifest! (str checkpoints) run-id "retry.spec.edn")
-                run-pipeline (fn [_workflow _input opts]
-                               ((:on-run-owned opts) (:workflow-id opts) (str checkpoints))
-                               (throw (ex-info "boom" {})))
-                ;; The retry holds the lock from before the cleanup runs to after it.
-                out (workflow/with-run-owner (str checkpoints) run-id
-                      #(run-spec-at! run-pipeline spec
-                                     {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
-                                                                   :workflow-id run-id}}
-                                     {}))]
-            (is (some? (:thrown out)) "the run's own exception reaches the caller")
-            (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays")
-            (is (= "retry.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
-                "the retry's manifest still names its spec")))))))
+                manifest (write-manifest! (str checkpoints) run-id "earlier.spec.edn")
+                out (run-spec-at! (fn [& _] (throw (ex-info "no root" {}))) spec
+                                  {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
+                                                                :workflow-id run-id}}
+                                  {})]
+            (is (some? (:thrown out)))
+            (is (fs/exists? (str root "/work/failed/thrown.spec.edn")) "the spec is filed")
+            (is (= "earlier.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
+                "the manifest under the id is left alone")))))))
 
 (deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-spec-and-manifest-alone-test
   (testing "another process holds the run id's owner lock, so the start is refused and the spec stays"
@@ -188,8 +183,8 @@
           (let [run-id (random-uuid)
                 manifest (write-manifest! (str checkpoints) run-id "live-owner.spec.edn")
                 ;; As run-pipeline does when the owner lock is busy: it throws
-                ;; the lock's anomaly, which names the live owner, and never
-                ;; calls :on-run-owned.
+                ;; the lock's anomaly, which names the live owner, before it
+                ;; owns the run, so :on-run-thrown is never called.
                 refused (fn [& _] (throw+ (anomaly/anomaly :conflict "the run is live"
                                                            {:workflow/run-id run-id
                                                             :run/owner {:owner/pid 1}})))
@@ -208,7 +203,7 @@
     (with-work-spec
       (fn [root spec]
         (let [interrupted (InterruptedException. "run interrupted")
-              out (run-spec-at! (fn [& _] (throw interrupted)) spec {:quiet true} {})]
+              out (run-spec-at! (owner-throwing :checkpoint/root interrupted identity) spec {:quiet true} {})]
           (is (identical? interrupted (:thrown out)) "the caller gets the run's own exception")
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays in work/in-progress/")
           (is (not (fs/exists? (str root "/work/failed/thrown.spec.edn")))))))))

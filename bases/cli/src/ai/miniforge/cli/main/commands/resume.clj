@@ -613,7 +613,7 @@
             ;; (`:on-run-owned`): a resume the lock refuses publishes
             ;; nothing, and the saved sequence is read under the lock.
             publish-as-owner!
-            (fn [run-id _checkpoint-root]
+            (fn [run-id]
               ;; Resumed under its own id, the run continues its sequence
               ;; (N3 §3.21); a new attempt's id has no saved events yet.
               (es/continue-sequence! event-stream run-id (read-event-file run-id))

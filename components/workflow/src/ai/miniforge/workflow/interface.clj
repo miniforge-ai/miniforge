@@ -247,11 +247,10 @@
      refused :workflow/started does.
    - :checkpoint/root - where checkpoints are written; the default is the
      configured root under the user's home.
-   - :on-run-owned - `(fn [run-id checkpoint-root])`, called once the run's
-     owner lock is held and before anything else runs, with the physical
-     path of the checkpoint root the run pinned. A start refused because the
-     run is live never calls it, so what a caller publishes there (a
-     resume's event) is published only by the run's owner.
+   - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is
+     held and before anything else runs. A start refused because the run
+     is live never calls it, so what a caller publishes there (a resume's
+     event) is published only by the run's owner.
    - :on-run-thrown - `(fn [run-id checkpoint-root thrown throwable])`,
      called when the run throws after taking its owner lock, while the lock
      is still held, with the physical path of the checkpoint root the run
@@ -326,13 +325,6 @@
    it holds the run, else the root its events announce, else nil. Args:
    [workflow-run-id events-dir]."
   checkpoint-gc/run-checkpoint-root)
-
-(def ^{:stratum 0} with-run-owner
-  "`(f)` while holding run `run-id`'s owner lock under `checkpoint-root`,
-   the lock run-pipeline holds for the run's lifetime. When the lock is
-   busy or cannot be taken, `f` does not run and the lock's anomaly is
-   thrown. Args: [checkpoint-root run-id f]."
-  run-owner-lock/with-run-owner)
 
 (def ^{:stratum 0} run-owner-busy?
   "True when `x` is the anomaly run-pipeline throws because another process

@@ -49,23 +49,28 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} owner-recorder
-  "An `:on-run-owned` callback that keeps, in OWNED, the id the pipeline
-   holds the owner lock for and the checkpoint root it pinned, as the owner
-   `spec-kanban/finish-spec-on-throw!` takes."
-  [owned]
-  (fn [run-id root]
-    (reset! owned {:run-id (str run-id) :checkpoint-root root})))
+(defn- ^{:stratum 0} thrown-spec-filer
+  "An `:on-run-thrown` callback, which run-pipeline calls while the run still
+   holds its owner lock: files the spec of a run that threw a classified
+   failure under work/failed/ and points the run's manifest there, and sets
+   HANDLED so the runner's catch leaves the spec alone. A throw with no
+   class (an interruption) is a cancellation, and its spec stays."
+  [provenance handled]
+  (fn [run-id root thrown throwable]
+    (reset! handled true)
+    (when (execution/thrown-failure-class thrown throwable)
+      (spec-kanban/finish-spec-on-throw! provenance {:run-id (str run-id) :checkpoint-root root}))))
 
-(defn- ^{:stratum 0} file-thrown-spec!
-  "File a thrown run's spec under work/failed/, except after a start the
-   owner lock refused because another process runs the id: that run may be
-   running the same spec file."
-  [provenance owner thrown]
-  (when-not (workflow/run-owner-busy? thrown)
-    (spec-kanban/finish-spec-on-throw! provenance owner)))
+(defn- ^{:stratum 0} file-unowned-spec!
+  "File the spec of a run that threw before its pipeline took the owner lock,
+   which leaves it no manifest of its own: only the file moves. Nothing when
+   the pipeline handled the throw under the lock (HANDLED?), or when the lock
+   refused the start because another process runs the id: that run may be
+   running the same file."
+  [provenance handled? thrown]
+  (when-not (or handled? (workflow/run-owner-busy? thrown))
+    (spec-kanban/finish-spec-on-throw! provenance nil)))
 
-;; Meta-loop context — process-scoped, accumulates metrics across workflows
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
   "Run a meta-loop cycle over the metrics the run's events fed through the
    subscription `run-workflow-from-spec!` attaches, and wait up to
@@ -320,19 +325,15 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              ;; The id the pipeline holds the owner lock for and the
-              ;; checkpoint root it pinned, set once it holds the lock. The
-              ;; run checkpoints under both: the run's :execution-opts can
-              ;; set the id in place of WORKFLOW-ID, and an alias of the root
-              ;; retargeted mid-run does not move the run's checkpoints. A
-              ;; start refused before the lock never sets it: a manifest
-              ;; under the id is then another run's.
-              owned (atom nil)
+              ;; Set by the :on-run-thrown callback, which the pipeline calls
+              ;; while it holds the run's owner lock.
+              handled (atom false)
               result (try+
                        (execution/execute-with-events {:run-pipeline run-pipeline
                                                        :workflow workflow
                                                        :workflow-input run-input
-                                                       :context (assoc context :on-run-owned (owner-recorder owned))
+                                                       :context (assoc context :on-run-thrown
+                                                                       (thrown-spec-filer provenance handled))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -341,19 +342,17 @@
                                                        :usage-ledger usage-ledger})
                        (catch Object thrown
                          ;; A run that threw a classified failure failed: it
-                         ;; has no result for finish-spec!, so its spec would
-                         ;; stay in work/in-progress/. Its manifest is the one
-                         ;; under the id and root the pipeline owned. A start
-                         ;; refused because another process runs the id
-                         ;; leaves the spec where it is: the live run may be
-                         ;; running the same file. A classified failure has
+                         ;; has no result for finish-spec!. One that threw as
+                         ;; the owner had its spec filed under the owner lock
+                         ;; (thrown-spec-filer); one that threw before taking
+                         ;; it only moves the file. A classified failure has
                          ;; also fed its entry, so its cycle runs as a
                          ;; returned run's does. An interrupted run's failed
                          ;; event names no class: it was cancelled, so it
                          ;; feeds nothing and its spec stays where it is, as
                          ;; a returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
-                           (file-thrown-spec! provenance @owned thrown)
+                           (file-unowned-spec! provenance @handled thrown)
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
               status (workflow/run-outcome result)]

@@ -18,9 +18,13 @@ that threw skipped `finish-spec!`: the spec stayed in `work/in-progress/`,
 where stale copies collected, and its checkpoint manifest kept pointing
 there.
 
-Now, when the run fails by throwing, the pipeline call's catch files the
-spec under `work/failed/` (`finish-spec-on-throw!`), points the run's
-checkpoint manifest there, and rethrows the run's own exception. An
+Now, when the run fails by throwing, its spec is filed under
+`work/failed/` (`finish-spec-on-throw!`), the run's checkpoint manifest is
+pointed there, and the run's own exception is rethrown. A run that threw
+while it held its owner lock is filed from `run-pipeline`'s new
+`:on-run-thrown` callback, before the lock is released, so no retry can
+claim the run first. A run that threw before taking the lock has no
+manifest of its own, and only its spec file moves. An
 interrupted run is a cancellation (`execution/thrown-failure-class` gives it
 no class), and its spec stays in `work/in-progress/`, as a returned
 cancelled run's does. A start refused because another process holds the
@@ -42,8 +46,8 @@ Miniforge wrote this change in dogfood run 8, from
 the checkpoint root the throw path searched, kept interrupted runs in
 progress, kept a refused start off the live run's spec and manifest,
 repointed the manifest under the id and checkpoint root the run actually
-owned, took the run's owner lock again for the cleanup, and added
-runner-level tests.
+owned, moved the filing inside the run's owner lock, and added runner-level
+tests.
 
 ## Motivation
 
@@ -54,100 +58,92 @@ resume of the run looked for the spec where it no longer belonged.
 
 ## Changes in Detail
 
-1. `spec-kanban/finish-spec-on-throw!` takes the run's provenance and its
-   owner, `{:run-id :checkpoint-root}`: the id the pipeline held the owner
-   lock for and the root it pinned, nil when it held none. It moves the
-   spec to `work/failed/` and, given an owner, calls
-   `workflow/record-spec-path!` under that root. With an owner both run
-   under the run's owner lock, taken again: `run-pipeline` released it
-   when it threw, and a retry that claimed the id since owns the spec and
-   the manifest. A busy lock leaves both alone and is warned about. It
-   returns nil and never throws:
+1. In the workflow component, `run-pipeline` takes `:on-run-thrown`,
+   `(fn [run-id checkpoint-root thrown throwable])`. When the run throws
+   after taking its owner lock, it is called with the root's pinned physical
+   path while the lock is still held, then the run's exception is rethrown.
+   A start the lock refuses never calls it. The interface also exposes
+   `run-owner-busy?`, true only for the lock's busy refusal.
+2. `spec-kanban/finish-spec-on-throw!` takes the run's provenance and its
+   owner, `{:run-id :checkpoint-root}`, nil when the run never held the
+   lock. It moves the spec to `work/failed/` and, given an owner, repoints
+   the manifest under that root. It returns nil and never throws:
    1. a run with no manifest only moves the file;
    2. a manifest that could not be updated is warned about on stderr, as
       `finish-spec!` does;
    3. a failed move is warned about on stderr
       (`:workflow-runner/finish-spec-on-throw-failed`), and an interrupt
       during it is kept on the thread.
-2. `run-workflow-from-spec!` calls it in the pipeline call's catch, then
-   rethrows.
-   1. It calls it only for a thrown failure that has a class, the same test
-      that already decides whether the meta-loop cycle runs. As generated it
-      also filed interrupted runs under `work/failed/`.
-   2. It skips it when the thrown value is the owner lock's busy refusal
-      (`workflow/run-owner-busy?`): another process runs that id, possibly
-      from the same spec file.
-   3. The id and root it passes are the ones the pipeline's
-      `:on-run-owned` callback received, nil when it never fired. The
-      run's `:execution-opts` can set `:workflow-id`, which
-      `create-workflow-context` merges over the generated one, and
-      `run-pipeline` pins the root's physical path, so a root alias
-      retargeted mid-run does not move the run's checkpoints. As generated,
-      the call passed the generated id and `(get opts :checkpoint/root)`,
-      which also missed a root given through `:execution-opts`.
-3. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
+3. `run-workflow-from-spec!` passes `thrown-spec-filer` as
+   `:on-run-thrown`. For a thrown failure with a class, the test that
+   already decides whether the meta-loop cycle runs, it calls
+   `finish-spec-on-throw!` with the id and pinned root it was given. The
+   run's `:execution-opts` can set `:workflow-id` over the generated one,
+   and an alias of the root can be retargeted mid-run, so both come from
+   the pipeline. An interrupted run has no class and is left in progress.
+4. The runner's catch files only a run that threw before taking the lock,
+   with no owner, so only the file moves (`file-unowned-spec!`). It does
+   nothing when the callback already handled the throw, so a failed move
+   under the lock is not retried outside it. It also does nothing for the
+   lock's busy refusal: another process runs that id, possibly from the
+   same spec file.
+5. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
    which repoints the manifest and warns when it cannot. `finish-spec!`
    keeps its behaviour; its nested conditionals are now one guard.
-4. In the workflow component, `run-pipeline` now calls `:on-run-owned` with
-   the run id and the pinned checkpoint root, and the interface exposes
-   `run-owner-busy?` and `with-run-owner`. The one production callback, resume's
-   `publish-as-owner!`, takes and ignores the root.
-5. `spec-run-harness/run-spec!` takes an optional spec and options, so a
+6. `spec-run-harness/run-spec!` takes an optional spec and options, so a
    test can run a real work spec through `run-workflow-from-spec!`.
+
+As generated, the catch filed every thrown run, interrupted ones included,
+under the generated id and `(get opts :checkpoint/root)`, after the owner
+lock was released.
 
 ## Testing Plan
 
 1. `thrown_run_spec_test` runs `run-workflow-from-spec!` with the real
-   `start-spec!` on a temp work spec:
+   `start-spec!` on a temp work spec. Its fake pipelines call
+   `:on-run-thrown` as `run-pipeline` does for a run that throws as owner.
    1. The pipeline writes a manifest under a root given in
       `:execution-opts`, then throws. The caller gets the identical
       exception, the spec is in `work/failed/`, and the manifest names it.
-   2. The move to `work/failed/` fails. The caller still gets the identical
-      exception, the spec stays in `work/in-progress/`, and stderr carries
-      the failure.
-   3. The pipeline throws an `InterruptedException`. The caller gets it,
-      and the spec stays in `work/in-progress/`.
-   4. The pipeline refuses the start as `run-pipeline` does when the owner
-      lock is busy: it throws the lock's `:conflict` anomaly, naming the live
-      owner, without calling `:on-run-owned`. The spec stays in
-      `work/in-progress/`, and a manifest under the run id, the live run's,
-      still names its own spec.
-   5. `:execution-opts` sets the run id. The manifest under that id follows
+   2. The move to `work/failed/` fails under the lock. The caller still
+      gets the identical exception, the spec stays in `work/in-progress/`,
+      stderr carries the failure, and the catch makes no second attempt.
+   3. `:execution-opts` sets the run id. The manifest under that id follows
       the spec to `work/failed/`.
-   6. The callback reports a pinned root other than the one the options
+   4. The callback reports a pinned root other than the one the options
       name now. The manifest under the pinned root follows the spec; one
       under the same id at the other root is left alone.
-   7. The pipeline owns the run and throws while a retry holds the run's
-      owner lock. The spec stays in `work/in-progress/`, and the retry's
-      manifest still names its spec.
-2. `run_owner_lock_test`: `busy?` is true only for a second claim of a held
-   run, not for the held lock, a conflict naming no owner, or another
-   anomaly type; `run-pipeline` calls `:on-run-owned` with the root's real
-   path and never for a refused start.
+   5. The pipeline throws before owning the run. The spec is filed, and a
+      manifest under the id is left alone.
+   6. The pipeline refuses the start as `run-pipeline` does when the owner
+      lock is busy, with the lock's `:conflict` anomaly naming the live
+      owner. The spec stays in `work/in-progress/`, and the live run's
+      manifest still names its own spec.
+   7. The pipeline throws an `InterruptedException`. The caller gets it,
+      and the spec stays in `work/in-progress/`.
+2. `run_owner_lock_test`: `run-pipeline` calls `:on-run-thrown` once, with
+   the run id, the root's real path and the throw, while this process
+   still owns the run, rethrows the run's exception, and releases the lock
+   afterwards; a refused start never calls it. `busy?` is true only for a
+   second claim of a held run.
 3. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
    `work/` is not moved; the spec moves with or without a manifest; an
-   anomaly from `record-spec-path!` and a failed move are warned about;
-   with the owner lock held by a retry, nothing moves, nothing is
-   repointed, and the warning names the run.
+   anomaly from `record-spec-path!` and a failed move are warned about.
 4. On the JVM: `thrown-run-spec-test`, `kanban-test`,
    `spec-kanban-tracking-test`, `run-identity-test`, `meta-loop-feed-test`,
    `runner-control-wiring-test`, `manifest-wiring-test`, `resume-test`,
-   `resume-spec-drift-test`, `run-owner-lock-test` and `host-restore-test`,
-   114 tests, 835 assertions, 0 failures.
-5. Mutations, each run on the code as it stood when it was added, each
-   failing a test:
-   1. Searching the root the options name instead of the pinned one: 2
-      failures.
-   2. No call in the catch: 4 failures.
-   3. A failed move escaping `finish-spec-on-throw!`: 2 failures.
-   4. Filing an interrupted run under `work/failed/`: 2 failures.
-   5. Repointing the manifest without owning the run id: 1 failure.
-   6. Not passing `:on-run-owned` to the pipeline: 2 failures, 1 error.
-   7. Repointing the id the runner asked for, not the one the run owned:
-      1 failure.
-   8. Filing the spec of a start refused by a busy lock: 2 failures.
-   9. `run-pipeline` calling `:on-run-owned` without the root: 1 failure.
-   10. The cleanup not taking the owner lock again: 5 failures.
+   `resume-spec-drift-test`, `run-owner-lock-test`, `host-restore-test` and
+   `runner-test`, 148 tests, 938 assertions, 0 failures. Stratum lint
+   passes on the changed sources.
+5. Mutations of the final code, each failing a test:
+   1. The catch filing again after the callback handled the throw: 1
+      failure.
+   2. The callback filing an interrupted run: 2 failures.
+   3. `run-pipeline` not calling `:on-run-thrown`: 1 failure.
+   4. Earlier rounds, on the code as it stood then: no filing call (4
+      failures), a failed move escaping (2), filing a busy refusal (2),
+      the generated id instead of the owned one (1), the options' root
+      instead of the pinned one (2).
 
 ## Deployment Plan
 
