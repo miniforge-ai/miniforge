@@ -100,7 +100,7 @@ Items 1 and 2 ran under babashka, item 3 on the JVM; CI runs the bricks on the J
 
 1. The namespaces the changes touch (`capsule-checkout-test`, `explore-test`, `implement-test`, and #3275's
    `review-artifact-resolution-test`, `review-reviewer-failure-test`, `verify-test`, `policy-pack-test`,
-   `governed-host-reads-test`): 137 tests, 522 assertions, 0 failures.
+   `governed-host-reads-test`): 137 tests, 527 assertions, 0 failures.
 2. 10 mutants, all killed:
    1. Explore or implement reading the host in a governed run.
    2. Explore dropping its configured limits, or implement raising the default.
@@ -113,7 +113,7 @@ Items 1 and 2 ran under babashka, item 3 on the JVM; CI runs the bricks on the J
 
 ## Size
 
-`bb pr-budget`: 266/600, against #3275's head.
+`bb pr-budget`: 264/600, against #3275's head.
 
 ## Deployment Plan
 
