@@ -16,7 +16,10 @@ reading rule 211's "component" as the file's namespace. Standards #161
 defines it as the Polylith brick. Runs read rule text from the compiled
 pack, not the submodule, so the fix reaches them only through this pin and
 recompile. The `bump-standards` workflow that should open this PR on each
-standards push has no runs, which is why the pin fell 39 commits behind.
+standards push has no runs: standards' `notify-consumers` workflow, which
+sends it the event, failed its last 30 runs with "Parameter token or
+opts.auth is required", since `STANDARDS_DISPATCH_TOKEN` is not set. That is
+why the pin fell 39 commits behind.
 
 ## Changes in Detail
 
