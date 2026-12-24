@@ -55,6 +55,16 @@
     (zero? (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" (str (io/file repo rel))]))))
     (catch IOException _ false)))
 
+(defn ^{:stratum 0} search-enforced?
+  "Whether taking search permission off a directory under `dir` keeps a
+   file in it from being stat'd, as it does for a user who is not root."
+  [dir]
+  (let [probe (doto (io/file dir "probe-dir") .mkdirs)
+        file  (doto (io/file probe "f") (spit ""))]
+    (.setExecutable probe false)
+    (try (not (.exists file))
+         (finally (.setExecutable probe true)))))
+
 (defn- ^{:stratum 0} on-daemon
   "A promise of what `f` returns, called on a daemon thread, which does not
    keep the JVM up when it never returns."

@@ -52,6 +52,15 @@
   [result]
   (mapv (comp (juxt :file :reason) :anomaly/data) (:files-refused result)))
 
+(defn- ^{:stratum 0} add-fails-locking
+  "A `git/git!` stub whose `add` takes search permission off `dir`, so a
+   file in it can be neither stat'd nor deleted, and fails. Any other call
+   succeeds."
+  [^java.io.File dir _ & args]
+  (let [add? (boolean (some #{"add"} (take 2 args)))]
+    (when add? (.setExecutable dir false))
+    {:exit (if add? 1 0) :out ""}))
+
 (deftest ^{:stratum 0} pr-doc-filename-is-one-segment-test
   (with-redefs [pr-doc/today-str (constantly "2026-01-01")]
     (doseq [[category title] [["../../outside" "Nil-safe map access"]
@@ -278,6 +287,19 @@
           (is (= [[doc-path :not-regular]] (refused-as result)) "refused, not waited on")
           (is (= [] calls) "no file patched, nothing staged")
           (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
+
+(deftest ^{:stratum 1} a-pr-doc-whose-delete-fails-ends-the-run-test
+  (fx/with-fixture
+    (fn [{:keys [base repo]}]
+      (let [dir   (io/file repo "docs" "pull-requests")
+            stubs {#'git/git! (partial add-fails-locking dir)}]
+        (if-not (fx/search-enforced? base)
+          (println "a-pr-doc-whose-delete-fails-ends-the-run-test: skipped, search permission is not enforced")
+          (try
+            (is (= [[doc-path :io-error] [doc-path :commit-failed] ["." :rollback-failed]]
+                   (refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] stubs))))
+                "a doc that cannot be stat'd is not taken as gone")
+            (finally (.setExecutable dir true))))))))
 
 (deftest ^{:stratum 1} a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test
   (fx/with-fixture
