@@ -152,7 +152,8 @@
    `name`, in `namespace` unless it is nil. A dry run asks for two ways;
    the other two are asked about, as kubectl sends neither. A role's change
    empties its rules: Kubernetes refuses one that keeps them to a changer
-   who lacks them, and not one that removes them."
+   who lacks them, and not one that removes them. It is applied, which
+   reads nothing first, and takes the rules from whoever owns them."
   [t [kind name namespace]]
   (let [scoped #(cond-> [%] namespace (conj "-n" namespace))
         object (scoped (str (refusals/resources kind) "/" name))
@@ -161,9 +162,10 @@
         permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] object))) ["patch" "update" "delete"])
                                              "deletecollection" (into ["deletecollection"] (scoped (refusals/resources kind)))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
+        named {:apiVersion (versions kind) :kind kind :metadata metadata}
         patched (if (= "ClusterRole" kind)
-                  (target/patched t object {:rules []})
-                  (target/annotated t {:apiVersion (versions kind) :kind kind :metadata metadata}))
+                  (target/applied t (assoc named :rules []) true)
+                  (target/annotated t named))
         deleted (target/deleted t object)]
     {[kind name "patch"] patched
      [kind name "update"] (as-tried permitted "update" "patch" patched)

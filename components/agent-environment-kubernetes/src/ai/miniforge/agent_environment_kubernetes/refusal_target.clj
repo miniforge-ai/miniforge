@@ -141,17 +141,13 @@
   (answer (run (-> ["delete"] (into object) (into ["--dry-run=server" "--wait=false"])) nil)))
 
 (defn ^{:stratum 1} applied
-  "The answer to applying `manifest` on the server, in a dry run. kubectl
-   then reads nothing first."
-  [{:keys [run]} manifest]
-  (answer (run ["apply" "--server-side" "--field-manager=miniforge-refusal-check" "--validate=false" "--dry-run=server" "-f" "-"]
-               (json/generate-string manifest))))
-
-(defn ^{:stratum 1} patched
-  "The answer to merging `patch` into the object that `object`, kubectl's
-   arguments for it, names, in a dry run."
-  [{:keys [run]} object patch]
-  (answer (run (-> ["patch"] (into object) (into ["--type=merge" "-p" (json/generate-string patch) "--dry-run=server"])) nil)))
+  "The answer to applying `manifest` on the server, in a dry run, taking its
+   fields from their owners when `forced?`. kubectl then reads nothing first."
+  ([t manifest] (applied t manifest false))
+  ([{:keys [run]} manifest forced?]
+   (answer (run (cond-> ["apply" "--server-side" "--field-manager=miniforge-refusal-check" "--validate=false" "--dry-run=server" "-f" "-"]
+                  forced? (conj "--force-conflicts"))
+                (json/generate-string manifest)))))
 
 (defn ^{:stratum 1} own-deleted
   "The answer to deleting the namespace made for the checks as the provider

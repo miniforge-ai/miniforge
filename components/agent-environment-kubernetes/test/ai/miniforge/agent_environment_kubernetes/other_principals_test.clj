@@ -140,7 +140,7 @@
             #(asked? % "update" "clusterroles.rbac.authorization.k8s.io/miniforge-agent-environment-provider")
             #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
            ["empty roles of their rules, though changes that keep them escalate"
-            #(= "patch" (:verb %))
+            #(= [] (get-in % [:manifest :rules]))
             (set (for [role ["provider" "provider-probe" "provider-pods" "room"]]
                    ["ClusterRole" (str "miniforge-agent-environment-" role) "patch"]))]
            ["change roles by permission, which admission refuses"
@@ -187,7 +187,6 @@
                       refusals/installed)
         by-verb (group-by :verb (remove #(or (cluster/exec? %) (cluster/access-review? %) (cluster/listing? %)) @calls))
         created (group-by (comp :namespace :metadata) (map :manifest (get by-verb "create")))
-        named-in #(second (drop-while (complement #{"-n"}) (:args %)))
         pod-spec (fn [{:keys [kind spec]}]
                    (get-in spec (case kind "Pod" [] "CronJob" [:jobTemplate :spec :template :spec] [:template :spec])))]
     (testing "given a principal that may do everything → each thing asked for is a wrong answer"
@@ -213,12 +212,13 @@
     (testing "given those calls → each goes to the provider's server, and stores nothing"
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
-    (testing "given those calls → a change adds an annotation or empties a role, and it and a delete name the object's namespace"
-      (is (every? #(seq (get-in % [:manifest :metadata :annotations])) (get by-verb "apply")))
-      (is (= #{["--type=merge" "-p" "{\"rules\":[]}"]} (set (map #(subvec (:args %) 2 5) (get by-verb "patch")))))
+    (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
+      (is (= {["ClusterRole" [] true] 4}
+             (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
+                            [(:kind manifest) (:rules manifest) (boolean (some #{"--force-conflicts"} args))]))))
       (is (= {nil 22 account 3 environment 1}
-             (frequencies (concat (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")) (map named-in (get by-verb "patch"))))
-             (frequencies (map named-in (get by-verb "delete"))))))
+             (frequencies (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")))
+             (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
     (testing "given those calls → pods in the account's namespace run as the account or the default, and a controller keeps its pods running"
       (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)

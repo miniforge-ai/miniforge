@@ -40,12 +40,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    5. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it. A change to a role empties its rules: a change
       that keeps them is refused to a principal without them, and one that empties them is
-      not.
+      not. It is a forced apply, which reads nothing first, so a principal that may patch
+      roles but not read them is still found.
    6. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
       in each named pod. Each named Secret in the account's namespace is read.
-2. `refusal_target.clj`: a dry run of a server apply, of a merge patch, and of a delete of
-   any object.
+2. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
+   object. A forced apply takes the fields it sets from their owners.
 3. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
 4. The contract's item 6 names commands and the account itself, and warns of
@@ -101,7 +102,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 620 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 619 of 600 reportable lines. The lines past 600 are the last
 three review fixes: emptied roles, bindings across the cluster, and pods under the default
 account. Each probes one more way past contract item 6. Split off, the check would ship
 passing principals that it knows can get past it.
