@@ -63,6 +63,18 @@
   "The mode git writes for a gitlink's (a submodule's) tree entry."
   "160000")
 
+(def ^{:stratum 0} octal-digits
+  "A tree entry mode as git parses it: octal digits."
+  #"[0-7]+")
+
+(def ^{:stratum 0} mode-digits-read
+  "How many of a mode's last octal digits decide how git reads it. Git
+   builds the mode digit by digit in a fixed-width integer, dropping the
+   high bits, and reads the type and execute bits from the low 16 bits,
+   which the last 6 digits (18 bits) hold. The digits before them change
+   nothing git reads."
+  6)
+
 (def ^{:stratum 0} commit-type-name
   "The type git names a commit object by: in `git cat-file --batch`
    output, and in the header hashed into the commit's id."
@@ -81,6 +93,26 @@
 (def ^{:stratum 0} parent-keyword
   "The keyword of a commit header line that names a parent."
   "parent")
+
+(def ^{:stratum 0} mode-type-mask
+  "The bits of a mode that give its type."
+  8r170000)
+
+(def ^{:stratum 0} regular-type
+  "The type bits of a regular file."
+  8r100000)
+
+(def ^{:stratum 0} symlink-type
+  "The type bits of a symbolic link."
+  8r120000)
+
+(def ^{:stratum 0} tree-type
+  "The type bits of a tree."
+  8r40000)
+
+(def ^{:stratum 0} owner-execute-bit
+  "The owner's execute bit, which makes a regular file executable to git."
+  8r100)
 
 (def ^{:stratum 0} reserved-names
   "Tree entry names that name no file of their own."
@@ -125,6 +157,24 @@
 (def ^{:stratum 1} file-modes
   "The tree entry modes of a file: regular, executable and symbolic link."
   #{regular-file-mode executable-mode symlink-mode})
+
+(defn ^{:stratum 1} canonical-mode
+  "The mode git reads tree entry mode `mode` as (git's `canon_mode`): a
+   regular file's as `regular-file-mode`, or `executable-mode` with the
+   owner's execute bit; a symbolic link's or a tree's as git writes it;
+   any other as `gitlink-mode`. Nil when `mode` is not octal. Old git
+   wrote 100664 and 040000, which git reads as 100644 and 40000. Only the
+   last `mode-digits-read` digits count: a longer mode reads as they
+   do."
+  [mode]
+  (when-let [digits (re-matches octal-digits (str mode))]
+    (let [read (subs digits (max 0 (- (count digits) mode-digits-read)))
+          bits (Long/parseLong read 8)]
+      (condp = (bit-and bits mode-type-mask)
+        regular-type (if (zero? (bit-and bits owner-execute-bit)) regular-file-mode executable-mode)
+        symlink-type symlink-mode
+        tree-type    tree-mode
+        gitlink-mode))))
 
 (defn ^{:stratum 1} id-algorithm
   "The digest algorithm of `oid`, a full id in `lowercase-hex`, by its
@@ -225,5 +275,8 @@
 
   ;; One `git cat-file --batch` record: {:type "blob" :content <bytes>}
   (batch-record (.getBytes "x blob 2\nab\n" StandardCharsets/UTF_8))
+
+  ;; A mode old git wrote, as git reads it
+  (canonical-mode "100664")
 
   :leave-this-here)
