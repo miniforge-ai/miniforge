@@ -316,6 +316,13 @@
                                                        :opts opts
                                                        :usage-ledger usage-ledger})
                        (catch Object thrown
+                         ;; Move the spec to work/failed/ before propagating —
+                         ;; finish-spec-on-throw! is a no-op for non-work specs
+                         ;; and never re-throws, so the original exception
+                         ;; propagates unchanged.
+                         (spec-kanban/finish-spec-on-throw! provenance
+                                                             (str workflow-id)
+                                                             (get opts :checkpoint/root))
                          ;; A run that threw a classified failure has fed its
                          ;; entry, so its cycle runs as a returned run's does.
                          ;; An interrupted run's failed event names no class

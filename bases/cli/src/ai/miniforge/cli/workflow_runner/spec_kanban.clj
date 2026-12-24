@@ -126,3 +126,34 @@
             (println (messages/t :workflow-runner/spec-path-not-recorded
                                  {:path (str new-path) :error (:anomaly/message recorded)}))))))
     new-path))
+
+(defn ^{:stratum 2} finish-spec-on-throw!
+  "Move the spec to :failed and repoint the manifest when a workflow run throws
+   an unexpected exception. Called from the base's inner catch block so the
+   original exception propagates unchanged — this function never re-throws.
+
+   - `provenance`       — the run's spec provenance (from start-spec!'s return).
+   - `workflow-id`      — the run's :execution/id as a string, or nil when the
+                          pipeline never started (no manifest to repoint).
+   - `checkpoint-root`  — the checkpoint root string the run resolved to, or nil
+                          to use the default.
+
+   Moves the spec from work/in-progress/ to work/failed/ via move-spec!.
+   When workflow-id is non-nil, calls workflow/record-spec-path! to repoint the
+   manifest at the new location (record-spec-path! returns nil when no manifest
+   exists for the run, which is not an error). The entire body is wrapped in
+   try/catch: any exception is printed to stderr via messages/t and returns nil,
+   so the caller's original exception propagates unchanged."
+  [provenance workflow-id checkpoint-root]
+  (try
+    (when-let [new-path (move-spec! provenance :failed)]
+      (when workflow-id
+        (workflow/record-spec-path! workflow-id
+                                    (str (fs/absolutize new-path))
+                                    (cond-> {}
+                                      checkpoint-root (assoc :checkpoint/root checkpoint-root)))))
+    (catch Exception e
+      (binding [*out* *err*]
+        (println (messages/t :workflow-runner/finish-spec-on-throw-failed
+                             {:error (ex-message e)})))
+      nil)))
