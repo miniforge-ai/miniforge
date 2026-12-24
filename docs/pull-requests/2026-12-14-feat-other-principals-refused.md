@@ -27,21 +27,25 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 1. `other_principals.clj` holds what is asked as each principal:
    1. Creating a pod, or any built-in controller that makes pods, in an environment's
-      namespace, and in the namespace of the provider's account under that account.
-   2. Creating a role binding in an environment's namespace. In both namespaces, binding
-      the principal itself to the provider's role and to each role its grants let it bind.
+      namespace, and in the namespace of the provider's account under that account and
+      under the namespace's default account.
+   2. Creating a role binding in an environment's namespace. In both namespaces and
+      across the cluster, binding the principal itself to the provider's role and to each
+      role its grants let it bind.
    3. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does.
    4. Taking the account's token, impersonating it, or creating a Secret that Kubernetes
       fills with its token. Reading Secrets in the account's namespace.
    5. Changing or deleting each object `install-access!` makes, the environment's
-      namespace, and the role binding in it.
+      namespace, and the role binding in it. A change to a role empties its rules: a change
+      that keeps them is refused to a principal without them, and one that empties them is
+      not.
    6. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
       in each named pod. Each named Secret in the account's namespace is read.
-2. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
-   object.
+2. `refusal_target.clj`: a dry run of a server apply, of a merge patch, and of a delete of
+   any object.
 3. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
 4. The contract's item 6 names commands and the account itself, and warns of
@@ -90,9 +94,17 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
    have not been run since. Nor have the review changes: by-name grants, commands in the
    account's namespace, collection deletes asked about the kind, the token Secret, Secret
-   reads, added containers, bindings of the principal itself and workload changes.
+   reads, added containers, bindings of the principal itself, workload changes, emptied
+   roles and pods under the default account.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 620 of 600 reportable lines. The lines past 600 are the last
+three review fixes: emptied roles, bindings across the cluster, and pods under the default
+account. Each probes one more way past contract item 6. Split off, the check would ship
+passing principals that it knows can get past it.
 
 ## Deployment Plan
 

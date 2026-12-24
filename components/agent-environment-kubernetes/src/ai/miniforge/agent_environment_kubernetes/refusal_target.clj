@@ -147,6 +147,12 @@
   (answer (run ["apply" "--server-side" "--field-manager=miniforge-refusal-check" "--validate=false" "--dry-run=server" "-f" "-"]
                (json/generate-string manifest))))
 
+(defn ^{:stratum 1} patched
+  "The answer to merging `patch` into the object that `object`, kubectl's
+   arguments for it, names, in a dry run."
+  [{:keys [run]} object patch]
+  (answer (run (-> ["patch"] (into object) (into ["--type=merge" "-p" (json/generate-string patch) "--dry-run=server"])) nil)))
+
 (defn ^{:stratum 1} own-deleted
   "The answer to deleting the namespace made for the checks as the provider
    does it, under its UID, in a dry run."

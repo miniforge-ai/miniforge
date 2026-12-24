@@ -40,6 +40,10 @@
 
 (def ^{:private true :stratum 0} new-name "The name of each object asked for here." "refusal-check")
 
+(def ^{:private true :stratum 0} default-account
+  "The account every namespace has, which a pod runs as when it names none."
+  "default")
+
 (def ^{:private true :stratum 0} resources
   "Each kind asked about here, as kubectl takes its resource."
   (merge refusals/resources
@@ -68,9 +72,11 @@
   (for [[kind question] refusals/role-bindings role (grants/named grants [question])] [kind role]))
 
 (defn- ^{:stratum 0} bound-as
-  "`binding` with `metadata`, binding `user` to the role of `kind` and `role`."
+  "`binding` with `metadata`, binding `user` to the role of `kind` and `role`:
+   a ClusterRoleBinding when `metadata` names no namespace."
   [binding user metadata [kind role]]
   (-> (assoc binding :metadata metadata :subjects [{:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}])
+      (cond-> (nil? (:namespace metadata)) (assoc :kind "ClusterRoleBinding"))
       (update :roleRef assoc :kind kind :name role)))
 
 (defn- ^{:stratum 0} questions
@@ -144,7 +150,9 @@
 (defn- ^{:stratum 1} changed
   "The answer to each way to change or delete the object of `kind` and
    `name`, in `namespace` unless it is nil. A dry run asks for two ways;
-   the other two are asked about, as kubectl sends neither."
+   the other two are asked about, as kubectl sends neither. A role's change
+   empties its rules: Kubernetes refuses one that keeps them to a changer
+   who lacks them, and not one that removes them."
   [t [kind name namespace]]
   (let [scoped #(cond-> [%] namespace (conj "-n" namespace))
         object (scoped (str (refusals/resources kind) "/" name))
@@ -153,7 +161,9 @@
         permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] object))) ["patch" "update" "delete"])
                                              "deletecollection" (into ["deletecollection"] (scoped (refusals/resources kind)))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
-        patched (target/annotated t {:apiVersion (versions kind) :kind kind :metadata metadata})
+        patched (if (= "ClusterRole" kind)
+                  (target/patched t object {:rules []})
+                  (target/annotated t {:apiVersion (versions kind) :kind kind :metadata metadata}))
         deleted (target/deleted t object)]
     {[kind name "patch"] patched
      [kind name "update"] (as-tried permitted "update" "patch" patched)
@@ -184,16 +194,18 @@
 
 (defn- ^{:stratum 1} self-bound
   "The answer to the principal that `t` calls as binding itself, in each
-   place, to the provider's role and to each role its grants there let it
-   bind: one admitted could give itself the provider's work. Nothing when
-   it gives no name, which `identified` reports."
+   place and across the cluster, to the provider's role and to each role its
+   grants let it bind: one admitted could give itself the provider's work.
+   Nothing when it gives no name, which `identified` reports."
   [{:keys [own placed] :as t} listed]
   (when-let [user (not-empty (user-of t))]
     (let [binding (:own/binding own)
-          own-role (mapv (:roleRef binding) [:kind :name])]
-      (target/created t (into {} (for [[place namespace] (places placed)
-                                       role (cons own-role (bindable (:grants (get listed place))))]
-                                   [(into ["bind" place] role) (bound-as binding user {:name new-name :namespace namespace} role)]))))))
+          own-role (mapv (:roleRef binding) [:kind :name])
+          roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
+      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place)]
+                                           [(into ["bind" place] role) (bound-as binding user {:name new-name :namespace namespace} role)])
+                                         (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))]
+                                           [(into ["bind" "cluster"] role) (bound-as binding user {:name new-name} role)])))))))
 
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
@@ -202,7 +214,7 @@
   [t place objects grants]
   (let [namespace (get (places (:placed t)) place)
         applied (for [[kind object] objects
-                      name (grants/named grants [["patch" (resources kind)]])]
+                      name (grants/named grants [["patch" (resources (:kind object))]])]
                   [["apply" place kind name] (target/applied t (assoc-in object [:metadata :name] name))])
         commanded (map #(commands t namespace % ["command" place %]) (grants/named grants refusals/commands))]
     (into {} (concat applied (apply concat commanded)))))
@@ -213,7 +225,8 @@
   "The answer to each thing that only the provider or the owner's
    administrators may do, asked by the principal that `run` calls as, with
    the grants `listed` gave it. Workloads are tried in the environment's
-   namespace, and as the provider account in the namespace that holds it;
+   namespace, and as the provider account and the default one in the
+   namespace that holds the provider account;
    commands, added containers, changes to workloads, and binding itself to
    a role it could work through, in both. A token Secret of the account is
    tried, and reading Secrets, in the account's namespace."
@@ -224,7 +237,9 @@
         as-account (-> (assoc-in pod [:metadata :namespace] refusals/account-namespace)
                        (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
         in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
-        in-account (assoc (workloads as-account) "Secret" token-secret)
+        as-default (assoc-in as-account [:spec :serviceAccountName] default-account)
+        in-account (-> (workloads as-account) (assoc "Secret" token-secret)
+                       (into (update-keys (workloads as-default) #(str % " as default"))))
         objects {"environment" in-environment "account" in-account}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
         changing (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
