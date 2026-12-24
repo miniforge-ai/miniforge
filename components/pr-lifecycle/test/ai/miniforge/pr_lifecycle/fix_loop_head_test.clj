@@ -74,6 +74,21 @@
     (git! dir "config" "filter.expand.clean" (str program))
     tmp))
 
+(defn- ^{:stratum 0} git-in!
+  "Trimmed stdout of `git args` in `dir`, with `input` on its stdin."
+  [dir input & args]
+  (str/trim (:out (apply shell/sh "git" (concat args [:in input :dir (str dir) :env (release/local-git-env)])))))
+
+(defn- ^{:stratum 0} tag-entry!
+  "Point `path` in `dir`'s index lock file at an annotated tag on
+   README's blob whose message is `message`, keeping a file's mode, as a
+   process that rewrites the lock between staging and the commit could."
+  [dir path message]
+  (git! dir "-c" "tag.gpgSign=false" "tag" "-a" "-m" message "t-entry" (git! dir "rev-parse" "HEAD:README"))
+  (shell/sh "git" "update-index" "--cacheinfo" (str "100644," (git! dir "rev-parse" "t-entry") "," path)
+            :dir (str dir)
+            :env (assoc (release/local-git-env) "GIT_INDEX_FILE" (str (fs/path dir ".git" "index.lock")))))
+
 (defn- ^{:stratum 0} after
   "`f`, then `(side-effect)` after its first call only; returns what `f`
    returned. Stands in for a fix-loop step, to change the worktree right
@@ -600,6 +615,34 @@
           (is (= head (git! remote "rev-parse" "fix/x^"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
+(deftest ^{:stratum 2} a-replace-ref-does-not-hide-commits-test
+  (testing "commits land before the fix commit, then a replace ref shows the fix commit's parent as the recorded head: refused, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          intrude #(run! (partial commit! dir) credential-commits)
+          graft #(git! dir "replace" "--graft" (git! dir "rev-parse" "HEAD") head)
+          hidden (before (after fix/commit-fix graft) intrude)]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {#'fix/commit-fix hidden})]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-graft-does-not-hide-commits-test
+  (testing "commits land before the fix commit, then a graft shows the fix commit's parent as the recorded head: refused, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          intrude #(run! (partial commit! dir) credential-commits)
+          graft #(write! dir ".git/info/grafts" (str (git! dir "rev-parse" "HEAD") " " head "\n"))
+          hidden (before (after fix/commit-fix graft) intrude)]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {#'fix/commit-fix hidden})]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
 (deftest ^{:stratum 2} a-clean-filter-credential-is-not-pushed-test
   (testing "a clean filter whose output changes after the gates read the fix stages the credential for its harmless text: the commit's files fail the gates, and nothing is pushed"
     (let [dir (repo! {"README" "base\n" ".gitattributes" "fix.txt filter=expand\n"})
@@ -641,6 +684,106 @@
           (is (str/includes? (str (:error result))
                              (str "git cannot read the files commit " (:unpushed-commit result) " changes")))
           (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-tag-in-place-of-a-file-is-not-pushed-test
+  (testing "the index lock rewritten before the commit so the fix file names an annotated tag on a harmless blob, the credential in the tag's message: refused as unreadable, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          retag #(tag-entry! dir "fix.txt" fake-credential)]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix-stage/commit-tree! (before fix-stage/commit-tree! retag)})]
+          (is (= "tag" (git! dir "cat-file" "-t" (str (:unpushed-commit result) ":fix.txt")))
+              "the fix commit's entry names the tag")
+          (is (= :fix-commit-rejected (:reason result)))
+          (is (str/includes? (str (:error result)) "git cannot read the files commit"))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} commit-files-reads-each-entry-by-its-id-test
+  (testing "a commit whose tree holds two entries named fix.txt, the second with the credential: both are read"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          harmless (git-in! dir "harmless\n" "hash-object" "-w" "--stdin")
+          credential (git-in! dir fake-credential "hash-object" "-w" "--stdin")
+          tree (git-in! dir (str "100644 blob " (git! dir "rev-parse" "HEAD:README") "\tREADME\n"
+                                 "100644 blob " harmless "\tfix.txt\n"
+                                 "100644 blob " credential "\tfix.txt\n")
+                        "mktree")
+          commit (git! dir "commit-tree" tree "-p" head "-m" "fix")]
+      (try
+        (let [files (fix-head/commit-files dir (release/local-git-env) head commit)]
+          (is (= ["fix.txt" "fix.txt"] (mapv :path files)))
+          (is (= ["harmless\n" fake-credential] (mapv :content files))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-files-reads-a-gitlink-a-gitmodules-hides-test
+  (testing "a commit with a gitlink that a .gitmodules in the worktree marks ignore = all: the commit is unreadable"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          harmless (git-in! dir "harmless\n" "hash-object" "-w" "--stdin")
+          tree (git-in! dir (str "100644 blob " (git! dir "rev-parse" "HEAD:README") "\tREADME\n"
+                                 "100644 blob " harmless "\tfix.txt\n"
+                                 "160000 commit " head "\tsub\n")
+                        "mktree")
+          commit (git! dir "commit-tree" tree "-p" head "-m" "fix")]
+      (try
+        (write! dir ".gitmodules" "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n")
+        (is (nil? (fix-head/commit-files dir (release/local-git-env) head commit)))
+        (finally (fs/delete-tree dir)))))
+  (testing "a commit with a gitlink that names a blob: the commit is unreadable, not read as that blob"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          harmless (git-in! dir "harmless\n" "hash-object" "-w" "--stdin")]
+      (try
+        ;; mktree refuses a gitlink naming a blob; the index takes one
+        (git! dir "update-index" "--add" "--cacheinfo" (str "160000," harmless ",sub"))
+        (let [commit (git! dir "commit-tree" (git! dir "write-tree") "-p" head "-m" "fix")]
+          (is (= "160000" (first (str/split (git! dir "ls-tree" commit "sub") #" "))))
+          (is (nil? (fix-head/commit-files dir (release/local-git-env) head commit))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-failed-push-is-not-reported-as-pushed-test
+  (testing "the push of the checked commit fails: the loop ends with git's error, the commit is left, and the origin is unchanged"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'release/push-commit! (constantly {:success? false :error "stub push error"})})]
+          (is (false? (:success? result)))
+          (is (= :fix-push-failed (:reason result)))
+          (is (str/includes? (str (:error result)) "stub push error"))
+          (is (= (git! dir "rev-parse" "HEAD") (:unpushed-commit result)))
+          (is (false? (:push-outcome-unknown? result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote)))))
+  (testing "the push is stopped at its deadline: the loop ends as :fix-push-failed, saying the push may have reached origin"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)]
+      (try
+        (let [stopped {:success? false :error "stub push deadline" :timed-out? true}
+              result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'release/push-commit! (constantly stopped)})]
+          (is (= :fix-push-failed (:reason result)))
+          (is (true? (:push-outcome-unknown? result)))
+          (is (str/includes? (str (:error result)) "may have reached origin"))
+          (is (str/includes? (str (:error result)) "stub push deadline")))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-fix-made-with-head-detached-at-the-base-is-pushed-by-its-id-test
+  (testing "HEAD detached at the base: the fix commit reaches origin's PR branch, and the local PR branch stays at the base"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")]
+      (try
+        (git! dir "checkout" "-q" "--detach" head)
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {})]
+          (is (:success? result))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))
+          (is (= head (git! dir "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
 (deftest ^{:stratum 2} a-commit-a-failed-attempt-left-is-not-built-on-test
