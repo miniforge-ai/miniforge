@@ -20,13 +20,17 @@
    rules and a PR commit that changes them or not. Git runs without the
    GIT_* variables a launching git hook may export, and every link points
    into the repository. `with-empty-repo` gives the other review tests a
-   repo path that is a git worktree, which `pr-rules-refusal` requires."
+   repo path that is a git worktree, which `pr-rules-refusal` requires,
+   and `url-flow` stubs gh and the worktree for the URL flow."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
+   [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
-   [ai.miniforge.compliance-scanner.interface :as scanner])
+   [ai.miniforge.compliance-scanner.interface :as scanner]
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -85,6 +89,19 @@
       (git! dir "init" "-q")
       (binding [*repo* dir] (f))
       (finally (fs/delete-tree dir)))))
+
+(defn ^{:stratum 1} url-flow
+  "Stubs for the URL flow: PR 7 with base `base` and head `sha` from gh,
+   reviewed in a worktree that stands in for `*repo*`, after `before`
+   runs."
+  [base sha & {:keys [before] :or {before (constantly nil)}}]
+  {#'pr-lifecycle/parse-pr-url     (fn [_] {:number 7})
+   #'pr/gh-pr-base-ref             (fn [_] base)
+   #'pr/gh-pr-head-sha             (fn [_] sha)
+   #'pr/working-dir                (constantly *repo*)
+   #'pr-lifecycle/with-pr-worktree (fn [_ _ head f]
+                                     (before)
+                                     (dag/ok {:result (f {:worktree-path *repo*}) :sha head}))})
 
 (def ^{:stratum 1} base-files
   "The base commit's files: two rule directories, a pack and a source file."

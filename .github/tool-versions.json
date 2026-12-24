@@ -2,6 +2,7 @@
   "deps-clj": "1.12.4.1618",
   "clojure-cli": "1.12.6.1673",
   "babashka": "1.13.229",
+  "babashka-linux-amd64-static-sha256": "64fb984991c6e68f44e8a9391176a9bb411f9b9ae9959a6bca5307c75a7414da",
   "clj-kondo": "2026.10.26",
   "markdownlint-cli": "0.50.0",
   "opencode": "1.18.30"

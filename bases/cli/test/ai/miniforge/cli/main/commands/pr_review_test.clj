@@ -177,34 +177,32 @@
         (is (= [1] @exits))
         (is (re-find #"Failed to parse EDN from " output))
         (is (zero? @scanned)))))
-  (testing "the URL flow checks the pack before checkout and again after: a PR that replaces it
-            with nil exits 1 and nothing is scanned"
+  (testing "the URL flow checks the pack before the worktree is made and again in the review: a
+            pack replaced with nil in between exits 1 and nothing is scanned"
     (let [f       (doto (java.io.File/createTempFile "url-pack" ".edn") (.deleteOnExit))
           scanned (atom 0)
           exits   (atom [])]
       (spit f (pr-str {:pack/rules []}))
       (let [output (with-out-str
                      (binding [*err* *out*]
-                       (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                        #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
-                                        #'pr/gh-pr-base-ref         (fn [_] "origin/main")
-                                        #'pr/checkout-pr!           (fn [_] (spit f "nil") "pr-7")
-                                        #'scanner/pr-review         (fn [& _] (swap! scanned inc) {})}
+                       (with-redefs-fn (merge (fx/url-flow "origin/main" "abc" :before #(spit f "nil"))
+                                              {#'shared/exit!      #(swap! exits conj %)
+                                               #'scanner/pr-review (fn [& _] (swap! scanned inc) {})})
                          #(pr/pr-review-cmd {:url "https://github.com/o/r/pull/7" :pack (.getPath f)}))))]
         (is (= [1] @exits))
         (is (re-find #"is not a map with a :pack/rules list" output))
         (is (zero? @scanned))))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-start-a-review-test
-  (let [run (fn [opts & {:keys [parsed base branch]}]
+  (let [run (fn [opts & {:keys [parsed base sha worktree]}]
               (let [exits (atom []) reviews (atom 0)
                     output (with-out-str
                              (binding [*err* *out*]
-                               (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                                #'sut/run-pr-review!        (fn [& _] (swap! reviews inc) {})
-                                                #'pr-lifecycle/parse-pr-url (fn [_] parsed)
-                                                #'pr/gh-pr-base-ref         (fn [_] base)
-                                                #'pr/checkout-pr!           (fn [_] branch)}
+                               (with-redefs-fn (cond-> (merge (fx/url-flow base sha)
+                                                              {#'shared/exit!              #(swap! exits conj %)
+                                                               #'sut/run-pr-review!        (fn [& _] (swap! reviews inc) {})
+                                                               #'pr-lifecycle/parse-pr-url (fn [_] parsed)})
+                                                 worktree (assoc #'pr-lifecycle/with-pr-worktree (constantly worktree)))
                                  #(pr/pr-review-cmd opts))))]
                 {:exits @exits :reviews @reviews :output output}))
         url "https://github.com/o/r/pull/7"]
@@ -214,17 +212,21 @@
           (is (= [1] exits) (pr-str opts))
           (is (re-find #"Usage: " output) (pr-str opts))
           (is (zero? reviews) (pr-str opts)))))
-    (testing "a URL that does not parse, a failed checkout, and a failed base-ref lookup each exit 1"
+    (testing "a URL that does not parse, a failed head or base-ref lookup, and a worktree that
+              cannot be made each exit 1"
       (doseq [[stubs pattern] [[{:parsed {}} #"Could not parse PR number"]
-                               [{:parsed {:number 7} :base "origin/main"} #"Failed to checkout PR branch"]
-                               [{:parsed {:number 7} :branch "pr-7"} #"failed to resolve base ref"]]]
+                               [{:parsed {:number 7} :base "origin/main"} #"failed to resolve the head commit of PR #7"]
+                               [{:parsed {:number 7} :sha "abc"} #"failed to resolve base ref"]
+                               [{:parsed {:number 7} :base "origin/main" :sha "abc"
+                                 :worktree (dag/err :git-command-failed "no such ref")}
+                                #"could not check out PR #7 in a worktree — \[:git-command-failed\] no such ref"]]]
         (let [{:keys [exits reviews output]} (apply run {:url url} (mapcat identity stubs))]
           (is (= [1] exits) (pr-str stubs))
           (is (re-find pattern output) (pr-str stubs))
           (is (zero? reviews) (pr-str stubs)))))
-    (testing "a URL whose checkout and base ref resolve runs the review and exits 0"
+    (testing "a URL whose head and base ref resolve runs the review and exits 0"
       (is (= {:exits [] :reviews 1}
-             (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :branch "pr-7")
+             (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :sha "abc")
                           [:exits :reviews]))))))
 
 (deftest ^{:stratum 0} pr-review-by-path-exits-1-on-every-failure-test
@@ -364,12 +366,10 @@
                   (let [exits (atom []) posts (atom 0)]
                     (with-out-str
                       (binding [*err* *out*]
-                        (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                         #'scanner/pr-review         (fn [& _] result)
-                                         #'pr-lifecycle/post-review! (fn [& _] (swap! posts inc))
-                                         #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
-                                         #'pr/gh-pr-base-ref         (fn [_] "origin/main")
-                                         #'pr/checkout-pr!           (fn [_] "pr-7")}
+                        (with-redefs-fn (merge (fx/url-flow "origin/main" "abc")
+                                               {#'shared/exit!              #(swap! exits conj %)
+                                                #'scanner/pr-review         (fn [& _] result)
+                                                #'pr-lifecycle/post-review! (fn [& _] (swap! posts inc))})
                           #(pr/pr-review-cmd opts))))
                     {:exits @exits :posts @posts}))
         by-path {:repo fx/*repo* :base "origin/main"

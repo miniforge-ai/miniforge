@@ -18,8 +18,9 @@
 (ns ai.miniforge.cli.main.commands.pr-review.rule-source
   "Whether the PR under review changes the rules it is reviewed against.
    The review reads its standards directory or pack file from the working
-   directory. In the URL flow that is the PR's own checkout, so the PR
-   could remove or loosen the rules it is checked by.
+   directory. By path that can be the PR's own checkout, and the URL flow,
+   which reviews the PR in a worktree, may run from a checkout on the PR's
+   branch, so the PR could remove or loosen the rules it is checked by.
 
    Each git command runs with `release/local-git-env`: a git hook exports
    GIT_DIR and the other variables that bind git to its own repository,
