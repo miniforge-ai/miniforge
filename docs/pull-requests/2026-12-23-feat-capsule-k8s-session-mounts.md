@@ -77,12 +77,15 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
     of its two containers terminated; any terminated container, one a webhook added included, fails
     acquisition (`:pod-failed`, `:kubernetes/container-ended`, naming it and its exit code). Admission
     (`kubernetes-pod-observation`) checks both containers again in the Pod JSON whose resource version it
-    records (`identity/containers-ready?`), and refuses the Pod with `:kubernetes/containers-not-ready`.
+    records, and refuses the Pod with `:kubernetes/containers-not-ready`.
 11. The caller's env values are made strings before the workdir's git entry is added, as
     `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
 12. The workspace volume is mounted at the workdir (`:workdir`, else `/workspace`), which is also the
     working directory and the safe directory. On the read-only root, a checkout at any other path would be
-    unwritable. The job template mounts it at `{{WORKDIR}}`.
+    unwritable. The job template mounts it at `{{WORKDIR}}`. `acquire-environment!` refuses, before any
+    kubectl call, a workdir the volume cannot be mounted at (`workdir-refusal`, `:workdir-refused`): a
+    relative path, `/tmp`, HOME or the session mount, a directory above one (`/home`, `/`), or a path under
+    the read-only session mount. Paths are compared after normalizing `.`, `..` and a trailing slash.
 
 ## Behavior Changes
 
@@ -97,6 +100,9 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 6. Acquisition waits for both containers to be ready, not only for the Running phase, and fails when one
    has terminated.
 7. A capsule whose workdir is not `/workspace` has its workspace volume at the workdir, and no volume at
+   `/workspace`. The volume hides whatever the image has at that path: a workdir such as `/usr` leaves the
+   task container without `sh`. A workdir of `/tmp` or `/home/agent`, which made a valid pod before, is now
+   refused (Changes 12). The governed runner passes no workdir (`acquire-execution-environment!`), so it gets
    `/workspace`.
 
 ## Known Limits
@@ -179,19 +185,24 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    refused with `:kubernetes/containers-not-ready`.
 7. `kubernetes-pod-fixtures`: the observed Pod carries both containers, ready and running.
 8. `kubernetes-session-mount-test`: a workdir of `/repo` is the workspace mount, the working directory and
-   the safe directory, and `/workspace` is not mounted.
+   the safe directory, and `/workspace` is not mounted; no workdir mounts it at `/workspace`.
+   `test-a-workdir-the-volume-cannot-mount-at-is-refused`: each refused kind of workdir fails acquisition
+   with `:kubernetes/workdir-refused` and runs no kubectl; `/repo`, `/repo/`, `/tmp/repo`, a path under HOME
+   and `/tmpx` are not refused.
+9. `kubernetes-readiness-test`: a Failed Pod with terminated containers is reported by its phase
+   (`:kubernetes/pod-ended`), not by a container.
 
 ### Counts and mutants
 
 These ran under babashka on this branch (based on main `471893380`); CI runs the brick suite on the JVM.
 
-1. dag-executor brick suite: 55 of 55 namespaces, 608 tests, 2865 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 55 of 55 namespaces, 609 tests, 2898 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which builds a `URLClassLoader` by
    reflection; babashka's native image has no reflection entry for it. This PR does not change that test or
    the code it covers.
 2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
    2 tests, 13 assertions, 0 failures.
-3. 35 mutants, each run against the tests that cover it, all killed:
+3. 42 mutants, each run against the tests that cover it, all killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
@@ -227,6 +238,13 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    33. Readiness ignored at admission.
    34. One ready container enough at admission.
    35. The workspace volume always at `/workspace`.
+   36. The workdir refusal not checked at acquisition.
+   37. A directory above a capsule mount allowed.
+   38. A path under the session mount allowed.
+   39. A relative workdir allowed.
+   40. The workdir compared without normalizing.
+   41. A terminated container reported before a terminal phase.
+   42. The workspace mount without the default workdir.
 
 ## Deployment Plan
 

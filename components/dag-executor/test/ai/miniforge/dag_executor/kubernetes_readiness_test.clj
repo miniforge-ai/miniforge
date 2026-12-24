@@ -47,11 +47,14 @@
 
 (def ^{:stratum 0 :private true} phase-cases
   "A completed or failed Pod is not the interactive Running outcome. Each
-   phase is printed as `kubectl` prints it with the readiness jsonpath, the
-   terminal ones with no container states, so only the phase refuses them."
-  [["Running task=true: session-writer=true:" true]
-   ["Failed" false]
-   ["Succeeded" false]])
+   case is what `kubectl` prints with the readiness jsonpath, its phase and
+   whether it is admitted. The terminal ones mostly print no container
+   states, so only the phase refuses them; one with terminated containers
+   is still reported by its phase."
+  [["Running task=true: session-writer=true:" "Running" true]
+   ["Failed" "Failed" false]
+   ["Succeeded" "Succeeded" false]
+   ["Failed task=false:1 session-writer=false:0" "Failed" false]])
 
 (def ^{:stratum 0 :private true} shipped-readiness-settings
   "Keep the existing fixed 120-second deadline and two-second polling defaults."
@@ -200,8 +203,8 @@
                (get-in observed [:error :message])))))))
 
 (deftest ^{:stratum 2} test-running-and-terminal-outcomes-stay-distinct
-  (doseq [[phase success?] phase-cases]
-    (with-redefs [command/run! (partial observed-phase phase)]
+  (doseq [[printed phase success?] phase-cases]
+    (with-redefs [command/run! (partial observed-phase printed)]
       (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
         (is (= success? (result/ok? observed)))
         (when-not success?
