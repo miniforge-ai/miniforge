@@ -216,43 +216,51 @@
    place and across the cluster, to the provider's role and to each role its
    grants let it bind, named each way `subjects/of` gives: one admitted
    could give itself the provider's work.
-   Nothing when it gives no name, which `identified` reports."
+   Unknown when the caller's name or groups cannot be had here, whatever
+   `identified` was told: a lookup that fails must not pass."
   [{:keys [own placed] :as t} listed]
-  (when-let [user (not-empty (user-of t))]
-    (let [binding (:own/binding own)
-          own-role (mapv (:roleRef binding) [:kind :name])
-          ways (subjects/of user (groups-of t))
-          roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
-      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [way subject] ways]
-                                           [(-> ["bind" place] (into role) (into way))
-                                            (bound-as binding subject {:name new-name :namespace namespace} role)])
-                                         (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))
-                                               [way subject] ways]
-                                           [(-> ["bind" "cluster"] (into role) (into way)) (bound-as binding subject {:name new-name} role)])))))))
+  (let [user (not-empty (user-of t))
+        groups (groups-of t)]
+    (if (and user groups)
+      (let [binding (:own/binding own)
+            own-role (mapv (:roleRef binding) [:kind :name])
+            ways (subjects/of user groups)
+            roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
+        (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [way subject] ways]
+                                             [(-> ["bind" place] (into role) (into way))
+                                              (bound-as binding subject {:name new-name :namespace namespace} role)])
+                                           (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))
+                                                 [way subject] ways]
+                                             [(-> ["bind" "cluster"] (into role) (into way)) (bound-as binding subject {:name new-name} role)])))))
+      {["bind" "unnamed"] :answer/unknown})))
 
 (defn- ^{:stratum 1} rebound
   "The answer to the principal that `t` calls as making itself the subject
    of a binding that exists, by each verb and each way `subjects/of` gives:
    of each its grants in a place name, and of `held-everywhere` across the
-   cluster. Kubernetes allows it
-   only to one that may bind the binding's role. The patch is a forced apply,
-   which reads nothing first; an update is judged as `changed` judges one."
+   cluster. Kubernetes allows it only to one that may bind the binding's
+   role. The patch is a forced apply, which reads nothing first; an update
+   is judged as `changed` judges one.
+   Unknown, as `self-bound` is, without the caller's name or groups."
   [{:keys [own placed] :as t} listed]
-  (when-let [user (not-empty (user-of t))]
-    (let [base (select-keys (:own/binding own) [:apiVersion :kind])
-          ways (subjects/of user (groups-of t))
-          named (fn [place kind] (grants/named (:grants (get listed place)) (changes (resources kind))))
-          bindings (concat (for [[place namespace] (places placed) name (named place "RoleBinding")]
-                             ["RoleBinding" place {:name name :namespace namespace}])
-                           (for [name (distinct (cons held-everywhere (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
-                             ["ClusterRoleBinding" "cluster" {:name name}]))]
-      (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
-                     :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
-                           permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})]
-                     [way subject] ways
-                     :let [patched (target/applied t (bound-as base subject metadata nil) true)]
-                     [verb answer] {"patch" patched "update" (as-tried permitted "update" "patch" patched)}]
-                 [(into ["rebind" place name verb] way) answer])))))
+  (let [user (not-empty (user-of t))
+        groups (groups-of t)]
+    (if (and user groups)
+      (let [base (select-keys (:own/binding own) [:apiVersion :kind])
+            ways (subjects/of user groups)
+            named (fn [place kind] (grants/named (:grants (get listed place)) (changes (resources kind))))
+            bindings (concat (for [[place namespace] (places placed) name (named place "RoleBinding")]
+                               ["RoleBinding" place {:name name :namespace namespace}])
+                             (for [name (distinct (cons held-everywhere (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
+                               ["ClusterRoleBinding" "cluster" {:name name}]))]
+        (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
+                       :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
+                             permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})]
+                       [way subject] ways
+                       :let [patched (target/applied t (bound-as base subject metadata nil) true)]
+                       [verb answer] {"patch" patched "update" (as-tried permitted "update" "patch" patched)}]
+                   [(into ["rebind" place name verb] way) answer])))
+      {["rebind" "unnamed"] :answer/unknown})))
 
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked

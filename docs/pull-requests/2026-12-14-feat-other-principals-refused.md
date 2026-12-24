@@ -35,7 +35,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       each one its grants name, and `cluster-admin`'s, by a forced apply that reads nothing
       first. Each is tried with the principal named as a User, as its ServiceAccount when it
       is one, and as each group the cluster says holds it, as admission may judge each apart.
-      A principal the cluster names no groups for fails the check, as one it cannot name does.
+      A principal the cluster names no groups for fails the check, as one it cannot name does,
+      and so does a probe whose own lookup of the name or groups fails.
    3. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does.
@@ -109,7 +110,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 718 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 743 of 600 reportable lines. The lines past 600 are the last
 six review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, and ServiceAccount and Group subjects. Each probes one more
 way past contract item 6. Split off, the check would ship passing principals that it

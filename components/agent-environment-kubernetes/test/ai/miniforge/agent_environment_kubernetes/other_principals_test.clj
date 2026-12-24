@@ -61,6 +61,21 @@
 
 (def ^{:private true :stratum 0} pod-role "The provider's role." "miniforge-agent-environment-provider-pods")
 
+(def ^{:private true :stratum 0} unbound
+  "The answers of the binding probes that cannot name their caller."
+  {["tenant" "bind" "unnamed"] :answer/unknown ["tenant" "rebind" "unnamed"] :answer/unknown})
+
+(defn- ^{:stratum 0} named-once
+  "`asks`, but each question of who it is, after its first answer, is refused."
+  [asks]
+  (let [seen (atom #{})]
+    (fn [settings args stdin]
+      (let [question (when (= "whoami" (second args)) (last args))]
+        (if (and question (contains? @seen question))
+          cluster/refused
+          (do (when question (swap! seen conj question))
+              (asks settings args stdin)))))))
+
 (def ^{:private true :stratum 0} one-level
   "The fixture's settings with one isolation level. The check of others asks
    the same at each level, so one is enough, at half the cost."
@@ -185,19 +200,23 @@
              (set (keys wrong)))))))
 
 (deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
-  (doseq [[who user] [["without credentials" "system:anonymous"] ["that is the provider" cluster/provider-user] ["that gives no name" ""]]]
+  (doseq [[who user also] [["without credentials" "system:anonymous" {}] ["that is the provider" cluster/provider-user {}]
+                           ["that gives no name" "" unbound]]]
     (testing (str "given a principal " who ", refused everything → the check fails, on its identity")
-      (is (= {["tenant" "identity"] :answer/unknown}
+      (is (= (merge {["tenant" "identity"] :answer/unknown} also)
              (get-in (result-for {"tenant" (principal user (constantly false))}) [:check/detail :wrong-answers]))))))
 
 (deftest ^{:stratum 2} a-caller-that-cannot-be-named-shows-nothing-test
   (let [asks (principal an-account (constantly false))
         unnamed (fn [settings args stdin] (if (= "whoami" (second args)) cluster/refused (asks settings args stdin)))]
-    (is (= {["tenant" "identity"] :answer/unknown ["tenant" "groups"] :answer/unknown}
+    (is (= (merge {["tenant" "identity"] :answer/unknown ["tenant" "groups"] :answer/unknown} unbound)
            (get-in (result-for {"tenant" unnamed}) [:check/detail :wrong-answers]))))
   (testing "given a principal the cluster names no groups for → the check fails, on its groups"
-    (is (= {["tenant" "groups"] :answer/unknown}
-           (get-in (result-for {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}) [:check/detail :wrong-answers])))))
+    (is (= (merge {["tenant" "groups"] :answer/unknown} unbound)
+           (get-in (result-for {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}) [:check/detail :wrong-answers]))))
+  (testing "given a principal named once, then refused its name and groups → the probes that lost them fail the check"
+    (is (= unbound (get-in (result-for {"tenant" (named-once (principal an-account (constantly false)))} (fn [_ answer] answer) one-level)
+                           [:check/detail :wrong-answers])))))
 
 (deftest ^{:stratum 2} a-provider-refused-its-own-pod-shows-nothing-test
   (testing "given a cluster that refuses everyone's pods → the check fails, on the provider's"
