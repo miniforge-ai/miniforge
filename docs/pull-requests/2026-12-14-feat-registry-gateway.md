@@ -31,11 +31,17 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    1. Bodies are streamed, so a layer of any size is never held in memory.
    2. Only named headers pass, in either direction. The run's credential never reaches the
       registry.
-   3. `Location` headers are rewritten to the gateway.
+   3. `Location` headers, and each address in a `Link` header, are rewritten to the
+      gateway, so a page of tags or referrers leads back through it.
    4. A 401 or 403 from the registry means it refused the gateway. The client gets 502, so
       it does not take its own credential for a bad one.
 3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`.
-4. `hosting-target-contract.md`: need 2 names the adapter, and says why it is not a token
+4. `options.clj`: `start!` checks its options against a schema before it allocates
+   anything, and returns an `:invalid-input` anomaly for options that are not valid. The
+   registry's URL must be absolute HTTP(S); a slash at its end is dropped. The connect
+   and answer timeouts come from `config/registry-gateway/gateway.edn`, and the options
+   may replace them.
+5. `hosting-target-contract.md`: need 2 names the adapter, and says why it is not a token
    service.
 
 ### Decisions
@@ -51,7 +57,10 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Testing Plan
 
-1. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
+1. `components/registry-gateway/test`, without serving: options that are not valid start
+   nothing; a registry URL ending in a slash is asked at `/v2/`; the shipped timeout and
+   one the options give; a `Link` to the registry's own address becomes the gateway's.
+2. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
    in front of a stub registry that takes one password.
    1. Every conformance check of the port passes. The target seeds images as the
       registry's owner, past the gateway, so the checks at names no run owns and on
@@ -62,6 +71,14 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       both ways.
    4. An answer that breaks off, a registry that is down, a registry that takes another
       password, an address in use, and a stopped gateway.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 683 of 600 reportable lines. The PR was at 599 when
+Copilot's last review asked for six fixes: configurable timeouts (dewey 007), options
+checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
+empty answers, and the test clock's expiry. The component is new, so a split would ship
+a gateway with these faults.
 
 ## Deployment Plan
 

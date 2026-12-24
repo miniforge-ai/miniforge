@@ -2,6 +2,7 @@
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/registry-admission {:local/root "../registry-admission"}
-        ai.miniforge/registry-scope {:local/root "../registry-scope"}}
+        ai.miniforge/registry-scope {:local/root "../registry-scope"}
+        metosin/malli {:mvn/version "0.16.4"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}

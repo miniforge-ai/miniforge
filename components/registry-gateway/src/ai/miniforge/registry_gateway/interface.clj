@@ -17,14 +17,17 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} start!
-  "Serve pushes and pulls in front of the registry at `:registry/url`, and
-   return the gateway, which implements `RegistryScope`, or an anomaly when
-   the address cannot be served. The registry must take requests from this
+  "Serve pushes and pulls in front of the registry at `:registry/url`, an
+   absolute HTTP(S) URL, and return the gateway, which implements
+   `RegistryScope`, or an anomaly when the options are not valid or the
+   address cannot be served. The registry must take requests from this
    gateway alone: bind it where no run reaches it, or give it a password and
    pass `:registry/authorization`, the header the gateway then sends.
    `:gateway/address` and `:gateway/port` are where it listens, the local
    machine and any free port unless given. `:gateway/host` is what clients
-   call it, when that differs. It speaks plain HTTP, so a client on another
+   call it, when that differs. `:registry/connect-timeout-ms` and
+   `:registry/answer-timeout-ms` replace the waits that
+   config/registry-gateway/gateway.edn gives. It speaks plain HTTP, so a client on another
    machine needs TLS in front of it."
   [options]
   (core/start! options #(Instant/now)))

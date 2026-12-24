@@ -566,6 +566,7 @@
                        "components/audit-sink/test"
                        "components/conformance/test"
                        "components/registry-admission/test"
+                       "components/registry-gateway/test"
                        "components/registry-scope/test"
                        "components/ledger-store/test"
                        "components/agent-worker/test"

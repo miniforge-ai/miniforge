@@ -1,0 +1,7 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; How long a gateway waits for its registry. A gateway's options may give others.
+{:registry/connect-timeout-ms 5000
+ :registry/answer-timeout-ms 900000}

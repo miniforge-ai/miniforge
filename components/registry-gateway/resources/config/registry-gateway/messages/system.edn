@@ -4,4 +4,5 @@
 
 {:registry-gateway/messages
  {:gateway/not-served "The registry gateway cannot serve this address"
+  :gateway/invalid-options "The registry gateway's options are not valid: {problems}"
   :registry/unreachable "The image registry could not be reached"}}

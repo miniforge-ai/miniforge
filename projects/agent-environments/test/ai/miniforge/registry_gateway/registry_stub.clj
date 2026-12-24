@@ -33,7 +33,7 @@
     (doseq [[header value] (cond-> headers head? (assoc "Content-Length" (str length)))]
       (.set (.getResponseHeaders exchange) header value))
     (.sendResponseHeaders exchange status (if (or head? (zero? length)) -1 (+ length (or cut-short 0))))
-    (when-not head?
+    (when (and (not head?) (pos? length))
       (.write (.getResponseBody exchange) content)
       (.flush (.getResponseBody exchange)))
     (when cut-short

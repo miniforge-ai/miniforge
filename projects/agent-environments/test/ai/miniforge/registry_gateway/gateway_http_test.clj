@@ -36,9 +36,9 @@
   {:registry/url (:url registry) :registry/authorization stub/password})
 
 (defn- ^{:stratum 0} await-expiry!
-  "Set `later`, the clock's seconds ahead, to when `credential` expires."
+  "Set `later`, the clock's milliseconds ahead, to when `credential` expires."
   [later {:credential/keys [expires-at]}]
-  (reset! later (- (.getEpochSecond ^Instant expires-at) (.getEpochSecond (Instant/now)))))
+  (reset! later (- (.toEpochMilli ^Instant expires-at) (.toEpochMilli (Instant/now)))))
 
 (defn- ^{:stratum 0} seed!
   "Push an image to `repository` as its owner, at the registry `behind` names for its host."
@@ -66,7 +66,7 @@
   [running]
   (let [[registry other-registry] (repeatedly 2 stub/registry!)
         later (atom 0)
-        gateway (core/start! (options registry) #(.plusSeconds (Instant/now) @later))
+        gateway (core/start! (options registry) #(.plusMillis (Instant/now) @later))
         other (core/start! (options other-registry) #(Instant/now))]
     (swap! running into [(partial core/stop! gateway) (partial core/stop! other) (:stop! registry) (:stop! other-registry)])
     {:registry gateway

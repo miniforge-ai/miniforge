@@ -10,6 +10,7 @@
    [ai.miniforge.registry-admission.interface :as admission]
    [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.messages :as msg]
+   [ai.miniforge.registry-gateway.options :as options]
    [ai.miniforge.registry-gateway.server :as server]
    [ai.miniforge.registry-scope.interface.protocol :as protocol])
   (:import
@@ -62,17 +63,22 @@
 
 (defn ^{:stratum 2} start!
   "Serve the registry that `options` names, and return the gateway, or an
-   anomaly when its address cannot be served. `clock` returns the time, an
-   Instant."
-  [{:gateway/keys [address port host] :or {address "127.0.0.1" port 0} :as options} clock]
-  (let [issued (atom {})
-        client (forward/client)
-        registry (select-keys options [:registry/url :registry/authorization])
-        context {:issued issued :clock clock :client client :registry registry}]
-    (try
-      (let [{:server/keys [port stop!]} (server/listen! address port context)
-            ready? (partial registry-ready? client registry)]
-        (->Gateway (or host (str address ":" port)) clock issued (atom true) ready? (partial stop-all! stop! client)))
-      (catch IOException _
-        (.shutdownNow ^HttpClient client)
-        (anomaly/anomaly :unavailable (msg/t :gateway/not-served) {:gateway/address address :gateway/port port})))))
+   anomaly when the options are not valid or its address cannot be served.
+   Nothing is allocated for options that are not valid. `clock` returns the
+   time, an Instant."
+  [options clock]
+  (let [resolved (options/resolved options)
+        {:gateway/keys [address port host] :or {address "127.0.0.1" port 0}} resolved]
+    (if (anomaly/anomaly? resolved)
+      resolved
+      (let [issued (atom {})
+            client (forward/client resolved)
+            registry (select-keys resolved [:registry/url :registry/authorization :registry/answer-timeout-ms])
+            context {:issued issued :clock clock :client client :registry registry}]
+        (try
+          (let [{:server/keys [port stop!]} (server/listen! address port context)
+                ready? (partial registry-ready? client registry)]
+            (->Gateway (or host (str address ":" port)) clock issued (atom true) ready? (partial stop-all! stop! client)))
+          (catch IOException _
+            (.shutdownNow ^HttpClient client)
+            (anomaly/anomaly :unavailable (msg/t :gateway/not-served) {:gateway/address address :gateway/port port})))))))

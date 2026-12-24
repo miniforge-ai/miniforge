@@ -5,7 +5,8 @@
   "Passing an admitted request to the registry and its answer back. Bodies
    are streamed, so an image layer is never held in memory."
   (:require
-   [clojure.java.io :as io])
+   [clojure.java.io :as io]
+   [clojure.string :as str])
   (:import
    [com.sun.net.httpserver Headers HttpExchange]
    [java.io IOException InputStream]
@@ -17,23 +18,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} connect-timeout
-  "How long to wait for the registry to take a connection."
-  (Duration/ofSeconds 5))
-
-(def ^{:private true :stratum 0} answer-timeout
-  "How long to wait for the registry's answer. It counts the upload of the
-   request's body, so it allows for a large layer."
-  (Duration/ofMinutes 15))
-
 (def ^{:private true :stratum 0} request-headers
   "The client's headers that reach the registry. Its credential does not."
   ["Accept" "Content-Range" "Content-Type" "Range"])
 
 (def ^{:private true :stratum 0} answer-headers
-  "The registry's headers that reach the client."
+  "The registry's headers that reach the client as they are. `Link` and
+   `Location` name addresses, which reach it as `on-gateway` gives them."
   ["Accept-Ranges" "Content-Range" "Content-Type" "Docker-Content-Digest" "Docker-Distribution-Api-Version"
-   "Docker-Upload-UUID" "ETag" "Link" "OCI-Chunk-Min-Length" "OCI-Filters-Applied" "OCI-Subject" "Range"])
+   "Docker-Upload-UUID" "ETag" "OCI-Chunk-Min-Length" "OCI-Filters-Applied" "OCI-Subject" "Range"])
 
 (def ^{:private true :stratum 0} bodiless
   "Statuses whose answers have no body."
@@ -60,33 +53,39 @@
   (let [uri (URI/create location)]
     (str (.getRawPath uri) (some->> (.getRawQuery uri) (str "?")))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} forwarded
-  [^Headers headers]
-  (vec (for [header request-headers, value (.get headers header)] [header value])))
-
-(defn ^{:stratum 1} client
+(defn ^{:stratum 0} client
   "The HTTP client a gateway reaches its registry with. It follows no
    redirect: where one leads was not checked."
-  ^HttpClient []
+  ^HttpClient [{:registry/keys [connect-timeout-ms]}]
   (-> (HttpClient/newBuilder)
       (.version HttpClient$Version/HTTP_1_1)
       (.followRedirects HttpClient$Redirect/NEVER)
-      (.connectTimeout connect-timeout)
+      (.connectTimeout (Duration/ofMillis connect-timeout-ms))
       (.build)))
 
-(defn ^{:stratum 1} request-to
+(defn ^{:stratum 0} request-to
   "A request for `target` of the registry at `url`, sent with the gateway's
-   own `authorization` when it has one."
-  ^HttpRequest [{:registry/keys [url authorization]} method target body headers]
+   own `authorization` when it has one, answered within `answer-timeout-ms`."
+  ^HttpRequest [{:registry/keys [url authorization answer-timeout-ms]} method target body headers]
   (let [builder (HttpRequest/newBuilder (URI/create (str url target)))
         sent (cond-> headers authorization (conj ["Authorization" authorization]))]
-    (.timeout builder answer-timeout)
+    (.timeout builder (Duration/ofMillis answer-timeout-ms))
     (.method builder method body)
     (doseq [[header value] sent]
       (.header builder header value))
     (.build builder)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} links-on-gateway
+  "A `Link` header's value with each address in it as `on-gateway` gives it,
+   so a page of tags or referrers leads back through the gateway."
+  [value]
+  (str/replace value #"<([^>]*)>" (fn [[_ address]] (str "<" (on-gateway address) ">"))))
+
+(defn- ^{:stratum 1} forwarded
+  [^Headers headers]
+  (vec (for [header request-headers, value (.get headers header)] [header value])))
 
 (defn ^{:stratum 1} ask!
   "The registry's answer to `request`, or nil when it gave none, or would
@@ -99,7 +98,9 @@
         answer))
     (catch IOException _ nil)))
 
-(defn ^{:stratum 1} relay!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} relay!
   "Send the registry's `answer` to the client. One that breaks off throws,
    and the server then closes the connection, so the client does not take
    the part it got for the whole."
@@ -112,6 +113,8 @@
     (doseq [header answer-headers, value (.allValues from header)]
       (.add to header value))
     (some->> (.orElse (.firstValue from "Location") nil) on-gateway (.set to "Location"))
+    (doseq [value (.allValues from "Link")]
+      (.add to "Link" (links-on-gateway value)))
     (when (and head? (nat-int? length))
       (.set to "Content-Length" (str length)))
     (with-open [^InputStream body (.body answer)]
@@ -120,8 +123,6 @@
         (do (.sendResponseHeaders exchange status (max 0 length))
             (io/copy body (.getResponseBody exchange)))))
     (.close exchange)))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} pass-on!
   "Ask the registry for `target` on the client's behalf, and return its
