@@ -105,7 +105,7 @@
     (try
       (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that
                 applied, and its text from before the patch"
-        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused []}
+        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused [] :unrestored []}
                (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
                                              {:task/file "b.txt" :task/violations [stale fresh]}])))
         (is (= ["foo bar\n" "baz bar\n"] (mapv #(slurp (io/file repo %)) ["a.txt" "b.txt"]))))

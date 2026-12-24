@@ -47,7 +47,7 @@
   ;; Execute phase — a rule's PR doc whose path leaves the repo is not written
   :execute/outside-repo-refused "{file}: not written, because its path leads outside the repo"
   :execute/dirty-tree-refused "{repo}: no fix applied, because tracked files have uncommitted changes that a fix would be committed with"
-  :execute/rollback-failed "{rule}: a fix could not be undone after its PR doc was refused, so no later rule was run"
+  :execute/rollback-failed "{rule}: a fix could not be undone, so no later rule was run"
 
   ;; Execute phase — the repo could not be switched back to where the run
   ;; started; {ref} is the branch or commit
