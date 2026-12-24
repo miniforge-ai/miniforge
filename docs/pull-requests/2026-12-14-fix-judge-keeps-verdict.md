@@ -90,3 +90,18 @@ file again and may report something it missed before.
 6. Undoing each change on its own fails at least one of these tests.
 7. With the shipped standards pack and a stub judge, verify asks about 8 rules,
    a second verify round asks about none, and review asks about 1.
+
+## Deployment Plan
+
+Ships with the next release. No setting or migration: a run's verdict store starts empty and ends with the run.
+
+## Related Issues/PRs
+
+1. #3204: the policy judge's finding scope setting. Dogfood run 7 waits for both.
+2. #3243 (merged): base code inside an edited form does not block.
+
+## Checklist
+
+1. [x] Verdicts kept per rule, file path and content; the first answer stands.
+2. [x] A failed, thrown, unreadable or late call keeps nothing and reports a verdict kept meanwhile.
+3. [x] The store is not in checkpoints or in the run's result.
