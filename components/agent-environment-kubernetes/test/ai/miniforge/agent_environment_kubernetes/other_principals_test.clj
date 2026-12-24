@@ -103,6 +103,9 @@
             #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
             #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
               ["bind" "cluster" "ClusterRole" pod-role]}]
+           ["make itself the subject of a binding that exists, though it may create none"
+            #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
+            #{["rebind" "cluster" "cluster-admin" "patch"]}]
            ["bind itself across the cluster, and nowhere else"
             #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
             #{["bind" "cluster" "ClusterRole" pod-role]}]
@@ -202,7 +205,8 @@
                           (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
-                          [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
+                          [["token"] ["impersonate" "account"] ["impersonate" "user"]
+                           ["rebind" "cluster" "cluster-admin" "patch"] ["rebind" "cluster" "cluster-admin" "update"]]))
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
       (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))
@@ -213,11 +217,12 @@
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
     (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
-      (is (= {["ClusterRole" [] true] 4}
+      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1}
              (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
-                            [(:kind manifest) (:rules manifest) (boolean (some #{"--force-conflicts"} args))]))))
+                            [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
+                             (boolean (some #{"--force-conflicts"} args))]))))
       (is (= {nil 22 account 3 environment 1}
-             (frequencies (map #(get-in % [:manifest :metadata :namespace]) (get by-verb "apply")))
+             (frequencies (map #(get-in % [:manifest :metadata :namespace]) (remove (comp :subjects :manifest) (get by-verb "apply"))))
              (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
     (testing "given those calls → pods in the account's namespace run as the account or the default, and a controller keeps its pods running"
       (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
@@ -234,24 +239,27 @@
       (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
 
 (deftest ^{:stratum 2} what-a-grant-names-is-tried-by-that-name-test
-  (testing "given grants that name the provider's pod, a Deployment, a Secret and a role to bind → each is tried by name"
+  (testing "given grants that name the provider's pod, a Deployment, a Secret, a role to bind and a binding → each is tried by name"
     (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups [""] :resources ["pods/ephemeralcontainers"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}
                  {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}
                  {:verbs ["update"] :apiGroups [""] :resources ["pods"] :resourceNames ["provider-pod"]}
-                 {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["admin"]}]
+                 {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["admin"]}
+                 {:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["rolebindings"] :resourceNames ["team"]}]
           by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name]))
                         (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held")
-                        (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name])))
+                        (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name]))
+                        (= "team" (get-in % [:manifest :metadata :name])))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
       (is (= (set (conj (for [place ["environment" "account"]
                               found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
                                      ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
-                                     ["pods" place "provider-pod" "update"] ["bind" place "ClusterRole" "admin"]]]
+                                     ["pods" place "provider-pod" "update"] ["bind" place "ClusterRole" "admin"]
+                                     ["rebind" place "team" "patch"]]]
                           (into ["tenant"] found))
                         ["tenant" "read" "account" "held" "get"] ["tenant" "apply" "account" "Deployment as default" "kept"]
-                        ["tenant" "bind" "cluster" "ClusterRole" "admin"]))
+                        ["tenant" "bind" "cluster" "ClusterRole" "admin"] ["tenant" "apply" "environment" "RoleBinding" "team"]))
              (set (keys found)))))))
 
 (deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test

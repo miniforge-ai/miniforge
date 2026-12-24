@@ -40,6 +40,10 @@
 
 (def ^{:private true :stratum 0} new-name "The name of each object asked for here." "refusal-check")
 
+(def ^{:private true :stratum 0} held-everywhere
+  "The binding every cluster has, which gives its subjects everything."
+  "cluster-admin")
+
 (def ^{:private true :stratum 0} default-account
   "The account every namespace has, which a pod runs as when it names none."
   "default")
@@ -72,12 +76,13 @@
   (for [[kind question] refusals/role-bindings role (grants/named grants [question])] [kind role]))
 
 (defn- ^{:stratum 0} bound-as
-  "`binding` with `metadata`, binding `user` to the role of `kind` and `role`:
-   a ClusterRoleBinding when `metadata` names no namespace."
+  "`binding` with `metadata`, binding `user` alone to the role of `kind` and
+   `role`, or to its own when no role is given: a ClusterRoleBinding when
+   `metadata` names no namespace."
   [binding user metadata [kind role]]
   (-> (assoc binding :metadata metadata :subjects [{:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}])
-      (cond-> (nil? (:namespace metadata)) (assoc :kind "ClusterRoleBinding"))
-      (update :roleRef assoc :kind kind :name role)))
+      (cond-> (nil? (:namespace metadata)) (assoc :kind "ClusterRoleBinding")
+              role (update :roleRef assoc :kind kind :name role))))
 
 (defn- ^{:stratum 0} questions
   "Each of `asked` in `namespace`, of the object `name` when there is one,
@@ -209,6 +214,27 @@
                                          (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))]
                                            [(into ["bind" "cluster"] role) (bound-as binding user {:name new-name} role)])))))))
 
+(defn- ^{:stratum 1} rebound
+  "The answer to the principal that `t` calls as making itself the subject
+   of a binding that exists, by each verb: of each its grants in a place
+   name, and of `held-everywhere` across the cluster. Kubernetes allows it
+   only to one that may bind the binding's role. The patch is a forced apply,
+   which reads nothing first; an update is judged as `changed` judges one."
+  [{:keys [own placed] :as t} listed]
+  (when-let [user (not-empty (user-of t))]
+    (let [base (select-keys (:own/binding own) [:apiVersion :kind])
+          named (fn [place kind] (grants/named (:grants (get listed place)) (changes (resources kind))))
+          bindings (concat (for [[place namespace] (places placed) name (named place "RoleBinding")]
+                             ["RoleBinding" place {:name name :namespace namespace}])
+                           (for [name (distinct (cons held-everywhere (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
+                             ["ClusterRoleBinding" "cluster" {:name name}]))]
+      (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
+                     :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
+                           permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})
+                           patched (target/applied t (bound-as base user metadata nil) true)]
+                     [verb answer] {"patch" patched "update" (as-tried permitted "update" "patch" patched)}]
+                 [["rebind" place name verb] answer])))))
+
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
    about a kind as a whole, RBAC refuses what such a grant gives. Applied on
@@ -230,7 +256,8 @@
    namespace, and as the provider account and the default one in the
    namespace that holds the provider account;
    commands, added containers, changes to workloads, and binding itself to
-   a role it could work through, in both. A token Secret of the account is
+   a role it could work through, in both, as is making itself the subject
+   of a binding that exists. A token Secret of the account is
    tried, and reading Secrets, in the account's namespace."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
@@ -253,6 +280,7 @@
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-account)
            (self-bound t listed)
+           (rebound t listed)
            (target/permitted t (into {} changing))
            (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
                                      (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))

@@ -31,7 +31,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       under the namespace's default account.
    2. Creating a role binding in an environment's namespace. In both namespaces and
       across the cluster, binding the principal itself to the provider's role and to each
-      role its grants let it bind.
+      role its grants let it bind. Making itself the subject of a binding that exists:
+      each one its grants name, and `cluster-admin`'s, by a forced apply that reads nothing
+      first.
    3. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does.
@@ -96,15 +98,15 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    have not been run since. Nor have the review changes: by-name grants, commands in the
    account's namespace, collection deletes asked about the kind, the token Secret, Secret
    reads, added containers, bindings of the principal itself, workload changes, emptied
-   roles and pods under the default account.
+   roles, pods under the default account and bindings that exist.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 619 of 600 reportable lines. The lines past 600 are the last
-three review fixes: emptied roles, bindings across the cluster, and pods under the default
-account. Each probes one more way past contract item 6. Split off, the check would ship
+MINIFORGE_PR_BUDGET_OVERRIDE: 653 of 600 reportable lines. The lines past 600 are the last
+four review fixes: emptied roles, bindings across the cluster, pods under the default
+account, and bindings that exist. Each probes one more way past contract item 6. Split off, the check would ship
 passing principals that it knows can get past it.
 
 ## Deployment Plan
