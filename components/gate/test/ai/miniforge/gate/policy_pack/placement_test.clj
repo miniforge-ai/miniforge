@@ -39,6 +39,11 @@
   (is (false? (placement/elided? {:current "(def c ... (def d 4)"})) "code after the ellipsis")
   (is (false? (placement/elided? {})) "no quote"))
 
+(deftest ^{:stratum 0} a-quote's-whole-first-line-is-matched-before-its-prefix-test
+  (let [file ["(def s (str \"a...\" x))" "(def t (str \"a\" y))"]]
+    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"}))
+        "the file holds a literal ellipsis on the line before the cited one")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} placed

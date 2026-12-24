@@ -39,9 +39,10 @@
   #"\s*(\.\.\.|…)[\s)\]}]*$")
 
 (def ^{:stratum 0} ^:private ellipsis-onward
-  "An ellipsis and the rest of its line, whatever follows it. Placement
-   matches a quote's first line only up to here, so a finding moves to the
-   code it starts with even when the judge kept code after the ellipsis."
+  "An ellipsis and the rest of its line, whatever follows it. When no line
+   near a finding holds its quote's first line, placement matches that line
+   up to here, so the finding moves to the code it starts with even when the
+   judge kept code after the ellipsis."
   #"\s*(\.\.\.|…).*")
 
 (defn- ^{:stratum 0} holds?
@@ -86,13 +87,19 @@
   [line-set [from to]]
   (boolean (some line-set (range from (inc to)))))
 
+(defn- ^{:stratum 0} quote-text
+  "The text of QUOTE's first line with what CUT matches removed, trimmed;
+   nil when there is none."
+  [cut quote]
+  (some-> quote str str/split-lines first (str/replace cut "") str/trim not-empty))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} quote-text
-  "The text of QUOTE's first line up to any ellipsis (`ellipsis-onward`),
-   trimmed; nil when there is none."
-  [quote]
-  (some-> quote str str/split-lines first (str/replace ellipsis-onward "") str/trim not-empty))
+(defn- ^{:stratum 1} near-hits
+  "The line numbers of NEAR whose line of LINES holds TEXT, in NEAR's
+   order; none when there is no TEXT."
+  [lines near text]
+  (when text (filter (partial holds? lines text) near)))
 
 (defn ^{:stratum 1} elided?
   "True when judge FINDING's quote (:current) has an `elision`: code it
@@ -152,12 +159,14 @@
 (defn ^{:stratum 2} placed-line
   "The line of LINES (a file's content split into lines) that judge FINDING
    is about: the nearest line within `citation-drift` of its cited :line
-   that holds the first line of its quote (:current). Its cited :line when
-   that line holds the quote, when no near line or two equally near lines
-   do, or when it has no quote."
+   that holds the first line of its quote (:current) without its `elision`,
+   or, when no near line does, holds that line up to any ellipsis
+   (`ellipsis-onward`). Its cited :line when that line holds the quote, when
+   no near line or two equally near lines do, or when it has no quote."
   [lines {:keys [line current]}]
-  (let [text (quote-text current)
-        hits (when text (filter (partial holds? lines text) (near-lines lines line)))
+  (let [near (near-lines lines line)
+        hits (some #(not-empty (near-hits lines near (quote-text % current)))
+                   [elision ellipsis-onward])
         gaps (map #(abs (- % line)) hits)]
     (if (and (seq hits) (not= (first gaps) (second gaps)))
       (first hits)
