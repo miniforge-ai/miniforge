@@ -53,8 +53,9 @@ open.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two Copilot findings from
 merge-gate reviews: on 2bbf73a41, the files execute writes back were read with a lenient UTF-8 decode;
-on 7c0f241a9, a FIFO at the PR doc path hung the run. Each fix changes the restore paths this PR adds
-and cannot land apart from them.
+on 7c0f241a9, a FIFO at the PR doc path hung the run. It also fixes a delete guard that 741647009, in
+this PR, added and that a fresh review found to fail open on a stat error. Each fix changes the restore
+paths this PR adds and cannot land apart from them.
 
 ## Motivation
 
