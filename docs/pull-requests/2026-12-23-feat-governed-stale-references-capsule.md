@@ -102,6 +102,11 @@ the `:stale-references` gate.
 3. On the JVM, those namespaces plus `governed-guard-registry-test`, `implement-retry-integration-test` (a local
    run the gate denies) and `capsule-checkout-test`: 51 tests, 333 assertions, 0 failures.
 4. The gate and workflow bricks under babashka fail the same tests as on #3279's head.
+5. After merging #3279 (with main): item 1's namespaces under babashka, 37 tests, 171 assertions, 0 failures.
+   On the JVM, #3279's set (every `release*-test` of phase-software-factory, `capsule-checkout-test`, every gate
+   test namespace, `file-context-test`, `explore-test`, `implement-test`, `review-artifact-resolution-test`,
+   `verify-test`, the two guard tests, `curator-test` and `implementer-test`) plus
+   `implement-retry-integration-test`, 48 namespaces: 613 tests, 2818 assertions, 0 failures.
 
 ## Size
 
