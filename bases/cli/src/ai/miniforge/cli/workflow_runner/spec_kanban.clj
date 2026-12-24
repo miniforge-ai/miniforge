@@ -137,7 +137,9 @@
 
    - `provenance`  — the run's spec provenance, as `start-spec!` returned it.
    - `workflow-id` — the id the pipeline adopted as its `:execution/id`, or
-                     nil when no manifest can exist.
+                     nil when the run never held that id's owner lock: a
+                     manifest under the id is then another run's, so only
+                     the file moves.
    - `run-opts`    — the options the pipeline ran with. `record-spec-path!`
                      resolves the checkpoint root from them as the pipeline
                      did, so a root given through the run's execution options

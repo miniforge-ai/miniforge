@@ -25,11 +25,13 @@
    Layer 0: with-work-spec
    Layer 1: tests"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
-   [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]))
+   [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
+   [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -52,13 +54,24 @@
 
 (defn- ^{:stratum 0} run-spec-at!
   "`harness/run-spec!` with the real `start-spec!`, for the work spec at
-   SPEC, with OPTS and OVERRIDES."
-  [run-pipeline spec opts overrides]
-  (harness/run-spec! run-pipeline
-                     (merge {#'kanban/start-spec! kanban/start-spec!} overrides)
-                     {:spec {:spec/title "t" :spec/workflow-type :quick-fix
-                             :spec/provenance {:source-file spec}}
-                      :opts opts}))
+   SPEC, with OPTS and OVERRIDES; SPEC-KEYS are merged into the spec map."
+  ([run-pipeline spec opts overrides]
+   (run-spec-at! run-pipeline spec opts overrides {}))
+  ([run-pipeline spec opts overrides spec-keys]
+   (harness/run-spec! run-pipeline
+                      (merge {#'kanban/start-spec! kanban/start-spec!} overrides)
+                      {:spec (merge {:spec/title "t" :spec/workflow-type :quick-fix
+                                     :spec/provenance {:source-file spec}}
+                                    spec-keys)
+                       :opts opts})))
+
+(defn- ^{:stratum 0} write-manifest!
+  "Write a manifest for run RUN-ID under ROOT naming SPEC-PATH; returns its path."
+  [root run-id spec-path]
+  (let [path (fs/path root (str run-id) "manifest.edn")]
+    (fs/create-dirs (fs/parent path))
+    (spit (str path) (pr-str {:workflow/id run-id :workflow/spec-path spec-path :workflow/spec-hash "h"}))
+    (str path)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -70,14 +83,11 @@
           (let [boom (ex-info "pipeline exploded" {:cause :test})
                 manifest (atom nil)
                 run-pipeline (fn [_workflow _input opts]
-                               (let [path (fs/path (:checkpoint/root opts)
-                                                   (str (:workflow-id opts)) "manifest.edn")]
-                                 (fs/create-dirs (fs/parent path))
-                                 (spit (str path) (pr-str {:workflow/id (:workflow-id opts)
-                                                           :workflow/spec-path "in-progress"
-                                                           :workflow/spec-hash "h"}))
-                                 (reset! manifest (str path))
-                                 (throw boom)))
+                               ;; As run-pipeline does once it holds the run's owner lock.
+                               ((:on-run-owned opts) (:workflow-id opts))
+                               (reset! manifest (write-manifest! (:checkpoint/root opts)
+                                                                 (:workflow-id opts) "in-progress"))
+                               (throw boom))
                 out (run-spec-at! run-pipeline spec
                                   {:quiet true :execution-opts {:checkpoint/root (str checkpoints)}}
                                   {})
@@ -107,6 +117,24 @@
           (is (identical? boom (:thrown out)) "the move's failure does not replace it")
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
           (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
+
+(deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-manifest-alone-test
+  (testing "another process holds the run id's owner lock, so the start is refused"
+    (with-work-spec
+      (fn [root spec]
+        (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
+          (let [run-id (random-uuid)
+                manifest (write-manifest! (str checkpoints) run-id "live-owner.spec.edn")
+                ;; As run-pipeline does when the owner lock is busy: it throws
+                ;; the lock's anomaly and never calls :on-run-owned.
+                refused (fn [& _] (throw+ (anomaly/anomaly :conflict "the run is live" {})))
+                out (run-spec-at! refused spec
+                                  {:quiet true :execution-opts {:checkpoint/root (str checkpoints)}}
+                                  {} {:spec/metadata {:session-id run-id}})]
+            (is (some? (:thrown out)) "the refusal reaches the caller")
+            (is (fs/exists? (str root "/work/failed/thrown.spec.edn")) "this attempt's own spec is filed")
+            (is (= "live-owner.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
+                "the live run's manifest still names its own spec")))))))
 
 (deftest ^{:stratum 1} an-interrupted-run-leaves-its-spec-in-progress-test
   (testing "an interruption is a cancellation, so the spec stays where a cancelled run's does"

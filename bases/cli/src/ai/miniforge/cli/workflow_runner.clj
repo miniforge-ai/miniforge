@@ -304,11 +304,16 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
+              ;; Set once the pipeline holds the run id's owner lock. A start
+              ;; refused because another process runs that id never sets it:
+              ;; the manifest under the id is that process's.
+              owned? (atom false)
               result (try+
                        (execution/execute-with-events {:run-pipeline run-pipeline
                                                        :workflow workflow
                                                        :workflow-input run-input
-                                                       :context context
+                                                       :context (assoc context :on-run-owned
+                                                                       (fn [_run-id] (reset! owned? true)))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -328,7 +333,7 @@
                          ;; returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
                            (spec-kanban/finish-spec-on-throw! provenance
-                                                               (str workflow-id)
+                                                               (when @owned? (str workflow-id))
                                                                context)
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
