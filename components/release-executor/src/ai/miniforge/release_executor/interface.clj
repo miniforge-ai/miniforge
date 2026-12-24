@@ -107,9 +107,14 @@
 
 (def ^{:stratum 0} push-branch!
   "Push branch to remote. Args: [worktree-path branch], plus optional
-   github-token and git-args (global git options placed before `push`).
-   Returns {:success? bool :error string}"
+   github-token. Returns {:success? bool :error string}"
   git/push-branch!)
+
+(def ^{:stratum 0} push-commit!
+  "Push a commit, by its full id, to a remote branch as a fast-forward.
+   Args: [worktree-path sha branch github-token git-args].
+   Returns {:success? bool :error string}"
+  git/push-commit!)
 
 (def ^{:stratum 0} remote-branch-sha!
   "The commit origin's branch names, via `git ls-remote`.
