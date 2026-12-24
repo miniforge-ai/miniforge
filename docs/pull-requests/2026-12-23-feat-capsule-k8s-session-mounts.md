@@ -140,10 +140,11 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    HOME it exits 0. The image contract PR moves both into HOME.
 10. A Pod refused because a container ended (Changes 10) is not deleted at acquisition, as a Pod that times
     out is not: acquisition has no cleanup step. Its Job ends at `activeDeadlineSeconds`, the task timeout.
-11. The workdir check compares paths as strings, so it cannot see symlinks in the image. Where the image
-    links `/var/run` to `/run` (Debian and Alpine layouts), a workdir of `/var/run/miniforge-session` is not
-    refused, and the runtime would mount the writable workspace over the read-only session mount. Only an
-    operator's `:workdir` setting can name such a path; the default is `/workspace`.
+11. The workdir check compares paths as strings, so it cannot see symlinks in the image. The local
+    `task-runner`, `task-runner-clojure` and `alpine` images all link `/var/run` to `/run` (checked with
+    Podman). A workdir of `/var/run/miniforge-session` is therefore not refused, and the runtime can mount the
+    writable workspace over the read-only session mount. Only a caller-supplied `:workdir` can name such a
+    path; no shipped caller sets one, and the default is `/workspace`.
 
 ## Testing Plan
 
