@@ -167,6 +167,13 @@
   (is (= "(def a 1)\r\n(defn f [] 1)\r\n(defn g [] 2)"
          (edited-forms/without-stratum-labels path "(def a 1)\r\n(defn ^{:stratum 1} f [] 1)\r\n(defn ^{:stratum 1} g [] 2)"))
       "lines that end in a carriage return and line feed")
+  (is (= "(def ^{:tag #?(:clj String)} x 1)"
+         (edited-forms/without-stratum-labels path "(def ^{:stratum 2 :tag #?(:clj String)} x 1)"))
+      "a label first in a map that holds a reader conditional")
+  (doseq [form ["(defn ^{:example #! }\n  ^{:stratum 0} [1]} f [] 1)"
+                "(def ^#_ignored ^{:stratum 0} String x \"value\")"]]
+    (is (= form (edited-forms/without-stratum-labels path form))
+        (str "a label that a comment or discard in the head gives to another form keeps it: " form)))
   (doseq [form ["(def n (:stratum (meta (second '(def ^{:stratum 0} x 1)))))"
                 "(def n (quote (def ^{:stratum 0} x 1)))"
                 "'(def ^{:stratum 0} x 1)"

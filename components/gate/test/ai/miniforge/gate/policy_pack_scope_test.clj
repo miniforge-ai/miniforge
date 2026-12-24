@@ -276,6 +276,14 @@
               content (str base-content "\n" (format form 1) "\n")]
           (is (not (:passed? (check (base-worktree base) {:content content}
                                     {:line 12 :current (format form 1)})))))))
+    (doseq [[form line] [["(defn ^{:example #! }\n  ^{:stratum %s} [1]} f [] 1)" 13]
+                         ["(def ^#_ignored ^{:stratum %s} String x \"value\")" 12]]]
+      (testing (str "a label a comment or discard gives to another form, changed: the form is edited: " form)
+        (let [base    (str base-content "\n" (format form 0) "\n")
+              content (str base-content "\n" (format form 1) "\n")
+              current (nth (str/split-lines content) (dec line))]
+          (is (not (:passed? (check (base-worktree base) {:content content}
+                                    {:line line :current current})))))))
     (testing "a label in EDN data, changed: the value is edited"
       (let [file    "resources/demo.edn"
             base    "{:a 1\n :template (def ^{:stratum 0} x 1)}\n"

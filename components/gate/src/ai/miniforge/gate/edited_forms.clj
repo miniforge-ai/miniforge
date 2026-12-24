@@ -121,10 +121,12 @@
   "The head of a `(def…` form, where stratum-lint writes a label: its
    opening symbol and the metadata after it, each a map or a keyword or
    symbol, up to the def's name, with the spaces before the name. A map
-   ends at a string, comment or character literal in it, such as a `:doc`,
-   so a label is matched only where stratum-lint writes it, first in the
-   map, and never in that literal's text."
-  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}\";\\]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]++))*+[ \t]*+")
+   ends at a string, comment, character literal or reader dispatch (`#`)
+   in it, such as a `:doc` or a `#!` comment, and the head ends at metadata
+   that starts with `#`, such as `^#_x`. A label is then matched only where
+   stratum-lint writes it, alone or first in a map, and never in a
+   literal's text or where a comment or discard gives it to another form."
+  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}\";\\#]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#][^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+))*+[ \t]*+")
 
 (def ^{:stratum 0} ^:private source-extensions
   "Extensions of the files stratum-lint writes labels in: the Clojure

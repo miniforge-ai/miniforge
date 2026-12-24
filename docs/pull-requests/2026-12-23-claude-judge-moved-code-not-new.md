@@ -45,7 +45,7 @@ keeps that case blocking, because removing the guard changes the form's text.
 
 | File | Change |
 |------|--------|
-| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. Labels are removed only at the start of each top-level form, as edamame reads them (`form-spans`), and only in `.clj` and `.cljc` files (`source-extensions`), the files stratum-lint collects and this repo's lint gate passes it. There `unlabelled-at` matches `def-head`, a def form's opening symbol and the metadata before its name, the one place stratum-lint writes a label (its `def-form?`, `def-head-re` and `tag-def-string`), and removes the labels in it. A map in a head ends at a string, comment or character literal, so a docstring's text is never matched. `line-offsets` turns edamame's line and column into an offset, with a carriage return and line feed counted as one line end, as the reader counts them. Content edamame cannot read is returned as it is, and `edited-lines` then reports that it cannot be placed. |
+| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. Labels are removed only at the start of each top-level form, as edamame reads them (`form-spans`), and only in `.clj` and `.cljc` files (`source-extensions`), the files stratum-lint collects and this repo's lint gate passes it. There `unlabelled-at` matches `def-head`, a def form's opening symbol and the metadata before its name, the one place stratum-lint writes a label (its `def-form?`, `def-head-re` and `tag-def-string`), and removes the labels in it. A map in a head ends at a string, comment, character literal or reader dispatch (`#`), and the head ends at metadata that starts with `#`, so a docstring's text is never matched and a label that a `#!` comment or `#_` discard in the head gives to another form is kept. `line-offsets` turns edamame's line and column into an offset, with a carriage return and line feed counted as one line end, as the reader counts them. Content edamame cannot read is returned as it is, and `edited-lines` then reports that it cannot be placed. |
 | `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj` | `file-scope` computes the edited lines from the file and its base with labels removed, passing the file's path. The placement text, touched lines and line count still come from the real file. Docstrings updated. |
 | `components/gate/test/ai/miniforge/gate/edited_forms_test.clj` | `without-stratum-labels-keeps-every-line-test`. |
 | `components/gate/test/ai/miniforge/gate/policy_pack_scope_test.clj` | `a-form-the-change-only-relabelled-is-not-edited-test`. `base-worktree` and `check` take the changed file's path, `path` unless given, so a case can change an EDN file. |
@@ -65,7 +65,9 @@ keeps that case blocking, because removing the guard changes the form's text.
     renumbered, a labelled def head written inside a string after a `#!` or
     `'#!` comment holding a quote, a renumbered label on a quoted value, a
     renumbered label in a def form quoted with `'` and with `quote` inside a
-    def, and a renumbered label in a def form in an EDN map entry.
+    def, a renumbered label in a def form in an EDN map entry, and a
+    renumbered label that a `#!` comment in a metadata map gives to a vector
+    in it, or that a `^#_` discard gives to the tag symbol after it.
 - The three warning cases fail with `scope.clj` from main, and the blocking
   cases pass with it.
 - `without-stratum-labels-keeps-every-line-test` checks both label shapes, a
@@ -75,9 +77,12 @@ keeps that case blocking, because removing the guard changes the form's text.
   opens no string, also after a quote, a number, `#_` and `#'`, a `#!` inside a
   symbol or keyword that opens no comment, a label kept on a quoted value, a
   20,000-escape string, labels removed on lines that end in a carriage return
-  and line feed, labels kept in a def form quoted or nested in a def, quoted at
-  the top level or inside a reader conditional, content the reader cannot
-  read kept as it is, labels kept in an EDN, `.bb` and Markdown file, and nil.
+  and line feed, a label removed first in a map that holds a reader
+  conditional, labels kept where a `#!` comment or `#_` discard in the head
+  gives them to another form, labels kept in a def form quoted or nested in a
+  def, quoted at the top level or inside a reader conditional, content the
+  reader cannot read kept as it is, labels kept in an EDN, `.bb` and Markdown
+  file, and nil.
 - Earlier versions of `edited_forms.clj` in this PR fail these tests:
   - The first replaced labels across the whole file; the string-literal
     blocking case and the strings-and-comments assertion fail with it.
@@ -86,14 +91,18 @@ keeps that case blocking, because removing the guard changes the form's text.
     `#!` cases after a quote, a number, `#_` and `#'`, and the quoted-value
     case, fail with it.
   - The fourth removed labels from any def head in code and in every file;
-    the quoted and nested def-form cases, the EDN blocking case and the
-    other-file cases fail with it.
-- Over the repository's 4,124 `.clj` and `.cljc` files, `without-stratum-labels`
+    the quoted and nested def-form cases, the EDN blocking case, the
+    other-file cases and the `^#_` cases fail with it.
+  - The fifth ended a map in a head at a `;` comment but not at a `#!` one,
+    and let metadata start with `#`; the `#!` and `^#_` cases fail with it,
+    in both tests.
+- Over the branch's 5,069 `.clj` and `.cljc` files, `without-stratum-labels`
   keeps every file's line count and returns the same text as the fourth
   version: no file holds a label outside a top-level def head.
 - `policy-pack-scope-test`, `edited-forms-test`, `policy-pack.placement-test`
-  and `git-change-test` pass: 71 tests, 232 assertions. With the fourth
-  version's code, 11 of the new assertions fail and the rest pass.
+  and `git-change-test` pass: 71 tests, 237 assertions. With the fourth
+  version's code, 13 of the new assertions fail, and with the fifth's, 4;
+  the rest pass.
 
 ## Deployment Plan
 
