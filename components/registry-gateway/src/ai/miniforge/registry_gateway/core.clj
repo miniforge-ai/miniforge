@@ -12,10 +12,12 @@
    [ai.miniforge.registry-gateway.messages :as msg]
    [ai.miniforge.registry-gateway.options :as options]
    [ai.miniforge.registry-gateway.server :as server]
-   [ai.miniforge.registry-scope.interface.protocol :as protocol])
+   [ai.miniforge.registry-scope.interface.protocol :as protocol]
+   [clojure.string :as str])
   (:import
    [java.io IOException InputStream]
-   [java.net.http HttpClient HttpRequest$BodyPublishers]))
+   [java.net.http HttpClient HttpRequest$BodyPublishers]
+   [java.util.concurrent ExecutorService]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,9 +29,15 @@
   (forward/request-to registry "GET" admission/version-path (HttpRequest$BodyPublishers/noBody) []))
 
 (defn- ^{:stratum 0} stop-all!
-  [stop-server! ^HttpClient client]
+  [stop-server! ^HttpClient client ^ExecutorService timer]
   (stop-server!)
-  (.shutdownNow client))
+  (.shutdownNow client)
+  (.shutdownNow timer))
+
+(defn ^{:stratum 0} advertised
+  "How a client names `address` and `port`: an IPv6 address in brackets."
+  [address port]
+  (str (cond->> address (and (str/includes? address ":") (not (str/starts-with? address "["))) (format "[%s]")) ":" port))
 
 (defn ^{:stratum 0} stop!
   "Stop serving, which ends every credential: they are held nowhere else."
@@ -73,12 +81,14 @@
       resolved
       (let [issued (atom {})
             client (forward/client resolved)
+            timer (forward/timer)
             registry (select-keys resolved [:registry/url :registry/authorization :registry/answer-timeout-ms])
-            context {:issued issued :clock clock :client client :registry registry}]
+            context {:issued issued :clock clock :client client :registry registry :timer timer}]
         (try
           (let [{:server/keys [port stop!]} (server/listen! address port context)
                 ready? (partial registry-ready? client registry)]
-            (->Gateway (or host (str address ":" port)) clock issued (atom true) ready? (partial stop-all! stop! client)))
+            (->Gateway (or host (advertised address port)) clock issued (atom true) ready? (partial stop-all! stop! client timer)))
           (catch IOException _
             (.shutdownNow ^HttpClient client)
+            (.shutdownNow timer)
             (anomaly/anomaly :unavailable (msg/t :gateway/not-served) {:gateway/address address :gateway/port port})))))))

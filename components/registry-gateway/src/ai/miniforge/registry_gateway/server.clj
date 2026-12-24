@@ -45,12 +45,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} answer!
-  [{:keys [issued clock client registry]} exchange]
+  [{:keys [issued clock client registry timer]} exchange]
   (let [{:admission/keys [target answer]} (admission/admit issued (asked exchange) (clock))]
     (if answer
       (send-json! exchange answer)
       (if-let [from-registry (forward/pass-on! client registry exchange target)]
-        (forward/relay! exchange from-registry)
+        (forward/relay! timer registry exchange from-registry)
         (send-json! exchange (admission/refusal :refusal/unreachable))))))
 
 ;------------------------------------------------------------------------------ Layer 2

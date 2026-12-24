@@ -12,7 +12,8 @@
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]])
   (:import
    [java.io ByteArrayInputStream IOException]
    [java.time Instant]
@@ -86,6 +87,17 @@
 (defn- ^{:stratum 1} taking-another-password
   [registry]
   (assoc (options registry) :registry/authorization "Basic b3RoZXI="))
+
+(deftest ^{:stratum 1} an-answer-that-stalls-ends-at-the-answer-timeout-test
+  (testing "given a registry that sends its headers and then nothing → the client gets an error once the answer timeout passes"
+    (let [registry (stub/registry!)
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
+      (try
+        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
+              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/stalled)
+              pulled (future (try+ (http/send! credential "GET" uri) :whole (catch IOException _ :broken)))]
+          (is (= :broken (deref pulled 10000 :hung))))
+        (finally (core/stop! gateway) ((:stop! registry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

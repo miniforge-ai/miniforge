@@ -14,6 +14,7 @@
    [java.net.http HttpClient HttpClient$Redirect HttpClient$Version HttpRequest HttpRequest$BodyPublisher
     HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers]
    [java.time Duration]
+   [java.util.concurrent ScheduledExecutorService ScheduledThreadPoolExecutor TimeUnit]
    [java.util.function Supplier]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,6 +64,21 @@
       (.connectTimeout (Duration/ofMillis connect-timeout-ms))
       (.build)))
 
+(defn ^{:stratum 0} timer
+  "What closes a body the registry stops sending: one virtual thread, so a
+   gateway never stopped does not keep the JVM up, and a close that is
+   called off is dropped."
+  ^ScheduledThreadPoolExecutor []
+  (doto (ScheduledThreadPoolExecutor. 1 (.factory (Thread/ofVirtual))) (.setRemoveOnCancelPolicy true)))
+
+(defn- ^{:stratum 0} copy-within!
+  "Copy `body` to `out`. A body not ended `ms` from now is closed, which
+   ends the copy with an IOException: the answer timeout stops once the
+   registry's headers arrive, so it cannot end a body that stalls."
+  [^ScheduledExecutorService timer ms ^InputStream body out]
+  (let [closing (.schedule timer ^Runnable (fn [] (.close body)) (long ms) TimeUnit/MILLISECONDS)]
+    (try (io/copy body out) (finally (.cancel closing false)))))
+
 (defn ^{:stratum 0} request-to
   "A request for `target` of the registry at `url`, sent with the gateway's
    own `authorization` when it has one, answered within `answer-timeout-ms`."
@@ -101,10 +117,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} relay!
-  "Send the registry's `answer` to the client. One that breaks off throws,
-   and the server then closes the connection, so the client does not take
-   the part it got for the whole."
-  [^HttpExchange exchange ^HttpResponse answer]
+  "Send the registry's `answer` to the client, its body within the
+   registry's answer timeout, closed by `timer` past it. One that breaks off
+   throws, and the server then closes the connection, so the client does not
+   take the part it got for the whole."
+  [timer {:registry/keys [answer-timeout-ms]} ^HttpExchange exchange ^HttpResponse answer]
   (let [from (.headers answer)
         to (.getResponseHeaders exchange)
         status (.statusCode answer)
@@ -121,7 +138,7 @@
       (if (or head? (zero? length) (contains? bodiless status))
         (.sendResponseHeaders exchange status -1)
         (do (.sendResponseHeaders exchange status (max 0 length))
-            (io/copy body (.getResponseBody exchange)))))
+            (copy-within! timer answer-timeout-ms body (.getResponseBody exchange)))))
     (.close exchange)))
 
 (defn ^{:stratum 2} pass-on!

@@ -3,6 +3,7 @@
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/registry-admission {:local/root "../registry-admission"}
         ai.miniforge/registry-scope {:local/root "../registry-scope"}
-        metosin/malli {:mvn/version "0.16.4"}}
+        metosin/malli {:mvn/version "0.16.4"}
+        slingshot/slingshot {:mvn/version "0.12.2"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}

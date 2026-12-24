@@ -24,21 +24,14 @@
   "The name of a manifest whose answer ends before its stated length."
   "broken-off")
 
-(defn- ^{:stratum 0} reply!
-  "Send an answer. One to a HEAD request states its length alone. One that
-   is `:cut-short` stops before the length it stated."
-  [^HttpExchange exchange {:keys [status headers ^bytes content cut-short]}]
-  (let [head? (= "HEAD" (.getRequestMethod exchange))
-        length (count content)]
-    (doseq [[header value] (cond-> headers head? (assoc "Content-Length" (str length)))]
-      (.set (.getResponseHeaders exchange) header value))
-    (.sendResponseHeaders exchange status (if (or head? (zero? length)) -1 (+ length (or cut-short 0))))
-    (when (and (not head?) (pos? length))
-      (.write (.getResponseBody exchange) content)
-      (.flush (.getResponseBody exchange)))
-    (when cut-short
-      (throw (ex-info "Broken off" {})))
-    (.close exchange)))
+(def ^{:stratum 0} stalled
+  "The name of a manifest whose answer stops before its stated length, and
+   then sends nothing, as a registry that hangs does."
+  "stalled")
+
+(def ^{:private true :stratum 0} stall-ms
+  "How long a stalled answer sends nothing: past any gateway's test timeout."
+  60000)
 
 (defn- ^{:stratum 0} upload!
   "Add `content` to the upload at `path`, or make it a blob when `digest`
@@ -70,6 +63,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} reply!
+  "Send an answer. One to a HEAD request states its length alone. One that
+   is `:cut-short` stops before the length it stated, after `stall-ms` when
+   it is `:stalls?`."
+  [^HttpExchange exchange {:keys [status headers ^bytes content cut-short stalls?]}]
+  (let [head? (= "HEAD" (.getRequestMethod exchange))
+        length (count content)]
+    (doseq [[header value] (cond-> headers head? (assoc "Content-Length" (str length)))]
+      (.set (.getResponseHeaders exchange) header value))
+    (.sendResponseHeaders exchange status (if (or head? (zero? length)) -1 (+ length (or cut-short 0))))
+    (when (and (not head?) (pos? length))
+      (.write (.getResponseBody exchange) content)
+      (.flush (.getResponseBody exchange)))
+    (when stalls?
+      (Thread/sleep (long stall-ms)))
+    (when cut-short
+      (throw (ex-info "Broken off" {})))
+    (.close exchange)))
+
 (defn- ^{:stratum 1} answer!
   [{:keys [held seen]} ^HttpExchange exchange]
   (let [uri (.getRequestURI exchange)
@@ -82,6 +94,7 @@
       (not= password (.getFirst headers "Authorization")) {:status 401}
       (= "/v2/" path) {:status 200}
       (str/ends-with? path broken-off) {:status 200 :content (.getBytes "part") :cut-short 10}
+      (str/ends-with? path stalled) {:status 200 :content (.getBytes "part") :cut-short 10 :stalls? true}
       (str/ends-with? path "/blobs/uploads/") (upload! held here (str path (random-uuid)) nil content)
       (str/includes? path "/blobs/uploads/")
       (upload! held here path (second (re-find #"digest=(.+)$" (.getQuery uri))) content)

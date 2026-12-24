@@ -11,14 +11,38 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [malli.core :as m]
-   [malli.error :as me]))
+   [malli.error :as me]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   [java.net URI URISyntaxException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Options
-  "A gateway's options. The registry's address is an absolute HTTP(S) URL."
+(defn- ^{:stratum 0} registry-root?
+  "Whether `url` is an HTTP(S) URL of a host, with any port a number a port
+   can be, and nothing else. The gateway serves `/v2/` at its own root, so a
+   registry under a path would hand clients addresses it does not serve. A
+   login belongs in `:registry/authorization`."
+  [url]
+  (try+
+   (let [uri (URI. url)
+         port (.getPort uri)]
+     (and (contains? #{"http" "https"} (.getScheme uri)) (some? (.getHost uri)) (or (= -1 port) (< 0 port 65536))
+          (contains? #{"" "/"} (.getRawPath uri)) (every? nil? [(.getRawQuery uri) (.getRawFragment uri) (.getRawUserInfo uri)])))
+   (catch URISyntaxException _ false)))
+
+(def ^{:private true :stratum 0} defaults
+  "The timeouts a gateway uses unless its options give others. The answer
+   timeout counts the upload of a request's body, and apart from it the
+   download of an answer's, so it allows for a large layer."
+  (delay (edn/read-string (slurp (io/resource "config/registry-gateway/gateway.edn")))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Options
+  "A gateway's options. The registry's address is the URL of its root."
   [:map
-   [:registry/url [:re #"^https?://[^/?#]+(/[^?#]*)?$"]]
+   [:registry/url [:and :string [:fn {:error/message "must be an http(s) URL of a registry's host, and nothing more"} registry-root?]]]
    [:registry/authorization {:optional true} :string]
    [:registry/connect-timeout-ms pos-int?]
    [:registry/answer-timeout-ms pos-int?]
@@ -26,15 +50,9 @@
    [:gateway/port {:optional true} [:int {:min 0 :max 65535}]]
    [:gateway/host {:optional true} :string]])
 
-(def ^{:private true :stratum 0} defaults
-  "The timeouts a gateway uses unless its options give others. The answer
-   timeout counts the upload of a request's body, so it allows for a large
-   layer."
-  (delay (edn/read-string (slurp (io/resource "config/registry-gateway/gateway.edn")))))
+;------------------------------------------------------------------------------ Layer 2
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} resolved
+(defn ^{:stratum 2} resolved
   "`options` over the defaults, the registry's URL without a slash at its
    end, or an `:invalid-input` anomaly that says what is wrong."
   [options]

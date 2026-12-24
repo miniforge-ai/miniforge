@@ -6,6 +6,7 @@
    addresses, without serving: HTTP runs are agent-environments project
    tests."
   (:require
+   [ai.miniforge.registry-gateway.core :as core]
    [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.interface :as sut]
    [ai.miniforge.registry-gateway.options :as options]
@@ -25,9 +26,18 @@
   (doseq [[given options] [["no registry" {}]
                            ["a registry with no scheme" {:registry/url "127.0.0.1:5000"}]
                            ["a timeout that is not a count" {:registry/url "http://127.0.0.1:5000" :registry/answer-timeout-ms 0}]
-                           ["a port no host has" {:registry/url "http://127.0.0.1:5000" :gateway/port 70000}]]]
+                           ["a port no host has" {:registry/url "http://127.0.0.1:5000" :gateway/port 70000}]
+                           ["a registry host with a space in it" {:registry/url "http://host name"}]
+                           ["a registry port that is not a number" {:registry/url "http://registry:bad"}]
+                           ["a registry port no host has" {:registry/url "http://registry:70000"}]
+                           ["a path under the registry's host, which the gateway does not serve" {:registry/url "http://registry/registry"}]
+                           ["a login in the registry's URL" {:registry/url "http://user:secret@registry"}]]]
     (testing (str "given " given " → an invalid-input anomaly, before anything is served")
       (is (= :invalid-input (:anomaly/type (sut/start! options)))))))
+
+(deftest ^{:stratum 0} an-address-is-advertised-as-a-client-names-it-test
+  (testing "given an IPv6 address → in brackets; given one in brackets already, or an IPv4 one → as it is"
+    (is (= ["[::1]:5000" "[::1]:5000" "127.0.0.1:5000"] (mapv #(core/advertised % 5000) ["::1" "[::1]" "127.0.0.1"])))))
 
 (deftest ^{:stratum 0} a-page-link-leads-back-through-the-gateway-test
   (testing "given a Link to the next page on the registry's own address → the same page on the gateway"
