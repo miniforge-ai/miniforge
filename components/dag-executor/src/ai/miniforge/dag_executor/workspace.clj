@@ -76,6 +76,22 @@
            (str "GIT_CONFIG_KEY_" n) "safe.directory"
            (str "GIT_CONFIG_VALUE_" n) workdir)))
 
+(defn ^{:stratum 0} ls-remote-sha
+  "Parse `git ls-remote` stdout and return the SHA for exactly
+   `refs/heads/<branch>`, or nil when no such line exists.
+
+   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
+   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
+   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
+   ignored. Empty output returns nil."
+  [out branch]
+  (let [target (str "refs/heads/" branch)]
+    (some (fn [line]
+            (let [[sha ref] (str/split line #"\t" 2)]
+              (when (= ref target)
+                sha)))
+          (str/split-lines out))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-persist!
@@ -112,7 +128,9 @@
             ;; base, a parent task) says nothing about this one.
             remote-r (when (and push? (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
-            remote-sha (or (first (str/split (str/trim (get-in remote-r [:data :stdout] "")) #"\s+")) "")
+            ;; ls-remote-sha performs an exact ref-column match so a decoy ref
+            ;; that merely ends with refs/heads/<branch> is ignored.
+            remote-sha (or (ls-remote-sha (get-in remote-r [:data :stdout] "") branch) "")
             head-r (when (and remote-r (not has-changes?) (not (failed-step remote-r "")))
                      (exec-fn "git rev-parse HEAD"))
             pending-r (or (when (failed-step remote-r "") remote-r) head-r)

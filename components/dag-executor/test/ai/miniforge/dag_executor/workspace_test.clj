@@ -38,6 +38,24 @@
 
 (def ^{:stratum 0} ^:private head-sha "abc123def456")
 
+(deftest ^{:stratum 0} ls-remote-sha-test
+  (testing "exact match returns SHA"
+    (is (= "abc123" (sut/ls-remote-sha "abc123\trefs/heads/main\n" "main"))))
+  (testing "decoy line before real line returns real line's SHA"
+    (is (= "real99" (sut/ls-remote-sha
+                     (str "decoy1\trefs/heads/x/refs/heads/main\n"
+                          "real99\trefs/heads/main\n")
+                     "main"))))
+  (testing "decoy only (no exact match) returns nil"
+    (is (nil? (sut/ls-remote-sha "decoy1\trefs/heads/x/refs/heads/main\n" "main"))))
+  (testing "empty output returns nil"
+    (is (nil? (sut/ls-remote-sha "" "main"))))
+  (testing "multi-line with no matching ref returns nil"
+    (is (nil? (sut/ls-remote-sha
+               (str "abc\trefs/heads/other\n"
+                    "def\trefs/heads/another\n")
+               "main")))))
+
 (deftest ^{:stratum 0} git-restore!-catches-exec-exceptions-test
   (testing "An exception from exec-fn is caught and turned into a :restore-failed result/err"
     (let [boom-exec-fn (fn [_cmd] (throw (Exception. "fetch refused")))
@@ -415,3 +433,33 @@
           r (sut/git-persist! exec-fn {:branch "task/x"})]
       (is (= :persist-pending-failed (get-in r [:error :code])))
       (is (not-any? #(cmd-has? % "push") @calls)))))
+
+(deftest ^{:stratum 2} git-persist!-decoy-ls-remote-rejected-test
+  (testing "ls-remote output with decoy line sorting before real still uses real SHA in --force-with-lease"
+    (let [real-sha  "real99abcdef"
+          decoy-sha "decoy1abcdef"
+          [exec-fn calls] (recording-exec-fn
+                           {"git status"    (shell-result " M f")
+                            "git ls-remote" (shell-result (str decoy-sha "\trefs/heads/x/refs/heads/task/x\n"
+                                                               real-sha "\trefs/heads/task/x\n"))
+                            "git rev-parse" (shell-result head-sha)})
+          r (sut/git-persist! exec-fn {:branch "task/x" :message "m"})]
+      (is (result/ok? r))
+      (is (some #(and (vector? %)
+                      (cmd-has? % (str "--force-with-lease=task/x:" real-sha)))
+                @calls)
+          "push must use the exact-match line's SHA, not the decoy's")))
+  (testing "decoy-only output (no exact match) treats branch as absent (remote-sha is empty)"
+    (let [decoy-sha "decoy1abcdef"
+          [exec-fn calls] (recording-exec-fn
+                           {"git status"    (shell-result " M f")
+                            "git ls-remote" (shell-result (str decoy-sha "\trefs/heads/x/refs/heads/task/x\n"))
+                            "git rev-parse" (shell-result head-sha)})
+          r (sut/git-persist! exec-fn {:branch "task/x" :message "m"})]
+      (is (result/ok? r))
+      (is (some #(and (vector? %) (cmd-has? % "--force-with-lease=task/x:"))
+                @calls)
+          "decoy-only: branch treated as absent, --force-with-lease uses empty SHA")
+      (is (not (some #(and (vector? %) (cmd-has? % (str "--force-with-lease=task/x:" decoy-sha)))
+                     @calls))
+          "decoy SHA must not appear in --force-with-lease"))))
