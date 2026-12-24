@@ -110,6 +110,8 @@
   "Fix committed but not pushed, and left in place: commit {sha} in {path} could not be shown to pass the fix gates as committed. {error}"
   :fix/push-failed
   "Fix committed but not pushed, and left in place: the push of commit {sha} from {path} failed: {error}"
+  :fix/objects-uncopied
+  "the push's own store could not be made, or the objects the push reads could not all be read, checked against their ids and copied into it, so git did not run"
   :fix/push-unknown
   "Fix committed and left in place, but the push of commit {sha} from {path} did not finish, so it may have reached origin or may still reach it: {error}"
   :fix/commit-unreadable

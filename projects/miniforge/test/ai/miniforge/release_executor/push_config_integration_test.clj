@@ -23,7 +23,7 @@
    pre-push hook nor a push signer. Project tests: each builds real
    repositories and pushes, which takes longer than a brick test may."
   (:require
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! own-store pushed-repo!]]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.shell :as shell]
@@ -65,18 +65,19 @@
           marker (str (fs/path base "config-hook-ran"))
           pushed (git! remote "rev-parse" branch)
           held   (commit-text! worktree "held\n")
-          refusal #(str (:error (git/push-commit! worktree held branch nil nil)))]
+          refusal #(str (:error (git/push-commit! worktree held branch nil nil (own-store worktree))))]
       (try
         (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
         (git! worktree "config" "hook.marker.event" "reference-transaction")
-        (let [refused (git/push-commit! worktree held branch nil nil)]
+        (let [refused (git/push-commit! worktree held branch nil nil (own-store worktree))]
           (is (not (:success? refused)))
           (is (str/includes? (str (:error refused)) "hook.marker.command")))
         (is (not (fs/exists? marker)))
         (is (= pushed (git! remote "rev-parse" branch)))
         (git! worktree "config" "--remove-section" "hook.marker")
         (testing "one set on the command line, outside the repository's config, does not stop the push"
-          (is (:success? (git/push-commit! worktree held branch nil ["-c" "hook.cl.command=true"]))))
+          (is (:success? (git/push-commit! worktree held branch nil ["-c" "hook.cl.command=true"]
+                                           (own-store worktree)))))
         (testing "one in the worktree's own config is refused too"
           (git! worktree "config" "extensions.worktreeConfig" "true")
           (git! worktree "config" "--worktree" "hook.wt.command" (str "touch '" marker "'"))
@@ -121,14 +122,15 @@
                           {:exit 1 :out "" :err refusal}
                           (run args opts)))]
           (with-redefs [shell/run-bounded failing]
-            (is (str/includes? (str (:error (git/push-commit! worktree held branch nil nil))) refusal)))))
+            (is (str/includes? (str (:error (git/push-commit! worktree held branch nil nil (own-store worktree))))
+                               refusal)))))
       (testing "an interrupt during the listing stops the push and sets the interrupt flag again"
         (let [ran (atom [])]
           (with-redefs [shell/run-bounded (fn [args _]
                                             (swap! ran conj args)
                                             (throw (InterruptedException.)))]
             ;; Read the flag before any assertion: `is` clears a pending interrupt.
-            (let [refused      (git/push-commit! worktree held branch nil nil)
+            (let [refused      (git/push-commit! worktree held branch nil nil (own-store worktree))
                   interrupted? (Thread/interrupted)]
               (is interrupted? "the flag was set again")
               (is (str/includes? (str (:error refused)) (msg/t :push/config-interrupted)))
@@ -142,7 +144,7 @@
                                             (if (some #{"config"} args)
                                               (throw (java.io.IOException. "fake start failure"))
                                               (run args opts)))]
-            (is (str/includes? (str (:error (git/push-commit! worktree held branch nil nil)))
+            (is (str/includes? (str (:error (git/push-commit! worktree held branch nil nil (own-store worktree))))
                                "fake start failure"))
             (is (not-any? #(some #{"push"} %) @ran) "the push never started"))))
       (testing "the remote branch never moved"
@@ -160,7 +162,7 @@
           ;; The repository's own value, so a global or system core.hooksPath cannot send git elsewhere.
           (git! worktree "config" "core.hooksPath" (str (fs/parent hook)))
           (marker-script! hook marker)
-          (is (:success? (git/push-commit! worktree checked branch nil nil)))
+          (is (:success? (git/push-commit! worktree checked branch nil nil (own-store worktree))))
           (is (not (fs/exists? marker)))
           (fs/delete hook)))
       (testing "with push.gpgSign set and a remote that offers signed pushes, the push runs no signing program"
@@ -171,7 +173,7 @@
           (git! remote "config" "receive.certNonceSeed" "fake-seed")
           (doseq [[k v] {"push.gpgSign" "true" "gpg.format" "openpgp" "gpg.program" signer}]
             (git! worktree "config" k v))
-          (is (:success? (git/push-commit! worktree signed branch nil nil)))
+          (is (:success? (git/push-commit! worktree signed branch nil nil (own-store worktree))))
           (is (= signed (git! remote "rev-parse" branch)))
           (is (not (fs/exists? marker)))))
       (finally (fs/delete-tree base)))))
@@ -204,7 +206,7 @@
         (is (zero? (:exit (process/sh "mkfifo" fifo))))
         (git! worktree "config" "include.path" fifo)
         (with-redefs [git/config-list-timeout-ms test-listing-timeout-ms]
-          (let [push    (future (git/push-commit! worktree held branch nil nil))
+          (let [push    (future (git/push-commit! worktree held branch nil nil (own-store worktree)))
                 refused (deref push fifo-wait-ms nil)]
             ;; A listing with no deadline still waits on the FIFO: free it so the test ends.
             (release-fifo! fifo push)

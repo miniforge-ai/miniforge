@@ -92,7 +92,7 @@
       (try
         (is (= "SHA-256" (git-object/id-algorithm base)))
         (is (= {:files [(modified "fix.txt" "fixed\n")] :base-texts {"fix.txt" "base\n"}}
-               (fix-head/commit-files dir env base commit)))
+               (dissoc (fix-head/commit-files dir env base commit) :objects)))
         (is (nil? (fix-head/unpushable-commits dir env base commit)))
         (testing "with base's blob of fix.txt rewritten: refused"
           (forge-loose! dir (git! dir "rev-parse" "HEAD:fix.txt") blob-type-name (text-bytes fake-credential))
@@ -176,7 +176,7 @@
             base (git! dir "rev-parse" "HEAD")
             commit (tree-commit! dir base {"README" (git! dir "rev-parse" "HEAD:README")})]
         (try
-          (is (= {:files [] :base-texts {}} (fix-head/commit-files dir env base commit)))
+          (is (= {:files [] :base-texts {}} (dissoc (fix-head/commit-files dir env base commit) :objects)))
           (finally (fs/delete-tree dir)))))
     (testing "a file changed in a directory: read, with base's text"
       (let [dir (repo! sha1-format {"README" "readme\n" "src/a.txt" "old\n"})
@@ -185,7 +185,22 @@
           (spit (str (fs/path dir "src" "a.txt")) "fixed\n")
           (git! dir "add" "-A")
           (is (= {:files [(modified "src/a.txt" "fixed\n")] :base-texts {"src/a.txt" "old\n"}}
-                 (fix-head/commit-files dir env base (fix-of dir))))
+                 (dissoc (fix-head/commit-files dir env base (fix-of dir)) :objects)))
+          (finally (fs/delete-tree dir)))))
+    (testing "the objects a push of the fix reads: both commits, then the root and src trees and src/a.txt's blobs, the fix's and base's of each"
+      (let [dir (repo! sha1-format {"README" "readme\n" "src/a.txt" "old\n"})
+            base (git! dir "rev-parse" "HEAD")]
+        (try
+          (spit (str (fs/path dir "src" "a.txt")) "fixed\n")
+          (git! dir "add" "-A")
+          (let [commit (fix-of dir)
+                ids #(for [c [commit base]] (git! dir "rev-parse" (str c %)))]
+            (is (= (concat [[commit-type-name commit] [commit-type-name base]]
+                           (for [[path type] [["^{tree}" git-object/tree-type-name] [":src" git-object/tree-type-name]
+                                              [":src/a.txt" blob-type-name]]
+                                 id (ids path)]
+                             [type id]))
+                   (:objects (fix-head/commit-files dir env base commit)))))
           (finally (fs/delete-tree dir)))))
     (testing "a directory replaced by a file, and a file by a directory: each listed, with no base text"
       (let [dir (repo! sha1-format {"README" "readme\n" "d/x" "old\n" "f" "old\n"})
@@ -198,7 +213,7 @@
           (spit (str (fs/path dir "f" "y")) "in a directory\n")
           (git! dir "add" "-A")
           (is (= {:files [(modified "d" "now a file\n") (modified "f/y" "in a directory\n")] :base-texts {}}
-                 (fix-head/commit-files dir env base (fix-of dir))))
+                 (dissoc (fix-head/commit-files dir env base (fix-of dir)) :objects)))
           (finally (fs/delete-tree dir)))))))
 
 (deftest ^{:stratum 0} commit-files-reads-base-under-modes-git-no-longer-writes-test
@@ -213,12 +228,14 @@
             commit-of #(git! dir "commit-tree" (tree! dir (tree-bytes %)) "-p" base "-m" "fix")]
         (try
           (is (= {:files [(modified "dir/b.txt" "new\n")] :base-texts {"dir/b.txt" "old\n"}}
-                 (fix-head/commit-files dir env base
-                                        (commit-of [(file-entry "a" a) [git-object/tree-mode "dir" fixed-inner]]))))
+                 (dissoc (fix-head/commit-files dir env base
+                                                (commit-of [(file-entry "a" a) [git-object/tree-mode "dir" fixed-inner]]))
+                         :objects)))
           (is (= {:files [(modified "a" "changed\n")] :base-texts {"a" "a\n"}}
-                 (fix-head/commit-files dir env base
-                                        (commit-of [(file-entry "a" (blob! dir "changed\n"))
-                                                    [git-object/tree-mode "dir" inner]]))))
+                 (dissoc (fix-head/commit-files dir env base
+                                                (commit-of [(file-entry "a" (blob! dir "changed\n"))
+                                                            [git-object/tree-mode "dir" inner]]))
+                         :objects)))
           (finally (fs/delete-tree dir)))))
     (testing "a base entry whose mode has more digits than git reads, which git reads as 100644: an entry the fix leaves alone is not listed, and base's text is read"
       (let [dir (repo! sha1-format {"README" "readme\n"})
@@ -232,11 +249,13 @@
           (is (= git-object/regular-file-mode (first (str/split (git! dir "ls-tree" base "long.txt") #" ")))
               "git reads the mode as a regular file's")
           (is (= {:files [(modified "README" "new\n")] :base-texts {"README" "readme\n"}}
-                 (fix-head/commit-files dir env base (commit-of [(file-entry "README" (blob! dir "new\n"))
-                                                                 (file-entry "long.txt" old)]))))
+                 (dissoc (fix-head/commit-files dir env base (commit-of [(file-entry "README" (blob! dir "new\n"))
+                                                                         (file-entry "long.txt" old)]))
+                         :objects)))
           (is (= {:files [(modified "long.txt" "new\n")] :base-texts {"long.txt" "old\n"}}
-                 (fix-head/commit-files dir env base (commit-of [(file-entry "README" readme)
-                                                                 (file-entry "long.txt" (blob! dir "new\n"))]))))
+                 (dissoc (fix-head/commit-files dir env base (commit-of [(file-entry "README" readme)
+                                                                         (file-entry "long.txt" (blob! dir "new\n"))]))
+                         :objects)))
           (finally (fs/delete-tree dir)))))))
 
 (deftest ^{:stratum 0} commit-files-refuses-an-entry-it-does-not-take-test

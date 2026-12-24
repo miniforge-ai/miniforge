@@ -22,7 +22,7 @@
    root tree the commit-graph file gives it. Project tests: each builds
    real repositories and pushes, which takes longer than a brick test may."
   (:require
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! own-store pushed-repo!]]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
@@ -147,7 +147,7 @@
                 "git's history walk sees the second parent")
             (is (= "2" (pinned-git! worktree "rev-list" "--count" fix))
                 "a walk with objects pinned does not")
-            (is (:success? (git/push-commit! worktree fix branch nil nil)))
+            (is (:success? (git/push-commit! worktree fix branch nil nil (own-store worktree))))
             (is (= fix (git! remote "rev-parse" branch)))
             (is (= "" (git! remote "cat-file" "-t" intruder)) "the remote never received the second parent"))
           (finally (fs/delete-tree base)))))))
@@ -171,7 +171,7 @@
           (git! worktree "push" "-q" "origin" branch)
           (git! worktree "push" "-q" "plain" branch)
           (graph-tree! worktree fix forged)
-          (is (:success? (git/push-commit! worktree fix branch nil nil)))
+          (is (:success? (git/push-commit! worktree fix branch nil nil (own-store worktree))))
           (is (= fix (git! remote "rev-parse" branch)))
           (is (= "" (git! remote "cat-file" "-t" blob)) "the pinned push did not send the forged tree's blob")
           (git! worktree "push" "-q" "plain" (str fix ":refs/heads/" branch))

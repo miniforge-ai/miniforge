@@ -51,6 +51,12 @@
   (let [opts {:dir (str dir) :env (release/local-git-env)}]
     (str/trim (str (:out (apply process/sh opts "git" "-c" "core.hooksPath=/dev/null" args))))))
 
+(defn ^{:stratum 0} own-store
+  "The store `release/push-commit!` takes for a push that reads the own
+   object directory of the repository whose worktree is `worktree`."
+  [worktree]
+  {:objects (str (fs/path worktree ".git" "objects"))})
+
 (defn ^{:stratum 0} marker-script!
   "Write an executable script at `path` that creates `marker` and exits 1:
    a hook, signer, fsmonitor or `ext::` command whose run the marker shows."
