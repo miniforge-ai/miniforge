@@ -109,6 +109,55 @@
    reader skips, `Character/isWhitespace`, not only ASCII."
   #"[\p{javaWhitespace},)\]}]*")
 
+(def ^{:stratum 0} ^:private stratum-labels
+  "[pattern replacement] pairs that remove the stratum label stratum-lint
+   writes in a form's metadata: a label alone (`^{:stratum 1} `), and a
+   label first in a map with other keys (`^{:stratum 1 :private true}`).
+   Neither crosses a line, so every line keeps its number."
+  [[#"\^\{:stratum \d+\}[ \t]*" ""]
+   [#"\^\{:stratum \d+ " "^{"]])
+
+(def ^{:stratum 0} ^:private def-head
+  "The head of a `(def…` form, where stratum-lint writes a label: its
+   opening symbol and the metadata after it, each a map or a keyword or
+   symbol, up to the def's name, with the spaces before the name. A map
+   ends at a string, comment, character literal or reader dispatch (`#`)
+   in it, such as a `:doc` or a `#!` comment, and the head ends at metadata
+   that starts with `#`, such as `^#_x`. A label is then matched only where
+   stratum-lint writes it, alone or first in a map, and never in a
+   literal's text or where a comment or discard gives it to another form."
+  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}\";\\#]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#][^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+))*+[ \t]*+")
+
+(def ^{:stratum 0} ^:private source-extensions
+  "Extensions of the files stratum-lint writes labels in: the Clojure
+   source it collects from a directory (its `clojure-files`), and the
+   files this repo's lint gate passes it (`.miniforge/config.edn`)."
+  #{"clj" "cljc"})
+
+(defn- ^{:stratum 0} line-offsets
+  "The offset in CONTENT at which each of its lines starts, the first line
+   first. A line ends at a line feed, a carriage return, or both, as the
+   reader counts lines."
+  [content]
+  (let [matcher (re-matcher #"\r\n|\r|\n" content)]
+    (loop [offsets [0]]
+      (if (.find matcher)
+        (recur (conj offsets (.end matcher)))
+        offsets))))
+
+(defn- ^{:stratum 0} span-offset
+  "The offset at which SPAN, a form's span (`form-spans`), starts in the
+   content whose lines start at OFFSETS (`line-offsets`): its :start line
+   and :start-col column, both counted from 1."
+  [offsets {:keys [start start-col]}]
+  (+ (offsets (dec start)) (dec start-col)))
+
+(defn- ^{:stratum 0} replaced
+  "TEXT with each match of PATTERN replaced by REPLACEMENT, a
+   [pattern replacement] pair of `stratum-labels`."
+  [text [pattern replacement]]
+  (str/replace text pattern replacement))
+
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
   [path]
@@ -250,6 +299,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} unlabelled-at
+  "CONTENT with the stratum label removed (`stratum-labels`) from the head
+   of the def form that starts at OFFSET (`def-head`); CONTENT as it is
+   when the form there is no def form."
+  [content offset]
+  (let [matcher (doto (re-matcher def-head content) (.region offset (count content)))]
+    (if (.lookingAt matcher)
+      (str (subs content 0 offset)
+           (reduce replaced (.group matcher) stratum-labels)
+           (subs content (.end matcher)))
+      content)))
+
 (defn- ^{:stratum 1} unmatched-forms
   "FORMS the base cannot vouch for: every form whose :context and :text
    more FORMS share than BASE-FORMS hold, or whose :text and context
@@ -341,6 +402,28 @@
        (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} without-stratum-labels
+  "CONTENT, the content of PATH, with the stratum label removed from the
+   head of each of its top-level forms (`unlabelled-at`), as edamame reads
+   them (`form-spans`), and each line kept at its number, so that a form
+   whose only change is its label reads as its base copy. stratum-lint
+   writes labels only there, and only in Clojure source
+   (`source-extensions`): a label inside a form, quoted or nested, or in
+   EDN data, a string or a comment, is a value or a remark, and changing it
+   is an edit. CONTENT as it is in any other file, and when edamame cannot
+   read it (`edited-lines` then reports that it cannot be placed). Nil for
+   nil."
+  [path content]
+  (let [spans (when (and content (contains? source-extensions (file-extension path)))
+                (form-spans content false {}))]
+    (if (or (nil? spans) (anomaly/anomaly? spans))
+      content
+      (let [offsets (line-offsets content)]
+        (->> spans
+             (map (partial span-offset offsets))
+             (sort >)
+             (reduce unlabelled-at content))))))
 
 (defn ^{:stratum 2} edited-lines
   "The set of CONTENT's line numbers a change edits, given BASE (PATH's
