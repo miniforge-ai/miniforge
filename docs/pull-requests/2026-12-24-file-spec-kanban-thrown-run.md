@@ -19,10 +19,15 @@ so the spec is no longer listed as outstanding work.
 
 1. `work/spec-kanban-thrown-run.spec.edn` moves to
    `work/done/spec-kanban-thrown-run.spec.edn`, unchanged.
+2. `work/QUEUE.md`, regenerated with `bb work:queue`, no longer lists it.
 
 ## Testing Plan
 
 1. The file's content is byte-identical to main's copy.
+2. Against main, the PR changes only the spec's path, `work/QUEUE.md` and
+   this doc. Its first push carried #3294's change by mistake, because the
+   branch was cut from a stale `FETCH_HEAD`; a later commit put those files
+   back.
 
 ## Deployment Plan
 
