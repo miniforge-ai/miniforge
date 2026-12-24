@@ -26,7 +26,8 @@
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.workflow.interface :as workflow]))
+   [ai.miniforge.workflow.interface :as workflow]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -140,20 +141,33 @@
 
    Moves the spec from work/in-progress/ to work/failed/ via move-spec!.
    When workflow-id is non-nil, calls workflow/record-spec-path! to repoint the
-   manifest at the new location (record-spec-path! returns nil when no manifest
-   exists for the run, which is not an error). The entire body is wrapped in
-   try/catch: any exception is printed to stderr via messages/t and returns nil,
-   so the caller's original exception propagates unchanged."
+   manifest at the new location, checking its return for an anomaly (the lock was
+   busy, the manifest is unreadable) and warning on stderr in that case.
+   record-spec-path! returns nil when the run has no manifest, which is not an error.
+   The entire body is wrapped in try+: interrupts re-interrupt the thread; any other
+   exception is printed to stderr via messages/t and returns nil, so the caller's
+   original exception propagates unchanged."
   [provenance workflow-id checkpoint-root]
-  (try
+  (try+
     (when-let [new-path (move-spec! provenance :failed)]
       (when workflow-id
-        (workflow/record-spec-path! workflow-id
-                                    (str (fs/absolutize new-path))
-                                    (cond-> {}
-                                      checkpoint-root (assoc :checkpoint/root checkpoint-root)))))
-    (catch Exception e
+        (let [recorded (workflow/record-spec-path!
+                        workflow-id
+                        (str (fs/absolutize new-path))
+                        (cond-> {} checkpoint-root (assoc :checkpoint/root checkpoint-root)))]
+          (when (anomaly/anomaly? recorded)
+            (binding [*out* *err*]
+              (println (messages/t :workflow-runner/spec-path-not-recorded
+                                   {:path (str new-path) :error (:anomaly/message recorded)}))))))
+      nil)
+    (catch InterruptedException ie
+      (.interrupt (Thread/currentThread))
       (binding [*out* *err*]
         (println (messages/t :workflow-runner/finish-spec-on-throw-failed
-                             {:error (ex-message e)})))
+                             {:error (ex-message ie)})))
+      nil)
+    (catch Object _
+      (binding [*out* *err*]
+        (println (messages/t :workflow-runner/finish-spec-on-throw-failed
+                             {:error (ex-message (:throwable &throw-context))})))
       nil)))

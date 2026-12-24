@@ -21,6 +21,7 @@
    [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.string :as str]
    [babashka.fs :as fs]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
    [ai.miniforge.workflow.interface :as workflow]))
@@ -157,8 +158,8 @@
           provenance {:source-file spec-path}]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          (with-redefs [workflow/record-spec-path! (fn [& _] nil)]
-            (kanban/finish-spec-on-throw! updated nil nil))
+          ;; workflow-id nil → (when workflow-id ...) guard prevents record-spec-path! from being reached
+          (kanban/finish-spec-on-throw! updated nil nil)
           (is (fs/exists? (str *test-dir* "/work/failed/throw.spec.edn"))
               "spec file lands in work/failed/")
           (is (not (fs/exists? (:source-file updated)))
@@ -194,6 +195,23 @@
               "spec moves to failed even when no manifest exists")
           (is (str/blank? (str err))
               "no warning printed when record-spec-path! returns nil"))))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-repoint-failure-prints-stderr-test
+  (testing "thrown run warns on stderr when record-spec-path! returns an anomaly"
+    (let [spec-path (create-work-spec! "repoint-fail.spec.edn")
+          provenance {:source-file spec-path}
+          err (java.io.StringWriter.)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          (with-redefs [workflow/record-spec-path! (fn [& _]
+                                                     (anomaly/anomaly :fault "lock busy" {}))]
+            (binding [*err* err]
+              (is (nil? (kanban/finish-spec-on-throw! updated "exec-repoint-fail" nil))
+                  "returns nil when repoint returns an anomaly")))
+          (is (fs/exists? (str *test-dir* "/work/failed/repoint-fail.spec.edn"))
+              "spec file landed in work/failed/ despite repoint failure")
+          (is (str/includes? (str err) "lock busy")
+              "anomaly message appears in stderr warning"))))))
 
 (deftest ^{:stratum 2} finish-spec-on-throw-move-failure-prints-stderr-test
   (testing "finish-spec-on-throw! prints to stderr and returns nil on move failure, does not rethrow"
