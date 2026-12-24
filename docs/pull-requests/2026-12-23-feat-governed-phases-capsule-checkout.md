@@ -220,7 +220,7 @@ Items 1, 2 and 4 ran under babashka, item 3 on the JVM; CI runs the bricks on th
 
 ## Size
 
-`bb pr-budget`: 565/600, against #3265's head.
+`bb pr-budget`: 587/600, against #3265's head.
 
 ## Deployment Plan
 
