@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 4b of 21 that replace PR #2263. It follows PR 4 (`fix/pr-fix-commit-tree`, #3277, merged), whose `commit-fix`
+PR 4b of 22 that replace PR #2263. It follows PR 4 (`fix/pr-fix-commit-tree`, #3277, merged), whose `commit-fix`
 returns the id of the commit it built; its base is main.
 `commit-fix` now only commits. The fix loop then checks that the commit is one commit on the base and that its files
 pass the gates as committed, and pushes that commit by its id (`release/push-commit!`), with replace refs off and
@@ -180,11 +180,11 @@ mode, which runs each task in a container, is the containment boundary. A proces
 (see PR 4). With the commit check, the second gate run and the push by id, the file contents such a process commits or
 rewrites are pushed only as the second gate run reads them, and the commit message only as `commit-fix` wrote it,
 since the fix loop pushes by its id the commit it built and gated. That holds as long as no graft, commit-graph file
-or pack bitmap changes what the push walks (Known Limits; PR 4c) and the stored objects hash to their ids (PR 4d). A
-signature header the configured signing program writes is pushed unread. The gates read file contents: a file's path
-name is not gated, and nor is a commit's author or committer, which come from the git configuration and the monitor's
-environment. Such a process can change the configuration before the commit, which PR 7 detects before the push and PR
-7b before the commit.
+or pack bitmap changes what the push walks (Known Limits; PR 4c) and the stored objects hash to their ids (PR 4d, and
+PR 4e for git's fast-forward check; Known Limits). A signature header the configured signing program writes is pushed
+unread. The gates read file contents: a file's path name is not gated, and nor is a commit's author or committer,
+which come from the git configuration and the monitor's environment. Such a process can change the configuration
+before the commit, which PR 7 detects before the push and PR 7b before the commit.
 
 ## Known Limits
 
@@ -203,7 +203,10 @@ hashes to its id; the receiving side of a push does. A process that writes `.git
 under an id: base's copy of a changed file holding a credential line, so the secrets gate takes the line as unchanged
 while the push never sends base's copy, or a planted pack whose copy of base's blob makes a delta read one way here
 and another on the remote. The second gate run then reads content the remote does not get. PR 4d
-(`fix/pr-fix-verified-objects`) has the recheck read only bytes it hashed against their ids.
+(`fix/pr-fix-verified-objects`) has the recheck read only bytes it hashed against their ids. Git's fast-forward check
+before the push also reads stored commit objects: a commit stored under base's id with origin's new tip added as a
+parent gets a plain push past it, and the push then replaces another author's commit on origin. PR 4d's hashing does
+not cover that check; PR 4e (`fix/pr-fix-push-lease`) pushes with a lease on base's id to close it.
 
 The programs the checkout's git configuration names still run, as on main: `core.sshCommand`, `core.gitProxy`, the
 credential helpers and `core.askPass`, a remote helper a `<transport>::` URL selects, `remote.origin.uploadpack` and
@@ -235,7 +238,7 @@ callers, up a layer, and fix_loop.clj would pass three layers. That needs a name
 
 ## Related Issues/PRs
 
-Part of a stack of 21 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+Part of a stack of 22 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
 PRs 0 to 4 are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
 PR #2263, with review fixes added. This is PR 4b, based on main after PR 4 (#3277).
 
@@ -258,17 +261,19 @@ PR #2263, with review fixes added. This is PR 4b, based on main after PR 4 (#327
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
     refuses ext.
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id.
-12. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-13. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-14. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
-15. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
+12. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
+    base.
+13. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+14. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+15. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
+16. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
     the commit and the gates' read of it.
-16. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-17. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-18. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-19. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-20. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-21. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+17. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+18. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+19. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+20. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+21. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+22. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 
