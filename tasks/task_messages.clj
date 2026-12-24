@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns task-messages
-  "System-locale message catalog for bb tasks (rule 050). A task requires
-   this as `msg` and prints `(msg/t :key)` or `(msg/t :key params)`, never
-   a prose literal."
+  "Message catalogs for bb tasks (rule 050). A task requires this as `msg`
+   and prints `(msg/t :key)` or `(msg/t :key params)`, never a prose
+   literal: `t` reads the system locale, for what only a developer sees
+   (logs, CI output), and `user-t` the user locale, for what a task writes
+   to a product surface, such as a release page."
   (:require
    [ai.miniforge.messages.interface :as messages]))
 
@@ -30,8 +32,12 @@
    the test JVM's (deps.edn :test), so neither needs another entry."
   "config/bb-tasks/messages/system.edn")
 
+(def ^{:stratum 0} user-catalog-resource
+  "Classpath path of the user-locale catalog, beside `catalog-resource`."
+  "config/bb-tasks/messages/en-US.edn")
+
 (def ^{:stratum 0} catalog-section
-  "Root key of the catalog file."
+  "Root key of both catalog files."
   :bb-tasks/messages)
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -41,6 +47,10 @@
    `params`. A key with no entry renders its bare name and warns once on
    stderr; `task-messages-test` fails on any such key."
   (messages/create-translator catalog-resource catalog-section))
+
+(def ^{:stratum 1} user-t
+  "`t` for the user-locale catalog, `user-catalog-resource`."
+  (messages/create-translator user-catalog-resource catalog-section))
 
 (comment
   (t :stratum/autofix-failed {:exit 1}))

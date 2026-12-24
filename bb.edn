@@ -419,6 +419,11 @@
    :requires ([release])
    :task (release/stable!)}
 
+  release:notes-fit
+  {:doc  "Measure the notes GitHub would generate for TAG and write release.yml's fits/changes outputs to GITHUB_OUTPUT"
+   :requires ([release-notes])
+   :task (release-notes/check!)}
+
   stable:ci-tag
   {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
    :requires ([release])
