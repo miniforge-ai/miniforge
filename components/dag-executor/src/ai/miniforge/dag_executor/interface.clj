@@ -78,7 +78,8 @@
    Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
    is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
    ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
-   ignored. Empty or nil output returns nil.
+   ignored, and so is an exact line with an empty sha. Empty or nil output
+   returns nil.
 
    Example:
      (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""

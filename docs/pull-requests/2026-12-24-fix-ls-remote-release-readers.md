@@ -37,8 +37,12 @@ or the release reported complete, for a branch that was never pushed.
    With no exact line it returns `{:success? true :sha nil}`: the branch
    does not exist, as empty output already said.
 2. `git/remote-branch-sha!` calls `dag/ls-remote-sha` in place of its
-   private `ls-remote-sha`, which is deleted. Its behaviour is unchanged.
-3. `work/ls-remote-exact-ref.spec.edn` is filed as
+   private `ls-remote-sha`, which is deleted.
+3. The private copy skipped an exact line whose sha was empty
+   (`not-empty`); the shared parser did not. The shared parser now skips it
+   too, so `git/remote-branch-sha!` behaves as before, and the interface
+   docstring says so.
+4. `work/ls-remote-exact-ref.spec.edn` is filed as
    `work/done/ls-remote-exact-ref.spec.edn`.
 
 Miniforge wrote the source change in dogfood (task 2 of the spec's run).
@@ -56,10 +60,12 @@ this interface.
    decoy listed before the branch, the branch's own sha; with only a
    decoy, `:success? true` and `:sha nil`. Restoring the first-token
    parse fails both.
-2. `git_test`'s `remote-branch-sha-reads-the-exact-ref-test`, against a
+2. `ls-remote-sha-test` in dag-executor: an exact line with an empty sha
+   gives nil, and a later exact line with a sha gives that sha.
+3. `git_test`'s `remote-branch-sha-reads-the-exact-ref-test`, against a
    real bare remote, still passes: a decoy alone gives nil, and with the
    branch pushed its sha is returned.
-3. On the JVM, `sandbox-test` and `git-test` pass (75 tests, 320
+4. On the JVM, `sandbox-test`, `git-test` and `workspace-test` pass (102 tests, 421
    assertions).
 
 ## Deployment Plan
@@ -78,5 +84,6 @@ None. Library change; it takes effect on the next run.
 - [x] The private copy in `git.clj` is deleted; no reader keeps its own
       parse.
 - [x] Restoring the first-token parse fails the new sandbox test.
+- [x] The shared parser skips an empty sha, as the deleted private copy did.
 - [x] No test deleted; main's `sandbox_test.clj` is kept.
 - [x] `sandbox-test` and `git-test` pass.

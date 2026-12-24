@@ -48,6 +48,9 @@
                      "main"))))
   (testing "decoy only (no exact match) returns nil"
     (is (nil? (sut/ls-remote-sha "decoy1\trefs/heads/x/refs/heads/main\n" "main"))))
+  (testing "an exact line with an empty sha is skipped"
+    (is (nil? (sut/ls-remote-sha "\trefs/heads/main\n" "main")))
+    (is (= "real99" (sut/ls-remote-sha "\trefs/heads/main\nreal99\trefs/heads/main\n" "main"))))
   (testing "empty or nil output returns nil"
     (is (nil? (sut/ls-remote-sha "" "main")))
     (is (nil? (sut/ls-remote-sha nil "main"))))
