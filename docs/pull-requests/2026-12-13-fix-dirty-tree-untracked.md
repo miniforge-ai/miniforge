@@ -27,7 +27,8 @@ undone like a refused PR doc: before, the run pushed the rule's branch with no c
 reported the failed `gh pr create` as a PR, and the patched files stayed modified for the next rule.
 After a commit, the push was not checked either, and a `gh pr create` that prints no URL, as for a PR
 that already exists or a branch that was never pushed, gave `:pr-url ""`, which `execute!` counted as
-a PR, since "" is truthy. Both are now refusals. The scanned repo names the files a rule patches,
+a PR, since "" is truthy. A `gh` that did not start threw out of `execute!`, leaving the checkout on the
+pushed branch. All are now refusals. The scanned repo names the files a rule patches,
 and `git add` took them with no `--`, so a file named `-f` forced in an ignored file the plan named.
 Both `git add` and `git commit` read a name such as `*` as a pattern, which could stage or commit
 other files. Both now take each name as a literal path. After a failed commit, the PR doc was
@@ -54,10 +55,11 @@ an ignored path lets past the clean-tree check, made the run wait forever on the
 `doc-before`'s read in this PR, and at the doc write on `main`. Such a path is now refused before any
 open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for three Copilot findings from
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for four Copilot findings from
 merge-gate reviews: on 2bbf73a41, the files execute writes back were read with a lenient UTF-8 decode;
 on 7c0f241a9, a FIFO at the PR doc path hung the run; on 635eff9f9, an ignored file a stale plan named
-was committed and then deleted. It also fixes a delete guard that 741647009, in
+was committed and then deleted; on 0dbda1b47, a `gh` that did not start left the checkout on the
+pushed branch. It also fixes a delete guard that 741647009, in
 this PR, added and that a fresh review found to fail open on a stat error, and `patch-file!`'s own read,
 which the merge-gate review of a0578efe7 found still lenient. Each fix changes the restore paths this PR
 adds and cannot land apart from them.
@@ -92,8 +94,10 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
       when that reset fails too.
    2. `push-and-open-pr!` pushes and opens the PR, and runs only after a commit. When git does not
       push the branch, it returns a `:push-failed` anomaly and does not run `gh`. When `gh pr create`
-      prints no URL, it returns a `:pr-failed` anomaly naming the branch it pushed, which stays on the
-      remote. Either takes the PR's place: `fix-and-pr-for-rule!` adds it to `:files-refused` and
+      prints no URL, or `gh` does not start (`shell/sh` throws an `IOException`, as when `gh` is not
+      installed), it returns a `:pr-failed` anomaly naming the branch it pushed, which stays on the
+      remote. The start failure is returned, not thrown, so `execute!` still returns to where it
+      started. Either takes the PR's place: `fix-and-pr-for-rule!` adds it to `:files-refused` and
       counts nothing, and the outcome has no `:pr-url`, so `execute!`'s `filterv :pr-url` leaves it out
       of `:prs`.
    Before patching, `fix-and-pr-for-rule!` reads the text at the PR doc path (`doc-before`). A file
@@ -132,7 +136,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    `write-nofollow!` returns nil. `under-a-file?`, for `restore-doc!`, is true when a directory on the
    path is a regular file; a stat that fails is not a file.
 5. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
-   `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
+   `:execute/push-failed`, `:execute/pr-failed`, `:execute/pr-not-started` and
+   `:execute/doc-exists-refused` are new;
    `:execute/rollback-failed` names no single cause, since a failed commit gives it too.
    `:execute/checkout-failed`, `:execute/untracked-refused`, `:file/not-utf8` and `:file/not-regular`
    are new. `:execute/commit-failed` gives an index lock, not an ignored file, as its example.
@@ -144,8 +149,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 2. A rule whose fix git does not commit opens no PR, pushes nothing, and leaves its files as they were,
    with a `:commit-failed` refusal.
 3. A rule whose branch git does not push is a `:push-failed` refusal, and its fix stays committed on
-   the local branch. A rule whose PR `gh pr create` does not open is a `:pr-failed` refusal, and its
-   branch stays pushed; delete it or open the PR by hand. Neither is a PR, and neither counts its fixes.
+   the local branch. A rule whose PR `gh pr create` does not open, or whose `gh` does not start, is a
+   `:pr-failed` refusal, and its branch stays pushed; delete it or open the PR by hand. Neither is a PR, and neither
+   counts its fixes.
 4. A rule whose PR doc path holds a file HEAD does not track, such as an ignored file, is a
    `:doc-exists` refusal, and no file is patched. Move the file first.
 5. A file the start branch ignores, at a path origin/main tracks, ends the run with a `:reset-failed`
@@ -207,7 +213,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 5. `pr_doc_refusal_test.clj`, `a-pr-gh-does-not-open-is-refused-test`, with `gh` stubbed to print no
    URL: one `:pr-failed` refusal naming the pushed branch, no PR, nothing counted, and the push made.
    With git stubbed so the push fails: one `:push-failed` refusal naming the branch, no PR, nothing
-   counted, and `gh` not run.
+   counted, and `gh` not run. With `shell/sh` stubbed to throw an `IOException`, as for a `gh` that
+   does not start: one `:pr-failed` refusal whose message gives the error, nothing counted, and
+   `git/return-to!` called once.
 6. `execute_repo_config_test.clj`, `test-execute-reads-each-rule-file-name-as-a-path`, on a real
    repository holding tracked files named `-f`, `*`, `:(literal)n.clj`, `n.clj` and `notes.txt`, an
    ignored `ignored.clj` and an untracked plan report:
@@ -270,7 +278,9 @@ All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus
 and `scan-execute-test`, and the semantic analyzer's `judge-test`: 229 tests, 1011 assertions, 0 failures, 0 errors.
 
 After `patch-file!`'s read was made exact and planned files HEAD does not track were refused, the
-`compliance-scanner` suite under Babashka: 175 tests, 652 assertions, 0 failures, 0 errors.
+`compliance-scanner` suite under Babashka: 175 tests, 652 assertions, 0 failures, 0 errors. After
+the merge of main with #3255 and the `gh` start refusal: 177 tests, 665 assertions, 0 failures,
+0 errors.
 
 ### Mutants
 
@@ -319,6 +329,8 @@ Each mutant was applied in memory and `pr-doc-refusal-test`, `execute-repo-confi
     `symlink-test`.
 40. H1, no HEAD check on a planned file, run under Babashka on disk: 4 failures and 2 errors in
     `execute-repo-config-test`.
+41. P3, a `gh` start failure not caught (the catch narrowed to `FileNotFoundException`), run under
+    Babashka: 1 error in `a-pr-gh-does-not-open-is-refused-test`.
 
 ## Deployment Plan
 

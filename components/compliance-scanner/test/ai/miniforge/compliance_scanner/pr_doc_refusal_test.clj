@@ -368,6 +368,20 @@
                      (:anomaly/message (first (:files-refused result)))))
         (is (= [[] 0 0] [(:prs result) (:violations-fixed result) (:files-changed result)]))
         (is (some #(= "push" (first %)) calls) "the branch was pushed"))))
+  (testing "a gh that does not start, which shell/sh throws for → a :pr-failed refusal, and the run
+            still goes back to where it started"
+    (fx/with-fixture
+      (fn [{:keys [repo]}]
+        (let [returned (atom 0)
+              {:keys [result]}
+              (run-execute repo [(task "210" "Nil-safe map access")]
+                           {#'shell/sh       (fn [& _] (throw (java.io.IOException. "Cannot run program \"gh\"")))
+                            #'git/return-to! (fn [& _] (swap! returned inc) true)})]
+          (is (= [["." :pr-failed]] (refused-as result)))
+          (is (re-find #"gh did not start \(Cannot run program \"gh\"\)"
+                       (str (:anomaly/message (first (:files-refused result))))))
+          (is (= [[] 0 0] [(:prs result) (:violations-fixed result) (:files-changed result)]))
+          (is (= 1 @returned) "the run went back to its start once")))))
   ;; A fixture of its own: the run above leaves regular.clj fixed
   (testing "a branch git does not push is refused, and gh is not run"
     (fx/with-fixture
