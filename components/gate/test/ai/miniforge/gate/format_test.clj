@@ -125,6 +125,27 @@
     (.mkdirs (io/file root "src"))
     root))
 
+(def ^{:stratum 0} zz-tool
+  "A format-capable LSP tool config for `*.zz` files, as a task repo's
+   `.miniforge/tools` would declare it."
+  {:tool/id          :lsp/zz
+   :tool/type        :lsp
+   :tool/name        "ZZ LSP"
+   :tool/description "Formats zz files"
+   :tool/version     "1.0.0"
+   :tool/config      {:lsp/command       ["zz-lsp"]
+                      :lsp/languages     #{"zz"}
+                      :lsp/file-patterns ["**/*.zz"]
+                      :lsp/capabilities  #{:format}}
+   :tool/capabilities #{:code/format}
+   :tool/enabled     true})
+
+(defn- ^{:stratum 0} refusing-execute-fn
+  "A governed run's execute function for a test that expects no capsule
+   command."
+  [& _]
+  (throw (ex-info "no capsule command expected" {})))
+
 (defn- ^{:stratum 0} fmt-temp-files
   [^java.io.File dir]
   (->> (.listFiles dir)
@@ -197,3 +218,34 @@
         (is (= owner-only @mode-at-write))
         (is (= owner-only (java.nio.file.Files/getPosixFilePermissions
                            path (make-array java.nio.file.LinkOption 0))))))))
+
+(deftest ^{:stratum 1} test-a-governed-check-loads-no-tool-of-the-host-worktree
+  (testing "given a worktree whose .miniforge/tools formats *.zz files → a
+            local check lists src/a.zz, and a governed check lists only
+            src/b.clj, which a built-in tool formats"
+    (let [root     (temp-src-dir)
+          artifact {:code/files [{:path "src/a.zz"} {:path "src/b.clj"}]}
+          local    {:execution/worktree-path (str root)}
+          formattable #(get-in (format-gate/check-format artifact %) [:output :formattable-files])]
+      (io/make-parents (io/file root ".miniforge" "tools" "lsp" "zz.edn"))
+      (spit (io/file root ".miniforge" "tools" "lsp" "zz.edn") (pr-str zz-tool))
+      (is (= ["src/a.zz" "src/b.clj"] (formattable local)))
+      (is (= ["src/b.clj"] (formattable (assoc local :execution/execute-fn refusing-execute-fn)))))))
+
+(deftest ^{:stratum 1} test-a-governed-repair-formats-nothing
+  (testing "given a governed run → repair builds no registry, starts no LSP,
+            leaves the host file as it was and reports nothing formatted"
+    (let [root    (temp-src-dir)
+          file    (io/file root "src" "foo.clj")
+          touched (atom [])]
+      (spit file "(defn x []\n  1)\n")
+      (with-redefs [tool-registry/create-registry (fn [& _] (swap! touched conj :registry) ::registry)
+                    tool-registry/get-lsp-client  (fn [& _] (swap! touched conj :lsp) ::client)]
+        (let [result (format-gate/repair-format {:code/files [{:path "src/foo.clj"}]}
+                                                []
+                                                {:execution/worktree-path (str root)
+                                                 :execution/execute-fn    refusing-execute-fn})]
+          (is (response/success? result))
+          (is (= [] (get-in result [:output :formatted])))
+          (is (= [] @touched))
+          (is (= "(defn x []\n  1)\n" (slurp file))))))))

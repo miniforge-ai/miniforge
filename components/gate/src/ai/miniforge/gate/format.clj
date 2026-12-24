@@ -4,8 +4,10 @@
 (ns ai.miniforge.gate.format
   "LSP format gate — structural formatting of written files.
 
-   File format support is determined from LSP tool configs in
-   resources/tools/lsp/*.edn — no hardcoded extension lists.
+   File format support is determined from LSP tool configs — no hardcoded
+   extension lists: the built-in resources/tools/lsp/*.edn and the
+   operator's, plus the worktree's .miniforge/tools for a local run only
+   (`gate.format.tools/project-dir`).
 
    `gate.format.tools`: LSP config resolution (data-driven)
    `gate.format.text-edits`, `gate.format.file-write`: file formatting via LSP
@@ -62,19 +64,24 @@
                                             {:count (count formattable)})})))
 
 (defn ^{:stratum 1} repair-format
-  "Format files via LSP. Returns the canonical `response/success` shape."
+  "Format files via LSP. Returns the canonical `response/success` shape.
+   A governed run (an execute function in `ctx`) formats nothing: its files
+   are in the capsule's checkout, and an LSP server started here would run
+   on the host."
   [artifact _errors ctx]
-  (let [worktree    (or (get ctx :execution/worktree-path) ".")
-        {:keys [registry owned?]} (tools/registry-context ctx)]
-    (try
-      (let [formattable (filterv #(formattable-file? registry %)
-                                 (get artifact :code/files []))
-            results     (mapv #(format-single-file registry (:path %) worktree) formattable)
-            formatted   (mapv :path (filter :formatted? results))]
-        (response/success {:artifact artifact :formatted formatted}))
-      (finally
-        (when owned?
-          (tools/stop-registry-lsps! registry))))))
+  (if (get ctx :execution/execute-fn)
+    (response/success {:artifact artifact :formatted []})
+    (let [worktree    (or (get ctx :execution/worktree-path) ".")
+          {:keys [registry owned?]} (tools/registry-context ctx)]
+      (try
+        (let [formattable (filterv #(formattable-file? registry %)
+                                   (get artifact :code/files []))
+              results     (mapv #(format-single-file registry (:path %) worktree) formattable)
+              formatted   (mapv :path (filter :formatted? results))]
+          (response/success {:artifact artifact :formatted formatted}))
+        (finally
+          (when owned?
+            (tools/stop-registry-lsps! registry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
