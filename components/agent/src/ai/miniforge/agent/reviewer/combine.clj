@@ -39,7 +39,8 @@
 (defn- ^{:stratum 0} combine-parsed-reviews
   [reviews]
   (let [multiple? (> (count reviews) 1)
-        summaries (seq (keep :review/summary reviews))]
+        summaries (seq (keep :review/summary reviews))
+        named-blockers (seq (mapcat :review/blocking-issues reviews))]
     (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
@@ -56,7 +57,8 @@
                                  "Split reviewer sessions completed.")
                                (or (first summaries) "Review completed."))}
       (not multiple?) (assoc :review/summary (or (first summaries)
-                                                 "Review completed.")))))
+                                                 "Review completed."))
+      named-blockers (assoc :review/blocking-issues (vec named-blockers)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -64,7 +66,10 @@
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
    all-parseable set is merged into a ReviewArtifact. Either result holds
-   what every split spent (`usage/total`), whichever split it names."
+   what every split spent (`usage/total`), whichever split it names. The
+   merged result's `:session-decisions` holds each split's own
+   `:review/decision`, which the merged review's strongest decision
+   hides."
   [normalized-results]
   (let [{:keys [tokens cost-usd] :as spent} (usage/total normalized-results)
         joined-content (str/join "\n\n--- split reviewer session ---\n\n"
@@ -93,4 +98,6 @@
                 :response-success? true
                 :llm-error nil
                 :parsed-content review
+                :session-decisions (mapv (comp :review/decision :parsed-content)
+                                         normalized-results)
                 :usable? true})))))

@@ -499,25 +499,53 @@ jobs:
           fi
           echo "Tag $TAG points at the gated commit $SHA."
 
-      # GitHub refuses a release body over 125000 characters, and the
-      # notes it generates list every PR since the last published release:
-      # after a long gap they alone run past that. When they would not fit
-      # beside the template below (about 3000 characters), or cannot be
-      # measured, leave them out and link the comparison with the last
-      # release instead: a failed measurement does not stop the release.
+      # GitHub refuses a release body over 125000 characters, and the notes
+      # it generates list every PR since the last published release: after a
+      # long gap they alone run past that. `release:notes-fit`
+      # (tasks/release_notes.clj) decides whether they fit and writes the
+      # Changes line. The tag is already pushed, so none of these three steps
+      # may stop the release: if one fails or times out, the release goes out
+      # without the notes, linking the tag's commits. Exact toolchain versions
+      # live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        continue-on-error: true
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
+      # A run: step, not setup-clojure: the runner downloads a job's actions
+      # before any step runs, where continue-on-error cannot catch a failure.
+      # The archive is checked against the sha256 pinned in tool-versions.json,
+      # not one from the same release, which could be replaced with it.
+      - name: Install bb
+        id: bb
+        if: steps.tools.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BB_VERSION: ${{ steps.tools.outputs.babashka }}
+          BB_SHA256: ${{ steps.tools.outputs.babashka-linux-amd64-static-sha256 }}
+        run: |
+          set -euo pipefail
+          : "${BB_SHA256:?no pinned sha256 for the babashka archive}"
+          asset="babashka-${BB_VERSION}-linux-amd64-static.tar.gz"
+          url="https://github.com/babashka/babashka/releases/download/v${BB_VERSION}/${asset}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 45 "$url" -o "$asset"
+          echo "${BB_SHA256}  ${asset}" | sha256sum -c -
+          mkdir -p bb-bin
+          tar -xzf "$asset" -C bb-bin
+          test -x bb-bin/bb
+          echo "$RUNNER_TEMP/bb-bin" >> "$GITHUB_PATH"
+
       - name: Check the generated notes fit
         id: notes
+        if: steps.bb.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          length=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq '.body | length') || length=unknown
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || previous=""
-          if [[ "$length" =~ ^[0-9]+$ ]] && (( length <= 120000 )); then fits=true; else fits=false; fi
-          echo "Generated notes: $length characters; fit: $fits; last release: ${previous:-none}."
-          echo "fits=$fits" >> "$GITHUB_OUTPUT"
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+        run: bb release:notes-fit
 
       - name: Create Release
         id: create_release
@@ -595,7 +623,7 @@ jobs:
             ```
 
             ### Changes
-            ${{ steps.notes.outputs.fits == 'true' && 'See the release notes below for details.' || (steps.notes.outputs.previous != '' && format('Too many changes to list here; see https://github.com/{0}/compare/{1}...{2}', github.repository, steps.notes.outputs.previous, needs.version.outputs.release_tag) || format('Too many changes to list here; see https://github.com/{0}/commits/{1}', github.repository, needs.version.outputs.release_tag)) }}
+            ${{ steps.notes.outputs.changes || format('See https://github.com/{0}/commits/{1}', github.repository, needs.version.outputs.release_tag) }}
 
   homebrew:
     name: Update Homebrew Formula

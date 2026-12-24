@@ -382,6 +382,18 @@
                                      :kept-count     (count initial-llm-issues)
                                      :retry-path     :initial})))
 
+                    ;; Only a :blocking issue blocks: a rejection whose
+                    ;; issues are all warnings and nits is a conditional
+                    ;; approval. It is decided on the review the reviewer
+                    ;; gave, and such a review gets no enumeration retry.
+                    warnings-only? (llm-response/warnings-only-rejection?
+                                    {:llm-decision initial-llm-decision
+                                     :decisions    (or (:session-decisions normalized)
+                                                       [(:review/decision llm-review)])
+                                     :llm-issues   initial-llm-issues
+                                     :blocking     (into (vec (:blocking-issues gate-result))
+                                                         (:review/blocking-issues llm-review))})
+
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
                     ;; cannot act on it, and silent "rejected but listed
@@ -390,9 +402,10 @@
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
                     ;; Otherwise the initial rejection stands as-is.
-                    enumeration-retry (when (llm-response/enumeration-retry?
-                                             initial-llm-decision initial-llm-issues
-                                             (:blocking-issues gate-result))
+                    enumeration-retry (when (and (not warnings-only?)
+                                                 (llm-response/enumeration-retry?
+                                                  initial-llm-decision initial-llm-issues
+                                                  (:blocking-issues gate-result)))
                                         (log/info logger :reviewer
                                                   :reviewer/enumeration-retry
                                                   {:data {:initial-decision    initial-llm-decision
@@ -444,9 +457,13 @@
                                          recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
+                    supported-decision (if warnings-only?
+                                         :conditionally-approved
+                                         llm-decision)
+
                     ;; Merge decisions: gates can override LLM
-                    final-decision (if llm-decision
-                                     (gates/merge-gate-overrides llm-decision (:decision gate-result) config)
+                    final-decision (if supported-decision
+                                     (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
                     all-blocking (into (vec (:blocking-issues gate-result))
@@ -507,11 +524,12 @@
                     (let [failing-gate-ids (->> gate-feedbacks
                                                 (remove :passed?)
                                                 (mapv :gate-id))
-                          gate-overrode-llm? (and (some? llm-decision)
-                                                  (not= llm-decision final-decision))]
+                          gate-overrode-llm? (and (some? supported-decision)
+                                                  (not= supported-decision final-decision))]
                       (log/info logger :reviewer :reviewer/review-complete
                                 {:data {:decision final-decision
                                         :llm-decision llm-decision
+                                        :supported-decision supported-decision
                                         :timeout-only-review? timeout-only-review?
                                         :backend-adaptive-timeout? backend-adaptive-timeout?
                                         :gates-passed (:passed counts)
