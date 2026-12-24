@@ -22,6 +22,7 @@
    the host would read the base, without the files the agent created."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [clojure.string :as str]))
 
@@ -80,6 +81,14 @@
                        (messages/t :capsule/unreadable-files {:paths (str/join ", " (map pr-str unread))})
                        {:paths unread})
       entries)))
+
+(defn ^{:stratum 1} load-files-in-scope
+  "`phase/load-files-in-scope` for a governed run: `files-in-scope` read
+   from the `capsule` checkout with `read-file`, under the same `opts`
+   limits. A path that does not resolve to a regular file inside the
+   checkout is left out, as the host loader leaves out a missing one."
+  [capsule files-in-scope opts]
+  (phase/load-files-with #(read-file capsule %) files-in-scope opts))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
