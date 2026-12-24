@@ -82,7 +82,12 @@ mark. With the Python helper it was reported as gone and could not be cancelled.
 
 ## Testing Plan
 
-1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 19 tests,
+The shell tests start real processes and wait on them, so this change moves them from the
+`agent-worker` component to `projects/agent-environments/test`, as
+`ai.miniforge.agent-worker.shell-integration-test`. `bb test:integration` runs them, not the
+component's brick tests.
+
+1. `shell_integration_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 19 tests,
    103 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
    without the mark, look-alikes of the mark, a turn directory that holds a newline and a space,
    a launch call killed before its wrapper reports, a record the harness deletes, a launch that
