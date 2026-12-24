@@ -209,41 +209,31 @@
     (catch Exception _ nil)))
 
 (defn ^{:stratum 0} commit-changes!
-  "Commit staged changes with the given message. Optional `git-args` are
-   global git options placed before `commit`, such as
-   `[\"-c\" \"core.hooksPath=/dev/null\"]` to keep every hook from running.
-   Optional `extra-env` is merged into both git calls' environment, such
-   as `{\"GIT_INDEX_FILE\" tmp}` to commit from a temporary index.
+  "Commit staged changes with the given message.
 
    Secrets in `commit-message` are replaced with the redaction marker
    (components/redaction) before git records it: a commit is pushed and
    kept in history, so the message is written once, redacted.
 
    Returns {:success? bool :commit-sha string :error string}"
-  ([worktree-path commit-message]
-   (commit-changes! worktree-path commit-message nil))
-  ([worktree-path commit-message git-args]
-   (commit-changes! worktree-path commit-message git-args nil))
-  ([worktree-path commit-message git-args extra-env]
-   (try
-     (let [opts     (cond-> {:dir (str worktree-path) :out :string :err :string :continue true
-                             :env (shell/local-git-env)}
-                      extra-env (assoc :extra-env extra-env))
-           commit-r (apply process/shell opts
-                           "git" (concat git-args ["commit" "-m" (redaction/redact commit-message)]))]
-       (if (zero? (:exit commit-r))
-         (let [sha-r (process/shell opts "git" "rev-parse" "HEAD")]
-           (if (zero? (:exit sha-r))
-             (result/shell-success {:commit-sha (str/trim (get sha-r :out ""))
-                                    :output (get commit-r :out "")})
-             ;; The commit itself succeeded, but resolving its sha didn't — do
-             ;; NOT report shell-success with an empty/missing :commit-sha,
-             ;; which would mislead callers that expect a real sha. Surface
-             ;; the rev-parse failure instead.
-             (result/shell-failure (get sha-r :err "") {:commit-sha nil})))
-         (result/shell-failure (get commit-r :err "") {:commit-sha nil})))
-     (catch Exception e
-       (result/shell-failure (.getMessage e) {:commit-sha nil})))))
+  [worktree-path commit-message]
+  (try
+    (let [opts     {:dir (str worktree-path) :out :string :err :string :continue true
+                    :env (shell/local-git-env)}
+          commit-r (process/shell opts "git" "commit" "-m" (redaction/redact commit-message))]
+      (if (zero? (:exit commit-r))
+        (let [sha-r (process/shell opts "git" "rev-parse" "HEAD")]
+          (if (zero? (:exit sha-r))
+            (result/shell-success {:commit-sha (str/trim (get sha-r :out ""))
+                                   :output (get commit-r :out "")})
+            ;; The commit itself succeeded, but resolving its sha didn't — do
+            ;; NOT report shell-success with an empty/missing :commit-sha,
+            ;; which would mislead callers that expect a real sha. Surface
+            ;; the rev-parse failure instead.
+            (result/shell-failure (get sha-r :err "") {:commit-sha nil})))
+        (result/shell-failure (get commit-r :err "") {:commit-sha nil})))
+    (catch Exception e
+      (result/shell-failure (.getMessage e) {:commit-sha nil}))))
 
 (defn- ^{:stratum 0} inside-worktree?
   "True when `file` resolves inside `worktree-path` after canonicalization

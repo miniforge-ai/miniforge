@@ -341,7 +341,9 @@ jobs:
 
       # setup-clojure stalled saving its tool caches in release run 50395917993.
       # Install the pinned binaries directly. Java ProcessBuilder needs an
-      # executable on PATH, so deps.clj supplies both CLI names.
+      # executable on PATH, so deps.clj supplies both CLI names. Each zip is
+      # checked against the sha256 pinned in tool-versions.json, not one from
+      # the same release, which could be replaced with it.
       - name: Install Babashka and deps.clj (Windows)
         id: windows-tools
         timeout-minutes: 5
@@ -350,24 +352,22 @@ jobs:
           $tools = Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json
           $bin = Join-Path $env:RUNNER_TEMP 'windows-tools'
           New-Item -ItemType Directory -Force -Path $bin | Out-Null
-          function Install-ReleaseTool($repo, $version, $exe) {
+          function Install-ReleaseTool($repo, $version, $expected, $exe) {
             $name = $repo.Split('/')[-1]
             $asset = "$name-$version-windows-amd64.zip"
+            if ([string]::IsNullOrWhiteSpace($expected)) { throw "No pinned sha256 for $asset" }
             $url = "https://github.com/$repo/releases/download/v$version/$asset"
             $zip = Join-Path $env:RUNNER_TEMP $asset
-            foreach ($suffix in @('', '.sha256')) {
-              curl.exe -fsSL --retry 2 --max-time 45 "$url$suffix" -o "$zip$suffix"
-              if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset$suffix" }
-            }
-            $expected = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
+            curl.exe -fsSL --retry 2 --max-time 45 $url -o $zip
+            if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset" }
             if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
               throw "Checksum mismatch for $asset"
             }
             Expand-Archive -Path $zip -DestinationPath $bin -Force
             if (!(Test-Path "$bin\$exe" -PathType Leaf)) { throw "Missing $exe in $asset" }
           }
-          Install-ReleaseTool 'babashka/babashka' $tools.babashka 'bb.exe'
-          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' 'deps.exe'
+          Install-ReleaseTool 'babashka/babashka' $tools.babashka $tools.'babashka-windows-amd64-sha256' 'bb.exe'
+          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' $tools.'deps-clj-windows-amd64-sha256' 'deps.exe'
           Copy-Item "$bin\deps.exe" "$bin\clojure.exe"
           Copy-Item "$bin\deps.exe" "$bin\clj.exe"
           $bin >> $env:GITHUB_PATH

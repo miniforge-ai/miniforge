@@ -22,7 +22,8 @@
    caller supplies (a governed run's capsule checkout), providing agents
    visibility into existing implementations."
   (:require [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import (java.nio.file LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,18 +46,38 @@
      :truncated? truncated?
      :lines (min line-count max-lines)}))
 
-(defn ^{:stratum 0} host-file-text
-  "The content of PATH under WORKTREE-PATH on this host, or nil for a
-   non-existent or directory path or an unreadable file."
+(defn ^{:stratum 0} file-within-root
+  "The file at relative `path` under `worktree-path`, at its real path, or
+   nil when it is missing, when `path` is absolute, or when its real path,
+   with `..` segments and symlinks resolved, is outside the worktree's real
+   path. An empty path or `.` gives the worktree itself, which
+   `host-file-text` refuses as a directory. A symlink in a checked-out
+   tree can point at any file on this host: `mf pr respond` checks out any PR, a fork's included, and reading
+   through such a link would put that file in an agent's prompt."
   [worktree-path path]
   (try
-    (let [f (io/file worktree-path path)]
-      (when (and (.exists f) (.isFile f))
+    (let [follow-links (make-array LinkOption 0)
+          root (.toRealPath (.toPath (io/file worktree-path)) follow-links)
+          real (.toRealPath (.toPath (io/file worktree-path path)) follow-links)]
+      (when (.startsWith real root)
+        (.toFile real)))
+    (catch java.io.IOException _ nil)
+    ;; io/file refuses an absolute second path.
+    (catch IllegalArgumentException _ nil)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} host-file-text
+  "The content of PATH under WORKTREE-PATH on this host, or nil for a
+   non-existent or directory path, an unreadable file, or a path whose real
+   path is outside the worktree (`file-within-root`)."
+  [worktree-path path]
+  (try
+    (when-let [f (file-within-root worktree-path path)]
+      (when (.isFile f)
         (slurp f)))
     (catch Exception _
       nil)))
-
-;------------------------------------------------------------------------------ Layer 1
 
 ;; Loading
 (defn ^{:stratum 1} load-files-with

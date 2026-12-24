@@ -36,8 +36,9 @@ files-in-scope part of item 2.
 1. `phase/file-context`:
    1. `load-files-with`: `load-files-in-scope`'s limits (`:max-files`, `:max-lines-per-file`) and result shape,
       each path read with a function the caller passes. A path it returns nil for is left out.
-   2. `limited-entry` builds one file map from text; `host-file-text` reads a host file, nil for a missing path,
-      a directory or a read failure. Both come out of the old `read-file-limited`, which had no other caller.
+   2. `limited-entry` builds one file map from text; `host-file-text` reads a host file through #3270's
+      `file-within-root`, nil for a missing path, a directory, a read failure, or a path whose real path leaves
+      the worktree. Both come out of the old `read-file-limited`, which had no other caller outside its test.
    3. `load-files-in-scope` is `load-files-with` over `host-file-text`, with the same results as before.
    4. The phase interface exposes `load-files-with`.
 2. `capsule-checkout/load-files-in-scope`: `load-files-with` over `read-file`, the confined capsule read of #3275
@@ -110,10 +111,19 @@ Items 1 and 2 ran under babashka, item 3 on the JVM; CI runs the bricks on the J
    6. On the JVM, the guard without `:explore` (`every-registered-phase-is-reviewed-test` fails).
 3. On the JVM, those namespaces plus `governed-guard-registry-test` and `plan-test`: 182 tests, 705 assertions,
    0 failures.
+4. After merging #3275 (with main and #3270):
+   1. #3270's `file-context-test/reads-stay-in-the-worktree-test` calls `host-file-text` where it called
+      `read-file-limited`, comparing the file's raw text, with every case kept. A mutant reading without
+      `file-within-root` fails 4 of its assertions.
+   2. Under babashka, item 1's namespaces: 139 tests, 533 assertions, 0 failures.
+   3. On the JVM, every `release*-test` of phase-software-factory, `capsule-checkout-test`, every gate test
+      namespace, `file-context-test`, `explore-test`, `implement-test`, `review-artifact-resolution-test`,
+      `verify-test`, `governed-host-reads-test` and `governed-guard-registry-test`, 45 namespaces: 562 tests,
+      2451 assertions, 0 failures.
 
 ## Size
 
-`bb pr-budget`: 264/600, against #3275's head.
+`bb pr-budget`: 270/600, against #3275's head.
 
 ## Deployment Plan
 
