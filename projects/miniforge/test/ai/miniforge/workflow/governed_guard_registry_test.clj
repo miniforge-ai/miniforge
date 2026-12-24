@@ -23,7 +23,7 @@
   "Registered phases reviewed and left refused in a governed run: each
    reads or changes the host worktree, or runs work there, or is not yet
    traced."
-  #{:explore :implement :release :pr-monitor :observe
+  #{:implement :release :pr-monitor :observe
     :compliance-scan :compliance-classify :compliance-plan :compliance-execute
     :deploy :provision :validate
     :sec-parse-scan :sec-classify :sec-trace-source :sec-verify-docs :sec-generate-exclusions
