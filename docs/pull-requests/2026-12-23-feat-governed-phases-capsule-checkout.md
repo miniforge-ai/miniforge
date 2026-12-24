@@ -196,9 +196,9 @@ FIFO exit 1, the two links to names ending in a line break exit 4, and a file na
 Items 1, 2 and 4 ran under babashka, item 3 on the JVM; CI runs the bricks on the JVM.
 
 1. The namespaces the changes touch (`capsule-checkout-test`, `review-artifact-resolution-test`,
-   `review-reviewer-failure-test`, `verify-test`, `policy-pack-test`, `governed-host-reads-test`): 71 tests, 270
+   `review-reviewer-failure-test`, `verify-test`, `policy-pack-test`, `governed-host-reads-test`): 71 tests, 273
    assertions, 0 failures.
-2. 30 mutants, each run against those namespaces; all killed:
+2. 33 mutants, each run against those namespaces; all killed:
    1. `checkout-file-cat` accepting any resolved path, not resolving links, without the sentinel, without the
       line-break check, or without `test -f`.
    2. `checkout-relative-path?` taking `..`, a line break, an absolute path, or a non-string.
@@ -206,14 +206,15 @@ Items 1, 2 and 4 ran under babashka, item 3 on the JVM; CI runs the bricks on th
       check, or ignoring `:ok?`; `read-file` dropping the workdir.
    4. `rehydrate-files` returning the readable part.
    5. Review dropping the anomaly, needing a host worktree path, collecting the host worktree, accepting no
-      files or an empty carried `:code/files`, not returning `:refusal`, or invoking the reviewer on one.
+      files or an empty carried `:code/files` at any of its four sites, not returning `:refusal`, or invoking
+      the reviewer on one.
    6. Release building from the readable part.
    7. The policy-pack read accepting a missing file, following a link out (`git-change/file-text`), or the gate
       passing on the anomaly.
    8. Verify using the host worktree path.
    9. The guard allowing implement or `:format`.
 3. On the JVM, those namespaces plus `governed-guard-registry-test`, `release-test`, `release-file-scan-test`,
-   `release-resume-base-test`, `git-change-test` and the gate's `interface-test`: 165 tests, 598 assertions, 0
+   `release-resume-base-test`, `git-change-test` and the gate's `interface-test`: 165 tests, 600 assertions, 0
    failures.
 4. The gate, phase-software-factory and workflow bricks under babashka fail the same tests as #3265's head.
 
