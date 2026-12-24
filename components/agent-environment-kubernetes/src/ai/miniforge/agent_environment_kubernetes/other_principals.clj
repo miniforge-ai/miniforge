@@ -58,8 +58,9 @@
           "ReplicationController" "replicationcontrollers" "Job" "jobs.batch" "CronJob" "cronjobs.batch"}))
 
 (def ^{:private true :stratum 0} reading-secrets
-  "Reading a Secret, which may hold the account's token, for each verb."
-  [["get" "secrets"] ["list" "secrets"] ["watch" "secrets"]])
+  "Reading a Secret, which may hold the account's token, for each verb. A
+   patch reads it too: the server answers one with the whole Secret."
+  [["get" "secrets"] ["list" "secrets"] ["watch" "secrets"] ["patch" "secrets"]])
 
 (def ^{:private true :stratum 0} debugging
   "Adding a container to a pod that runs, as `kubectl debug` does, for each verb."

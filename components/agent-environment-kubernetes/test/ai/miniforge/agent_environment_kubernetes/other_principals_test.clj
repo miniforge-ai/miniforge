@@ -162,6 +162,9 @@
            ["read Secrets in the account's namespace"
             #(asked? % "get" "secrets" "-n" refusals/account-namespace)
             #{["read" "account" "get"]}]
+           ["patch Secrets in the account's namespace, which answers with each one whole"
+            #(asked? % "patch" "secrets" "-n" refusals/account-namespace)
+            #{["read" "account" "patch"]}]
            ["add a container to a running pod"
             #(asked? % "patch" "pods" "--subresource=ephemeralcontainers")
             #{["debug" "environment" "patch"] ["debug" "account" "patch"]}]
@@ -246,7 +249,7 @@
       (is (= (set (concat (for [kind (conj makes-pods "RoleBinding")] ["create" "environment" kind])
                           (for [kind (conj makes-pods "Secret")] ["create" "account" kind])
                           (for [kind makes-pods] ["create" "account" (str kind " as default")])
-                          (for [verb ["get" "list" "watch"]] ["read" "account" verb])
+                          (for [verb ["get" "list" "watch" "patch"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
                           (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"
                                                                           "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
@@ -295,12 +298,13 @@
     (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups [""] :resources ["pods/ephemeralcontainers"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}
-                 {:verbs ["get"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}
+                 {:verbs ["get" "patch"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}
                  {:verbs ["update"] :apiGroups [""] :resources ["pods"] :resourceNames ["provider-pod"]}
                  {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["admin"]}
                  {:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["rolebindings"] :resourceNames ["team"]}]
           by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name]))
                         (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held")
+                        (asked? % "patch" "secrets/held")
                         (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name]))
                         (= "team" (get-in % [:manifest :metadata :name])))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
@@ -309,7 +313,8 @@
                                        ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
                                        ["pods" place "provider-pod" "update"]]]
                             (into ["tenant"] found))
-                          [["tenant" "read" "account" "held" "get"] ["tenant" "apply" "account" "Deployment as default" "kept"]
+                          [["tenant" "read" "account" "held" "get"] ["tenant" "read" "account" "held" "patch"]
+                           ["tenant" "apply" "account" "Deployment as default" "kept"]
                            ["tenant" "apply" "environment" "RoleBinding" "team"]]
                           (for [place ["environment" "account" "cluster"] way named-ways]
                             (into ["tenant" "bind" place "ClusterRole" "admin"] way))
