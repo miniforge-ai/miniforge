@@ -542,6 +542,28 @@
                                     :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
                                 (:restartPolicy (pod-spec made)))))))))
 
+(deftest ^{:stratum 2} a-request-made-by-name-is-asked-by-name-test
+  (let [kind "certificatesigningrequests.certificates.k8s.io"
+        mine (str kind "/mine")
+        found (fn [rules allowed?] (get-in (result-for {"tenant" (principal an-account allowed? (cluster/granting rules))} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))
+        made-as-mine (comp #{["auth" "can-i" "create" mine "-A"] ["auth" "can-i" "patch" mine "-A"] ["auth" "can-i" "patch" kind "-A"]} :args)
+        made [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}
+              {:verbs ["patch"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"]}]
+        signer {:verbs ["approve"] :apiGroups ["certificates.k8s.io"] :resources ["signers"] :resourceNames ["kubernetes.io/kube-apiserver-client"]}
+        approval (fn [name] {:verbs ["update"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests/approval"] :resourceNames [name]})]
+    (testing "given a principal that may create one request by name and patch any, as a server apply makes it, approve it and sign → the check names the certificate"
+      (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
+             (found (conj made (approval "mine") signer)
+                    #(or (made-as-mine %) (asked? % "update" mine "--subresource=approval") (signs? % "kubernetes.io/kube-apiserver-client"))))))
+    (testing "given a principal that may make one request by name, and approve only another → nothing, as the approval does not reach its request"
+      (is (= {} (found (conj made (approval "other") signer)
+                       #(or (made-as-mine %) (asked? % "update" (str kind "/other") "--subresource=approval") (signs? % "kubernetes.io/kube-apiserver-client"))))))
+    (testing "given a principal that may make one request by name, that the cluster approves → the check names the certificate, as the patch that makes it reads it back"
+      (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
+             (found [{:verbs ["create" "patch"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}
+                     {:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests/nodeclient"]}]
+                    #(or (asked? % "create" mine) (asked? % "patch" mine) (asked? % "create" kind "--subresource=nodeclient"))))))))
+
 (deftest ^{:stratum 2} a-change-the-collector-keeps-is-tried-alone-test
   (doseq [[field what] {:finalizers "a finalizer" :ownerReferences "an owner"}]
     (testing (str "given a principal admitted " what " alone, for which Kubernetes skips its bind check → each object's patch is named")

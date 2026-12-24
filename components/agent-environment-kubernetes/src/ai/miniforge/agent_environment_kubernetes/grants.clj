@@ -94,3 +94,13 @@
   "The objects that `grants` name where they grant one of `questions`."
   [grants questions]
   (into #{} (mapcat :resourceNames) (filter (fn [rule] (some #(grants? rule %) questions)) grants)))
+
+(defn ^{:stratum 2} named-objects
+  "The objects that `grants` name where they grant one of `questions` asked
+   of that object. Unlike `named`, a rule to create counts: a server apply
+   asks to create an object under its name."
+  [grants questions]
+  (into #{} (for [rule grants
+                  object (:resourceNames rule)
+                  :when (some #(grants? rule (update (vec %) 1 str "/" object)) questions)]
+              object)))

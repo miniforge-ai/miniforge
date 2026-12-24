@@ -76,8 +76,11 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       making a request as a node client, which the cluster's own approver approves, and
       reading it back, by a read, a write to it or its status, a read of its approval, or
       a delete of all requests, each of which the server answers with the whole request. A
-      delete of one answers with a status alone. The certificate counts as admitted where
-      every step of a route is. No request is made.
+      delete of one answers with a status alone. A request may also be made by a name a
+      grant gives, as a server apply makes it: Kubernetes asks to create it under that name,
+      and to patch it. Its approval must then reach that request, by any name or its own.
+      The patch that makes it answers with it, so it reads it back too. The certificate
+      counts as admitted where every step of a route is. No request is made.
    6. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it. A change to a role empties its rules: a change
       that keeps them is refused to a principal without them, and one that empties them is
@@ -148,7 +151,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 63 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 67 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -162,7 +165,10 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    calls that read, the approval's read, the delete of all, or the names a grant gives
    that read, or the whole certificate question. So were asking about signers as kubectl
    does, taking a named delete's answer for a delete of all, reading a delete of all that
-   deleted nothing as admitted, and dropping the finalizer or the owner change.
+   deleted nothing as admitted, and dropping the finalizer or the owner change. So were
+   dropping the routes through a request made by name, taking its names as a create
+   without a name does, letting another name's approval count, and dropping the route the
+   cluster approves for it.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -173,7 +179,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    subjects, any Role, impersonation, bindings no probe names, the Secret of no type, role
    rewrites, workloads without the provider's labels, each account's token, node
    proxies, certificates from the cluster's signer, signers asked by access review, and
-   changes of a finalizer or an owner alone.
+   changes of a finalizer or an owner alone, and requests made by name.
    The kind test of the administrator now expects the six unknown answers for bindings no
    probe names; it has not been run.
 6. Two project tests: the qualification gate names each check the real fixture returns,
@@ -181,13 +187,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1320 of 600 reportable lines. The lines past 600 are the last
-twenty-one review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 1368 of 600 reportable lines. The lines past 600 are the last
+twenty-two review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
 rewrites and makes, workloads without the provider's labels, each account's token and
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
-and changes of a finalizer or an owner alone. Each probes one more
+changes of a finalizer or an owner alone, and requests made by name. Each probes one more
 way past contract item 6. Split off, the check would ship passing principals that it
 knows can get past it.
 

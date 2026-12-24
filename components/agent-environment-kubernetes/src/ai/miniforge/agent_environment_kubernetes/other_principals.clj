@@ -233,6 +233,12 @@
    making the request, as `kubectl auth can-i` takes it."
   {["request"] ["create" "certificatesigningrequests.certificates.k8s.io" "-A"]})
 
+(def ^{:private true :stratum 0} requesting-by-name
+  "Making the request of one name, as a server apply makes it: Kubernetes
+   asks to create it under that name, and to patch it."
+  [["create" "certificatesigningrequests.certificates.k8s.io"]
+   ["patch" "certificatesigningrequests.certificates.k8s.io"]])
+
 (def ^{:private true :stratum 0} signing
   "Approving for a signer, by its name or its domain's. The API server's
    client signer signs for any user name, each account's included. The
@@ -374,6 +380,17 @@
   [t route]
   (all-of (map #(any-of (vals (target/permitted t %))) route)))
 
+(defn- ^{:stratum 1} routes-by-name
+  "The routes to a certificate through the request `name` alone, made as a
+   server apply makes it. One approves it, by any name or by its own, and
+   for the signer. The other has the cluster approve it: the patch that
+   makes it answers with it, so it reads it back too."
+  [name]
+  (let [made (for [one requesting-by-name] (questions [one] nil name ["request" name]))
+        kind "certificatesigningrequests/approval"
+        approval (into (questions approving nil nil [kind "cluster"]) (questions approving nil name [kind "cluster" name]))]
+    [(concat made [signing approval]) (concat made [self-approved])]))
+
 (defn- ^{:stratum 1} asked-in
   "The questions of each of `asked` in `place`'s `namespace`, of any object
    and of each that `grants` name for one of them, keyed by `kind`, the
@@ -507,7 +524,9 @@
    about by name. Reaching a node's kubelet through its proxy is asked of
    the cluster, as is each step to a certificate from its signers. One
    counts as admitted where every step of a route is: approving the request
-   and for the signer, or having the cluster approve it and reading it back."
+   and for the signer, or having the cluster approve it and reading it back.
+   The request is made by any name, or by one a grant gives, as a server
+   apply makes it."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -533,8 +552,9 @@
                             (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
                           (for [[place namespace] (places placed)]
                             (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
-        certifying [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
-                    [requesting self-approved (into {} (map (fn [[kind asked]] (asked-in asked every-grant kind "cluster" nil))) reading-back)]]
+        certifying (concat [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
+                            [requesting self-approved (into {} (map (fn [[kind asked]] (asked-in asked every-grant kind "cluster" nil))) reading-back)]]
+                           (mapcat routes-by-name (grants/named-objects every-grant requesting-by-name)))
         rewriting (conj (vec (for [[place namespace] (places placed)]
                                (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
                         (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
