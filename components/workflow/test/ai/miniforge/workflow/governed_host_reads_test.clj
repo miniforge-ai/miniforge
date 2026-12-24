@@ -45,7 +45,7 @@
     (doseq [phase sut/capsule-safe-phases]
       (is (nil? (sut/refusal {:config {:phase phase :gates (vec sut/capsule-safe-gates)}} governed)) (str phase))))
   (testing "a phase off the list is refused, an unknown or unnamed one too, and runs when local"
-    (doseq [phase [:explore :implement :release :compliance-execute :made-up nil]]
+    (doseq [phase [:implement :release :compliance-execute :made-up nil]]
       (let [refused (sut/refusal {:config {:phase phase}} governed)]
         (is (= [phase (messages/t :governed/host-read-phase-refused {:phase (str (some-> phase name))})]
                [(:phase refused) (:message refused)])

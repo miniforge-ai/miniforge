@@ -53,11 +53,11 @@
 (deftest ^{:stratum 2} reads-stay-in-the-worktree-test
   (let [{:keys [root secret]} (fixture)]
     (testing "a file in the tree, directly or through a link inside it → its content"
-      (is (= "in the tree" (:content (sut/read-file-limited root "in.txt" 10))))
-      (is (= "in the tree" (:content (sut/read-file-limited root "link-in" 10)))))
+      (is (= "in the tree\n" (sut/host-file-text root "in.txt")))
+      (is (= "in the tree\n" (sut/host-file-text root "link-in"))))
     (testing "a path whose real path leaves the tree → nil"
       (doseq [path ["link-out" "dir-out/secret.txt" "../outside/secret.txt" secret]]
-        (is (nil? (sut/read-file-limited root path 10)) path)))
+        (is (nil? (sut/host-file-text root path)) path)))
     (testing "load-files-in-scope keeps only the files in the tree"
       (is (= ["in.txt" "link-in"]
              (mapv :path (sut/load-files-in-scope root ["in.txt" "link-out" "dir-out/secret.txt"

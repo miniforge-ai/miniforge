@@ -27,7 +27,7 @@
    Default gates: []"
   (:require [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
-            
+            [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
             [ai.miniforge.knowledge.interface :as knowledge]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -88,7 +88,10 @@
   "Execute exploration phase.
 
    Reads files-in-scope from execution input, loads their contents
-   from disk, and stores the exploration result for downstream phases."
+   from disk, and stores the exploration result for downstream phases.
+   A governed run loads them from the capsule's checkout, which the agent
+   edits, confined to it (`capsule-checkout/load-files-in-scope`); an
+   input :worktree-path is not read then."
   [ctx]
   (let [start-time (System/currentTimeMillis)
         input (get-in ctx [:execution/input])
@@ -98,11 +101,14 @@
         worktree-path (or (:worktree-path input)
                           (:execution/worktree-path ctx)
                           ".")
+        capsule (capsule-checkout/capsule-target ctx (:execution/worktree-path ctx))
+        limits {:max-files (:max-files config)
+                :max-lines-per-file (:max-lines-per-file config)}
 
-        ;; Load files from disk (deterministic, no LLM)
-        loaded-files (phase/load-files-in-scope worktree-path files-in-scope
-                                                   {:max-files (:max-files config)
-                                                    :max-lines-per-file (:max-lines-per-file config)})
+        ;; Load files from disk, or the capsule (deterministic, no LLM)
+        loaded-files (if capsule
+                       (capsule-checkout/load-files-in-scope capsule files-in-scope limits)
+                       (phase/load-files-in-scope worktree-path files-in-scope limits))
 
         ;; Query KB for relevant knowledge based on spec description
         spec-desc (or (:description input) (:title input))

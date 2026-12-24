@@ -19,11 +19,12 @@
 (def ^{:stratum 0} capsule-safe-phases
   "The phases a governed run may run, each traced as reading nothing from
    the host worktree:
+   :explore — loads :files-in-scope from the capsule's checkout, confined to it (`capsule-checkout/load-files-in-scope`), and searches the knowledge store; no agent, no gates.
    :plan — the planner runs in the capsule; its task holds the context's explore result, the knowledge store, and the operator's packs and Codex pin.
    :verify — runs the test command in the capsule's checkout (`verify/run-tests-in-capsule!`).
    :review — the reviewer runs in the capsule; its task holds implement's files read there (`capsule-checkout/rehydrate-files`), the diff `git-change/run` reads there, the knowledge store, and the operator's packs and Codex pin.
    :done — sets the run's status and reads nothing."
-  #{:plan :verify :review :done})
+  #{:explore :plan :verify :review :done})
 
 (def ^{:stratum 0} capsule-safe-gates
   "The gates a governed run's phase may carry, each traced as checking the

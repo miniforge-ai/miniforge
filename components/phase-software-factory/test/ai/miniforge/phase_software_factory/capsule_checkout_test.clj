@@ -22,7 +22,10 @@
   (:require
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.capsule-checkout :as sut]
+   [ai.miniforge.phase-software-factory.explore :as explore]
+   [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.release-state :as release-state]
    [ai.miniforge.phase-software-factory.review :as review]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
@@ -241,6 +244,52 @@
         (is (false? @invoked))
         (is (false? (:success result)))
         (is (re-find #"missing\.clj" (get-in result [:error :message])))))))
+
+(deftest ^{:stratum 2} test-files-in-scope-are-loaded-from-the-capsule-checkout
+  (with-checkouts
+    (fn [host capsule]
+      (let [calls  (atom [])
+            target (sut/capsule-target (governed-ctx host capsule calls) host)
+            entry  (fn [path content] {:path path :content content :truncated? false :lines 1})]
+        (write! capsule {"src/long.clj" "1\n2\n3"})
+        (testing "given paths in and out of the checkout → only the capsule's files inside it, others left out"
+          (is (= [(entry "src/a.clj" "edited") (entry "src/new.clj" "created")]
+                 (sut/load-files-in-scope target ["src/a.clj" "missing.clj" "src/out.clj" "../x.clj"
+                                                  "/etc/hosts" "src/new.clj"] {}))))
+        (testing "given limits → at most :max-files paths read, each cut to :max-lines-per-file"
+          (reset! calls [])
+          (is (= [{:path "src/long.clj" :content "1\n2" :truncated? true :lines 2}]
+                 (sut/load-files-in-scope target ["src/long.clj" "src/a.clj"] {:max-files 1 :max-lines-per-file 2})))
+          (is (= 1 (count @calls))))))))
+
+(deftest ^{:stratum 2} test-a-governed-explore-and-implement-load-files-in-scope-from-the-capsule
+  (with-checkouts
+    (fn [host capsule]
+      (let [ctx      (assoc (governed-ctx host capsule (atom []))
+                            :execution/input {:files-in-scope ["src/a.clj" "src/out.clj"] :worktree-path host})
+            explored #(with-redefs [phase/enter-context (fn [& args] (last args))]
+                        (mapv (juxt :path :content) (get-in (explore/enter-explore %) [:output :exploration/files])))
+            existing #(mapv (juxt :path :content)
+                            (#'impl-context/resolve-existing-files % {:existing-files [{:path "src/a.clj" :content "pack"}]}
+                                                                   host ["src/a.clj" "src/out.clj"]))]
+        (testing "given a governed run → the capsule's file; the input's host path, the pack and the link out unread"
+          (is (= [["src/a.clj" "edited"]] (explored ctx)))
+          (is (= [["src/a.clj" "edited"]] (existing ctx))))
+        (testing "given more paths than the limits → explore reads its configured :max-files, implement the default 25"
+          (let [calls (atom [])
+                ctx   (assoc ctx :execution/execute-fn (local-sh calls))
+                many  (mapv #(str "src/f" % ".clj") (range 30))]
+            (with-redefs [phase/enter-context (fn [& args] (last args))]
+              (explore/enter-explore (-> ctx
+                                         (assoc-in [:execution/input :files-in-scope] many)
+                                         (assoc :phase-config {:max-files 2 :max-lines-per-file 500}))))
+            (is (= 2 (count @calls)))
+            (reset! calls [])
+            (#'impl-context/resolve-existing-files ctx nil host many)
+            (is (= 25 (count @calls)))))
+        (testing "and a host run reads the host worktree and the pack, as before"
+          (is (= [["src/a.clj" "base"]] (explored (dissoc ctx :execution/mode))))
+          (is (= [["src/a.clj" "pack"]] (existing (dissoc ctx :execution/mode)))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
