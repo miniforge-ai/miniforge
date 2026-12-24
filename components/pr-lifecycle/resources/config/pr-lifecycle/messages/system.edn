@@ -105,6 +105,10 @@
   "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
   :fix/stage-head-unreadable
   "git cannot read the commit HEAD names"
+  :fix/index-uncompared
+  "git cannot compare the index with the commit HEAD names"
+  :fix/index-unfilled
+  "git cannot read the commit HEAD names into the index lock"
   :fix/tree-unwritable
   "git cannot refresh the staged index, write its tree or read the tree of the commit it was staged on: {error}"
   :fix/nothing-to-commit

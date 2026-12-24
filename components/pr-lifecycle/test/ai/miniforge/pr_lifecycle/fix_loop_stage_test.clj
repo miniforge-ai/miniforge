@@ -219,6 +219,32 @@
           (is (str/includes? (str (fix-stage/failure-text built)) refusal)))
         (finally (fs/delete-tree dir))))))
 
+(deftest ^{:stratum 2} a-commit-step-that-throws-returns-an-error-test
+  (let [dir   (repo-with-unrelated-change)
+        head  (git! dir "rev-parse" "HEAD")
+        lock  (str (fs/path dir ".git" "index.lock"))
+        files [{:path "a.txt" :action :modify}]]
+    (try
+      (spit (str (fs/path dir "a.txt")) "a2\n")
+      (doseq [[kind thrown] {"an exception" (Exception. "fake thrown error")
+                             "an ex-info"   (ex-info "fake thrown error" {})}]
+        (testing (str kind " while staging: an error, and the lock released")
+          (with-redefs [fix-stage/stage-file! (fn [& _] (throw thrown))]
+            (is (str/includes? (str (:error (fix-stage/stage-files! dir files))) "fake thrown error")))
+          (is (not (fs/exists? lock))))
+        (testing (str kind " while building the commit or moving HEAD: :commit-failed, and HEAD stays")
+          (let [staged (fix-stage/stage-files! dir files)
+                steps  (with-redefs [fix-stage/git-result (fn [& _] (throw thrown))]
+                         [(fix-stage/commit-tree! dir (System/getenv) staged "fix: a")
+                          (fix-stage/move-head! dir (System/getenv) {:commit-sha head :parent head})])]
+            (fix-stage/discard-index! staged)
+            (is (:lock staged))
+            (doseq [step steps]
+              (is (= :commit-failed (get-in step [:error :code])))
+              (is (str/includes? (str (fix-stage/failure-text step)) "fake thrown error")))
+            (is (= head (git! dir "rev-parse" "HEAD"))))))
+      (finally (fs/delete-tree dir)))))
+
 (deftest ^{:stratum 2} staging-builds-on-the-head-it-read-test
   (testing "HEAD names an empty tree from the index check until staging ends: the fix commit holds the head's files and the fix's, on the head"
     (let [dir (repo-with-unrelated-change)

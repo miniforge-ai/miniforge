@@ -49,10 +49,11 @@ loop built.
    when cleanup would change the fix loop's message: for an affected file name that is empty, ends in whitespace or
    holds a newline, or with `commit.cleanup=strip` and a `core.commentChar` that starts one of its lines, such as `-`
    for the lines that start with a dash, or `f` for its subject. A `MERGE_HEAD` in the git dir is not read, so the fix
-   commit is never a merge, and the merge state files (`MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`) stay for the operator;
-   `CHERRY_PICK_HEAD` and `REVERT_HEAD` are not read or removed either, so during a cherry-pick the author is the
-   configured one, where `git commit` takes the picked commit's. No `COMMIT_EDITMSG` is written, no `gc --auto` runs,
-   and the reflog entry reads `commit: fix loop`, not the subject.
+   commit is never a merge, and the merge state files (`MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`) and
+   `SQUASH_MSG`, which `git commit` removes, stay for the operator; `CHERRY_PICK_HEAD` and `REVERT_HEAD` are not read
+   or removed either, so during a cherry-pick the author is the configured one, where `git commit` takes the picked
+   commit's. No `COMMIT_EDITMSG` is written, no `gc --auto` runs, and the reflog entry reads `commit: fix loop`, not
+   the subject.
 4. The commit steps return dag results. Staging and the commit steps return a thrown exception, `ex-info` included, as
    an error, and one with no message (an interrupt) by its class (`fix-stage/error-text`), so `commit-fix` releases
    the lock or installs it as the index. An `Error` thrown while it holds the lock (out of memory, for example) leaves
@@ -89,16 +90,19 @@ loop built.
    parent; and HEAD names that commit while the commit is built: a fix that changes nothing is still refused.
    `the-commit-steps-name-git-s-own-error-test` also checks that a failed refresh fails the commit step with git's
    error. `a-merge-head-does-not-make-the-fix-a-merge-test` checks that `MERGE_HEAD` is still there after the fix.
+   `a-commit-step-that-throws-returns-an-error-test`: an exception, and an `ex-info`, thrown while staging gives an
+   error and releases the lock; thrown inside `commit-tree!` or `move-head!`, it gives `:commit-failed` with its
+   message, and HEAD stays.
 6. Under babashka, the 126 test namespaces of the components this stack touches (`pr-lifecycle`, `release-executor`,
-   `dag-executor`, `gate`, `cli`, `phase-software-factory` and `workflow`): 1643 tests, 7055 passing. The 3 failures
+   `dag-executor`, `gate`, `cli`, `phase-software-factory` and `workflow`): 1644 tests, 7071 passing. The 3 failures
    and 3 errors fail the same way on main under babashka:
    `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a `StackOverflowError` there, and four
    `gate.format-test` `repair-format-*` tests, one of which fails two assertions. On the JVM, the 8 test namespaces of
    the changed code (`fix-loop-head-test`, `fix-loop-stage-test`, `fix-loop-test`, `controller-test`,
    release-executor's `git-env-test`, `git-test` and `release-write-redaction-test`, and
-   `worktree-persist-commit-test`): 151 tests, 641 assertions, no failures or errors.
+   `worktree-persist-commit-test`): 152 tests, 657 assertions, no failures or errors.
 7. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), under
-   babashka, all 23 killed: HEAD moved without its old value (RC2); a fix that changes nothing committed (RC3); the
+   babashka, all 27 killed: HEAD moved without its old value (RC2); a fix that changes nothing committed (RC3); the
    fix commit not signed under `commit.gpgSign` (RC4); a failed HEAD move ignored (RC5); an unreadable
    `commit.gpgSign` ignored (GS1); the parent read from HEAD when the commit is built, not at staging (RC6);
    commit-tree's (E1) or update-ref's (E2) error dropped, or git's stderr not kept (E3); an exception with no message
@@ -107,8 +111,9 @@ loop built.
    (RT1); the lock not refreshed before its tree is written (RR1); the message recorded unredacted (RD1); a failed
    refresh ignored (RR2); the lock filled from HEAD as `read-tree` finds it (HS1), the index checked against HEAD
    (HS2), a fix that changes nothing compared with HEAD's tree (HS3), or staging returning HEAD as it ends (HS4), each
-   in place of the head read once; the push running hooks (H1); the branch pushed after a failed commit step (PB1); a
-   failed push reported as committed (PF1).
+   in place of the head read once; an exception (TH1) or an `ex-info` (TH2) thrown while staging keeping the lock, or
+   one thrown inside `commit-tree!` (TH3) or `move-head!` (TH4) read as success; the push running hooks (H1); the
+   branch pushed after a failed commit step (PB1); a failed push reported as committed (PF1).
 
 ## Deployment Plan
 
@@ -132,14 +137,15 @@ no `MERGE_HEAD` parent) and in the commit's message and author in the cases Chan
 The push still names the PR branch, as on main. A process that moves the branch after HEAD moves to the fix commit, or
 that rewrote a fix file before staging, changes what is pushed. So does one that rewrites the index lock file between
 staging and `write-tree`, which then builds the commit from its tree, as `git commit` did on main. PR 4b checks the
-commit, gates its own files again and pushes it by its id. HEAD is read when staging starts, after the gates. A
-process that moves HEAD between the session check and staging, and rewrites the index to match its commit, gets the
-fix commit built on its commit, with the fix's files on that commit's tree, and the branch pushed, as on main; PR 4b
-refuses a fix commit whose only parent is not the PR branch's tip on origin. The compare-and-swap checks the commit
-HEAD names, not which branch HEAD names: pointed at another branch at the same commit, or detached, HEAD takes the fix
-commit there and the PR branch is left alone, so the push by name sends whatever the PR branch names then, which a
-process can have moved, while `commit-fix` still returns the fix commit's id. That is main's exposure; PR 4b pushes
-the fix commit by its id.
+commit, gates its own files again and pushes it by its id.
+HEAD is read when staging starts, after the gates. A process that moves HEAD between the session check and staging
+to a commit whose tree matches the index, or that also rewrites the index to match its commit, gets the fix commit
+built on its commit, with the fix's files on that commit's tree, and the branch pushed, as on main;
+PR 4b refuses a fix commit whose only parent is not the PR branch's tip on origin. The compare-and-swap checks the
+commit HEAD names, not which branch HEAD names: pointed at another branch at the same commit, or detached, HEAD takes
+the fix commit there and the PR branch is left alone, so the push by name sends whatever the PR branch names then,
+which a process can have moved, while `commit-fix` still returns the fix commit's id. That is main's exposure; PR 4b
+pushes the fix commit by its id.
 
 Staging and the commit read objects through replace refs, as on main. A replace ref on HEAD changes the tree staging
 starts from (`read-tree`) as well as the tree the nothing-to-commit check compares against, so a process that writes
@@ -154,18 +160,18 @@ ran for `git add` and `git commit` on main; PR 4c turns it off for the fix path.
 the branch, as main's `git add`, `git commit` and push ran them. A clean filter the configuration defines runs at `git
 add` and at the refresh, for each file whose stat data `read-tree` cleared, as `git commit`'s refresh ran it, and
 wherever git writes the index (`git add`, the refresh, `write-tree`) for an entry still racily clean, and `commit-tree
--S` runs the configured `gpg.program`, as `git commit` did. PR 4c refuses the push while the repository's config
+-S` runs the configured signing program (`gpg.program`, or `gpg.ssh.program` and `gpg.ssh.defaultKeyCommand` with
+`gpg.format=ssh`, or `gpg.x509.program`), as `git commit` did. PR 4c refuses the push while the repository's config
 defines a hook, PR 7b (`fix/pr-fix-config-guard-gates`) compares the config before staging and the commit, and PR 8
 (`fix/pr-fix-config-approval`) has an operator approve it before the fix loop runs.
 
 `fix-stage/stage-files!` and `fix-stage/install-index!` keep main's results, `{:error msg}` and a message or nil; the
-commit steps this PR adds return dag results. No test throws an `ex-info` inside a step that holds the index lock, or
-an exception with no message in `install-index!`, and none checks that git's error in a failed commit step is
-redacted. An interrupt during a commit step's git call is taken as a failed step, and the loop goes on to its next
-attempt with the interrupt flag cleared, as on main. The interrupt stops the wait, not git: a `write-tree` or refresh
-still running can leave `index.lock` behind after the lock is released, so the next attempt stops at the lock, and an
-`update-ref` still running can move HEAD to the fix commit after the step failed, so the next attempt stops as
-`:fix-head-moved`.
+commit steps this PR adds return dag results. No test throws inside `install-index!`, and none checks that git's error
+in a failed commit step is redacted. An interrupt during a commit step's git call is taken as a failed step, and the
+loop goes on to its next attempt with the interrupt flag cleared, as on main. The interrupt stops the wait, not git: a
+`write-tree` or refresh still running can leave `index.lock` behind after the lock is released, so the next attempt
+stops at the lock, and an `update-ref` still running can move HEAD to the fix commit after the step failed, so the
+next attempt stops as `:fix-head-moved`.
 
 ## Related Issues/PRs
 
@@ -191,7 +197,8 @@ the split.
 8. PR 4, `fix/pr-fix-commit-tree`: the fix commit built with commit-tree, and HEAD moved to it by compare-and-swap
    (this PR).
 9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id.
-10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; host-side git refuses ext.
+10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
+    refuses ext.
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id.
 12. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
 13. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
@@ -215,6 +222,8 @@ the split.
   commit` refreshes the index. `commit-tree-commits-a-file-rewritten-as-the-index-was-written-test` and
   `commit-tree-records-the-message-redacted-test` call `fix-stage/commit-tree!`, which main lacks. These two and the
   `git diff-files` check hold the commit steps to what `git commit` did (mutants RT1, RD1 and RR1).
-  `staging-builds-on-the-head-it-read-test` also calls `commit-tree!`, and pins the single HEAD read (HS1 to HS4)
+  `staging-builds-on-the-head-it-read-test` also calls `commit-tree!`, and pins the single HEAD read (HS1 to HS4).
+  `a-commit-step-that-throws-returns-an-error-test`'s staging checks pass on main, which also releases the lock on a
+  thrown exception; its checks of `commit-tree!` and `move-head!`, which main lacks, stand on mutants TH3 and TH4
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
 - [ ] Copilot review comments answered

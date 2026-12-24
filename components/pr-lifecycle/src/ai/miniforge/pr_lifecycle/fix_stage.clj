@@ -217,13 +217,13 @@
                             " its own files and will not include or discard them")
 
                        (not (zero? diff))
-                       "git cannot compare the index with HEAD"
+                       (messages/system-t :fix/index-uncompared)
 
                        :else
                        (do (io/copy (io/file index) (io/file lock))
                            (if (zero? (git-exit worktree-path environment lock ["read-tree" head]))
                              (some #(stage-file! worktree-path environment lock %) files)
-                             "git cannot read HEAD into the index lock")))]
+                             (messages/system-t :fix/index-unfilled))))]
            (if error
              (do (discard-index! paths)
                  {:error error})
