@@ -34,7 +34,8 @@ A change to the format gate cannot be committed until the file fits the layer bu
 4. `gate.format` keeps `formattable-file?`, `format-single-file`, `check-format`, `repair-format`, the
    `get-gate :format` method and the registration, calling the three namespaces. 3 layers.
 5. A function another namespace now calls is public (`defn`); the rest stay private. Each function's body,
-   docstring and comments are as they were, apart from namespace prefixes on the calls that moved.
+   docstring and comments are as they were, apart from namespace prefixes on the calls that moved. Each new
+   namespace ends with an empty Rich Comment block.
 
 ## Behavior Changes
 
@@ -43,15 +44,17 @@ registers the same way.
 
 ## Known Limits
 
-1. The three new namespaces add public functions. Only `gate.format` calls them; the gate's interface does not
-   expose them.
+1. The three new namespaces add public functions. Only `gate.format` and `gate.format.file-write` call them; the
+   gate's interface does not expose them.
 
 ## Testing Plan
 
 ### Checks
 
-1. Each moved function's text was compared with the original by script. After removing namespace prefixes, the
-   `defn`/`defn-` choice and the stratum tag, all 19 forms match, and none is added or missing.
+1. Each moved form's text was compared with the original by script. After removing namespace prefixes, the
+   `defn`/`defn-` choice and the stratum tag, all 20 top-level forms after `ns` match (18 functions, the
+   `get-gate :format` method and the `register-gate!` call), and none is added or missing. A fresh reviewer's
+   own script agreed.
 2. `bb lint:stratum-files` passes for all four files; `clj-kondo` reports no errors or warnings.
 3. On the JVM, `gate.format-test` and `gate.interface-test`: 35 tests, 93 assertions, 0 failures.
 4. Under babashka, the same namespaces fail the same 4 repair tests on this branch as on main; CI runs them on the

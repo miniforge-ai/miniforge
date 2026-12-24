@@ -43,6 +43,7 @@
   (some #(file-matches-format-pattern? file-path %)
         (get-in tool [:tool/config :lsp/file-patterns] [])))
 
+;; File formatting via LSP
 (defn ^{:stratum 1} get-or-create-tool-registry
   "Get an injected tool registry from context, or create one."
   [ctx]
