@@ -59,6 +59,9 @@ reviewer keeps its time ceiling; neither depends on this poll.
   six of its ten tests that read `:execution/meta-coordinator`,
   `:execution/streaming-activity` or `:execution/files-written` from the run
   result, with the helpers only they used. The other four pass unchanged.
+  One of the six, `test-meta-monitoring-with-callbacks`, also checked that
+  phase callbacks fire; `run-pipeline-callbacks-test` in `runner_test` still
+  does.
 - `projects/miniforge/e2e/.../workflow/meta_agent_e2e_test.clj` is deleted.
   Two of its four tests read `:execution/meta-coordinator`; a third reads it
   behind `when-let`, so its meta-agent assertions would be skipped. The
@@ -77,11 +80,24 @@ reviewer keeps its time ceiling; neither depends on this poll.
 
 ## Testing plan
 
-- The workflow component's full test suite passes.
-- `cancel-reaches-llm-test` in `projects/miniforge` passes: a stop still
-  reaches an LLM call in flight through `execute-cancellable`.
-- `bb test:integration` passes, including the four remaining
-  `meta-agent-test` tests.
+Run as root in a Linux container:
+
+- Workflow component suite: 1232 tests, 1 failure. The failure is
+  `an-unreadable-owners-directory-is-not-no-owner-test`, which also fails as
+  root on main, because root ignores the directory permissions the test sets.
+  A separate change fixes that test.
+- `bb test:integration`: 1090 tests, 29 failures, all in five namespaces this
+  change does not touch. Those five were run again with nothing else running,
+  on this branch and on its base:
+  - `initial-attempt-integration-test` and `run-authority-safety-test` pass on
+    the branch. In the first run, the file-durability worker missed its
+    startup deadline while another test JVM was running.
+  - `stop-tree-integration-test`, `environment-deadline-integration-test` and
+    `agent-process-exit-integration-test` fail on both: 10 failures on the
+    branch and 11 on the base, all in process-stop timing tests.
+- In the same integration run, the four remaining `meta-agent-test` tests and
+  `cancel-reaches-llm-test` pass. The latter shows that a stop still reaches an
+  LLM call in flight through `execute-cancellable`.
 
 ## Deployment plan
 
