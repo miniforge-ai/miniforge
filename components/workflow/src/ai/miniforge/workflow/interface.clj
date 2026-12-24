@@ -321,6 +321,13 @@
    [workflow-run-id events-dir]."
   checkpoint-gc/run-checkpoint-root)
 
+(def ^{:stratum 0} with-run-owner
+  "`(f)` while holding run `run-id`'s owner lock under `checkpoint-root`,
+   the lock run-pipeline holds for the run's lifetime. When the lock is
+   busy or cannot be taken, `f` does not run and the lock's anomaly is
+   thrown. Args: [checkpoint-root run-id f]."
+  run-owner-lock/with-run-owner)
+
 (def ^{:stratum 0} run-owner-busy?
   "True when `x` is the anomaly run-pipeline throws because another process
    holds the run's owner lock: the run is live elsewhere."

@@ -86,7 +86,7 @@
 (deftest ^{:stratum 0} finish-spec-on-throw-non-work-spec-is-noop-test
   (testing "finish-spec-on-throw! is a no-op for non-work-spec provenance, returns nil"
     (let [provenance {:source-file "/tmp/not-a-work-spec.edn"}]
-      (is (nil? (kanban/finish-spec-on-throw! provenance "exec-200" nil))
+      (is (nil? (kanban/finish-spec-on-throw! provenance {:run-id "exec-200" :checkpoint-root "/nonexistent-root"}))
           "returns nil for non-work spec"))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -158,28 +158,29 @@
           provenance {:source-file spec-path}]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          ;; workflow-id nil → (when workflow-id ...) guard prevents record-spec-path! from being reached
-          (kanban/finish-spec-on-throw! updated nil nil)
+          ;; No owner: only the file moves, and record-spec-path! is never reached.
+          (kanban/finish-spec-on-throw! updated nil)
           (is (fs/exists? (str *test-dir* "/work/failed/throw.spec.edn"))
               "spec file lands in work/failed/")
           (is (not (fs/exists? (:source-file updated)))
               "spec file is absent from work/in-progress/"))))))
 
 (deftest ^{:stratum 2} finish-spec-on-throw-repoints-manifest-test
-  (testing "thrown run calls record-spec-path! with workflow-id, absolute path, and the run's options"
+  (testing "thrown run calls record-spec-path! with the owned id, absolute path, and the pinned root"
     (let [spec-path (create-work-spec! "manifest-throw.spec.edn")
           provenance {:source-file spec-path}
           recorded (atom nil)]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))]
-            (kanban/finish-spec-on-throw! updated "exec-100" {:checkpoint/root "/tmp/checkpoints" :quiet true}))
+          (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))
+                        workflow/with-run-owner (fn [_root _id f] (f))]
+            (kanban/finish-spec-on-throw! updated {:run-id "exec-100" :checkpoint-root "/tmp/checkpoints"}))
           (is (= "exec-100" (first @recorded))
               "workflow-id passed to record-spec-path!")
           (is (str/ends-with? (second @recorded) "work/failed/manifest-throw.spec.edn")
               "absolute failed path passed to record-spec-path!")
-          (is (= {:checkpoint/root "/tmp/checkpoints" :quiet true} (nth @recorded 2))
-              "the run's options passed to record-spec-path!, which resolves the root from them"))))))
+          (is (= {:checkpoint/root "/tmp/checkpoints"} (nth @recorded 2))
+              "the pinned root passed to record-spec-path!"))))))
 
 (deftest ^{:stratum 2} finish-spec-on-throw-no-manifest-moves-to-failed-test
   (testing "thrown run still moves to failed when record-spec-path! returns nil (no manifest)"
@@ -188,9 +189,10 @@
           err (java.io.StringWriter.)]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
-          (with-redefs [workflow/record-spec-path! (fn [& _] nil)]
+          (with-redefs [workflow/record-spec-path! (fn [& _] nil)
+                        workflow/with-run-owner (fn [_root _id f] (f))]
             (binding [*err* err]
-              (kanban/finish-spec-on-throw! updated "exec-no-manifest" nil)))
+              (kanban/finish-spec-on-throw! updated {:run-id "exec-no-manifest" :checkpoint-root "/tmp/checkpoints"})))
           (is (fs/exists? (str *test-dir* "/work/failed/no-manifest-throw.spec.edn"))
               "spec moves to failed even when no manifest exists")
           (is (str/blank? (str err))
@@ -204,9 +206,10 @@
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
           (with-redefs [workflow/record-spec-path! (fn [& _]
-                                                     (anomaly/anomaly :fault "lock busy" {}))]
+                                                     (anomaly/anomaly :fault "lock busy" {}))
+                        workflow/with-run-owner (fn [_root _id f] (f))]
             (binding [*err* err]
-              (is (nil? (kanban/finish-spec-on-throw! updated "exec-repoint-fail" nil))
+              (is (nil? (kanban/finish-spec-on-throw! updated {:run-id "exec-repoint-fail" :checkpoint-root "/tmp/checkpoints"}))
                   "returns nil when repoint returns an anomaly")))
           (is (fs/exists? (str *test-dir* "/work/failed/repoint-fail.spec.edn"))
               "spec file landed in work/failed/ despite repoint failure")
@@ -223,9 +226,28 @@
           ;; Force fs/move to throw, simulating a disk or permission failure.
           (with-redefs [fs/move (fn [& _] (throw (java.io.IOException. "disk full")))]
             (binding [*err* err]
-              (is (nil? (kanban/finish-spec-on-throw! updated nil nil))
+              (is (nil? (kanban/finish-spec-on-throw! updated nil))
                   "returns nil on move failure"))))
         (is (pos? (count (str err)))
             "something was printed to stderr")))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-leaves-a-retrys-spec-alone-test
+  (testing "a retry holds the run's owner lock again: nothing moves, and the refusal is warned about"
+    (let [spec-path (create-work-spec! "retry-owned.spec.edn")
+          provenance {:source-file spec-path}
+          err (java.io.StringWriter.)
+          run-id (str (random-uuid))
+          repointed (atom false)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)
+              root (str *test-dir* "/checkpoints")]
+          (with-redefs [workflow/record-spec-path! (fn [& _] (reset! repointed true) nil)]
+            (workflow/with-run-owner root run-id
+              (fn []
+                (binding [*err* err]
+                  (kanban/finish-spec-on-throw! updated {:run-id run-id :checkpoint-root root})))))
+          (is (fs/exists? (:source-file updated)) "the spec stays where the retry runs it")
+          (is (not @repointed) "the retry's manifest is not repointed")
+          (is (str/includes? (str err) run-id) "the warning names the run the retry holds"))))))
 
 (use-fixtures :each with-temp-work-dir)

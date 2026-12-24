@@ -135,32 +135,39 @@
    own exception. Not for an interrupted run: that is a cancellation, whose
    spec stays where it is, as `finish-spec!` leaves a cancelled run's.
 
-   - `provenance`  — the run's spec provenance, as `start-spec!` returned it.
-   - `workflow-id` — the id the pipeline held the owner lock for and
-                     checkpointed under, or nil when it held none: a
-                     manifest under the id it asked for is then another
-                     run's, so only the file moves.
-   - `run-opts`    — options `record-spec-path!` resolves the checkpoint
-                     root from: the runner passes the root the pipeline
-                     pinned as `:checkpoint/root`.
+   - `provenance` — the run's spec provenance, as `start-spec!` returned it.
+   - `owner`      — `{:run-id :checkpoint-root}`: the id the pipeline held
+                    the owner lock for and the root it pinned, or nil when
+                    it held none. A manifest under the id it asked for is
+                    then another run's, so only the file moves.
+
+   With an owner, the move and the repoint run under the run's owner lock,
+   taken again: the pipeline released it when it threw, and a retry that
+   claimed the id since owns the spec and the manifest. A lock that is busy
+   or cannot be taken leaves both alone and is warned about on stderr.
 
    A spec not under work/ is not moved. A run with no manifest only moves the
    file (`record-spec-path!` returns nil); a manifest that could not be
    updated is warned about on stderr, as `finish-spec!` does. A failure to
    move the spec is also warned about on stderr; an interrupt during it is
    kept on the thread."
-  [provenance workflow-id run-opts]
+  [provenance {:keys [run-id checkpoint-root] :as owner}]
   (try+
-    (when-let [new-path (move-spec! provenance :failed)]
-      (when workflow-id
-        (let [recorded (workflow/record-spec-path! workflow-id
-                                                   (str (fs/absolutize new-path))
-                                                   (or run-opts {}))]
-          (when (anomaly/anomaly? recorded)
-            (binding [*out* *err*]
-              (println (messages/t :workflow-runner/spec-path-not-recorded
-                                   {:path (str new-path) :error (:anomaly/message recorded)}))))))
-      nil)
+    (when (work-spec? provenance)
+      (let [finish! (fn []
+                      (when-let [new-path (move-spec! provenance :failed)]
+                        (when owner
+                          (let [recorded (workflow/record-spec-path! run-id
+                                                                     (str (fs/absolutize new-path))
+                                                                     {:checkpoint/root checkpoint-root})]
+                            (when (anomaly/anomaly? recorded)
+                              (binding [*out* *err*]
+                                (println (messages/t :workflow-runner/spec-path-not-recorded
+                                                     {:path (str new-path) :error (:anomaly/message recorded)}))))))))]
+        (if owner
+          (workflow/with-run-owner checkpoint-root run-id finish!)
+          (finish!))))
+    nil
     (catch InterruptedException ie
       (.interrupt (Thread/currentThread))
       (binding [*out* *err*]
@@ -170,5 +177,6 @@
     (catch Object _
       (binding [*out* *err*]
         (println (messages/t :workflow-runner/finish-spec-on-throw-failed
-                             {:error (ex-message (:throwable &throw-context))})))
+                             {:error (or (:anomaly/message (:object &throw-context))
+                                         (ex-message (:throwable &throw-context)))})))
       nil)))

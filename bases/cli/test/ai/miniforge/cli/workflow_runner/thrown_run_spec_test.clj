@@ -31,6 +31,7 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
+   [ai.miniforge.workflow.interface :as workflow]
    [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -157,6 +158,27 @@
                   "the manifest under the pinned root follows the spec")
               (is (= "other.spec.edn" (:workflow/spec-path (read-string (slurp other))))
                   "the manifest under the alias's current target is left alone"))))))))
+
+(deftest ^{:stratum 1} a-retry-that-claimed-the-run-keeps-its-spec-and-manifest-test
+  (testing "the pipeline owned the run, released it when it threw, and a retry claimed it before cleanup"
+    (with-work-spec
+      (fn [root spec]
+        (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
+          (let [run-id (random-uuid)
+                manifest (write-manifest! (str checkpoints) run-id "retry.spec.edn")
+                run-pipeline (fn [_workflow _input opts]
+                               ((:on-run-owned opts) (:workflow-id opts) (str checkpoints))
+                               (throw (ex-info "boom" {})))
+                ;; The retry holds the lock from before the cleanup runs to after it.
+                out (workflow/with-run-owner (str checkpoints) run-id
+                      #(run-spec-at! run-pipeline spec
+                                     {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
+                                                                   :workflow-id run-id}}
+                                     {}))]
+            (is (some? (:thrown out)) "the run's own exception reaches the caller")
+            (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays")
+            (is (= "retry.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
+                "the retry's manifest still names its spec")))))))
 
 (deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-spec-and-manifest-alone-test
   (testing "another process holds the run id's owner lock, so the start is refused and the spec stays"

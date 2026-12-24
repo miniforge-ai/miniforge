@@ -340,10 +340,10 @@
                          ;; a returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
                            (when-not (workflow/run-owner-busy? thrown)
-                             (let [{:keys [run-id root]} @owned]
-                               (spec-kanban/finish-spec-on-throw! provenance
-                                                                   (some-> run-id str)
-                                                                   {:checkpoint/root root})))
+                             (spec-kanban/finish-spec-on-throw!
+                              provenance
+                              (when-let [{:keys [run-id root]} @owned]
+                                {:run-id (str run-id) :checkpoint-root root})))
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))
               status (workflow/run-outcome result)]
