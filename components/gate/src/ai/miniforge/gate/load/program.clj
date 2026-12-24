@@ -179,8 +179,10 @@
    registered as loaded, so a later require skips the declared
    namespace's own file, and loading that file into the reused namespace
    keeps the vars the misnamed file defined. The name a written file that
-   goes last declares does not count when that file registered it: the
-   file is not the one the name resolves to. The files load in a thread
+   goes last declares does not count when that file registered it and
+   no loaded namespace's ns form loads that name: the file is not the
+   one the name resolves to, and a require of the name would load that
+   one. The files load in a thread
    that rebinds the vars clojure.main binds, so a file can set! one as in
    clojure.main's own thread. What they print to stdout, through *out* or System/out, is
    discarded: the report the gate reads, printed
@@ -298,7 +300,8 @@
                             (if (= more found) found (recur more))))))
          unloaded-misnamed (atom {})
          unload (fn [libs own]
-                  (swap! unloaded-misnamed merge (misnamed (remove #{own} (filter (loaded-libs) libs))))
+                  (let [exempt (if (= #{own} (set libs)) #{own} #{})]
+                    (swap! unloaded-misnamed merge (misnamed (remove exempt (filter (loaded-libs) libs)))))
                   (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib)) libs))
          clear (fn [path own]
                  (let [ns-sym (second (ns-form path))]

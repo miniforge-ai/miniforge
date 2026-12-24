@@ -67,7 +67,7 @@ of the required namespace, reports a call to a var that namespace lacks as
 a warning (`Unresolved var: dep/absent`), and the declared clj-kondo lint
 denies on errors only.
 
-This PR is 1478 reportable lines, over the 600-line budget; the override
+This PR is 1494 reportable lines, over the 600-line budget; the override
 and its rationale are in the PR description.
 
 ## Changes in Detail
@@ -156,8 +156,11 @@ and its rationale are in the PR description.
   program, as by a classpath `user.clj`, one that already has a
   namespace, which an `:as-alias` creates empty, and one unloaded since,
   which is checked as it is unloaded. The name a written file that goes
-  last declares does not count when that file registered it, since the
-  file is not the one the name resolves to. The declared name is then
+  last declares does not count when that file registered it and no
+  loaded namespace's `ns` form loads that name, since the file is not
+  the one the name resolves to. A require of the name loads that one, as
+  when the written file's `ns` form requires a namespace that requires
+  it before the `ns` form registers the name. The declared name is then
   registered as loaded, so a later `require` skips that namespace's own
   file, and `load-file` of that file reuses the namespace with the
   misnamed file's vars still in it. The program runs the loads in a future
@@ -413,7 +416,11 @@ and its rationale are in the PR description.
     written `src/demo/dep_shadow.cljc` declaring `demo.dep-shadow` goes
     last, whose load unloads the misnamed `demo.dep-shadow`; that `.cljc`
     alone, which nothing requires, passes. At the prior head the first
-    passed. Mutation checks: without checking names as they are unloaded,
+    passed. It fails, naming both, when that `.cljc` requires an
+    unwritten `demo.client` that requires `demo.dep-shadow`, which loads
+    the misnamed file before the `.cljc` registers the name, and a written
+    `demo.caller` `.cljc` then calls `absent` beside a loadable
+    `caller.clj`. At d9b3529a it passed. Mutation checks: without checking names as they are unloaded,
     the first passes; counting the `.cljc`'s own name, or an unloaded
     name that was not registered, the second fails. When
     `demo.dep`'s own file is written too, it loads into a fresh
