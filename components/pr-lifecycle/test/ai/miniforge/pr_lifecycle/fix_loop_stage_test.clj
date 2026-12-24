@@ -195,6 +195,24 @@
           (is (str/includes? (git! dir "cat-file" "commit" "HEAD") "\ngpgsig -----BEGIN PGP SIGNATURE-----")))
         (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
 
+(deftest ^{:stratum 2} commit-fix-runs-no-fsmonitor-the-config-names-test
+  (testing "with core.fsmonitor naming a program, the fix is committed and the program never runs"
+    (let [dir (repo-with-unrelated-change)
+          tmp (fs/create-temp-dir {:prefix "fix-loop-fsmonitor-"})
+          program (fs/path tmp "fsmonitor")
+          marker (fs/path tmp "fsmonitor-ran")]
+      (try
+        (spit (str program) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+        (fs/set-posix-file-permissions program "rwx------")
+        (git! dir "config" "core.fsmonitor" (str program))
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (not (fs/exists? marker)))
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
+
 (deftest ^{:stratum 2} the-commit-steps-name-git-s-own-error-test
   (testing "HEAD no longer names the fix commit's parent: move-head! fails with git's error, and HEAD stays"
     (let [dir (repo-with-unrelated-change)
