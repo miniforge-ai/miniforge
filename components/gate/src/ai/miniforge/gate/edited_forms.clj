@@ -143,6 +143,19 @@
         (recur (conj offsets (.end matcher)))
         offsets))))
 
+(defn- ^{:stratum 0} span-offset
+  "The offset at which SPAN, a form's span (`form-spans`), starts in the
+   content whose lines start at OFFSETS (`line-offsets`): its :start line
+   and :start-col column, both counted from 1."
+  [offsets {:keys [start start-col]}]
+  (+ (offsets (dec start)) (dec start-col)))
+
+(defn- ^{:stratum 0} replaced
+  "TEXT with each match of PATTERN replaced by REPLACEMENT, a
+   [pattern replacement] pair of `stratum-labels`."
+  [text [pattern replacement]]
+  (str/replace text pattern replacement))
+
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
   [path]
@@ -292,8 +305,7 @@
   (let [matcher (doto (re-matcher def-head content) (.region offset (count content)))]
     (if (.lookingAt matcher)
       (str (subs content 0 offset)
-           (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
-                   (.group matcher) stratum-labels)
+           (reduce replaced (.group matcher) stratum-labels)
            (subs content (.end matcher)))
       content)))
 
@@ -407,7 +419,7 @@
       content
       (let [offsets (line-offsets content)]
         (->> spans
-             (map (fn [{:keys [start start-col]}] (+ (offsets (dec start)) (dec start-col))))
+             (map (partial span-offset offsets))
              (sort >)
              (reduce unlabelled-at content))))))
 
