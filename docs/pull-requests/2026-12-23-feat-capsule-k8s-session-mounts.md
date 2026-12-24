@@ -175,6 +175,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    commits with the identity the script wrote (no `-c user.*`), and `claude --version` and
    `codex --version` exit 0. A second test runs the init container's command in the packaged default image
    (`alpine`, no git) as uid 1000: it exits 0. They never pull, and print SKIP for an image not present.
+   The image lookup runs under a 30 s deadline (`deadline-command/run!`), so a Podman that does not answer
+   makes them skip, not hang: checked with a stand-in `podman` that sleeps, which skipped all three images.
 
 ### Updated tests
 
@@ -277,12 +279,13 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 642/600 reportable lines. The PR was at 595 when the merge-gate review found a
+MINIFORGE_PR_BUDGET_OVERRIDE: 647/600 reportable lines. The PR was at 595 when the merge-gate review found a
 defect in its own workdir check: it read the container path with the host's file system rules, so on a
 Windows host every workdir, the default included, was refused. The 34-line fix changes code this PR adds and
 cannot land apart from it. It also moves the workdir check to `kubernetes-job-resources`, since
 `kubernetes.clj` would otherwise pass the three-layer limit (SL003). The review of that fix added 13 lines:
 the environment record takes the same normalized workdir as the Pod, and three tests close gaps it found.
+Copilot's review then noted that the Podman test's image lookup had no timeout; bounding it added 5.
 
 ## Deployment Plan
 

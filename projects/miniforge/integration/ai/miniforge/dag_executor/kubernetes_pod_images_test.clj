@@ -12,6 +12,8 @@
    [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -49,8 +51,11 @@
 (defn- ^{:stratum 0} task-container [spec]
   (some #(when (= "task" (:name %)) %) (get-in spec [:spec :template :spec :containers])))
 
-(defn- ^{:stratum 0} present? [executable image]
-  (zero? (:exit (shell/sh executable "image" "exists" image))))
+(defn- ^{:stratum 0} present?
+  "True when `image` is in Podman's local store. A Podman that does not
+   answer within 30 s counts as absent, so the test skips, not hangs."
+  [executable image]
+  (= 0 (:exit (command/run! (deadline/after-ms 30000) [executable "image" "exists" image]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
