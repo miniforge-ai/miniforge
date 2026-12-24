@@ -7,7 +7,6 @@
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.dag-resilience :as resilience]
             [ai.miniforge.workflow.execution :as exec]
-            [ai.miniforge.workflow.monitoring :as monitoring]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-environment :as env]
             [ai.miniforge.workflow.runner-events :as events]
@@ -96,11 +95,10 @@
    run keeps its outcome, and a run stopped by now is left for the caller
    to cancel: the check is skipped."
   [pipeline context callbacks control-state]
-  (let [stepped (-> (exec/execute-phase-step pipeline context callbacks
-                                           ctx/merge-metrics
-                                           ctx/transition-to-completed
-                                           ctx/transition-to-failed)
-                    (monitoring/clear-transient-state))
+  (let [stepped (exec/execute-phase-step pipeline context callbacks
+                                         ctx/merge-metrics
+                                         ctx/transition-to-completed
+                                         ctx/transition-to-failed)
         phase-context (->> (env/persist-workspace-at-phase-boundary! context stepped)
                            (env/track-unpersisted context stepped))
         ran (:execution/current-phase context)
