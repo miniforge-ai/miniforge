@@ -219,7 +219,7 @@
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
                     fix-head/unpushable-commits (constantly nil)
-                    fix-head/commit-files (constantly [])
+                    fix-head/commit-files (constantly {:files [] :base-texts {}})
                     fix/push-fix (fn [& _] (dag/ok {}))
                     fix/resolve-comment-thread
                     (fn [& args]
