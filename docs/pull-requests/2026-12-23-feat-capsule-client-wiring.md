@@ -117,10 +117,20 @@ was not read; other files Codex reads from HOME now start empty too.
 
 ## Known Limits
 
-1. The shipped task images have no `bb`. The policy hook (`bb miniforge hook-eval`) and the context MCP server
-   (`bb miniforge context-server`) cannot start in the capsule. The Claude hook has `"onFailure" "block"`, so
-   a governed Claude call's tool calls are blocked, and no agent has the context server. The image contract
-   PR, next, adds a fixed-path command for both. Governed mode stays opt-in until then.
+1. No image in `runtime/images.edn` starts the policy hook or the context MCP server. The capsule session
+   starts both as `bb miniforge ...` (`artifact-session`: `hook-eval`, `context-server`). Checked on 2026-12-23
+   against the local images:
+   1. `:default` `docker.io/library/alpine` has no `bb`.
+   2. `:minimal` `docker.io/miniforge/task-runner`
+      (`sha256:5fd897525cb64486c87a42a2633b721fd2f06c079ae99ef74066f30ff82c2a45`) has no `bb`.
+   3. `:clojure` `docker.io/miniforge/task-runner-clojure`
+      (`sha256:b0f682679b6eb018645456138c41eb8720f1917fd16a4803427bb8afa759eaef`) has `bb` but no `miniforge`
+      command, so `bb miniforge` fails with `File does not exist: miniforge`. Only a checkout whose own
+      `bb.edn` defines a `miniforge` task, as miniforge's does, could resolve it; that was not tried.
+
+   The Claude hook has `"onFailure" "block"`, so a governed Claude call's tool calls are blocked, and no agent
+   has the context server. The image contract PR, next, adds a fixed-path command for both. Governed mode stays
+   opt-in until then.
 2. HOME is new, so a git command the agent's CLI runs reads no global git config. On Kubernetes the identity the
    `git-config` init container writes (the Kubernetes capsule PR, open) is in the capsule's HOME, which
    miniforge's own git steps (`persist-workspace!`) use; a commit the agent makes itself has no identity there.
@@ -128,8 +138,10 @@ was not read; other files Codex reads from HOME now start empty too.
 3. The agent can still write the capsule's own HOME and `/tmp` by path. No later CLI reads them as its config,
    but miniforge's own steps in the capsule do run with that HOME, as before this PR.
 4. The capsule image needs `mktemp`. The image contract PR states this.
-5. No governed run was made end to end for this PR: with Known Limits 1 its Claude tool calls would be
-   blocked. The tests stub the executor's functions.
+5. Not validated on a real runtime: no governed run was made end to end for this PR, and none could pass,
+   with Known Limits 1 and 12. The tests stub the executor's functions. Nothing in this PR ran a capsule call
+   through the OCI or Kubernetes executor; the measurements in #3267 ran the image with `podman run` and
+   `podman exec` directly.
 6. In an image without `setsid`, the in-capsule supervisor tracks only the command it starts, here the wrapper
    shell, which no longer `exec`s the CLI: a stop reaches the wrapper, and the CLI runs on until the capsule is
    released. The shipped images and `alpine` have `setsid`; the image contract PR states it as required.
@@ -159,7 +171,8 @@ was not read; other files Codex reads from HOME now start empty too.
     6. The policy-pack gates (`:policy-verify`, `:policy-review`) rehydrate a paths-only implement artifact from
        the host worktree (`policy-pack.artifact/policy-artifact`), so they would judge the base.
     7. The stale-references gate runs its git in the host worktree.
-    8. The format gate reads and rewrites files in the host worktree.
+    8. The format gate reads its tool configs from the host worktree's `.miniforge/tools`, which holds the base.
+       Its repair, which rewrites files there, has no caller.
     Others are refused without a full trace: pr-monitor and observe, the compliance scanner's phases (its
     execute phase applies fixes in the host worktree, commits there and opens pull requests from it), the
     deployment, security-compliance and opsv phases, and the gates `:tests-pass` (and its alias `:test`),
@@ -174,6 +187,16 @@ was not read; other files Codex reads from HOME now start empty too.
     exist in the capsule. Linux refuses any one argv string over 128 KiB, and `backends.edn` notes the
     reviewer's system prompt runs past 200 KB (not measured for this PR), so such a call fails to start. The
     next PR copies the system prompt into the capsule as the user prompt already is.
+12. A governed agent CLI gets no provider credential, so a governed Claude or Codex call stops at its CLI's
+    login check (`Not logged in` for Claude, seen with the `:minimal` image and no credential). The runner's
+    `acquire-execution-environment!` gives the OCI capsule only `:repo-url`, `:branch` and `:repo-path`.
+    `build-launch-plan` keeps the agent's credential variables (`agent-credential-names`,
+    `llm/backend-credential-env`) only from the env config's `:env`, which the runner does not set. Each call's
+    HOME is new, with no login state. On main a governed run's agent call is refused before its CLI starts
+    (#2847), so no governed call authenticated there either. How a credential enters the capsule is not
+    settled: N11 §8.1 injects `ANTHROPIC_API_KEY` as an env var for the capsule's lifetime, N11-delta-2 (draft)
+    has an egress proxy substitute opaque tokens for every credential, and the capsule's network is not
+    restricted today (no `:network-profile`).
 
 ## Testing Plan
 
