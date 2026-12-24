@@ -47,7 +47,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} the-publication-directory-passes-every-check-test
+(deftest ^{:stratum 2} the-publication-directory-passes-each-check-it-can-run-test
   (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "publication-conformance" (into-array FileAttribute []))))]
     (try
       (let [results (artifact/run-publication-conformance {:make-target #(directory-target root)})]
