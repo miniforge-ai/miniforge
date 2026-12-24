@@ -36,6 +36,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
+   [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -370,17 +371,31 @@
    name, whatever a local ref, a replace ref, a graft, the commit-graph
    file or a pack bitmap says by then (`release/push-commit!`). It is a
    plain push: git refuses it unless it fast-forwards the remote branch.
+   Git reads a store of its own (`fix-head/write-store!`) holding only
+   `objects` ([type id], `fix-head/commit-files`' :objects), each read
+   and checked again as it is copied there, with commit `base` listed as
+   shallow: nothing from the repository's own store and no parent of
+   base, so a forged object there cannot reach the push. A push that
+   needs an object the store lacks fails, as does one onto a remote
+   branch moved off base. The store is deleted afterwards.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
    or :interrupted?): it may have reached origin, and after an interrupt
    git may still be running."
-  [worktree-path sha branch]
-  (let [push-result (release/push-commit! worktree-path sha branch nil
-                                          git-dir/hooks-disabled-args)]
-    (if (schema/succeeded? push-result)
-      (dag/ok {:commit-sha sha :branch branch})
-      (dag/err :push-failed (:error push-result)
-               {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))}))))
+  [worktree-path git-env sha base branch objects]
+  (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
+                  (catch Exception _ nil))]
+    (try+
+     (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env base objects))]
+       (let [push-result (release/push-commit! worktree-path sha branch nil
+                                               git-dir/hooks-disabled-args store)]
+         (if (schema/succeeded? push-result)
+           (dag/ok {:commit-sha sha :branch branch})
+           (dag/err :push-failed (:error push-result)
+                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
+       (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
+     (finally (when dir
+                (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -623,7 +638,7 @@
                       found-commits (some->> found (str/join ", "))
                       recheck-error (fix-stage/failure-text recheck)
                       push-result (when (and changes (dag/ok? recheck))
-                                    (push-fix worktree-path commit-sha branch))
+                                    (push-fix worktree-path git-env commit-sha base branch (:objects changes)))
                       push-unknown? (get-in push-result [:error :data :outcome-unknown?] false)]
                   (cond
                     (not (dag/ok? commit-result))

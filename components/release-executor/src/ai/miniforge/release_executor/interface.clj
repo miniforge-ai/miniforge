@@ -124,11 +124,13 @@
 (def ^{:stratum 0} push-commit!
   "Push a commit, by its full id, to a remote branch as a fast-forward,
    with what an id names pinned (`pinned-object-args`), no pre-push hook,
-   push signing, tags or submodules. Refused while the repository's own
-   config sets a hook key, or when git cannot list that config: the
-   listing fails, is interrupted, or runs past
+   push signing, tags or submodules, reading objects only from `store`'s
+   :objects directory and parents only down to the commits its :shallow
+   file lists. Refused while the repository's own config sets a hook key,
+   or when git cannot list that config: the listing fails, is
+   interrupted, or runs past
    `ai.miniforge.release-executor.git/config-list-timeout-ms`.
-   Args: [worktree-path sha branch github-token git-args].
+   Args: [worktree-path sha branch github-token git-args store].
    Returns {:success? bool :error string}"
   git/push-commit!)
 
