@@ -106,6 +106,24 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
+(def ^{:stratum 0} pinned-object-args
+  "Global git options under which git reads the object stored under an
+   id, not a replacement, and a walk from it reaches only the parents its
+   commits record: replace refs (`refs/replace/`), the commit-graph file
+   (which also records each commit's root tree) and pack bitmaps off, and
+   git's grafts-deprecation advice off, which git prints whenever it reads
+   a graft file, /dev/null included. Used with `pinned-object-env` for the
+   fix's push and the fix loop's object reads, so both see one set of
+   objects. `cat-file` and `pack-objects` do not check stored content
+   against its id."
+  ["--no-replace-objects" "-c" "core.commitGraph=false" "-c" "pack.useBitmaps=false"
+   "-c" "advice.graftFileDeprecated=false"])
+
+(def ^{:stratum 0} pinned-object-env
+  "The environment half of `pinned-object-args`: GIT_GRAFT_FILE=/dev/null,
+   so `.git/info/grafts` gives no commit another parent."
+  {"GIT_GRAFT_FILE" "/dev/null"})
+
 (defn- ^{:stratum 0} commit-refspec
   "Refspec pushing commit `sha` to the remote branch `branch`. Git
    matches a push source against local ref names before it reads it as an
@@ -305,6 +323,25 @@
       (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
       :else (result/shell-failure (str "Failed to check out branch: " (get checkout :err ""))
                                   {:branch nil}))))
+
+(defn- ^{:stratum 0} repository-hook-keys
+  "The keys in `git config --list --show-scope --name-only -z` output
+   `out` that set up a hook in the repository's own config: the local and
+   worktree scopes, files they include counted, which a process that
+   writes the repository can change, unlike the user's global or system
+   config or the command line. A hook is defined (git 2.54 and later) by
+   hook.<name>.command, its program, and hook.<name>.event, the events it
+   runs on; hook.<name>.enabled can turn one back on, and the nameless
+   hook.command and hook.event count too. core.hooksPath does not turn
+   these off."
+  [out]
+  (let [repository-scopes #{"local" "worktree"}
+        hook-key          #"(?s)hook\.(?:.*\.)?(?:command|event|enabled)"]
+    (into []
+          (comp (filter (comp repository-scopes first))
+                (map second)
+                (filter (partial re-matches hook-key)))
+          (partition 2 (str/split (str out) #"\u0000")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -604,11 +641,11 @@
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
 
 (defn ^{:stratum 1} remote-branch-sha!
-  "The commit origin's `branch` points at, via `git ls-remote` on the host:
-   {:success? true :sha sha-or-nil} (nil: no such branch), or a failure
-   when the remote did not answer. Only the exact ref is read
+  "The commit origin's `branch` points at, via `git <git-args> ls-remote`
+   on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
+   or a failure when the remote did not answer. Only the exact ref is read
    (`ls-remote-sha`)."
-  [worktree-path branch github-token]
+  [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
    (let [fetch  (exec! worktree-path ["git" "remote" "get-url" "origin"])
@@ -619,8 +656,8 @@
                   (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes)))))
        (result/shell-failure (msg/t :push/probe-destination-differs))
        (try
-         (let [r (shell/run-bounded ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
-                                    (gh-shell-opts worktree-path github-token))]
+         (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+               r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
              (result/shell-success {:sha (ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
@@ -642,6 +679,24 @@
          (result/shell-failure (get r :err "") (timeout-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
+
+(defn ^{:stratum 1} config-hooks-failure
+  "Nil when the repository's own config sets no hook key
+   (`repository-hook-keys`), else a shell-failure naming the keys; a
+   failure too when `git <git-args> config --list` fails, so a hook
+   cannot be ruled out. A hook the config defines can run whatever
+   core.hooksPath says, during a push as well (reference-transaction,
+   when the push updates the remote-tracking ref)."
+  [worktree-path git-args]
+  (let [listed (exec! worktree-path (into ["git"] (concat git-args ["config" "--list" "--show-scope"
+                                                                    "--name-only" "-z"])))
+        found  (repository-hook-keys (:output listed))]
+    (cond
+      (not (result/succeeded? listed))
+      (result/shell-failure (msg/t :push/config-unreadable {:error (:error listed)}))
+
+      (seq found)
+      (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -678,28 +733,36 @@
 
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
-   --no-replace-objects push --no-follow-tags --recurse-submodules=no
-   origin <sha>^{commit}:refs/heads/<branch>`): the remote gets that
-   commit and the history its objects name, whatever a local ref names by
-   then. Replace refs are off, as in the fix gates' reads, so no
-   replacement can turn the id into another object. No tag is sent, even
+   <pinned-object-args> push --no-verify --no-signed --no-follow-tags
+   --recurse-submodules=no origin <sha>^{commit}:refs/heads/<branch>`, with
+   `pinned-object-env`): the remote gets that commit and the history its
+   objects name, whatever a local ref names by then. No replace ref,
+   graft, commit-graph file or pack bitmap can turn the id into another
+   object or add objects the commit does not reach. No tag is sent, even
    with push.followTags set: a tag the gates did not read, its annotation
    included. Submodule recursion is off, so push.recurseSubmodules=only
-   cannot skip this push and still succeed.
+   cannot skip this push and still succeed. Refused while the
+   repository's own config sets a hook key (`config-hooks-failure`): a
+   hook the config defines can run whatever core.hooksPath says.
+   `--no-verify` keeps a pre-push hook from running even when `git-args`
+   leave the hooks directory on; it also skips a pre-push hook the user's
+   global or system config defines.
+   `--no-signed` keeps push.gpgSign from running the signing program.
    A plain push, never forced: git refuses it unless it fast-forwards
    the remote branch; one deleted meanwhile is created again. `sha` must
    be a full commit id. Token handling as push-branch!.
    Returns {:success? bool :error string}"
   [worktree-path sha branch-name github-token git-args]
-  (let [push-git-args (conj (vec git-args) "--no-replace-objects")]
+  (let [push-git-args (into (vec git-args) pinned-object-args)]
     (or
      (validate-safe-branch-name branch-name)
      (validate-commit-sha sha)
+     (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
       worktree-path github-token
-      #(raw-push! worktree-path ["--no-follow-tags" "--recurse-submodules=no" "origin"
-                                (commit-refspec sha branch-name)]
-                  github-token % push-git-args)))))
+      #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
+                                 "--recurse-submodules=no" "origin" (commit-refspec sha branch-name)]
+                  github-token (merge % pinned-object-env) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting
