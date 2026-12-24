@@ -80,10 +80,10 @@
     {:connector/status :closed})
 
   conn/SinkConnector
-  (publish [_ _handle _schema-name records _opts]
+  (publish [_ _handle _schema-name records {:publish/keys [record-ids]}]
     (swap! calls conj {:call :publish :records (mapv :key records)})
     (spit (io/file dir artifact-name) (str (str/join "\n" (map pr-str records)) "\n"))
-    {:publish/records-written (count records) :publish/records-failed 0}))
+    (conn/acknowledge-all record-ids)))
 
 (defn ^{:stratum 1} bind
   "Bind an admitted plan in this process, resolving the environment's

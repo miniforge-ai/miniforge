@@ -103,9 +103,9 @@ start it.
 
 - **Bursts**: only one release runs at a time. A release waiting to start is replaced by a newer one, so several merges
   in quick succession release only the newest green commit.
-- **Newest commit only**: only the tip of `main` is released. CI runs can finish out of order, so when an older
-  commit's run arrives after `main` has moved on, it releases the tip if the tip's CI has passed, and otherwise leaves
-  the release to the tip's own run. Older code never ships after newer code.
+- **Newer than the last release**: a green commit ships even while newer merges are still in CI, as long as it is
+  newer than the newest release (that release's commit is its ancestor). When `main`'s tip has already passed CI, the
+  tip ships instead. A commit older than the newest release is skipped, so older code never ships after newer code.
 - **Pausing**: while any open issue carries the `release-blocker` label, continuous releases are skipped (the run
   passes and builds nothing). A failed label lookup also skips. Tag pushes and manual dispatches still release.
 - **Already released**: a commit that a `v*` tag already names, for example one released with `bb release` before its

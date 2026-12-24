@@ -20,6 +20,7 @@
             [clojure.java.io :as io]
             [clojure.edn :as edn]
             [cheshire.core :as json]
+            [ai.miniforge.connector.interface :as connector]
             [ai.miniforge.connector-pipeline-output.impl :as impl]
             [ai.miniforge.connector-pipeline-output.schema :as schema]
             [ai.miniforge.connector-pipeline-output.interface :as iface]
@@ -122,10 +123,9 @@
                   :output/pipeline-name "test-pipeline"}
           handle (:connection/handle (impl/do-connect config))
           records [{:id 1 :name "alpha"} {:id 2 :name "beta"}]
-          result (impl/do-publish handle records {})]
+          result (impl/do-publish handle records {:publish/record-ids ["1" "2"]})]
 
-      (is (= 2 (:publish/records-written result)))
-      (is (= 0 (:publish/records-failed result)))
+      (is (= (connector/acknowledge-all ["1" "2"]) result))
 
       ;; Verify manifest
       (let [manifest (edn/read-string (slurp (str test-dir "/" run-id "/manifest.edn")))]
@@ -152,9 +152,9 @@
                   :output/run-id run-id}
           handle (:connection/handle (impl/do-connect config))
           records [{:x 1} {:x 2} {:x 3}]
-          result (impl/do-publish handle records {})]
+          result (impl/do-publish handle records {:publish/record-ids ["1" "2" "3"]})]
 
-      (is (= 3 (:publish/records-written result)))
+      (is (= (connector/acknowledge-all ["1" "2" "3"]) result))
 
       ;; Manifest is always EDN
       (let [manifest (edn/read-string (slurp (str test-dir "/" run-id "/manifest.edn")))]
@@ -213,9 +213,10 @@
                        {:type "issue" :n 3} {:type "issue" :n 4} {:type "issue" :n 5}]
           datasets {"Ingest PRs" [{:type "pr" :n 1} {:type "pr" :n 2}]
                     "Ingest Issues" [{:type "issue" :n 3} {:type "issue" :n 4} {:type "issue" :n 5}]}
-          result (impl/do-publish handle all-records {:publish/datasets datasets})]
+          ids ["1" "2" "3" "4" "5"]
+          result (impl/do-publish handle all-records {:publish/datasets datasets :publish/record-ids ids})]
 
-      (is (= 5 (:publish/records-written result)))
+      (is (= (connector/acknowledge-all ids) result))
 
       ;; Combined records file exists
       (is (.exists (io/file (str test-dir "/" run-id "/records.edn"))))
@@ -246,9 +247,9 @@
           config {:output/dir test-dir :output/format :edn :output/run-id run-id}
           handle (:connection/handle (impl/do-connect config))
           datasets {"Only Stage" [{:a 1}]}
-          result (impl/do-publish handle [{:a 1}] {:publish/datasets datasets})]
+          result (impl/do-publish handle [{:a 1}] {:publish/datasets datasets :publish/record-ids ["1"]})]
 
-      (is (= 1 (:publish/records-written result)))
+      (is (= (connector/acknowledge-all ["1"]) result))
       (is (.exists (io/file (str test-dir "/" run-id "/records.edn"))))
       ;; No per-dataset file for single dataset
       (let [manifest (edn/read-string (slurp (str test-dir "/" run-id "/manifest.edn")))]

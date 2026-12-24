@@ -19,13 +19,8 @@
   "Public API for the reliability component per N1 §5.5.
 
    Computes SLIs, checks SLOs, manages error budgets, and recommends
-   degradation mode transitions.
-
-   Layer 0: Schemas and taxonomy
-   Layer 1: Pure SLI computation
-   Layer 2: SLO checking
-   Layer 3: Error budget computation
-   Layer 4: Engine (stateful)"
+   degradation mode transitions. Every def here is a Layer 0 alias of a var
+   in an implementing namespace."
   (:require
    [ai.miniforge.reliability.schema :as schema]
    [ai.miniforge.reliability.sli :as sli]
@@ -207,7 +202,6 @@
    threshold (default 0.25, i.e. under 25% remaining)."
   budget/budget-critical?)
 
-;------------------------------------------------------------------------------ Layer 3b
 ;; Dependency health projection (pure)
 (def ^{:stratum 0} dependency-incident?
   "Returns true when the classified failure contributes to dependency-health

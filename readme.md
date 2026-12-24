@@ -8,114 +8,124 @@
 
 # Miniforge
 
-Write a spec. Get a pull request.
+Miniforge is an open source runtime that governs AI coding agents.
 
-Miniforge is an autonomous software factory. You describe what you want in plain English or structured EDN.
-Miniforge plans the work, writes the code, runs tests, reviews itself, and opens a PR. No prompt engineering. No
-copy-paste. Full SDLC.
+It limits what each agent can reach, checks every change before it moves on,
+and holds a deploy until a signed grant allows it. The main workflow under
+those controls takes a written spec to a pull request. You review the pull
+request and merge it.
 
-## Before and After
+## What It Governs
 
-```text
-BEFORE                              AFTER
-──────                              ─────
-1. Write a ticket                   1. Write a spec
-2. Create a branch                  2. mf run spec.edn
-3. Read the codebase                3. Review the PR
-4. Write code                       4. Merge
-5. Run tests
-6. Fix failures
-7. Lint
-8. Fix lint
-9. Commit
-10. Push
-11. Open PR
-12. Write PR description
-13. Wait for CI
-14. Wait for review
-15. Address feedback
-16. Re-push
-17. Wait for re-review
-18. Merge
-```
+1. **What may run.** Each agent role has a list of allowed tools in Claude Code
+   and OpenCode, and anything not on the list is refused. Changes pass checks
+   for syntax, lint, secrets, tests and policy rules. The test check fails when
+   no test ran. The one exception is a test runner that reports nothing to test
+   for the change: that passes with a warning, unless the agent said the work
+   was already done.
+2. **Under whose authority.** A merge or a deploy that Miniforge performs needs
+   a signed grant for one target and one use. A merge grant lasts 15 minutes
+   and a deploy grant 30. Only a repository owner, member or collaborator can
+   ask for a change in a pull request comment. Code that starts the PR monitor
+   can also trust named logins; `mf pr monitor` names none. Anyone else's
+   comment never reaches an agent.
+3. **In what isolation.** Each task works in its own git worktree. Running the
+   task in a container is called governed mode, and it is not finished.
+4. **With what evidence.** Each run writes its phases, gate results and
+   failures to an event record on your machine. Secrets are redacted before an
+   event is written. `mf events show <workflow-id>` reads the record.
 
-## How It Works
+The [governance page](https://miniforge.ai/governance) links each control to
+the pull request that added it, and lists the work in progress.
 
-Miniforge runs four nested control loops.
-A team of agents does the work; a tight inner loop enforces quality at every step.
-A monitor resolves reviewer feedback after delivery, and meta-agents govern the whole operation.
+## Known Limits
 
-**Team loop** — specialized agents collaborate through phases, like a dev team
-handing off work:
+1. By default an agent runs as your user, on your machine, with your files,
+   network and credentials. In Claude Code and OpenCode its file tools are held
+   to the task's worktree, but a shell command can reach outside it. Cursor's
+   file tools are not held there, and Codex's sandbox holds only its writes
+   there. When Git cannot create the worktree, the run stops. After an
+   unexpected error it logs a warning and works in your own checkout instead.
+2. `--execution-mode governed` cannot complete a run with an agent CLI yet.
+   Miniforge refuses to start the CLI outside the container
+   ([#2847](https://github.com/miniforge-ai/miniforge/pull/2847)), and cannot
+   start it inside one yet.
+3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
+   gets a coarser list than Claude Code and OpenCode.
+4. Policy packs you add to a repository guide the agents. Only the pack that
+   ships with Miniforge can stop a change.
+5. Pushing a branch and opening a pull request are recorded, but need no grant.
+6. The grant signing key is a file that any process running as your user can
+   read.
+
+## From Spec to Pull Request
+
+You write what you want as EDN or Markdown. Miniforge runs it through these
+phases:
 
 ```text
 Spec ──► Explore ──► Plan ──► Implement ──► Verify ──► Review ──► Release ──► Observe
-           │            │           │            │           │          │          │
-           │            │           │            │           │          │          └─ monitors PR:
-           │            │           │            │           │          │             polls comments,
-           │            │           │            │           │          │             fixes feedback,
-           │            │           │            │           │          │             merges when ready
-           │            │           │            │           │          │
-           │            │           │            │           │          └─ creates branch,
-           │            │           │            │           │             commits, opens PR
-           │            │           │            │           │
-           │            │           │            │           └─ self-reviews diff
-           │            │           │            │              against spec + constraints
-           │            │           │            │
-           │            │           │            └─ gates: syntax, lint,
-           │            │           │               no-secrets, tests-pass
-           │            │           │
-           │            │           └─ generates code via LLM agent
-           │            │
-           │            └─ decomposes spec into a task DAG
-           │               with dependencies and parallel execution
-           │
-           └─ scans codebase, loads relevant files,
-              queries knowledge base
+                                  ▲            │          │
+                                  └────────────┴──────────┘
+                                     a failed check goes back
 ```
 
-**Inner loop** — inside each phase, the agent generates an artifact, validates
-it against policy gates, and repairs failures automatically:
+| Phase | What it does | What must pass |
+|-------|--------------|----------------|
+| Explore | Reads the files the spec points to | Nothing is checked |
+| Plan | Splits the spec into tasks and their order | The plan has tasks, or shows the work is already done |
+| Implement | An agent writes the change | Syntax, lint, secrets, and no leftover uses of a name the change removed |
+| Verify | Runs the tests | Lint, tests, policy rules |
+| Review | A second agent reads the diff against the spec | Reviewer approval, policy rules |
+| Release | Commits, then pushes and opens the pull request | Verify and review both passed, before the push |
+| Observe | Saves the pull request to a watch list | Nothing is checked |
 
-```text
-generate ──► validate ──► [pass] ──► next phase
-                │
-                └─ [fail] ──► repair ──► re-validate
-                                 │
-                                 └─ [budget exhausted] ──► escalate
-```
+Independent tasks run in parallel, each in its own worktree, and each opens its
+own pull request. The run then merges the tasks' branches and checks the
+combined change; branches that conflict fail the run. Once the tasks have opened
+pull requests, the run skips its own review and release, and a failed check ends
+the run instead of going back to implement.
 
-**Observe loop** — after Release creates a PR, the monitor loop runs
-autonomously for up to 72 hours:
+Some checks depend on your repository. The syntax and leftover-name checks read
+Clojure code only. The lint check runs the linters you declare in
+`.miniforge/config.edn`. It passes when you declare none, unless you also set
+`:lint/required? true`.
 
-```text
-poll PR ──► classify comments ──► route
-               │                     │
-               ├─ change request ──► fix, push, reply
-               ├─ question ──────► answer, reply
-               ├─ approval ──────► attempt merge
-               └─ noise ─────────► skip
-```
+### When a Run Stops
 
-**Meta loop** — governance meta-agents supervise the entire operation at a
-semantic level. Any meta-agent can halt the factory floor:
+1. A failed implement, verify or review check sends the change back to
+   implement, with the errors.
+2. The run fails after at most three tries of a phase in a row, or five returns
+   to implement in total. When a plan has several tasks, each task keeps its own
+   count. A task that fails stops only the tasks that depend on it, but the run
+   still ends as failed.
+3. Three reviews in a row with no progress also end it.
+4. A failed plan or release check ends the run without a retry.
+5. An agent that goes silent, or runs past its role's time limit, is stopped.
+   Timeouts and other provider errors get a limited number of retries before
+   the run fails.
+6. A rate limit ends the run at once, unless it hits a task the plan handed to
+   the task graph. That task waits and runs again or moves to another allowed
+   backend, or the run pauses with a checkpoint to resume later.
 
-```text
-┌─────────────────────────────────────────────────┐
-│              Meta-Agent Coordinator              │
-│                                                  │
-│  Progress Monitor ─── stagnation? ──► halt       │
-│  Test Quality ─────── coverage? ───► halt        │
-│  Conflict Detector ── diverged? ───► halt        │
-│  Resource Manager ─── over budget? ► halt        │
-│  Evidence Collector ── (observe only, no halt)   │
-│                                                  │
-│  Any agent can halt. Decisions are observable.   │
-└─────────────────────────────────────────────────┘
-```
+### After the Pull Request Opens
 
-Policy gates govern every transition. Budget limits (tokens, cost, time)
-enforce hard stops. All decisions produce evidence bundles for traceability.
+You review it, handle the review comments and merge it. Having Miniforge do the
+last two is in progress. `mf pr monitor` polls open pull requests and sorts new
+comments, but it does not act on them yet
+([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
+merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)).
+
+### Workflow Types
+
+| Workflow | Phases | Use for |
+|----------|--------|---------|
+| **Canonical SDLC** | explore, plan, implement, verify, review, release, observe | Features, refactors, bug fixes |
+| **Quick Fix** | implement, verify | Small changes; it opens no pull request |
+
+A spec runs Canonical SDLC unless it names another workflow:
+`:spec/workflow-type :quick-fix` in an EDN spec, or `type: quick-fix` in
+Markdown frontmatter.
 
 ## Quickstart
 
@@ -129,9 +139,11 @@ enforce hard stops. All decisions produce evidence bundles for traceability.
 - An LLM backend: [OpenCode](https://opencode.ai/docs) CLI, [Claude Code](https://claude.ai/claude-code)
   CLI, or [Codex](https://openai.com/codex) CLI. Provider API keys for
   miniforge agent runs are configured through OpenCode.
-- An OCI-compatible local container runtime (see below). [Podman](https://podman.io/)
-  is the recommended default; [Docker](https://www.docker.com/) is supported.
-  Other Docker-CLI hosts (Colima, OrbStack) work as `:runtime-kind :docker`.
+- For governed mode only, an OCI-compatible container runtime.
+  [Podman](https://podman.io/) is the recommended default;
+  [Docker](https://www.docker.com/) is supported. Other Docker-CLI hosts
+  (Colima, OrbStack) work as `:runtime-kind :docker`. The default local mode
+  does not use one.
 - The [GitHub CLI](https://cli.github.com/) (`gh`), signed in with
   `gh auth login`. The release phase opens pull requests with it.
 
@@ -164,9 +176,9 @@ The pre-commit hook rejects other commit emails, including commits made by minif
 Linux users install Podman through their distro package manager, such as `apt install podman` or `dnf install podman`.
 Docker users can stay on Docker by setting `MINIFORGE_RUNTIME=docker` or `:runtime-kind :docker` in config.
 
-To check the resolved runtime: `mf doctor` (which now reports the
-selected runtime + version + override hint) or `mf runtime info`
-(prints the descriptor as data).
+To check the resolved runtime, run `mf doctor` (reports the selected runtime,
+its version and how to override it) or `mf runtime info` (prints the
+descriptor as data).
 
 See the [Quickstart Guide](docs/quickstart.md) for a detailed walkthrough.
 
@@ -213,18 +225,6 @@ Support](docs/platform-support.md) for details.
 
 See [Demo Guide](docs/demo.md) for a guided walkthrough.
 
-## Workflow Types
-
-| Workflow | Phases | Use For |
-|----------|--------|---------|
-| **Canonical SDLC** | explore, plan, implement, verify, review, release, observe | Features, refactors, bug fixes |
-| **Quick Fix** | implement, verify, done | Small, well-understood changes |
-
-A spec runs Canonical SDLC unless it names another workflow:
-`:spec/workflow-type :quick-fix` in an EDN spec, or `type: quick-fix` in
-Markdown frontmatter. Canonical SDLC includes the full observe
-loop — the PR monitor will autonomously address reviewer feedback after release.
-
 ## Configuration
 
 ```bash
@@ -244,65 +244,40 @@ See [Configuration Guide](docs/user-guide/configuration.md) for all options.
 
 ## Architecture
 
-Miniforge is built on a governed workflow engine with pluggable phases, agents,
-and policy packs:
-
 ```text
-┌─────────────────────────────────────────────────────┐
-│             CLI / TUI / Web Dashboard                │
-├─────────────────────────────────────────────────────┤
-│  Meta Loop: Governance (can halt at any point)       │
-│  Progress · Test Quality · Conflicts · Resources     │
-├─────────────────────────────────────────────────────┤
-│  Team Loop: Workflow Engine (phase state machine)    │
-│  ┌──────┐ ┌──────┐ ┌───────┐ ┌──────┐ ┌─────────┐  │
-│  │Explore│ │ Plan │ │Implmnt│ │Verify│ │ Release │  │
-│  └──────┘ └──────┘ └───────┘ └──────┘ └─────────┘  │
-│              ↕           ↕         ↕         ↕       │
-│  ┌────────────────────────────────────────────────┐  │
-│  │  Inner Loop: generate → validate → repair      │  │
-│  └────────────────────────────────────────────────┘  │
-│              ↕           ↕         ↕                 │
-│  ┌────────┐  ┌────────┐  ┌──────────┐  ┌─────────┐  │
-│  │ Agents │  │ Gates  │  │ Policies │  │Evidence │  │
-│  └────────┘  └────────┘  └──────────┘  └─────────┘  │
-├─────────────────────────────────────────────────────┤
-│  Observe Loop: PR Monitor (poll → classify → fix)    │
-├─────────────────────────────────────────────────────┤
-│  DAG Executor: parallel tasks, isolated worktrees    │
-├─────────────────────────────────────────────────────┤
-│  LLM Backends (Claude, GPT, Gemini, Local)           │
-│  Intelligent model selection · budget enforcement    │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────┐
+│  Surfaces: CLI, terminal UI, web dashboard           │
+├──────────────────────────────────────────────────────┤
+│  Software development workflows                      │
+│  planner, implementer, reviewer and releaser agents  │
+├──────────────────────────────────────────────────────┤
+│  Governed workflow engine                            │
+│  phases, gates, policy packs, grants, event record   │
+├──────────────────────────────────────────────────────┤
+│  Task execution: task graph, worktrees, containers   │
+├──────────────────────────────────────────────────────┤
+│  Model backends: agent CLIs, hosted APIs, local      │
+└──────────────────────────────────────────────────────┘
 ```
 
-- **Meta-agents**: Progress monitor, test quality enforcer, conflict detector,
-  resource manager — governance agents that supervise execution and can halt
-  the factory floor. Distributed authority, not centralized control.
-- **Agents**: Planner, Implementer, Tester, Reviewer, Releaser — each
-  specialized for its phase.
-- **Gates**: Syntax, lint, no-secrets, tests-pass, coverage — policy enforcement
-  at every transition. Failures trigger repair, not silent progression.
-- **Policy packs**: Pluggable rule bundles that define what "good code" means
-  for your project. The sole extension point for customization.
-- **Evidence bundles**: Every phase produces a provenance chain — what was
-  decided, by which agent, with what inputs, and the result.
-- **DAG Executor**: Plans decompose into task graphs; tasks run in parallel
-  across isolated worktrees with per-task budget limits.
-- **PR Monitor**: After release, autonomously resolves reviewer feedback —
-  classifies comments, pushes fixes, answers questions, attempts merge.
-- **Budget enforcement**: Token, cost, and time limits are hard stops at every
-  level (per-task, per-phase, per-workflow).
-
-See [Architecture Overview](docs/user-guide/architecture.md) for details.
-See [Normative Specs](specs/normative/) for the full specification.
+Phases, agents and gates plug into the engine. See
+[Architecture Overview](docs/user-guide/architecture.md) for details and
+[Normative Specs](specs/normative/) for the full specification.
 
 ## Project Status
 
-**Open source and in active use.** Miniforge is actively developed and
-dogfooded daily. The full pipeline (spec → PR → monitor → merge) works
-end-to-end for Clojure projects, with hundreds of PRs merged using Miniforge
-on itself.
+Miniforge is open source and in active development, and it runs on its own
+repository. These are the
+[merged pull requests its runs opened here](https://github.com/miniforge-ai/miniforge/pulls?q=is%3Apr+is%3Amerged+head%3Amf%2F).
+
+When CI passes on a commit on `main`, that commit is published as a
+[release](https://github.com/miniforge-ai/miniforge/releases), with builds for
+macOS on Apple silicon, Linux and Windows. If the newest commit on `main` has
+already passed CI, that one is published instead. Nothing is published when
+the newest release already has that code or newer, or while a `release-blocker`
+issue is open.
+An install from a release updates with `mf update`. The quickstart builds from
+source instead, and `bb install:local` updates that build.
 
 See [SPEC_INDEX.md](specs/SPEC_INDEX.md) for normative specification status
 and [ROADMAP.md](ROADMAP.md) for delivery priorities.

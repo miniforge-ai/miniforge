@@ -46,10 +46,10 @@
     (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
     (close [_ _handle] {:connector/status :closed})
     conn/SinkConnector
-    (publish [_ _handle _schema-name records {:publish/keys [datasets]}]
+    (publish [_ _handle _schema-name records {:publish/keys [datasets record-ids]}]
       (reset! given {:records  (mapv :from records)
                      :datasets (update-vals datasets (partial mapv :from))})
-      (conn/publish-result (count records) 0))))
+      (conn/acknowledge-all record-ids))))
 
 (defn- ^{:stratum 0} stage
   "The stage `stage-name`, whose id is its name's, after the stages named
@@ -71,22 +71,22 @@
 (defn- ^{:stratum 1} given-to-last-stage
   "Run an ingest stage for each of `stage-names`, with `config`, and a
    publish stage after them all. Returns what its sink was given; see
-   `sink`."
+   `sink`. Its :status is the run's."
   [stage-names config spawn-fns]
   (let [given   (atom nil)
         ingest  (mapv #(stage % :ingest config []) stage-names)
-        publish (stage "Publish" :publish {} stage-names)]
-    (runner/execute-pipeline
-     {:pipeline/id              #uuid "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
-      :pipeline/name            "Inputs"
-      :pipeline/version         "1.0.0"
-      :pipeline/mode            :full-refresh
-      :pipeline/stages          (conj ingest publish)
-      :pipeline/input-datasets  []
-      :pipeline/output-datasets []}
-     {:ingest source :publish (sink given)}
-     {:spawn-fns spawn-fns})
-    @given))
+        publish (stage "Publish" :publish {} stage-names)
+        result  (runner/execute-pipeline
+                 {:pipeline/id              #uuid "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
+                  :pipeline/name            "Inputs"
+                  :pipeline/version         "1.0.0"
+                  :pipeline/mode            :full-refresh
+                  :pipeline/stages          (conj ingest publish)
+                  :pipeline/input-datasets  []
+                  :pipeline/output-datasets []}
+                 {:ingest source :publish (sink given)}
+                 {:spawn-fns spawn-fns})]
+    (assoc @given :status (get-in result [:pipeline-run :pipeline-run/status]))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -94,10 +94,13 @@
   (testing "two stages each spawn a child named Page 1, which passes its parent's record on → the records of both children arrive, and the sink has them in one dataset"
     (let [page (fn [_records _config]
                  [{:spawn/name "Page 1" :spawn/family :normalize :spawn/config {:stage/pass-through? true}}])]
-      (is (= {:records ["A" "B" "A" "B"] :datasets {"A" ["A"] "B" ["B"] "Page 1" ["A" "B"]}}
+      (is (= {:records ["A" "B" "A" "B"] :datasets {"A" ["A"] "B" ["B"] "Page 1" ["A" "B"]} :status :completed}
              (given-to-last-stage ["A" "B"] {:stage/spawn-fn :page} {:page page}))))))
 
 (deftest ^{:stratum 2} test-records-arrive-in-the-order-of-the-stages
   (testing "more stages than a small map keeps in order → their records come in the order the stage lists them"
     (let [stage-names (mapv #(str "Source " %) (range 12))]
-      (is (= stage-names (:records (given-to-last-stage stage-names {} {})))))))
+      (is (= [stage-names :completed] ((juxt :records :status) (given-to-last-stage stage-names {} {})))))))
+
+(comment
+  (given-to-last-stage ["A" "B"] {} {}))
