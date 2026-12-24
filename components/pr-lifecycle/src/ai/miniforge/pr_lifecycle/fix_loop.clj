@@ -299,7 +299,11 @@
    git's own index lock (`fix-stage`): the lock file replaces the index
    only after the commit succeeds, so a staging or commit failure leaves
    the index as it was, a retry never commits leftovers, and a concurrent
-   git command is never overwritten.
+   git command is never overwritten. The commit is built from the lock
+   file on the commit HEAD named when staging filled it
+   (`fix-stage/commit-tree!`), and HEAD moves to it only while it still
+   names that commit (`fix-stage/move-head!`), so the id returned is the
+   commit this built, whatever moved HEAD meanwhile.
 
    Arguments:
    - worktree-path: Path to git worktree
@@ -324,23 +328,35 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    (let [staged (fix-stage/stage-files! worktree-path files)]
-      (if-let [stage-error (:error staged)]
-        (dag/err :stage-failed stage-error)
-        (let [commit-result (release/commit-changes! worktree-path commit-msg
-                                                     git-dir/hooks-disabled-args
-                                                     {"GIT_INDEX_FILE" (:lock staged)})]
-          (if-not (:success? commit-result)
-            (do (fix-stage/discard-index! staged)
-                (dag/err :commit-failed (:error commit-result)))
-            (if-let [install-error (fix-stage/install-index! staged)]
-              (dag/err :index-update-failed install-error)
-              (let [push-result (release/push-branch! worktree-path branch nil
-                                                      git-dir/hooks-disabled-args)]
-                (if (:success? push-result)
-                  (dag/ok {:commit-sha (:commit-sha commit-result)
-                           :branch branch})
-                  (dag/err :push-failed (:error push-result)))))))))))
+    ;; Each step runs only when the ones before it passed.
+    (let [staged        (fix-stage/stage-files! worktree-path files)
+          env           (System/getenv)
+          built         (when-not (:error staged)
+                          (fix-stage/commit-tree! worktree-path env staged commit-msg))
+          committed     (dag/when-let-ok [{commit :data} built]
+                          (fix-stage/move-head! worktree-path env commit))
+          install-error (when (dag/ok? committed)
+                          (fix-stage/install-index! staged))
+          fixed         (dag/unwrap-or committed nil)
+          push-result   (when (and fixed (nil? install-error))
+                          (release/push-branch! worktree-path branch nil
+                                                git-dir/hooks-disabled-args))]
+      (cond
+        (:error staged)
+        (dag/err :stage-failed (:error staged))
+
+        (not (dag/ok? committed))
+        (fix-stage/abandon-index! staged committed)
+
+        install-error
+        (dag/err :index-update-failed install-error)
+
+        (not (schema/succeeded? push-result))
+        (dag/err :push-failed (:error push-result))
+
+        :else
+        (dag/ok {:commit-sha (:commit-sha fixed)
+                 :branch     branch})))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -440,8 +456,8 @@
         pr-id (:pr/id pr-info)
         branch (:pr/branch pr-info)
         git-env (release/local-git-env)
-        ;; Pinned once: every attempt measures from and commits onto the
-        ;; PR branch's tip on origin, never the HEAD of the moment.
+        ;; Pinned once: every attempt measures from the PR branch's tip on
+        ;; origin, never the HEAD of the moment.
         tip (fix-head/remote-tip worktree-path branch)
         base (:sha tip)
         ;; The implementer's artifact session reads only
