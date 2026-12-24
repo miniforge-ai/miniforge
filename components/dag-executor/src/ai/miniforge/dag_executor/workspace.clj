@@ -25,7 +25,6 @@
    OSS tier uses git push/fetch. Fleet tier will add object store
    (S3/GCS/MinIO) as an alternative persistence backend."
   (:require
-   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -77,25 +76,56 @@
            (str "GIT_CONFIG_KEY_" n) "safe.directory"
            (str "GIT_CONFIG_VALUE_" n) workdir)))
 
-(defn ^{:stratum 0} ls-remote-sha
-  "Parse `git ls-remote` stdout and return the SHA for exactly
-   `refs/heads/<branch>`, or nil when no such line exists.
-
-   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
-   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
-   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
-   ignored. Empty output returns nil."
-  [out branch]
-  (let [target (str "refs/heads/" branch)]
-    (some (fn [line]
-            (let [[sha ref] (str/split line #"\t" 2)]
-              (when (= ref target)
-                sha)))
-          (str/split-lines out))))
+(defn- ^{:stratum 0} exact-ref-sha
+  "The sha of one `git ls-remote` LINE, `<sha>\\t<ref>`, when its ref is
+   exactly TARGET; nil otherwise."
+  [target line]
+  (let [[sha ref] (str/split line #"\t" 2)]
+    (when (= ref target)
+      sha)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} git-persist!
+(defn ^{:stratum 1} ls-remote-sha
+  "The parser behind the interface's `ls-remote-sha`, whose docstring holds
+   the contract. Nil output reads as empty."
+  [out branch]
+  (some (partial exact-ref-sha (str "refs/heads/" branch))
+        (str/split-lines (str out))))
+
+(defn ^{:stratum 1} git-restore!
+  "Restore workspace via git fetch + checkout.
+
+   Arguments:
+   - exec-fn: (fn [cmd] -> result-map) — executes a command in the environment;
+              cmd may be a string (passed to sh -c) or a vector (exec'd directly,
+              no shell — preferred for user-supplied values to avoid injection)
+   - opts: {:branch string, :remote string}; :remote is the remote name or
+           URL to fetch from (default \"origin\")
+
+   Returns result monad with {:restored? bool :commit-sha string :branch string}"
+  [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
+  (if (not (safe-branch? branch))
+    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
+    (try
+      (let [fetch-r (exec-fn (fetch-cmd remote branch))]
+        (if-let [e (failed-step fetch-r "git fetch failed")]
+          (result/err :restore-fetch-failed e)
+          (let [co-r (exec-fn ["git" "checkout" branch])]
+            (if-let [e (failed-step co-r "git checkout failed")]
+              (result/err :restore-checkout-failed e)
+              (let [sha-r (exec-fn "git rev-parse HEAD")]
+                (if-let [e (failed-step sha-r "git rev-parse failed")]
+                  (result/err :restore-sha-failed e)
+                  (result/ok {:restored? true
+                              :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
+                              :branch branch})))))))
+      (catch Exception e
+        (result/err :restore-failed (.getMessage e))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} git-persist!
   "Persist workspace via git commit + push.
 
    Arguments:
@@ -116,7 +146,7 @@
   [exec-fn {:keys [branch message remote push?]
             :or {branch "task/unknown" message "phase checkpoint" remote "origin" push? true}}]
   (if (not (safe-branch? branch))
-    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
+    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
     (try
       (let [add-r (exec-fn "git add -A")
             status-r (when-not (failed-step add-r "") (exec-fn "git status --porcelain"))
@@ -174,33 +204,3 @@
                                 :branch branch})))))
       (catch Exception e
         (result/err :persist-failed (.getMessage e))))))
-
-(defn ^{:stratum 1} git-restore!
-  "Restore workspace via git fetch + checkout.
-
-   Arguments:
-   - exec-fn: (fn [cmd] -> result-map) — executes a command in the environment;
-              cmd may be a string (passed to sh -c) or a vector (exec'd directly,
-              no shell — preferred for user-supplied values to avoid injection)
-   - opts: {:branch string, :remote string}; :remote is the remote name or
-           URL to fetch from (default \"origin\")
-
-   Returns result monad with {:restored? bool :commit-sha string :branch string}"
-  [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
-  (if (not (safe-branch? branch))
-    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
-    (try
-      (let [fetch-r (exec-fn (fetch-cmd remote branch))]
-        (if-let [e (failed-step fetch-r "git fetch failed")]
-          (result/err :restore-fetch-failed e)
-          (let [co-r (exec-fn ["git" "checkout" branch])]
-            (if-let [e (failed-step co-r (messages/t :workspace/checkout-failed))]
-              (result/err :restore-checkout-failed e)
-              (let [sha-r (exec-fn "git rev-parse HEAD")]
-                (if-let [e (failed-step sha-r (messages/t :workspace/rev-parse-failed))]
-                  (result/err :restore-sha-failed e)
-                  (result/ok {:restored? true
-                              :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
-                              :branch branch})))))))
-      (catch Exception e
-        (result/err :restore-failed (messages/t :workspace/restore-failed {:message (.getMessage e)}))))))

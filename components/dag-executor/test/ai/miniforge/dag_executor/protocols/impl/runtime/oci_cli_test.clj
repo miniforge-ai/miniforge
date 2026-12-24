@@ -1228,8 +1228,7 @@
                               :stdout (cond
                                         (= cmd "git status --porcelain") " M f"
                                         (and (vector? cmd) (some #{"ls-remote"} cmd))
-                                        "sha	refs/heads/task/x
-"
+                                        "sha\trefs/heads/task/x\n"
                                         :else "sha")}})]
         (is (true? (get-in (proto/persist-workspace! executor "c1" {:branch "task/x"})
                            [:data :persisted?])))

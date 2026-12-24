@@ -4,40 +4,83 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# Add a public `ls-remote-sha` parser to dag-executor/workspace that...
+# fix(dag-executor): read a branch's sha from ls-remote's exact ref line
 
 **PR:** [#3294](https://github.com/miniforge-ai/miniforge/pull/3294)
 **Branch:** `mf/add-a-public-ls-remote-sha-parser-to-dag-13f550d5`
 
-## Summary
+## Overview
 
-Add a public `ls-remote-sha` parser to dag-executor/workspace that returns
+`git ls-remote <remote> refs/heads/<branch>` matches its pattern against
+the tail of each ref, so it also prints a ref such as
+`refs/heads/a/refs/heads/<branch>`, which sorts before
+`refs/heads/<branch>`. `workspace/git-persist!` took the first sha of the
+output (issue #3052). A decoy branch therefore made its
+`--force-with-lease=<branch>:<sha>` push reject, and a decoy at HEAD's
+commit made a clean worktree report `:no-changes? true` while the real
+branch was never pushed.
 
-## Files Changed
+This PR adds `ls-remote-sha` to dag-executor's workspace namespace and
+interface. It returns the sha of the line whose ref is exactly
+`refs/heads/<branch>`, or nil when there is none. `git-persist!` uses it.
+This is the first of the two tasks in `work/ls-remote-exact-ref.spec.edn`.
+The second task switches release-executor's two readers to the same
+function and follows in its own PR.
 
-- `components/dag-executor/resources/config/dag-executor/runtime/messages/en-US.edn` (modify)
-- `components/dag-executor/src/ai/miniforge/dag_executor/interface.clj` (modify)
-- `components/dag-executor/src/ai/miniforge/dag_executor/workspace.clj` (modify)
-- `components/dag-executor/test/ai/miniforge/dag_executor/protocols/impl/runtime/oci_cli_test.clj` (modify)
-- `components/dag-executor/test/ai/miniforge/dag_executor/workspace_test.clj` (modify)
+## Motivation
 
-## Test Results
+A persist that is rejected, or skipped while reported as done, loses a
+task's work without an error. The parser lives in dag-executor because
+release-executor depends on it, so one function can serve all three
+readers.
 
-_No test artifacts available._
+## Changes in Detail
 
-## Review Decision
+1. `workspace/ls-remote-sha` splits the output into lines and returns the
+   sha of the first line whose ref column, after the tab, equals
+   `refs/heads/<branch>`. The match per line is a named helper,
+   `exact-ref-sha`. Empty or nil output gives nil, so a branch that does
+   not exist reads as before.
+2. `interface/ls-remote-sha` exposes it and holds its contract.
+3. `git-persist!` reads `remote-sha` with it. Its stratum moves from 1 to
+   2, and the stratum autofix moved `git-restore!` above it to keep the
+   layers in order; `git-restore!` is otherwise unchanged.
 
-**Decision**: conditionally-approved
+As generated, the change also moved four of `workspace.clj`'s error
+strings into the `en-US` message catalog. That was outside the issue,
+left other strings in the same functions raw, and its own review noted
+that developer-facing strings belong in `system.edn` (rule 050). The
+supervising session reverted it, so those strings are as on main. The
+supervising session also named the per-line match, made nil output read
+as empty, shortened the implementation's docstring to point at the
+interface's, replaced a literal tab and newline in an OCI test stub with
+escapes, added the clean-worktree tests below, and removed the work spec
+from this PR. The spec is filed with the second task's PR.
 
-Implementation is correct and complete. `ls-remote-sha` applies exact tab-split + ref-column matching that correctly rejects decoy refs and is properly exposed through the interface. `git-persist!`'s `remote-sha` binding is fixed to call the new parser. Test coverage is solid: five `ls-remote-sha` unit cases and two `git-persist!` decoy-rejection cases. All 17 960 tests pass.
+## Testing Plan
 
-  Two warnings require follow-up: (1) `ls-remote-sha` and its call site are vulnerable to present-nil stdout — use `(or (get-in ...) "")` instead of `get-in` with a default, and add a nil guard in the function; (2) the three new developer-facing messages belong in `system.edn` per rule 050, not `en-US.edn`. Both are addressable in a small follow-up. Neither blocks the merge.
+1. `ls-remote-sha-test`: an exact line returns its sha; a decoy before the
+   exact line returns the exact line's sha; a decoy alone, empty output,
+   nil output and output with other branches only return nil.
+2. `git-persist!-decoy-ls-remote-rejected-test`:
+   1. A dirty worktree with a decoy before the exact line pushes with
+      `--force-with-lease` on the exact line's sha.
+   2. A dirty worktree with only a decoy pushes with an empty lease (the
+      branch must not exist), never the decoy's sha.
+   3. A clean worktree whose HEAD only a decoy names, with the exact
+      branch absent or at another sha, pushes plainly and does not report
+      `:no-changes?`.
+3. The OCI executor's persist test stubs `ls-remote` with a real
+   `<sha>\t<ref>` line.
+4. On the JVM, `workspace-test` and `oci-cli-test` (101 tests, 359
+   assertions) pass. Restoring the old first-token parse fails 8
+   assertions, including both clean-worktree cases.
 
-### Known issues (non-blocking)
+## Deployment Plan
 
-Merged with 4 unresolved non-blocking issue(s) recorded for follow-up:
+None. Library change; it takes effect on the next run.
 
-- `components/dag-executor/src/ai/miniforge/dag_executor/workspace.clj:90` — Present-nil map access: `(get-in remote-r [:data :stdout] "")` returns nil — not `""` — when `:stdout` is present but nil, so `ls-remote-sha` receives nil and `str/split-lines nil` throws NPE. The old code had the same flaw via `str/trim nil`; this change edits the line and so the finding is in-scope. Rule 210 miniforge defect: 'get/keyword-with-default on an optional key whose value then feeds downstream code'.
-- `components/dag-executor/resources/config/dag-executor/runtime/messages/en-US.edn:74` — Rule 050 (localization): `:workspace/checkout-failed` ('git checkout failed'), `:workspace/rev-parse-failed` ('git rev-parse failed'), and `:workspace/restore-failed` ('Workspace restore failed: {message}') are developer-facing operational error strings — they propagate through `result/err` values into logs and observability pipelines, never to a UI. Per rule 050, developer-facing strings go in `system.edn`, not `en-US.edn`. Rule 050 also says 'when in doubt about audience, default to system locale'. These new additions follow the existing `:state/log-*` pattern in this file, but that pattern also appears incorrect per rule 050 (see out-of-scope observations). `:workspace/invalid-branch` is borderline user-facing (bad input, potentially surfaced) and may remain in en-US.edn.
-- `components/dag-executor/src/ai/miniforge/dag_executor/workspace.clj:78` — Rule 009 (self-documenting-code / documentation-discipline): the `ls-remote-sha` docstring in `workspace.clj` is a full copy of the one in `interface.clj`. The interface holds the contract; the impl docstring should carry only information the boundary does not — an implementation tradeoff, a surprising choice, or a note about behaviour that the interface text omits. A full duplicate makes it two places to update on any change to the contract.
-- `components/dag-executor/test/ai/miniforge/dag_executor/protocols/impl/runtime/oci_cli_test.clj:1232` — Rule 009 / readability: the stub ls-remote stdout is written with a literal embedded tab character and a bare newline-before-closing-quote (`"sha\t...\n"`-style in workspace_test.clj vs a literal tab + physical newline in this file). A source formatter or copy-paste can silently convert the literal tab to spaces, breaking the parser. workspace_test.clj consistently uses `\t` and `\n` escape sequences.
+## Related Issues/PRs
+
+1. Issue #3052.
+2. The second task (release-executor's readers) follows in its own PR.

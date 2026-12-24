@@ -48,8 +48,9 @@
                      "main"))))
   (testing "decoy only (no exact match) returns nil"
     (is (nil? (sut/ls-remote-sha "decoy1\trefs/heads/x/refs/heads/main\n" "main"))))
-  (testing "empty output returns nil"
-    (is (nil? (sut/ls-remote-sha "" "main"))))
+  (testing "empty or nil output returns nil"
+    (is (nil? (sut/ls-remote-sha "" "main")))
+    (is (nil? (sut/ls-remote-sha nil "main"))))
   (testing "multi-line with no matching ref returns nil"
     (is (nil? (sut/ls-remote-sha
                (str "abc\trefs/heads/other\n"
@@ -462,4 +463,15 @@
           "decoy-only: branch treated as absent, --force-with-lease uses empty SHA")
       (is (not (some #(and (vector? %) (cmd-has? % (str "--force-with-lease=task/x:" decoy-sha)))
                      @calls))
-          "decoy SHA must not appear in --force-with-lease"))))
+          "decoy SHA must not appear in --force-with-lease")))
+  (testing "a clean worktree whose HEAD only a decoy names is pushed plainly, not reported as :no-changes?"
+    (doseq [ls-remote [(str head-sha "\trefs/heads/x/refs/heads/task/x\n")
+                       (str head-sha "\trefs/heads/x/refs/heads/task/x\nabc\trefs/heads/task/x\n")]]
+      (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")
+                                                "git ls-remote" (shell-result ls-remote)
+                                                "git rev-parse" (shell-result head-sha)})
+            r (result/unwrap (sut/git-persist! exec-fn {:branch "task/x"}))]
+        (is (not (:no-changes? r)) ls-remote)
+        (is (true? (:pushed? r)) ls-remote)
+        (is (some #(cmd-has? % "git push") @calls) ls-remote)
+        (is (not-any? #(cmd-has? % "--force-with-lease") @calls) "nothing new to commit: a plain push")))))
