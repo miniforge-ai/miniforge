@@ -47,39 +47,32 @@
       nil)))
 
 ;; Parsing
-(def ^{:stratum 0} ^:private symlink-mode
-  "The `git ls-tree` mode of a symbolic link. A link's target can be any
-   file on this host, and the checkout may be any PR's tree, a fork's
-   included, so the index leaves links out: no index read follows one."
-  "120000")
+(defn- ^{:stratum 0} parse-ls-tree-line
+  "Parse one NUL-terminated record of `git ls-tree -r -z --long` output.
+   Format: <mode> <type> <sha> <size>TAB<path>, the path as stored. Without
+   -z git C-quotes an unusual name, `a\"b` as `\"a\\\"b\"`, and the quoted
+   string can name another file on disk, such as a link the tree commits.
+   Returns nil for non-blob entries."
+  [line]
+  (when-let [m (re-find #"(?s)^(\d+)\s+(blob)\s+([0-9a-f]+)\s+(\d+)\t(.+)\z" line)]
+    (let [[_ _mode _type blob-sha size-str path] m]
+      {:path path
+       :blob-sha blob-sha
+       :size (parse-long size-str)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} parse-ls-tree-line
-  "Parse a single line of `git ls-tree -r --long` output.
-   Format: <mode> <type> <sha> <size> <path>
-   Returns nil for non-blob entries and for symbolic links (`symlink-mode`)."
-  [line]
-  (when-let [m (re-find #"^(\d+)\s+(blob)\s+([0-9a-f]+)\s+(\d+)\s+(.+)$" line)]
-    (let [[_ mode _type blob-sha size-str path] m]
-      (when (not= symlink-mode mode)
-        {:path path
-         :blob-sha blob-sha
-         :size (parse-long size-str)}))))
+(defn ^{:stratum 1} blob-entries
+  "The blob entries of HEAD's tree in repo-root, each {:path :blob-sha
+   :size} (`git ls-tree -r -z --long HEAD`), or nil when git fails."
+  [repo-root]
+  (when-let [output (run-git-command repo-root ["git" "ls-tree" "-r" "-z" "--long" "HEAD"])]
+    (keep parse-ls-tree-line (str/split output #"\u0000"))))
 
 (defn ^{:stratum 1} tree-sha
   "Get the tree SHA for HEAD."
   [repo-root]
   (run-git-command repo-root ["git" "rev-parse" "HEAD^{tree}"]))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} blob-entries
-  "The blob entries of HEAD's tree in repo-root, each {:path :blob-sha
-   :size} (`git ls-tree -r --long HEAD`), or nil when git fails."
-  [repo-root]
-  (when-let [output (run-git-command repo-root ["git" "ls-tree" "-r" "--long" "HEAD"])]
-    (keep parse-ls-tree-line (str/split-lines output))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

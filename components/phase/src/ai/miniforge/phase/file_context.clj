@@ -37,8 +37,9 @@
   "The file at relative `path` under `worktree-path`, at its real path, or
    nil when it is missing, when `path` is absolute, or when its real path,
    with `..` segments and symlinks resolved, is outside the worktree's real
-   path. A symlink in a checked-out tree can point at any file on this
-   host: `mf pr respond` checks out any PR, a fork's included, and reading
+   path. An empty path or `.` gives the worktree itself, which
+   `read-file-limited` refuses as a directory. A symlink in a checked-out
+   tree can point at any file on this host: `mf pr respond` checks out any PR, a fork's included, and reading
    through such a link would put that file in an agent's prompt."
   [worktree-path path]
   (try

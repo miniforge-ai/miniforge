@@ -32,28 +32,44 @@
   (.toFile (java.nio.file.Files/createTempDirectory
             "build-index-test" (make-array java.nio.file.attribute.FileAttribute 0))))
 
-(defn- ^{:stratum 0} git-env
-  "This process's environment without GIT_* variables, so a git run from a
-   test cannot be pointed at another repository by a hook's environment."
-  []
-  (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv)))
-
 (defn- ^{:stratum 0} line-count
   "The line count `index` records for `path`."
   [index path]
   (some #(when (= path (:path %)) (:lines %)) (:files index)))
 
-;------------------------------------------------------------------------------ Layer 1
+;; A link at `link` to `target`.
+(defn- ^{:stratum 0} link!
+  [link target]
+  (java.nio.file.Files/createSymbolicLink (.toPath (io/file link)) (.toPath (io/file target))
+                                          (make-array java.nio.file.attribute.FileAttribute 0)))
 
-(defn- ^{:stratum 1} git!
-  "Run git in `dir`; fail the test when it fails."
+(defn- ^{:stratum 0} no-secret?
+  "True when no file in `index` or its search index holds \"hostsecret\"."
+  [index]
+  (and (empty? (repo-index/search-lex (repo-index/build-search-index index) "hostsecret"))
+       (not-any? #(some-> (repo-index/get-file index (:path %)) :content (str/includes? "hostsecret"))
+                 (:files index))))
+
+(defn- ^{:stratum 0} git!
+  "Run git in `dir`; fail the test when it fails. GIT_* variables are
+   dropped from its environment, so a hook's environment cannot point it at
+   another repository."
   [dir & args]
-  (let [{:keys [exit err]} (apply shell/sh "git" (concat args [:dir (str dir) :env (git-env)]))]
+  (let [env (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv))
+        {:keys [exit err]} (apply shell/sh "git" (concat args [:dir (str dir) :env env]))]
     (is (zero? exit) (str "git " (str/join " " args) ": " err))))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 2} each-worktree-gets-its-own-counts-test
+(defn- ^{:stratum 1} commit-all!
+  "Init a repo in `dir` and commit everything in it, unsigned."
+  [dir]
+  (git! dir "init" "-q")
+  (git! dir "add" "-A")
+  (git! dir "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
+        "commit" "-q" "-m" "init"))
+
+(deftest ^{:stratum 1} each-worktree-gets-its-own-counts-test
   (testing "an edit in one worktree does not change the other's index of the same HEAD"
     (let [main (temp-dir)
           worktree (io/file (temp-dir) "wt")]
@@ -74,6 +90,8 @@
         (is (not (.exists (io/file main ".git" "miniforge"))))
         (is (not (.exists (io/file main ".miniforge"))))))))
 
+;------------------------------------------------------------------------------ Layer 2
+
 (deftest ^{:stratum 2} a-committed-symlink-is-not-indexed-test
   (testing "a link the tree commits, to a file outside it, is left out of the index and the search index"
     (let [parent  (temp-dir)
@@ -81,28 +99,38 @@
           secret  (io/file parent "secret.txt")]
       (spit secret "hostsecret\n")
       (spit (io/file repo "a.txt") "one\n")
-      (java.nio.file.Files/createSymbolicLink (.toPath (io/file repo "link.txt")) (.toPath secret)
-                                              (make-array java.nio.file.attribute.FileAttribute 0))
-      (git! repo "init" "-q")
-      (git! repo "add" "a.txt" "link.txt")
-      (git! repo "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
-            "commit" "-q" "-m" "init")
+      (link! (io/file repo "link.txt") secret)
+      (commit-all! repo)
       (let [index (repo-index/build-index (str repo))]
         (is (= ["a.txt"] (mapv :path (:files index))))
+        (is (= [{:path "link.txt" :reason :symlink}] (:files-skipped index)))
         (is (nil? (repo-index/get-file index "link.txt")))
-        (is (empty? (repo-index/search-lex (repo-index/build-search-index index) "hostsecret"))))))
-  (testing "a committed link to a FIFO outside the tree does not stall the scan, which never opens it"
+        (is (no-secret? index)))))
+  (testing "a link named as another entry's C-quoted name is not read through that entry"
     (let [parent (temp-dir)
           repo   (doto (io/file parent "repo") .mkdirs)
-          fifo   (io/file parent "fifo")]
-      (is (zero? (:exit (shell/sh "mkfifo" (str fifo)))))
+          secret (io/file parent "secret.txt")]
+      (spit secret "hostsecret\n")
+      (spit (io/file repo "a\"b") "plain\n")
+      (link! (io/file repo "\"a\\\"b\"") secret)
+      (commit-all! repo)
+      (let [index (repo-index/build-index (str repo))]
+        (is (= ["a\"b"] (mapv :path (:files index))) "the entry keeps its own name")
+        (is (no-secret? index)))))
+  (testing "a committed directory that a link replaced on disk is left out"
+    (let [parent  (temp-dir)
+          repo    (doto (io/file parent "repo") .mkdirs)
+          outside (doto (io/file parent "outside") .mkdirs)]
+      (spit (io/file outside "f.txt") "hostsecret\n")
+      (.mkdirs (io/file repo "d"))
+      (spit (io/file repo "d" "f.txt") "decoy\n")
       (spit (io/file repo "a.txt") "one\n")
-      (java.nio.file.Files/createSymbolicLink (.toPath (io/file repo "fifo-link")) (.toPath fifo)
-                                              (make-array java.nio.file.attribute.FileAttribute 0))
-      (git! repo "init" "-q")
-      (git! repo "add" "a.txt" "fifo-link")
-      (git! repo "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
-            "commit" "-q" "-m" "init")
-      (let [index (deref (future (repo-index/build-index (str repo))) 30000 ::timed-out)]
-        (is (not= ::timed-out index) "the scan returned")
-        (is (= ["a.txt"] (mapv :path (:files index))))))))
+      (commit-all! repo)
+      (io/delete-file (io/file repo "d" "f.txt"))
+      (io/delete-file (io/file repo "d"))
+      (link! (io/file repo "d") outside)
+      (let [index (repo-index/build-index (str repo))]
+        (is (= ["a.txt"] (mapv :path (:files index))))
+        (is (= [{:path "d/f.txt" :reason :symlink}] (:files-skipped index)))
+        (is (nil? (repo-index/get-file index "d/f.txt")))
+        (is (no-secret? index))))))

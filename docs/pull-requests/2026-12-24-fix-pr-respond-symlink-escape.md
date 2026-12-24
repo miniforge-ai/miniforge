@@ -8,12 +8,11 @@
 
 ## Overview
 
-`mf pr respond <url>` runs `gh pr checkout` on the PR, a fork's included, and reads files from that checkout into
-the fix agent's prompt. Three readers followed a symlink the PR commits. A fork PR adding
-`x -> ~/.aws/credentials` and a maintainer's review comment on `x` would put that host file in the prompt, which goes
-to the LLM provider and which the agent could write back into the PR. This PR makes each reader refuse a file whose
-real path leaves the worktree. A committed link to a FIFO also stalled the repo-index scan, which opened every
-indexed file to count its lines; the index now leaves links out.
+`mf pr respond <url>` runs `gh pr checkout` on the PR, a fork's included, and implement reads files from that
+checkout into the fix agent's prompt. The repo index and `phase.file-context` followed a symlink the PR commits. A
+fork PR adding `x -> /home/<user>/.aws/credentials` (a link's target is not `~`-expanded) and a maintainer's review
+comment on `x` would put that host file in the prompt, which goes to the LLM provider and which the agent could write
+back into the PR. This PR keeps those reads, and the responder's own pre-read, inside the worktree.
 
 ## Motivation
 
@@ -26,36 +25,48 @@ Neither stops a link the PR author commits.
 
 1. `phase.file-context/file-within-root` (new): the file at a relative path under the worktree, at its real path, or
    nil when it is missing, the path is absolute, or its real path (`..` segments and symlinks resolved) is outside the
-   worktree's real path. `read-file-limited`, and so `load-files-in-scope`, read only through it. Explore, implement's
-   files-in-scope fallback and the `:comment-fix` implement phase use `load-files-in-scope`.
-2. `pr-lifecycle.responder-fix/read-file-content`, which `gather-context` uses for each comment group's file, reads
-   through `policy-eval.fs/safe-worktree-path`, the confinement the fix loop already uses for its writes. It refuses
-   a link anywhere on the path, a `..` segment, an absolute path and git metadata.
-3. `repo-index.scanner-git/parse-ls-tree-line` drops entries with mode `120000` (symbolic links). The index, the
-   search index and `get-file` (which reads only indexed paths) no longer include links, so implement's context
-   pack does not read through one, and the scan's `count-lines` never opens a link's target.
-4. The first commit splits `repo-index.scanner` into `scanner-git` (`blob-entries`, `tree-sha`),
-   `scanner-classify` (`detect-language`, `generated-by-path?`, the scanner config read once in a delay) and
-   `scanner` (`count-lines`, `enrich-blob-entry`, `scan`), with no change in behavior. `scanner.clj` used 7 strata
-   on main, over SL003's 3, so stratum-lint refused any commit that touched it. Only `scan` is used outside it.
+   worktree's real path. `read-file-limited`, and so `load-files-in-scope`, read only through it. Explore uses
+   `load-files-in-scope`, and implement does when the repo index does not build.
+2. `repo-index.scanner/scan` checks each path HEAD lists on disk before it reads it (`skip-reason`). A path that is,
+   or passes through, a symbolic link, or has an empty, `.` or `..` segment, is left out of `:files` and listed in
+   the new `:files-skipped` as `{:path :reason}`. This covers:
+   1. a committed link;
+   2. a committed directory a link replaced on disk. On a case-insensitive filesystem a tree holding `B/x` and a link
+      `b` checks out as the link alone, while HEAD still lists `B/x` as a regular file;
+   3. any working tree that differs from HEAD when the scan runs.
+3. `repo-index.scanner-git/blob-entries` lists with `git ls-tree -z`, so each path is taken as stored. Without `-z` git
+   C-quotes an unusual name (`a"b` prints as `"a\"b"`), and the quoted string can be the name of another entry, such as
+   a link, on disk.
+4. `compliance-scanner.scan/symlinked-files` also reads the index's `:files-skipped`, so `mf scan` and `mf pr review`
+   still list a committed link as skipped. `:files-scanned` now counts the filtered index.
+5. `pr-lifecycle.responder-fix/read-file-content`, which `gather-context` uses for each comment group's file, reads
+   through `policy-eval.fs/safe-worktree-path`, the confinement the fix loop already uses for its writes. It refuses a
+   link anywhere on the path, a `..` segment, an absolute path and git metadata. On main this content reaches no
+   prompt: `build-fix-spec` puts it in `:task/existing-files`, which `spec->workflow-input` does not carry into the
+   workflow. The change keeps the read confined for when it is carried.
+6. The first commit splits `repo-index.scanner` into `scanner-git` (`blob-entries`, `tree-sha`), `scanner-classify`
+   (`detect-language`, `generated-by-path?`, the scanner config read once in a delay) and `scanner` (`count-lines`,
+   `enrich-blob-entry`, `scan`), with no change in behavior. `scanner.clj` used 7 strata on main, over SL003's 3, so
+   stratum-lint refused any commit that touched it. Only `scan` is used outside it.
 
 ## Behavior Changes
 
-1. Explore and implement no longer load a file in scope whose real path is outside the worktree, including a symlink
-   to a shared directory outside it. A link that stays inside the worktree still loads.
-2. `mf pr respond` gives the fix agent no pre-read content for a commented path that is or passes through a link,
-   even one inside the worktree. The agent's own tools are unchanged.
-3. The repo index, its repo map and its search leave out every committed symlink, inside the tree or not. A link
-   to a FIFO or device no longer stalls the scan.
+1. The repo index, and so implement's context pack, the repo map and the lexical search, leave out every path that is
+   or passes through a symlink on disk, inside the tree or not.
+2. Explore, and implement when the index does not build, no longer load a file in scope whose real path is outside the
+   worktree. A link that stays inside the worktree still loads there.
+3. The responder's pre-read gives nothing for a commented path that is or passes through a link, even one inside the
+   worktree.
+4. `mf scan` and `mf pr review` list skipped links as before.
 
 ## Known Limits
 
 1. A local run is not isolated: the agent CLI's own tools can still read host files. This PR closes the reads
    miniforge does on the agent's behalf, not the agent's.
-2. repo-index reads indexed paths from the working tree. A regular file in HEAD that is replaced by a link after
-   checkout is read through the link. In `mf pr respond` only the agent run that follows could make that change.
-3. `implement-context/load-files-from-capsule` runs `cat` in the capsule and is not confined to the capsule's
-   checkout. The guard in #3265 refuses implement in a governed run; the governed follow-up confines it.
+2. The index checks the disk when it is built. A link put in place after that, which in `mf pr respond` only the agent
+   run could do, is followed by a later `get-file` or search of the same index.
+3. `implement-context/load-files-from-capsule` runs `cat` in the capsule and is not confined to the capsule's checkout.
+   The guard in #3265, still open, refuses implement in a governed run; the governed follow-up confines it.
 
 ## Testing Plan
 
@@ -65,22 +76,30 @@ Neither stops a link the PR author commits.
 2. `pr-lifecycle.responder-fix-read-test/gather-context-reads-only-files-in-the-worktree-test`: in a git worktree, a
    comment group on `a.clj` gets its content; groups on a link to the secret, a `..` path and the absolute path get
    none.
-3. `repo-index.build-index-test/a-committed-symlink-is-not-indexed-test`: a repo commits `a.txt` and a link to a file
-   outside it. The index holds only `a.txt`, `get-file` gives nil for the link, and a search for the secret's text
-   finds nothing. A second case commits a link to a FIFO outside the repo; the scan returns within 30 s (it waits
-   forever on main) and indexes only `a.txt`. The existing test's commit there now passes `-c commit.gpgsign=false`, as
-   the new one does, so a
-   signing setup in the user's global config is not invoked.
+3. `repo-index.build-index-test/a-committed-symlink-is-not-indexed-test`, three cases, each checking that neither
+   `get-file` nor a search returns the secret's text:
+   1. a committed link to a file outside the repo is left out and listed in `:files-skipped`;
+   2. a file `a"b` beside a link named `"a\"b"`, its C-quoted name, keeps its own name and is read as itself;
+   3. a committed `d/f.txt` whose directory is replaced on disk by a link to an outside directory is left out and
+      listed.
+4. The existing scan test's commit passes `-c commit.gpgsign=false`, as the new ones do, so a signing setup in the
+   user's global config is not invoked.
+5. `compliance-scanner.symlink-test/linked-files-are-skipped-not-scanned-test` (unchanged) still sees both linked
+   files skipped and one file scanned.
 
 ## Results
 
-1. Under babashka, after the split: the repo-index suite without `build-index-test` (which commits, and on main
-   would invoke a signing setup), 64 tests, 0 failures.
-2. Under babashka, after the fix: `file-context-test`, `responder-fix-read-test`, `responder-test` and the whole
-   repo-index suite, 82 tests, 0 failures, 0 errors.
+1. Under babashka, after the split: the repo-index suite without `build-index-test` (which commits, and on main would
+   invoke a signing setup), 64 tests, 0 failures.
+2. Under babashka, after the fix: `file-context-test`, `responder-fix-read-test`, `responder-test` and the repo-index
+   suite, 82 tests, 0 failures; the compliance-scanner suite, 177 tests, 0 failures.
 3. Mutants, each failing its test: M1, no containment check in `file-within-root` (4 failures); M2,
-   `read-file-content` slurps the joined path (2 failures); M3, links indexed (4 failures, the FIFO case timing
-   out).
+   `read-file-content` slurps the joined path (2); M3, no link check in `skip-reason` (10); M4, the link check on the
+   last segment only (4); M5, main's `ls-tree` listing and parser (1, the quoted case's name); M6, `symlinked-files`
+   without `:files-skipped` (2).
+4. An independent review reproduced the case-insensitive bypass against this PR's first version on macOS, through
+   `git worktree add`: `get-file` on `B/credentials` returned the outside file. On the current head the same tree's
+   index holds only `a.txt`, and `get-file` and search return nothing.
 
 ## Deployment Plan
 
@@ -93,5 +112,5 @@ No configuration or migration. Ships in the next release.
 ## Checklist
 
 1. [x] Apache 2.0 header on the new Clojure files.
-2. [x] Tests for each reader, with mutants.
+2. [x] Tests for each reader and each bypass, with mutants.
 3. [x] No new dependencies.

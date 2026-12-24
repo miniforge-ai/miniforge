@@ -23,7 +23,9 @@
   (:require [ai.miniforge.repo-index.factory :as factory]
             [ai.miniforge.repo-index.scanner-classify :as classify]
             [ai.miniforge.repo-index.scanner-git :as scanner-git]
-            [clojure.java.io :as io]))
+            [clojure.java.io :as io]
+            [clojure.string :as str])
+  (:import (java.nio.file Files)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,6 +39,24 @@
           (count (line-seq rdr)))))
     (catch Exception _
       0)))
+
+(defn- ^{:stratum 0} skip-reason
+  "Why the scan leaves `path` under `repo-root` out of the index, or nil.
+   `:symlink` when the path, or a directory on the way to it, is a symbolic
+   link on disk; `:outside-tree` when a segment is empty, `.` or `..`.
+   Every index read (`count-lines`, `get-file`, the search index) opens the
+   path on disk, and a PR's checkout, a fork's included, decides what is
+   there: a committed link, a committed directory that a link replaced (a
+   case-insensitive checkout of `B/x` beside a link `b` does this), or a
+   link whose name is another entry's C-quoted name."
+  [repo-root path]
+  (let [segments (str/split path #"/" -1)]
+    (if (some #{"" "." ".."} segments)
+      :outside-tree
+      (loop [p (.toPath (io/file repo-root)) [segment & more] segments]
+        (when segment
+          (let [p (.resolve p ^String segment)]
+            (if (Files/isSymbolicLink p) :symlink (recur p more))))))))
 
 (defn- ^{:stratum 0} compute-language-frequencies
   "Compute language frequency map from non-generated file entries."
@@ -66,13 +86,23 @@
    - repo-root - Path to the repository root
 
    Returns:
-   - RepoIndex map, or nil if not a git repo / scan fails"
+   - RepoIndex map, or nil if not a git repo / scan fails. A path that a
+     link on disk would redirect (`skip-reason`) is not in `:files`;
+     `:files-skipped` lists each as {:path :reason}."
   [repo-root]
   (when-let [tree-sha (scanner-git/tree-sha repo-root)]
     (when-let [blobs (scanner-git/blob-entries repo-root)]
-      (let [entries (mapv (partial enrich-blob-entry repo-root) blobs)]
-        (factory/->repo-index tree-sha repo-root entries
-                              (compute-language-frequencies entries))))))
+      (let [skipped (into [] (keep (fn [{:keys [path]}]
+                                     (when-let [reason (skip-reason repo-root path)]
+                                       {:path path :reason reason})))
+                          blobs)
+            skip?   (into #{} (map :path) skipped)
+            entries (into [] (comp (remove (comp skip? :path))
+                                   (map (partial enrich-blob-entry repo-root)))
+                          blobs)]
+        (assoc (factory/->repo-index tree-sha repo-root entries
+                                     (compute-language-frequencies entries))
+               :files-skipped skipped)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
