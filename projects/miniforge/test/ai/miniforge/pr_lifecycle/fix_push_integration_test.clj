@@ -110,6 +110,22 @@
     (forge-loose! worktree head commit-type-name
                   (text-bytes (str tree-line "\n" (parent-line other) "\n" (first more))))))
 
+(deftest ^{:stratum 0} a-branch-deleted-meanwhile-is-not-created-again-test
+  (testing "origin's branch deleted after the fix loop read its tip, on a remote that takes shallow updates, with the store holding every object the fix reaches down to base: the lease refuses the push, origin gets no branch and does not become shallow"
+    (let [{:keys [base worktree remote]} (pushed-repo! "fix-push-")
+          head (commit-text! worktree "base\n")
+          env  (release/local-git-env)]
+      (try
+        (git! worktree "push" "-q" "origin" branch)
+        (git! remote "config" "receive.shallowUpdate" "true")
+        (let [fix (commit-text! worktree "fixed\n")]
+          (git! remote "update-ref" "-d" (str "refs/heads/" branch))
+          (let [push (fix/push-fix worktree env fix head branch (:objects (fix-head/commit-files worktree env head fix)))]
+            (is (str/includes? (str (:anomaly/message (dag/unwrap-anomaly push))) "stale info")))
+          (is (str/blank? (git! remote "for-each-ref" (str "refs/heads/" branch))))
+          (is (= "false" (git! remote "rev-parse" "--is-shallow-repository"))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-forged-base-tree-sends-nothing-from-the-store-test
@@ -124,7 +140,7 @@
           (forge-base-trees! worktree head)
           (git! worktree "push" "-q" control (str fix ":refs/heads/" branch))
           (is (holds-text? control token-value) "the plain push sends the forged objects")
-          (is (:success? (release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store)))
+          (is (:success? (release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store head)))
           (is (= fix (git! remote "rev-parse" branch)))
           (is (not (holds-text? remote token-value))))
         (finally (fs/delete-tree base))))))
@@ -163,7 +179,7 @@
               blob    (git! worktree "rev-parse" (str fix ":a.txt"))
               objects (:objects (fix-head/commit-files worktree (release/local-git-env) head fix))
               store   (copied-store! base worktree head (remove #{[blob-type-name blob]} objects))
-              push!   #(release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store)]
+              push!   #(release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store head)]
           (is (some #{[blob-type-name blob]} objects))
           (is (not (:success? (push!))))
           (git! base "init" "-q" "--bare" lazy)
@@ -178,7 +194,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-base-forged-to-reach-origin-s-tip-does-not-replace-it-test
-  (testing "origin's branch moved on to another author's commit, then base's commit forged to name it as a parent after the copies are made: a plain push replaces that commit; the push from the copies is refused and origin keeps it"
+  (testing "origin's branch moved on to another author's commit, then base's commit forged to name it as a parent after the copies are made: a plain push replaces that commit; the push from the copies, with its lease on base, is refused and origin keeps it"
     (let [{:keys [base worktree remote]} (pushed-repo! "fix-push-")
           head  (git! worktree "rev-parse" "HEAD")
           other (tree-commit! worktree head {"a.txt" (git! worktree "rev-parse" "HEAD:a.txt")
@@ -193,9 +209,9 @@
           (forge-parent! worktree head other)
           (git! worktree "push" "-q" control (str fix ":refs/heads/" branch))
           (is (= fix (git! control "rev-parse" branch)) "the plain push replaces the other author's commit")
-          (let [refused (release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store)]
+          (let [refused (release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store head)]
             (is (not (:success? refused)))
-            (is (str/includes? (str (:error refused)) "fetch first") "origin's tip is not in the store"))
+            (is (str/includes? (str (:error refused)) "stale info") "origin's branch is not at base"))
           (is (= other (git! remote "rev-parse" branch))))
         (finally (fs/delete-tree base))))))
 

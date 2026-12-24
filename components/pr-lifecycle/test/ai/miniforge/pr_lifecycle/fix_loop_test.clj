@@ -588,7 +588,7 @@
               stores (atom [])
               push   release/push-commit!]
           (is (dag/ok? result))
-          (with-redefs [release/push-commit! (fn [& args] (swap! stores conj (last args)) (apply push args))]
+          (with-redefs [release/push-commit! (fn [& args] (swap! stores conj (nth args 5)) (apply push args))]
             (is (dag/ok? (fix/push-fix worktree env sha init "fix/x"
                                        (:objects (fix-head/commit-files worktree env init sha))))))
           (is (= 1 (count @stores)))
