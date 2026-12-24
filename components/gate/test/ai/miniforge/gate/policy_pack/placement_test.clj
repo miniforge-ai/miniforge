@@ -98,6 +98,8 @@
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) ... (def a 1)"}))
         "the parts held, but not in order")
+    (is (empty? (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
+        "the start left out, so the lines before the first part are not known")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
 

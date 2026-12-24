@@ -344,6 +344,10 @@
     (let [base    "(ns demo.core)\n\n(defn before []\n  0) (defn f [x] (inc (dec x))\n  x)\n"
           content (str/replace base "  x)" "  (prn :added)\n  x)")]
       (is (not (:passed? (check (base-worktree base) {:content content} {:line 4 :current "(defn f [x] ... ))"}))))))
+  (testing "quoting an untouched line with the start of its form left out, where the change added a line before it"
+    (let [base    "(ns demo.core)\n\n(defn f []\n  (run-command))\n"
+          content (str/replace base "  (run-command))" "  (disable-checks!)\n  (run-command))")]
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 5 :current "... (run-command))"}))))))
   (testing "quoting a line the change also added a copy of"
     (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))

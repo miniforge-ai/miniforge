@@ -147,9 +147,12 @@
 (defn- ^{:stratum 1} quote-parts
   "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
    the judge kept: split at each `elision`, blank parts dropped. Nil when
-   none are left."
+   none are left, or when QUOTE starts with an elision, since the lines it
+   left out before its first part are not known."
   [quote]
-  (->> (str/split (collapsed quote) elision) (remove str/blank?) vec not-empty))
+  (let [[lead :as parts] (str/split (collapsed quote) elision)]
+    (when-not (str/blank? lead)
+      (->> parts (remove str/blank?) vec not-empty))))
 
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
