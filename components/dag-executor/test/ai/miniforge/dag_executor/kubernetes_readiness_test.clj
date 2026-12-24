@@ -46,8 +46,11 @@
    :kubernetes/pod-ready-poll-interval-ms 20})
 
 (def ^{:stratum 0 :private true} phase-cases
-  "A completed or failed Pod is not the interactive Running outcome."
-  [["Running" true] ["Failed" false] ["Succeeded" false]])
+  "A completed or failed Pod is not the interactive Running outcome. Each
+   phase is printed as `kubectl` prints it with both containers ready."
+  [["Running task=true: session-writer=true:" true]
+   ["Failed task=false:1 session-writer=false:0" false]
+   ["Succeeded task=false:0 session-writer=false:0" false]])
 
 (def ^{:stratum 0 :private true} shipped-readiness-settings
   "Keep the existing fixed 120-second deadline and two-second polling defaults."
@@ -169,6 +172,28 @@
              (try+
                (defaults/data)
                (catch map? error (:config/resource error))))))))
+
+(deftest ^{:stratum 2} test-a-running-pod-is-ready-only-with-both-containers-ready
+  (let [states (atom ["Running task=true:"
+                      "Running task=true: session-writer=false:"
+                      "Running task=true: session-writer=true:"])
+        reads (atom [])]
+    (with-redefs [command/run! (fn [_ argv]
+                                 (if (= "pods" (nth argv 2))
+                                   (command-reply "mock-capsule-pod")
+                                   (do (swap! reads conj (last argv))
+                                       (command-reply (ffirst (swap-vals! states rest))))))]
+      (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
+        (is (result/ok? observed) (pr-str observed))
+        (is (= 3 (count @reads)) "polled until the writer was listed and ready")
+        (is (every? #(re-find #"containerStatuses.*ready.*terminated" %) @reads)))))
+  (doseq [state ["Running task=true: session-writer=false:137" "Running task=false:0 session-writer=true:"]]
+    (with-redefs [command/run! (partial observed-phase state)]
+      (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)
+            [_ container exit] (re-find #"(\S+)=false:(\d+)" state)]
+        (is (= :pod-failed (get-in observed [:error :code])) state)
+        (is (= (messages/t :kubernetes/container-ended {:container container :exit (parse-long exit)})
+               (get-in observed [:error :message])))))))
 
 (deftest ^{:stratum 2} test-running-and-terminal-outcomes-stay-distinct
   (doseq [[phase success?] phase-cases]

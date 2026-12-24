@@ -137,12 +137,12 @@
       (is (= [{:name "HOME" :value capsule-paths/home}]
              (filter #(= "HOME" (:name %)) (:env task))) "the caller's HOME is replaced")
       (is (some #{{:name "A" :value "1"}} (:env task))))
-    (testing "given the root-owned workdir volume → the workdir alone is safe for git, after the caller's entries"
+    (testing "given the root-owned workdir volume → the workdir alone is safe for git, after the caller's entries (a count given as a number too)"
       (is (= #{{:name "GIT_CONFIG_COUNT" :value "1"} {:name "GIT_CONFIG_KEY_0" :value "safe.directory"}
                {:name "GIT_CONFIG_VALUE_0" :value "/workspace"}}
              (set (filter #(re-find #"^GIT_CONFIG" (:name %)) (:env task)))))
       (let [env (:env (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" "/workspace"
-                                                                    {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "a.b"} {} "t")
+                                                                    {:GIT_CONFIG_COUNT 1 "GIT_CONFIG_KEY_0" "a.b"} {} "t")
                                          [:spec :template]) "task"))]
         (is (= #{{:name "GIT_CONFIG_COUNT" :value "2"} {:name "GIT_CONFIG_KEY_1" :value "safe.directory"}}
                (set (filter (comp #{"GIT_CONFIG_COUNT" "GIT_CONFIG_KEY_1"} :name) env))))))

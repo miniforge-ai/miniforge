@@ -72,6 +72,12 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    images' identity (`miniforge@miniforge.ai`, `Miniforge Task Runner`) and `init.defaultBranch main`.
    Global scope, as the image set it, so a repository's own config and `git -c` still win. In an image
    without git, such as the packaged default (`alpine`), it writes nothing and exits 0.
+10. Readiness (`client/wait-for-pod-ready`) waits, within its deadline, until the Pod is Running and both
+    `task` and `session-writer` report ready. A Pod can stay Running with one of its two containers
+    terminated; a terminated container fails acquisition (`:pod-failed`, `:kubernetes/container-ended`,
+    naming it and its exit code).
+11. The caller's env values are made strings before the workdir's git entry is added, as
+    `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
 
 ## Behavior Changes
 
@@ -83,6 +89,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    (`:copy-failed` or `:session-files-failed`, with the `:kubernetes/kubectl-stopped` message).
 5. Each pod runs an init container first. An image without git, such as the packaged default, gets no git
    config and starts as before.
+6. Acquisition waits for both containers to be ready, not only for the Running phase, and fails when one
+   has terminated.
 
 ## Known Limits
 
@@ -107,6 +115,11 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    (`kubernetes-pod-observation`). A mutating webhook that changed the security contexts, made the session
    mount writable or shared the PID namespace would go unnoticed; the writer's own uid (Changes 3) covers the
    last of these.
+9. The `task-runner-clojure` image sets `CLJ_CONFIG=/root/.clojure` and `CLJ_CACHE=/root/.clojure/.cpcache`,
+   which uid 1000 cannot use, so its `clojure` CLI does not start in the capsule. This is not new to
+   Kubernetes: the OCI capsule runs the same image as uid 1000 (the runtime registry's `:uid`). Checked on
+   the local image: as uid 1000, `clojure -Sdescribe` exits 1 (`/root` is mode 700); with both set under
+   HOME it exits 0. The image contract PR moves both into HOME.
 
 ## Testing Plan
 
@@ -142,6 +155,11 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 
 1. `session-mount-test`: the Kubernetes refusal case is gone.
 2. `environment-deadline-test` and `exec-argv-test`: `kubectl exec` argv carries `-c task`.
+3. `kubernetes-readiness-test`: the phase cases print both containers' state, as the new jsonpath does.
+   `test-a-running-pod-is-ready-only-with-both-containers-ready`: a Running Pod with only `task` listed, then
+   the writer not ready, keeps polling until both are ready (three reads, each with the container jsonpath);
+   a Running Pod whose writer or task has terminated fails with `:kubernetes/container-ended` naming it.
+4. `kubernetes-session-mount-test`: the caller's GIT_CONFIG_COUNT is a keyword key with a number value.
 
 ### Counts and mutants
 

@@ -121,7 +121,7 @@
                     :workingDir (or workdir (resources/default-workdir))
                     :command resources/keep-alive
                     :env (resources/build-env-vars
-                          (-> (update-keys env-map name)
+                          (-> (update-vals (update-keys env-map name) str)
                               (assoc "HOME" capsule-paths/home)
                               (workspace/safe-workdir-env {} (or workdir (resources/default-workdir)))))
                     :resources (resources/build-resource-spec resources)

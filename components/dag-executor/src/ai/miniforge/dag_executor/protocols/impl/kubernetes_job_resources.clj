@@ -9,7 +9,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} capsule-uid
-  "The user and group every capsule container runs as."
+  "The user and group the capsule's containers run as by default (the
+   pod's securityContext); the session writer runs as `writer-uid`."
   1000)
 
 (def ^{:stratum 0} container-security

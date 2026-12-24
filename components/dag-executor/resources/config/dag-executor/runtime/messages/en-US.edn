@@ -44,6 +44,7 @@
   :kubernetes/pod-lookup-deadline "The call's deadline passed while looking up its pod"
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
+  :kubernetes/container-ended "Pod container {container} ended with exit code {exit}"
   :kubernetes/invalid-defaults "Invalid packaged Kubernetes projection defaults"
   :kubernetes/exec-deadline "kubectl exec passed its {ms}ms bound — process stopped"
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
