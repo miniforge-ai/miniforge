@@ -408,9 +408,14 @@
     (doseq [k [:write-session-files! :remove-session-files! :session-dir]]
       (testing (str "given a " (name kind) " call with a session on a capsule with no " (name k) " → refused")
         (let [events (atom [])
-              result (run-call kind (dissoc (event-capsule events nil) k) events nil)]
+              capsule (-> (event-capsule events nil)
+                          (dissoc k)
+                          (assoc :exec-argv (fn [_ _ _ _]
+                                              (swap! events conj [:argv])
+                                              {:ok? true :data {:argv ["true"]}})))
+              result (run-call kind capsule events nil)]
           (is (= [1 (msg/t :capsule/session-files-unavailable {})] [(:exit result) (:err result)]))
-          (is (empty? @events) "nothing written, copied or run")))))
+          (is (empty? @events) "nothing written, copied or run, and no exec argv asked for")))))
   (testing "given a removal that throws an Error → the Error propagates"
     (let [capsule (assoc (event-capsule (atom []) nil)
                          :remove-session-files! (fn [_ _ _] (throw (AssertionError. "broken"))))]

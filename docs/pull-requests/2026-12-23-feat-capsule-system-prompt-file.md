@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# feat(llm): a capsule call's system prompt goes in a file in the capsule
+# feat(llm): a capsule call's system prompt is a read-only session file
 
 ## Overview
 
@@ -13,8 +13,10 @@ CLI in its task capsule. Its base branch is `feat/capsule-client-wiring` until #
 
 In #3265 a capsule call keeps the system prompt in argv, since a file this process writes need not exist in the
 capsule (its Known Limits 11). Linux refuses to start a program when any one argv string reaches 128 KiB, and the
-reviewer's system prompt is past that. This PR writes the system prompt to a file in the capsule for a backend that
-reads it from a file (Claude), and removes the file after the call.
+reviewer's system prompt is past that. This PR hands a backend that reads its system prompt from a file (Claude)
+the prompt as a session file: the executor's `write-session-files!` writes it before the call into the
+directory the capsule mounts read-only at `/run/miniforge-session`, and `remove-session-files!` removes it
+after. A call that needs a session file and cannot get one is refused before its CLI starts.
 
 ## Motivation
 
@@ -27,100 +29,134 @@ Measured on 2026-12-23 in `docker.io/miniforge/task-runner:latest`
 2. `claude --system-prompt "<that prompt>"` in the image exits 126, `Argument list too long`. A 131,071-byte
    argument starts; a 131,072-byte one does not.
 3. A capsule call through #3265's capsule exec function (`llm/capsule-client` over a stand-in executor that runs
-   each command with `podman exec` and copies a file with `podman exec -i ... cat >`, as the OCI executor copies)
-   fails with `exec: Argument list too long`. With this PR
-   the same call passes `--system-prompt-file /tmp/miniforge-system-<uuid>.txt`; the CLI reads the file and stops
-   at `Not logged in` (the run had no credentials and no network), and the file is gone after the call. A
-   missing file stops the CLI earlier, with `System prompt file not found`, so the CLI did read it.
+   each command with `podman exec`) fails with `exec: Argument list too long`.
+4. A host directory mounted read-only at `/run/miniforge-session` (`podman run -v <dir>:/run/miniforge-session:ro`,
+   as `session-files/with-session-mount` mounts it), empty when the container started. A 228,292-byte
+   `<id>/system-prompt.txt` written there on the host 8 seconds later appeared in the container whole, and
+   `claude -p hi --system-prompt-file /run/miniforge-session/<id>/system-prompt.txt` stopped at `Not logged in`
+   (no credentials, no network). A missing file stops it earlier, with `System prompt file not found`, so the CLI
+   did read the file. Root in the container cannot write or remove it: `Read-only file system`. Podman 5 on
+   macOS, its VM sharing the host directory.
 
 So without this PR a governed Claude review with an addendum this size fails before its CLI starts.
 
 ## Changes in Detail
 
 1. `system-prompt/capsule-request`: for a backend with `:system-prompt-via :file` and a request with a system
-   prompt, the request gets `:system-prompt-file`, a new path under the capsule's `/tmp`
-   (`/tmp/miniforge-system-<uuid>.txt`), and `:capsule-files`, `{path prompt}`. Other requests are unchanged.
-2. `llm-client/call-with-system-prompt` applies it to a capsule client's request, in place of keeping the prompt
-   in argv. A host client's call is unchanged (a host temp file, #2616).
+   prompt, the request gets `:capsule-session`, `{:id "system-<uuid>" :files {"system-prompt.txt" prompt}}`, and,
+   when the client has a session directory, `:system-prompt-file <session-dir>/system-prompt.txt`. Other requests
+   are unchanged.
+2. `llm-client/call-with-system-prompt` applies it to a capsule client's request, with the session directory its
+   exec function carries (`completion/capsule-session-dir`), in place of keeping the prompt in argv. A host
+   client's call is unchanged (a host temp file, #2616).
 3. The buffered call (`completion`) and the streaming call (`llm-client/handle-streaming`) pass the request's
-   `:capsule-files` to the exec function in its opts.
-4. `capsule-exec`:
-   1. `copy-files!` replaces `copy-prompt!`: it copies each capsule file in before the call, then the user prompt,
-      each as `copy-prompt!` copied the prompt (through a host file only this user can read, removed afterwards).
-      The first failed copy returns the cataloged `:capsule/prompt-copy-failed` result, and the CLI does not run.
-   2. `remove-files!` removes them after the call (`rm -f --` through `execute!`), when the call returns or throws.
-      A failed removal is ignored: the files are under the capsule's `/tmp`, which goes with the capsule. An
-      interrupt during the removal sets the thread's flag again, and an `Error` is rethrown.
-   3. The streaming call drops `:capsule-files` from the opts it hands `stream-exec-fn`.
-5. Docstrings: `llm/capsule-client`, `call-with-system-prompt`, the `capsule-exec` namespace.
+   `:capsule-session` to the exec function in its opts.
+4. `capsule-exec`, for a call with a session:
+   1. `session-refusal`: a capsule without `:write-session-files!`, `:remove-session-files!` or `:session-dir`
+      gives the cataloged `:capsule/session-files-unavailable` result; nothing is written or run, and the
+      streaming call asks the executor for no exec argv.
+   2. `write-session!` writes the session before the prompt copy and the CLI. A failed write gives
+      `:capsule/session-files-failed`; a write whose directory is not `(session-dir id)`, where the CLI reads
+      the file, gives `:capsule/session-files-misplaced`. The CLI does not start.
+   3. `remove-session!` removes it when the call returns or throws. A failed removal is ignored: the capsule's
+      release deletes its session directory (`oci-cli` `release-environment!`). An interrupt during the removal sets
+      the thread's flag again, and an `Error` is rethrown.
+   4. The streaming call asks the executor for its exec argv only after both refusals (the env entries, the
+      session), as the buffered call runs nothing before them.
+   5. Both exec functions carry the capsule's `:session-dir` in their metadata.
+   6. A call without a session runs as in #3265, also on a capsule without the session functions.
+5. `dag-executor/capsule-session-dir`: the capsule path of a session's directory (`capsule-paths/session-dir`),
+   for the runner.
+6. `runner-preparation`: the capsule map it builds for `llm/capsule-client` gets the executor's
+   `write-session-files!` and `remove-session-files!` and `capsule-session-dir`.
+7. Catalog: `:capsule/session-files-unavailable`, `:capsule/session-files-failed` and
+   `:capsule/session-files-misplaced` in `llm` en-US.
+8. Docstrings: `llm/capsule-client`, `call-with-system-prompt`, the `capsule-exec` namespace.
 
 ## Behavior Changes
 
-1. A governed Claude call's CLI reads its system prompt from `--system-prompt-file` in the capsule, not from
-   `--system-prompt <text>`.
-2. Such a call makes two more executor calls: the copy before it and the removal after it.
-3. A host call, and a capsule call to a backend that takes the system prompt in argv, are unchanged.
+1. A governed Claude call's CLI reads its system prompt from `--system-prompt-file` under
+   `/run/miniforge-session`, mounted read-only, not from `--system-prompt <text>`.
+2. Such a call writes the session directory on the host before it and deletes it after. Neither runs a process
+   in the capsule.
+3. On Kubernetes, `write-session-files!` returns `:unsupported` (`:kubernetes/no-session-mount`) until #3254 adds
+   the pod's session mount. So a governed Kubernetes Claude call with a system prompt is refused with
+   `:capsule/session-files-failed`, where #3265 kept the prompt in argv.
+4. A host call, and a capsule call to a backend that takes the system prompt in argv, are unchanged.
 
 ## Known Limits
 
 1. Codex takes the system prompt in argv (`-c developer_instructions=<json>`), and Cursor prepends it to its
    prompt, which it also takes in argv. A Codex or Cursor capsule call whose system prompt or prompt reaches
    128 KiB still fails to start, as it does on a Linux host today. Only Claude was measured.
-2. When the argv is too long, the wrapper shell in the capsule never starts, so the user prompt file copied for
-   that call stays in the capsule's `/tmp` until the capsule goes (seen in the #3265 measurement above). With this
-   PR a Claude call's argv is short; Codex and Cursor are as in limit 1.
-3. When the host thread is interrupted (a cancel or a watchdog), the `rm` may not finish, and the file stays in
-   the capsule's `/tmp` until the capsule goes. It stays too when this process dies between the copy and the
-   removal. A call the in-capsule supervisor stops does get its file removed: the removal runs on the host.
-4. The file is in a writable `/tmp` until the CLI reads it. A process the agent left running from an earlier call
-   (#3265 Known Limits 7) could rewrite it first; in argv it could not. The user prompt file has the same
-   exposure.
-5. The system prompt's placement is chosen by the client's capture exec function (`:exec-fn`). A client whose
+2. The user prompt is still copied to the capsule's writable `/tmp` (`copy-prompt!`, #3265). A process the agent
+   left running from an earlier call (#3265 Known Limits 7) could rewrite it before the CLI reads it. When the
+   argv is too long, the wrapper shell never starts, so that file stays in `/tmp` until the capsule goes.
+3. When this process dies between the write and the removal, the session directory stays on the host under the
+   executor's session root, as the capsule's own session directory does.
+4. The system prompt's placement is chosen by the client's capture exec function (`:exec-fn`). A client whose
    capture function runs in a capsule and whose stream function does not, which `llm/capsule-client` never makes,
    would stream on the host with a capsule path the host lacks.
-6. The measurement was not a governed run: the executor was a stand-in running `podman exec`, as #3265's
-   Known Limits 5 explains. The tests stub the executor's functions.
-7. #3265's other limits still apply; the image contract PR comes next.
+5. The measurements were not a governed run: items 3 and 4 ran the image with `podman run` and `podman exec`
+   directly, as #3265's Known Limits 5 explains. The tests stub the executor's functions.
+6. #3265's other limits still apply; the image contract PR comes next.
 
 ## Testing Plan
 
 ### New tests
 
-1. `llm.capsule-exec-test/test-capsule-files-are-written-before-the-call-and-removed-after`, for a buffered and a
-   streaming call, each event recorded in order (the streaming CLI's start is a stand-in for the host process):
-   1. The capsule file is copied in first, then the prompt; then the CLI starts; then `rm -f -- <path>` runs.
-   2. A capsule file that cannot be copied (the prompt's copy still succeeds) gives the cataloged failure, the
-      CLI does not start, and the removal still runs.
-   3. A CLI that throws: the file is still removed, and the error propagates.
+1. `llm.capsule-exec-test/test-the-capsule-session-is-written-before-the-call-and-removed-after`, for a buffered
+   and a streaming call, each event recorded in order (the streaming CLI's start is a stand-in for the host
+   process):
+   1. The session is written, then the prompt copied; then the CLI starts; then the session is removed.
+   2. A failed write, or one to another directory, gives its cataloged failure; the CLI does not start, and the
+      removal still runs.
+   3. A CLI that throws: the session is still removed, and the error propagates.
    4. A removal that throws leaves the call's own result.
-   5. A removal interrupted leaves the call's own result and the thread's interrupt flag set.
-   6. A call with no capsule files removes nothing.
+   5. A capsule without each of the three session keys refuses the call; nothing is written, copied or run, and
+      no exec argv is asked for.
+2. In the same test: a removal that throws an `Error` propagates it; an interrupted removal leaves the call's own
+   result and the thread's interrupt flag set; a call without a session writes and removes nothing, also on a
+   capsule without the session functions; both exec functions carry the session directory.
+3. `workflow.runner-preparation-test`: the governed capsule client writes a call's system prompt as a session
+   file through the executor and removes it.
 
 ### Updated tests
 
 1. `llm.system-prompt-test/capsule-client-writes-the-system-prompt-in-the-capsule-test` replaces
    `capsule-client-keeps-the-system-prompt-in-argv-test`:
    1. For `complete` and `complete-stream` on a Claude client in a capsule, with a system prompt past 128 KiB,
-      the CLI gets `--system-prompt-file /tmp/miniforge-system-...` and no `--system-prompt`.
-   2. The file copied in holds the whole prompt, and the call ends with `rm -f -- <path>`.
-   3. A Codex client keeps the prompt in argv, copies no system file, and removes nothing.
+      the session holds the whole prompt, the CLI gets `--system-prompt-file` under the capsule's session
+      directory (a made-up root in the test) and no `--system-prompt`, nothing is copied to a writable path, and
+      the session is removed.
+   2. Two calls on one capsule get two sessions, each removing its own.
+   3. A capsule stream that comes back empty: its buffered fallback writes the session again, and both CLIs get
+      the same file path.
+   4. A capsule client without a session directory is refused before its CLI runs.
+   5. A Codex client keeps the prompt in argv and writes no session.
 
 ### Counts
 
-These ran under babashka; CI runs the bricks on the JVM.
+These ran under babashka unless noted; CI runs the bricks on the JVM.
 
-1. `llm.capsule-exec-test` and `llm.system-prompt-test`: 20 tests, 167 assertions, 0 failures.
-2. The llm brick: 32 of 35 namespaces load (3 use classes babashka lacks, untouched here), 281 tests, 1742
+1. `llm.capsule-exec-test`, `llm.system-prompt-test` and `workflow.runner-preparation-test`: 29 tests, 237
    assertions, 0 failures.
-3. 19 mutants, each run against the two namespaces above; all killed:
-   1. A capsule call's request not given the capsule file (back to argv).
-   2. `:resume` kept on a capsule call.
-   3. A file for every backend, or a path under the host's temp directory.
-   4. The request's `:capsule-files` left out, or not passed by the buffered or the streaming call.
-   5. The files not copied, copied out of order, or a failed copy ignored, in either call.
-   6. The files not removed in either call; in the streaming call, removed before the CLI starts, or not when
-      it throws.
-   7. A removal that throws let through; an interrupt not passed on; a removal run with no files.
+2. The llm brick: 32 of 35 namespaces load (3 use classes babashka lacks, untouched here), 281 tests, 1772
+   assertions, 0 failures.
+3. On the JVM, in `projects/miniforge`: `llm.capsule-exec-test`, `system-prompt-test`, `governed-client-test`,
+   the three namespaces babashka cannot load (`interface-test`, `agent-process-exit-test`, `network-health-test`),
+   and `workflow.runner-preparation-test`, `governed-guard-registry-test` and `governed-host-reads-test`: 133
+   tests, 978 assertions, 0 failures.
+4. 22 mutants, each run against the namespaces in item 1; all killed:
+   1. The refusal off, or not checking the remover or the session directory; the streaming call asking for its
+      exec argv before the refusal.
+   2. The session not written in either call; a failed or misplaced write let through.
+   3. The session not removed in either call; an interrupt not passed on; an `Error` from the removal swallowed.
+   4. The session directory left out of the exec functions' metadata, or of the client's call.
+   5. No file path on the request, a path under `/tmp`, the mount's path hard-coded in place of the capsule's
+      session directory, or one session id for every call.
+   6. The buffered or the streaming call not passing the request's session.
+   7. The runner's capsule map without the session writer or the session directory.
 
 ## Deployment Plan
 
@@ -129,13 +165,15 @@ No config change. Governed mode is opt-in (`--execution-mode governed`); a local
 ## Related Issues/PRs
 
 1. #3265: the capsule client this builds on; this closes its Known Limits 11.
-2. #2616: the host call's system prompt file, and the reviewer prompt size it found.
-3. The governed phases PR (`feat/governed-phases-capsule-checkout`, opened with this one): the phases and gates
-   read the capsule's checkout.
-4. Next: the image contract (`bb`, `mktemp`, a fixed-path hook command).
+2. #3254: the Kubernetes capsule's session mount (Behavior Changes 3).
+3. #2616: the host call's system prompt file, and the reviewer prompt size it found.
+4. The governed phases PR (`feat/governed-phases-capsule-checkout`): the phases and gates read the capsule's
+   checkout.
+5. Next: the image contract (`bb`, `mktemp`, a fixed-path hook command).
 
 ## Checklist
 
-1. [x] A failed copy is returned as the cataloged failure result; the removal never throws.
-2. [x] Tests ship with the code; each new check has a mutant, and all are killed (Counts 3).
+1. [x] A call that needs a session file and cannot get one is refused with a cataloged result before its CLI
+   starts; a failed removal is ignored, and an `Error` from it is rethrown.
+2. [x] Tests ship with the code; each new check has a mutant, and all are killed (Counts 4).
 3. [x] No branch on runtime kind; the executor's own functions are passed in.

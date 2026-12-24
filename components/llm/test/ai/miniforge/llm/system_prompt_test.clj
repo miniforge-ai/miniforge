@@ -168,8 +168,30 @@
         (is (= {"system-prompt.txt" long-system-prompt} files))
         (is (= (str "/session-root/" id "/system-prompt.txt") (flag-value cli "--system-prompt-file")))
         (is (not-any? #{"--system-prompt" long-system-prompt} cli))
-        (is (not-any? (comp #{long-system-prompt} second) @copies) "not copied to a writable path")
+        (is (not-any? #(str/includes? (second %) long-system-prompt) @copies) "not copied to a writable path")
         (is (= [:remove id] removal)))))
+  (testing "given two calls on one capsule → each has its own session"
+    (let [sessions (atom [])
+          client (llm/create-client {:backend :claude
+                                     :exec-fn (recording-capsule-exec-fn (atom []) (atom []) sessions)})]
+      (dotimes [_ 2] (llm/complete client {:prompt "p" :system "You are terse."}))
+      (let [[[_ a] [_ a'] [_ b] [_ b']] @sessions]
+        (is (= [a b] [a' b']) "each removal is its own call's")
+        (is (not= a b)))))
+  (testing "given a capsule stream that comes back empty → its buffered fallback writes the session again"
+    (let [calls (atom [])
+          sessions (atom [])
+          capsule (recording-capsule calls (atom []) sessions)
+          _ (llm/complete-stream (llm/create-client {:backend :claude
+                                                     :exec-fn (capsule-exec/capsule-exec-fn capsule)
+                                                     :stream-exec-fn (capsule-exec/capsule-stream-exec-fn capsule)})
+                                 {:prompt "p" :system "You are terse."}
+                                 (constantly nil))
+          [[_ id] :as all] @sessions
+          file (str "/session-root/" id "/system-prompt.txt")]
+      (is (= [:write :remove :write :remove] (mapv first all)))
+      (is (apply = (map second all)))
+      (is (= [file file] (mapv #(flag-value % "--system-prompt-file") @calls)) "the stream, then the fallback")))
   (testing "given a capsule client with no session directory → the call is refused before the CLI runs"
     (let [calls (atom [])
           capsule (dissoc (recording-capsule calls (atom []) (atom [])) :session-dir)

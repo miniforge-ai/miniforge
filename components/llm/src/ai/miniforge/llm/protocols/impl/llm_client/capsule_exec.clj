@@ -226,27 +226,26 @@
      ([cmd on-line] (capsule-stream cmd on-line {}))
      ([cmd on-line {:keys [env stdin progress-monitor capsule-session] :as opts}]
       (let [path     (prompt-path stdin)
-            deadline (stream-deadline-ms progress-monitor)
-            argv     (when-not (seq env)
-                       (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline}))]
+            deadline (stream-deadline-ms progress-monitor)]
         (or (env-refusal env)
             (session-refusal capsule capsule-session)
-            (when-not (:ok? argv)
-              (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
-            (try+
-              (or (write-session! capsule capsule-session)
-                  (copy-prompt! capsule stdin path)
-                  (let [argv (get-in argv [:data :argv])]
-                    ;; Only a missing or non-positive limit changes; the start
-                    ;; time and progress stay.
-                    (some-> progress-monitor (swap! assoc :max-total-ms deadline))
-                    (stream-exec/stream-exec-fn argv on-line
-                                                (-> opts
-                                                    (dissoc :workdir :stdin :env :backend-key :network-monitor-opts
-                                                            :capsule-session)
-                                                    (assoc :runtime-exec (first argv))))))
-              (finally
-                (remove-session! capsule capsule-session)))))))
+            (let [argv (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline})]
+              (if-not (:ok? argv)
+                (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))})
+                (try+
+                  (or (write-session! capsule capsule-session)
+                      (copy-prompt! capsule stdin path)
+                      (let [argv (get-in argv [:data :argv])]
+                        ;; Only a missing or non-positive limit changes; the start
+                        ;; time and progress stay.
+                        (some-> progress-monitor (swap! assoc :max-total-ms deadline))
+                        (stream-exec/stream-exec-fn argv on-line
+                                                    (-> opts
+                                                        (dissoc :workdir :stdin :env :backend-key
+                                                                :network-monitor-opts)
+                                                        (assoc :runtime-exec (first argv))))))
+                  (finally
+                    (remove-session! capsule capsule-session)))))))))
    (capsule-meta capsule)))
 
 ;------------------------------------------------------------------------------ Rich Comment

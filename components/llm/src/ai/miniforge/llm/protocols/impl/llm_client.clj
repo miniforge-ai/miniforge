@@ -292,9 +292,10 @@
    (`completion/capsule-exec?`) gets the prompt file as the capsule's
    read-only session file (`system-prompt/capsule-request`): a file this
    process writes need not exist in the capsule's filesystem, and one the
-   agent can write could be changed before the CLI reads it. Its request also loses `:resume`:
-   each capsule call has a new HOME, so the session transcript an earlier
-   call's CLI wrote there is gone, and resuming it would fail the call."
+   agent can write could be changed before the CLI reads it. Its request
+   also loses `:resume`: each capsule call has a new HOME, so the session
+   transcript an earlier call's CLI wrote there is gone, and resuming it
+   would fail the call."
   [client request f]
   (if (completion/capsule-exec? (:exec-fn client))
     (f (system-prompt/capsule-request (get backends (get-in client [:config :backend]))
