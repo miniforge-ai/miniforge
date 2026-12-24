@@ -68,6 +68,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} pod-containers
+  "The Pod's containers acquisition waits for and admits only when both are
+   ready: `kubectl exec` and `cp` reach `task`, the session files go through
+   the writer. A Running Pod need not have both running."
+  #{"task" session-writer})
+
 (defn ^{:stratum 1} build-resource-spec
   "Merge legacy defaults, keep memory/CPU only, and stringify truthy CPU values."
   [resources]

@@ -73,9 +73,11 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    Global scope, as the image set it, so a repository's own config and `git -c` still win. In an image
    without git, such as the packaged default (`alpine`), it writes nothing and exits 0.
 10. Readiness (`client/wait-for-pod-ready`) waits, within its deadline, until the Pod is Running and both
-    `task` and `session-writer` report ready. A Pod can stay Running with one of its two containers
-    terminated; a terminated container fails acquisition (`:pod-failed`, `:kubernetes/container-ended`,
-    naming it and its exit code).
+    `task` and `session-writer` (`resources/pod-containers`) report ready. A Pod can stay Running with one
+    of its two containers terminated; any terminated container, one a webhook added included, fails
+    acquisition (`:pod-failed`, `:kubernetes/container-ended`, naming it and its exit code). Admission
+    (`kubernetes-pod-observation`) checks both containers again in the Pod JSON whose resource version it
+    records (`identity/containers-ready?`), and refuses the Pod with `:kubernetes/containers-not-ready`.
 11. The caller's env values are made strings before the workdir's git entry is added, as
     `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
 
@@ -120,6 +122,8 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    Kubernetes: the OCI capsule runs the same image as uid 1000 (the runtime registry's `:uid`). Checked on
    the local image: as uid 1000, `clojure -Sdescribe` exits 1 (`/root` is mode 700); with both set under
    HOME it exits 0. The image contract PR moves both into HOME.
+10. A Pod refused because a container ended (Changes 10) is not deleted at acquisition, as a Pod that times
+    out is not: acquisition has no cleanup step. Its Job ends at `activeDeadlineSeconds`, the task timeout.
 
 ## Testing Plan
 
@@ -155,26 +159,32 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 
 1. `session-mount-test`: the Kubernetes refusal case is gone.
 2. `environment-deadline-test` and `exec-argv-test`: `kubectl exec` argv carries `-c task`.
-3. `kubernetes-readiness-test`: the phase cases print both containers' state, as the new jsonpath does.
-   `test-a-running-pod-is-ready-only-with-both-containers-ready`: a Running Pod with only `task` listed, then
-   the writer not ready, keeps polling until both are ready (three reads, each with the container jsonpath);
-   a Running Pod whose writer or task has terminated fails with `:kubernetes/container-ended` naming it.
+3. `kubernetes-readiness-test`: the Running phase case prints both containers ready, as the new jsonpath
+   does; the Failed and Succeeded cases print no containers and check the `:kubernetes/pod-ended` message.
+   `test-a-running-pod-is-ready-only-with-both-containers-ready`: a Running Pod with only `task` listed, the
+   writer not ready, `task` not ready, then a Pending Pod with both ready, keeps polling until the Pod is
+   Running with both ready (five reads, each with the exact container jsonpath); a Running Pod whose writer
+   or task has terminated fails with `:kubernetes/container-ended` naming it.
 4. `kubernetes-session-mount-test`: the caller's GIT_CONFIG_COUNT is a keyword key with a number value.
 5. `kubernetes-readiness-integration-test`: its Running reply lists both containers ready, so the late
    and the cancelled reply are still refused by the deadline and interrupt checks, not by missing
    containers. Removing either check fails a test (two mutants, both killed).
+6. `kubernetes-pod-observation-test/test-a-pod-is-admitted-only-with-both-containers-ready`: a Pod whose
+   `task` is not ready, whose writer has terminated, with `task` missing, or with no container states, is
+   refused with `:kubernetes/containers-not-ready`.
+7. `kubernetes-pod-fixtures`: the observed Pod carries both containers, ready and running.
 
 ### Counts and mutants
 
 These ran under babashka on this branch (based on main `471893380`); CI runs the brick suite on the JVM.
 
-1. dag-executor brick suite: 55 of 55 namespaces, 606 tests, 2848 assertions passed, 0 failures, 1 error:
+1. dag-executor brick suite: 55 of 55 namespaces, 608 tests, 2865 assertions passed, 0 failures, 1 error:
    `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which builds a `URLClassLoader` by
    reflection; babashka's native image has no reflection entry for it. This PR does not change that test or
    the code it covers.
 2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
    2 tests, 13 assertions, 0 failures.
-3. 22 mutants, each run against the tests that cover it, all killed:
+3. 34 mutants, each run against the tests that cover it, all killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
@@ -197,6 +207,18 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    20. A session file written with no stdin.
    21. Only the first session file's exec checked.
    22. The removal's bound replaced (1 ms).
+   23. Readiness on the Running phase alone.
+   24. Readiness without the writer.
+   25. Readiness without `task`.
+   26. A terminated container ignored at readiness.
+   27. A Running Pod's terminal phases not refused (the Failed and Succeeded cases).
+   28. The admit clause without the Running phase.
+   29. The jsonpath reading `lastState` instead of `state`.
+   30. The caller's env values not made strings.
+   31. No container check at admission.
+   32. A terminated container ignored at admission.
+   33. Readiness ignored at admission.
+   34. One ready container enough at admission.
 
 ## Deployment Plan
 

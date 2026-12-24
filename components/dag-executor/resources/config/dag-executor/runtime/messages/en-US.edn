@@ -45,6 +45,7 @@
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
   :kubernetes/container-ended "Pod container {container} ended with exit code {exit}"
+  :kubernetes/containers-not-ready "Pod task and session-writer containers were not both ready when the Pod was admitted"
   :kubernetes/invalid-defaults "Invalid packaged Kubernetes projection defaults"
   :kubernetes/exec-deadline "kubectl exec passed its {ms}ms bound — process stopped"
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"

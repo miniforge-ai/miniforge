@@ -4,6 +4,7 @@
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-pod-identity
   "Pure projection of native Pod evidence into an exact, controller-bound identity."
   (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
+            [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
             [ai.miniforge.kubernetes-target.interface :as target]
             [malli.core :as m]))
 
@@ -15,6 +16,18 @@
    "metadata" {"name" job-name
                "namespace" namespace
                "uid" job-uid}})
+
+(defn ^{:stratum 0} containers-ready?
+  "True when, in the `observed` Pod JSON, every container
+   `resources/pod-containers` names is ready and has not terminated."
+  [observed]
+  (let [statuses (into {} (map (fn [status] [(get status "name") status]))
+                       (get-in observed ["status" "containerStatuses"]))]
+    (every? (fn [container]
+              (let [status (get statuses container)]
+                (and (true? (get status "ready"))
+                     (nil? (get-in status ["state" "terminated"])))))
+            resources/pod-containers)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

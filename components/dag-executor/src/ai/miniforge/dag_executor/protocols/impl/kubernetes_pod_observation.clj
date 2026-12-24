@@ -38,6 +38,8 @@
         disabled? (and observed (token/mount-disabled? (get pod "spec")))]
     (cond
       (or (not observed) (.isInterrupted (Thread/currentThread)) (deadline/expired? until)) (unconfirmed)
+      (not (identity/containers-ready? pod))
+      (result/err :pod-failed (messages/t :kubernetes/containers-not-ready))
       disabled? (result/ok observed)
       :else (result/err :pod-token-unconfirmed (messages/t :kubernetes/pod-token-unconfirmed)))))
 

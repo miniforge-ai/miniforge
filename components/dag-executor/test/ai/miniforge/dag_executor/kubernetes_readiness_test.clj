@@ -47,10 +47,11 @@
 
 (def ^{:stratum 0 :private true} phase-cases
   "A completed or failed Pod is not the interactive Running outcome. Each
-   phase is printed as `kubectl` prints it with both containers ready."
+   phase is printed as `kubectl` prints it with the readiness jsonpath, the
+   terminal ones with no container states, so only the phase refuses them."
   [["Running task=true: session-writer=true:" true]
-   ["Failed task=false:1 session-writer=false:0" false]
-   ["Succeeded task=false:0 session-writer=false:0" false]])
+   ["Failed" false]
+   ["Succeeded" false]])
 
 (def ^{:stratum 0 :private true} shipped-readiness-settings
   "Keep the existing fixed 120-second deadline and two-second polling defaults."
@@ -176,6 +177,8 @@
 (deftest ^{:stratum 2} test-a-running-pod-is-ready-only-with-both-containers-ready
   (let [states (atom ["Running task=true:"
                       "Running task=true: session-writer=false:"
+                      "Running task=false: session-writer=true:"
+                      "Pending task=true: session-writer=true:"
                       "Running task=true: session-writer=true:"])
         reads (atom [])]
     (with-redefs [command/run! (fn [_ argv]
@@ -185,8 +188,9 @@
                                        (command-reply (ffirst (swap-vals! states rest))))))]
       (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
         (is (result/ok? observed) (pr-str observed))
-        (is (= 3 (count @reads)) "polled until the writer was listed and ready")
-        (is (every? #(re-find #"containerStatuses.*ready.*terminated" %) @reads)))))
+        (is (= 5 (count @reads)) "polled until the Pod was Running with both containers ready")
+        (is (every? #(re-find #"\{range \.status\.containerStatuses\[\*\]\} \{\.name\}=\{\.ready\}:\{\.state\.terminated\.exitCode\}\{end\}" %)
+                    @reads)))))
   (doseq [state ["Running task=true: session-writer=false:137" "Running task=false:0 session-writer=true:"]]
     (with-redefs [command/run! (partial observed-phase state)]
       (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)
@@ -201,6 +205,7 @@
       (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
         (is (= success? (result/ok? observed)))
         (when-not success?
-          (is (= :pod-failed (get-in observed [:error :code]))))))))
+          (is (= :pod-failed (get-in observed [:error :code])))
+          (is (= (messages/t :kubernetes/pod-ended {:phase phase}) (get-in observed [:error :message]))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.dag-executor.kubernetes-readiness-test))

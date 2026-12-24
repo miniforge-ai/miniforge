@@ -20,12 +20,6 @@
   "A completed or failed capsule cannot be admitted as an interactive Running Pod."
   #{"Failed" "Succeeded"})
 
-(def ^{:stratum 0 :private true} pod-containers
-  "The Pod's containers acquisition waits for: `kubectl exec` and `cp` reach
-   `task`, the session files go through the writer. A Running Pod need not
-   have both running."
-  #{"task" resources/session-writer})
-
 (def ^{:stratum 0 :private true} pod-state-path
   "kubectl jsonpath: the Pod's phase, then ` name=ready:exit` for each
    container, the exit code empty unless the container has terminated."
@@ -41,7 +35,8 @@
 
 (defn- ^{:stratum 0} pod-state
   "{:phase p :containers {name {:ready? b :exit code-or-nil}}} from what
-   `pod-state-path` printed."
+   `pod-state-path` printed. Any terminated container, `pod-containers` or
+   one a webhook added, fails readiness (`probe-ready`)."
   [out]
   (let [[phase & containers] (str/split (str/trim (str out)) #"\s+")]
     {:phase phase
@@ -103,7 +98,7 @@
       (result/err :pod-failed (messages/t :kubernetes/pod-ended {:phase phase}))
       ended
       (result/err :pod-failed (messages/t :kubernetes/container-ended {:container ended :exit exit}))
-      (and (= "Running" phase) (every? #(get-in containers [% :ready?]) pod-containers))
+      (and (= "Running" phase) (every? #(get-in containers [% :ready?]) resources/pod-containers))
       (result/ok {:pod-name pod-name
                   :status :running}))))
 
