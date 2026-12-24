@@ -20,9 +20,12 @@
    checkout, which the agent edited, not the host worktree, which holds the
    base. A local shell in a temporary directory stands in for the capsule."
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase-software-factory.capsule-checkout :as sut]
    [ai.miniforge.phase-software-factory.release-state :as release-state]
+   [ai.miniforge.phase-software-factory.review :as review]
+   [ai.miniforge.phase-software-factory.review-task :as review-task]
    [ai.miniforge.phase-software-factory.verify :as verify]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -193,6 +196,45 @@
           (fs/delete (fs/path capsule "src/new.clj"))
           (is (= {:paths ["src/new.clj"]}
                  (try (files ctx) nil (catch clojure.lang.ExceptionInfo e (ex-data e))))))))))
+
+(deftest ^{:stratum 2} test-a-governed-review-reads-the-implement-artifact-from-the-capsule
+  (with-checkouts
+    (fn [host capsule]
+      (let [ctx (governed-ctx host capsule (atom []))
+            resolve #(#'review-task/resolve-implement-artifact % ctx)]
+        (testing "given implement's paths-only artifact → the capsule's files"
+          (is (= capsule-files (:code/files (resolve {:artifact implement-artifact})))))
+        (testing "and a governed run with no host worktree path still reads the capsule"
+          (is (= capsule-files (:code/files (#'review-task/resolve-implement-artifact
+                                             {:artifact implement-artifact}
+                                             (dissoc ctx :execution/worktree-path))))))
+        (testing "given no recorded paths and no files → a refusal, and nothing from the host worktree"
+          (with-redefs [agent/collect-worktree-files (fn [& _] (throw (ex-info "host read" {})))
+                        agent/collect-written-files  (fn [& _] (throw (ex-info "host read" {})))]
+            (is (= :not-found (:anomaly/type (resolve {:status :completed}))))
+            (is (= {:status :completed :code/files capsule-files}
+                   (resolve {:result {:artifact {:status :completed :code/files capsule-files}}}))
+                "content implement carried is still used")))
+        (testing "given a recorded file the capsule cannot read → its anomaly"
+          (is (= ["missing.clj"]
+                 (get-in (resolve {:artifact {:code/file-paths ["src/a.clj" "missing.clj"]}})
+                         [:anomaly/data :paths]))))))))
+
+(deftest ^{:stratum 2} test-a-governed-review-does-not-run-the-reviewer-on-part-of-the-change
+  (with-checkouts
+    (fn [host capsule]
+      (let [invoked (atom false)
+            ctx     (assoc (governed-ctx host capsule (atom []))
+                           :phase-config {:phase :review}
+                           :execution/input {:description "d" :title "t"}
+                           :execution/metrics {:tokens 0 :duration-ms 0}
+                           :execution/phase-results
+                           {:implement {:artifact {:code/file-paths ["src/a.clj" "missing.clj"]}}})
+            result  (with-redefs [agent/invoke (fn [& _] (reset! invoked true) {:status :success})]
+                      (get-in (review/enter-review ctx) [:phase :result]))]
+        (is (false? @invoked))
+        (is (false? (:success result)))
+        (is (re-find #"missing\.clj" (get-in result [:error :message])))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

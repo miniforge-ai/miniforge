@@ -203,17 +203,19 @@
         _ (phase/emit-milestone-started! ctx :review)
         reviewer-agent (agent/create-reviewer
                         (select-keys ctx [:llm-backend]))
-        {:keys [task rules-manifest codex-outcome]} (review-task/build-review-task ctx)
+        {:keys [task rules-manifest codex-outcome refusal]} (review-task/build-review-task ctx)
         on-chunk (create-streaming-callback ctx :review)
         agent-ctx (cond-> ctx on-chunk (assoc :on-chunk on-chunk))
 
         ;; Emit agent-started telemetry event
         _ (phase/emit-agent-started! agent-ctx :review :reviewer)
 
-        result (try
-                 (agent/invoke reviewer-agent task agent-ctx)
-                 (catch Exception e
-                   (response/failure e)))
+        result (if refusal
+                 (response/failure (:anomaly/message refusal) {:data (:anomaly/data refusal)})
+                 (try
+                   (agent/invoke reviewer-agent task agent-ctx)
+                   (catch Exception e
+                     (response/failure e))))
 
         ;; Emit agent-completed telemetry event
         _ (phase/emit-agent-completed! agent-ctx :review :reviewer result)
