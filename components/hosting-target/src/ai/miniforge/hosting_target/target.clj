@@ -43,6 +43,9 @@
 (defn- ^{:stratum 1} parsed
   "The target in `file`, or an anomaly."
   [file]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency, and the catch wants the Throwable, which try+ unwraps
+  ;; for an ex-info.
   (try
     (let [target (edn/read-string (slurp file))
           problems (m/explain Target target)]
@@ -57,6 +60,9 @@
    The function is the target owner's, so it is found only when a file
    names it. A name that holds anything else is refused before any check."
   [{adapter-name :adapter/name :as adapter}]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency, and the catch wants the Throwable, which try+ unwraps
+  ;; for an ex-info.
   (try
     (let [open (requiring-resolve adapter-name)]
       (cond

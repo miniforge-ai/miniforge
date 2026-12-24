@@ -70,6 +70,9 @@
    own, one result per check. Every check fails when the adapter does not
    open, as when it fails an assertion, which is not an Exception."
   [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency, and the catch wants the Throwable, which try+ unwraps
+  ;; for an ex-info.
   (try
     (run (open settings (own-directory directory need)))
     (catch Exception e (failed-checks checks e))
