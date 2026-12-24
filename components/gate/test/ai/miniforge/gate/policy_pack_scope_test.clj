@@ -229,6 +229,23 @@
         (is (not (:passed? result)))
         (is (= [12] (map :line (-> result :errors first :location :matches))))))))
 
+(deftest ^{:stratum 2} a-move-off-the-change-needs-the-whole-quote-there-test
+  (testing "cited on the added line, quoting form b, whose first line form a holds"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "[]\n  2)"}))))
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "[] ...\n  2)"})))))
+  (testing "cited on an added form, quoting from the untouched form above it into the added one"
+    (let [content (str base-content "\n(defn c\n  []\n  3)\n")]
+      (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 12 :current "  2)\n\n(defn c"}))))))
+  (testing "cited on the added line, quoting the untouched line below it in full"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "  ;; tmp"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) (str path ":6"))))))
+
+(deftest ^{:stratum 2} a-finding-past-the-last-line-is-not-moved-onto-it-test
+  (let [form "\n(defn c\n  []\n  (try (f) (catch Exception e (g e))))\n"]
+    (is (not (:passed? (check (base-worktree (str base-content form)) {:content (str edit-a form)}
+                              {:line 15 :current "(catch Exception e ...))"}))))))
+
 (deftest ^{:stratum 2} a-finding-cited-away-from-its-quote-is-the-base's-when-both-are-untouched-test
   (testing "cited on an untouched line of the edited form, quoting form b, its body elided"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 4 :current "(defn b\n  []\n  ...)"})]

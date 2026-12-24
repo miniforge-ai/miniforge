@@ -32,31 +32,24 @@
   (is (false? (placement/span-covers? #{2 6} [3 5])) "lines on either side")
   (is (false? (placement/span-covers? #{nil} [3 5])) "no line"))
 
-(deftest ^{:stratum 0} a-quote-with-an-elision-is-elided-test
-  (is (true? (placement/elided? {:current "(defn a\n  []\n  ...)"})))
-  (is (true? (placement/elided? {:current "(def a …"})))
-  (is (false? (placement/elided? {:current "(def a 1)"})))
-  (is (false? (placement/elided? {:current "(def c ... (def d 4)"})) "code after the ellipsis")
-  (is (false? (placement/elided? {})) "no quote"))
+(deftest ^{:stratum 0} a-quote-with-an-ellipsis-is-abridged-test
+  (is (true? (placement/abridged? {:current "(defn a\n  []\n  ...)"})))
+  (is (true? (placement/abridged? {:current "(def a …"})))
+  (is (true? (placement/abridged? {:current "(def c ... (def d 4)"})) "code after the ellipsis")
+  (is (true? (placement/abridged? {:current "(str \"a...\" x)"})) "an ellipsis in the code")
+  (is (false? (placement/abridged? {:current "(def a 1)"})))
+  (is (false? (placement/abridged? {})) "no quote"))
 
 (deftest ^{:stratum 0} a-quote's-whole-first-line-is-matched-before-its-prefix-test
   (let [file ["(def s (str \"a...\" x))" "(def t (str \"a\" y))"]]
-    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"} #{}))
+    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"}))
         "the file holds a literal ellipsis on the line before the cited one")))
 
-(deftest ^{:stratum 0} a-cut-quote-does-not-move-a-finding-off-the-edited-forms-test
-  (let [file ["(def a 1)" "  :x" "  :y"]]
-    (doseq [current ["(def ... 9)" "(def ...)"]]
-      (testing current
-        (is (= 1 (placement/placed-line file {:line 3 :current current} #{})) "no form edited")
-        (is (= 1 (placement/placed-line file {:line 3 :current current} #{1 2 3})) "within the edited form")
-        (is (= 3 (placement/placed-line file {:line 3 :current current} #{2 3})) "off the edited lines")
-        (is (= 1 (placement/placed-line file {:line 3 :current current} #{1})) "onto the edited lines")))
-    (is (= 1 (placement/placed-line file {:line 3 :current "(def a 1)"} #{2 3}))
-        "a first line quoted in full still moves it")
-    (is (= 3 (placement/placed-line ["(def s (str \"a...\" x))" "  :x" "  :y"]
-                                    {:line 3 :current "(def s (str \"a...\" x))"} #{2 3}))
-        "a first line with an ellipsis in it, even one the file holds")))
+(deftest ^{:stratum 0} a-line-outside-the-file-is-not-moved-test
+  (let [file ["(def a 1)" "(def b 2)" "(catch Exception e (g e))))"]]
+    (is (= 4 (placement/placed-line file {:line 4 :current "(catch Exception e ...))"})) "past the last line")
+    (is (= 0 (placement/placed-line file {:line 0 :current "(def a 1)"})))
+    (is (= 3 (placement/placed-line file {:line 2 :current "(catch Exception e ...))"})) "onto the last line")))
 
 (deftest ^{:stratum 0} a-quote-with-an-elision-before-its-last-line-is-gapped-test
   (is (placement/gapped? {:current "(try (f) ...\n(catch Exception e ...))"}))
@@ -70,9 +63,9 @@
 
 (defn- ^{:stratum 1} placed
   "The line `placement/placed-line` places a finding at LINE quoting
-   CURRENT on in `lines`, where the change edits no form."
+   CURRENT on in `lines`."
   [line current]
-  (placement/placed-line lines {:line line :current current} #{}))
+  (placement/placed-line lines {:line line :current current}))
 
 (deftest ^{:stratum 1} quote-spans-are-every-run-holding-the-quote-test
   (testing "one line, held twice"

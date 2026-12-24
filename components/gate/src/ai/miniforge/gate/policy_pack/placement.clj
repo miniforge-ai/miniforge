@@ -109,11 +109,13 @@
   [lines near text]
   (when text (filter (partial holds? lines text) near)))
 
-(defn ^{:stratum 1} elided?
-  "True when judge FINDING's quote (:current) has an `elision`: code it
-   left out, which may be anywhere in the form it quotes."
+(defn ^{:stratum 1} abridged?
+  "True when judge FINDING's quote (:current) has an ellipsis anywhere
+   (`ellipsis-onward`): code it may have left out, which may be the change.
+   An ellipsis in the code itself counts too, since it cannot be told apart
+   from the judge's."
   [{:keys [current]}]
-  (boolean (some (partial re-find elision) (str/split-lines (str current)))))
+  (boolean (re-find ellipsis-onward (str current))))
 
 (defn ^{:stratum 1} gapped?
   "True when judge FINDING's quote (:current) has an `elision` before its
@@ -127,17 +129,11 @@
        (some (partial re-find elision))
        boolean))
 
-(defn- ^{:stratum 1} cut-short?
-  "True when QUOTE's first line has an ellipsis (`ellipsis-onward`): the
-   judge may have left part of it out."
-  [quote]
-  (boolean (some->> quote str str/split-lines first (re-find ellipsis-onward))))
-
 (defn- ^{:stratum 1} near-lines
   "The line numbers of LINES within `citation-drift` of LINE, nearest
-   first; none when LINE is not a positive integer."
+   first; none when LINE is not one of LINES."
   [lines line]
-  (when (pos-int? line)
+  (when (and (pos-int? line) (<= line (count lines)))
     (filter #(<= 1 % (count lines)) (map (partial + line) citation-drift))))
 
 (defn- ^{:stratum 1} quote-lines
@@ -181,22 +177,16 @@
    is about: the nearest line within `citation-drift` of its cited :line
    that holds the first line of its quote (:current) without its `elision`,
    or, when no near line does, holds that line up to any ellipsis
-   (`ellipsis-onward`). A match on a first line with an ellipsis
-   (`cut-short?`), or on its prefix alone, is weaker evidence than the line
-   the judge cited, so it does not move the finding off EDITED, the lines
-   of the forms the change edits, onto a line outside them. Its cited :line
-   when that line holds the quote, when no near line or two equally near
-   lines do, or when it has no quote."
-  [lines {:keys [line current]} edited]
+   (`ellipsis-onward`). Its cited :line when that line holds the quote, when
+   no near line or two equally near lines do, when that line is not one of
+   LINES, or when it has no quote."
+  [lines {:keys [line current]}]
   (let [near  (near-lines lines line)
-        whole (near-hits lines near (quote-text elision current))
-        moved (nearest line (if (seq whole)
-                              whole
-                              (near-hits lines near (quote-text ellipsis-onward current))))
-        weak? (or (empty? whole) (cut-short? current))]
-    (if (and moved (or (not weak?) (contains? edited moved) (not (contains? edited line))))
-      moved
-      line)))
+        whole (near-hits lines near (quote-text elision current))]
+    (or (nearest line (if (seq whole)
+                        whole
+                        (near-hits lines near (quote-text ellipsis-onward current))))
+        line)))
 
 (defn ^{:stratum 2} quote-spans
   "[first last] for each place in LINES (a file's content split into lines)
@@ -218,5 +208,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (placed-line ["(def a 1)" "" "(def b 2)"] {:line 2 :current "(def a 1)"} #{})
+  (placed-line ["(def a 1)" "" "(def b 2)"] {:line 2 :current "(def a 1)"})
   :leave-this-here)

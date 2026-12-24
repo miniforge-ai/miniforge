@@ -30,7 +30,7 @@
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
-   its quote is on (see `placement`). A finding the gate cannot place blocks
+   its quote is on (see `placed`). A finding the gate cannot place blocks
    as before: one with no positive line or a line past the file's last, or
    in a file whose edits cannot be found because there is no checkout, no
    base resolves, git fails, or the content or its base cannot be read."
@@ -72,8 +72,8 @@
   "True when judge FINDING is on a line of its file, the file holds the code
    it quotes, and its line and every place the file holds that code
    (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
-   with nothing removed beside them. A quote with an elision
-   (`placement/elided?`) may have left the change out, so each place must
+   with nothing removed beside them. A quote with an ellipsis
+   (`placement/abridged?`) may have left the change out, so each place must
    also lie outside the forms the change edits. False for a finding on no
    line of its file, with no quote, with a quote the file does not hold, or
    with an elision before its quote's last line (`placement/gapped?`),
@@ -86,17 +86,31 @@
                   (pos-int? line) (<= line line-count)
                   (not (contains? touched line))
                   (not-any? (partial placement/span-covers? touched) spans)
-                  (or (not (placement/elided? finding))
+                  (or (not (placement/abridged? finding))
                       (not-any? (partial placement/span-covers? edited) spans))))))
 
 (defn- ^{:stratum 0} placed
   "Judge FINDING moved to the line its quote is on (see
-   `placement/placed-line`); as cited when SCOPE does not cover its file."
-  [scope finding]
-  (let [{:keys [line-texts edited]} (get scope (:file finding))]
-    (if line-texts
-      (assoc finding :line (placement/placed-line line-texts finding edited))
-      finding)))
+   `placement/placed-line`); as cited when SCOPE does not cover its file.
+   A move off the lines the change edits or touches onto a line outside
+   them is kept only when the whole quote, with no ellipsis
+   (`placement/abridged?`), starts there and stays clear of the lines it
+   leaves: on a weaker match the finding may be about the change, so it
+   keeps the line the judge cited."
+  [scope {:keys [line] :as finding}]
+  (let [{:keys [line-texts edited touched]} (get scope (:file finding))
+        moved (if line-texts (placement/placed-line line-texts finding) line)
+        left  (set (for [lines [edited touched]
+                         :when (and (contains? lines line) (not (contains? lines moved)))
+                         n lines]
+                     n))
+        clear (for [span (when (seq left) (placement/quote-spans line-texts finding))
+                    :when (and (= moved (first span)) (not (placement/span-covers? left span)))]
+                span)]
+    (if (or (= moved line)
+            (and (seq left) (or (placement/abridged? finding) (empty? clear))))
+      finding
+      (assoc finding :line moved))))
 
 (defn- ^{:stratum 0} file-scope
   "{:edited lines :touched lines :line-count n :line-texts texts} for
