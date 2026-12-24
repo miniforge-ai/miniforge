@@ -26,7 +26,9 @@
    goes in as a file: the in-capsule supervisor gives the command an empty
    stdin. The opts' `:capsule-session` ({:id :files}, the system prompt
    file) is written as the capsule's session files, read-only to the agent,
-   before the call, and removed after it. The executor comes in a `capsule`
+   before the call, and removed after it. A call refused or failed before
+   its CLI could start is marked `:not-started?`, so the usage ledger does
+   not count it. The executor comes in a `capsule`
    map, so this component does not depend on the executor's:
    {:executor e :env-id id :workdir path
     :execute!  (fn [executor env-id command opts]) -> result
@@ -75,9 +77,16 @@
   {::completion/capsule-exec? true ::completion/session-dir (:session-dir capsule)})
 
 (defn ^{:stratum 0} failure
-  "A failed exec result with catalog message `message-key`: nothing ran."
+  "A failed exec result with catalog message `message-key`, for a call
+   whose CLI may have run: the executor's run failed or gave no exit code."
   [message-key params]
   {:out "" :err (msg/t message-key params) :exit 1})
+
+(defn ^{:stratum 0} not-started
+  "A failed exec result with catalog message `message-key`, for a call
+   whose CLI never started, marked `:not-started?`: it spent nothing."
+  [message-key params]
+  {:out "" :err (msg/t message-key params) :exit 1 :not-started? true})
 
 (defn ^{:stratum 0} prompt-path
   "A capsule path for the prompt `stdin`, or nil when there is none."
@@ -134,11 +143,11 @@
           (spit (.toFile local) stdin)
           (let [copied (copy-to! executor env-id (str local) path)]
             (when-not (:ok? copied)
-              (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
+              (not-started :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
           (finally
             (Files/deleteIfExists local))))
       (catch java.io.IOException e
-        (failure :capsule/prompt-copy-failed {:reason (str e)})))))
+        (not-started :capsule/prompt-copy-failed {:reason (str e)})))))
 
 (defn ^{:stratum 1} session-refusal
   "The failed result for a call with a `session` its `capsule` cannot write
@@ -147,7 +156,7 @@
    cannot change it."
   [capsule session]
   (when (and session (not-every? capsule [:write-session-files! :remove-session-files! :session-dir]))
-    (failure :capsule/session-files-unavailable {})))
+    (not-started :capsule/session-files-unavailable {})))
 
 (defn ^{:stratum 1} write-session!
   "Write `session`'s files ({:id :files}) as the capsule's session files.
@@ -160,10 +169,10 @@
           dir     (get-in written [:data :dir])]
       (cond
         (not (:ok? written))
-        (failure :capsule/session-files-failed {:reason (get-in written [:error :message] (pr-str written))})
+        (not-started :capsule/session-files-failed {:reason (get-in written [:error :message] (pr-str written))})
 
         (not= (session-dir id) dir)
-        (failure :capsule/session-files-misplaced {:dir dir :expected (session-dir id)})))))
+        (not-started :capsule/session-files-misplaced {:dir dir :expected (session-dir id)})))))
 
 (defn ^{:stratum 1} env-refusal
   "The failed result for a call whose opts carry `env` entries, or nil. An
@@ -171,7 +180,7 @@
    keys; no executor passes it safely, and dropping it drops the permissions."
   [env]
   (when (seq env)
-    (failure :capsule/env-refused {:names (vec (sort (keys env)))})))
+    (not-started :capsule/env-refused {:names (vec (sort (keys env)))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -231,7 +240,7 @@
             (session-refusal capsule capsule-session)
             (let [argv (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline})]
               (if-not (:ok? argv)
-                (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))})
+                (not-started :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))})
                 (try+
                   (or (write-session! capsule capsule-session)
                       (copy-prompt! capsule stdin path)

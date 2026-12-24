@@ -577,6 +577,8 @@
                                                   (model-registry/context-window-for-model-id
                                                    (:model request-with-model)))
                   (seq tools)   (assoc :tools-called tools)
+                  ;; A capsule call refused before its CLI started.
+                  (:not-started? result) (assoc :not-started? true)
                   ;; Cost is known when the backend reported one
                   ;; (total_cost_usd) or usage of a priced model lets
                   ;; us estimate it — same as the success branch.

@@ -69,9 +69,17 @@ So without this PR a governed Claude review with an addendum this size fails bef
    for the runner.
 6. `runner-preparation`: the capsule map it builds for `llm/capsule-client` gets the executor's
    `write-session-files!` and `remove-session-files!` and `capsule-session-dir`.
-7. Catalog: `:capsule/session-files-unavailable`, `:capsule/session-files-failed` and
+7. Usage ledger: a capsule call refused or failed before its CLI starts is not counted.
+   1. `capsule-exec/not-started` builds those results, marked `:not-started?`: the env refusal, the session
+      refusal and the session write failures, a failed prompt copy, and a stream with no exec argv. `failure`
+      stays for an executor error or a result with no exit code, where the CLI may have run.
+   2. The buffered call (`completion`) and the streaming call's error response (`handle-streaming`) carry the
+      mark.
+   3. `usage-ledger/record` leaves the totals unchanged for a marked response. Before, each such call added a
+      call and marked tokens and cost unknown, the Kubernetes `:unsupported` session write included.
+8. Catalog: `:capsule/session-files-unavailable`, `:capsule/session-files-failed` and
    `:capsule/session-files-misplaced` in `llm` en-US.
-8. Docstrings: `llm/capsule-client`, `call-with-system-prompt`, the `capsule-exec` namespace.
+9. Docstrings: `llm/capsule-client`, `call-with-system-prompt`, the `capsule-exec` namespace.
 
 ## Behavior Changes
 
@@ -82,7 +90,9 @@ So without this PR a governed Claude review with an addendum this size fails bef
 3. On Kubernetes, `write-session-files!` returns `:unsupported` (`:kubernetes/no-session-mount`) until #3254 adds
    the pod's session mount. So a governed Kubernetes Claude call with a system prompt is refused with
    `:capsule/session-files-failed`, where #3265 kept the prompt in argv.
-4. A host call, and a capsule call to a backend that takes the system prompt in argv, are unchanged.
+4. A run's usage totals leave out a capsule call that never started its CLI. A capsule call whose executor
+   failed is still counted, with its usage unknown.
+5. A host call, and a capsule call to a backend that takes the system prompt in argv, are unchanged.
 
 ## Known Limits
 
@@ -118,7 +128,14 @@ So without this PR a governed Claude review with an addendum this size fails bef
 2. In the same test: a removal that throws an `Error` propagates it; an interrupted removal leaves the call's own
    result and the thread's interrupt flag set; a call without a session writes and removes nothing, also on a
    capsule without the session functions; both exec functions carry the session directory.
-3. `workflow.runner-preparation-test`: the governed capsule client writes a call's system prompt as a session
+3. `llm.usage-ledger-test/a-capsule-call-that-never-started-is-not-counted-test`: for `complete` and
+   `complete-stream` on a capsule client with a ledger, a failed prompt copy, no session directory and an
+   unsupported session write leave the totals empty, and so does a stream with no exec argv. A buffered call
+   whose executor failed is counted, its usage unknown. `record-folds-calls-tokens-and-cost-test`: a
+   `:not-started?` response leaves the totals as they were.
+4. `llm.capsule-exec-test`: each never-started failure is marked `:not-started?`; an executor error and a result
+   with no exit code are not.
+5. `workflow.runner-preparation-test`: the governed capsule client writes a call's system prompt as a session
    file through the executor and removes it.
 
 ### Updated tests
@@ -139,15 +156,16 @@ So without this PR a governed Claude review with an addendum this size fails bef
 
 These ran under babashka unless noted; CI runs the bricks on the JVM.
 
-1. `llm.capsule-exec-test`, `llm.system-prompt-test` and `workflow.runner-preparation-test`: 29 tests, 237
+1. `llm.capsule-exec-test`, `system-prompt-test`, `usage-ledger-test`, `usage-unavailable-test` and
+   `workflow.runner-preparation-test`: 54 tests, 370 assertions, 0 failures.
+2. The llm brick: 32 of 35 namespaces load (3 use classes babashka lacks, untouched here), 282 tests, 1797
    assertions, 0 failures.
-2. The llm brick: 32 of 35 namespaces load (3 use classes babashka lacks, untouched here), 281 tests, 1772
-   assertions, 0 failures.
-3. On the JVM, in `projects/miniforge`: `llm.capsule-exec-test`, `system-prompt-test`, `governed-client-test`,
+3. On the JVM, in `projects/miniforge`: `llm.usage-ledger-test`, `usage-unavailable-test`, `capsule-exec-test`,
+   `system-prompt-test`, `governed-client-test`,
    the three namespaces babashka cannot load (`interface-test`, `agent-process-exit-test`, `network-health-test`),
-   and `workflow.runner-preparation-test`, `governed-guard-registry-test` and `governed-host-reads-test`: 133
-   tests, 978 assertions, 0 failures.
-4. 22 mutants, each run against the namespaces in item 1; all killed:
+   and `workflow.runner-preparation-test`, `governed-guard-registry-test` and `governed-host-reads-test`: 158
+   tests, 1111 assertions, 0 failures.
+4. 35 mutants, each run against the namespaces in item 1; all killed:
    1. The refusal off, or not checking the remover or the session directory; the streaming call asking for its
       exec argv before the refusal.
    2. The session not written in either call; a failed or misplaced write let through.
@@ -157,6 +175,9 @@ These ran under babashka unless noted; CI runs the bricks on the JVM.
       session directory, or one session id for every call.
    6. The buffered or the streaming call not passing the request's session.
    7. The runner's capsule map without the session writer or the session directory.
+   8. The ledger counting a never-started call; the buffered or the streaming call dropping the mark; the mark
+      left off `not-started`, or off each of its seven callers; an executor error or a result with no exit code
+      marked as never started.
 
 ## Deployment Plan
 

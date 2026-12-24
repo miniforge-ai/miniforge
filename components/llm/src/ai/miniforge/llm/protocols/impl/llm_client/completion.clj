@@ -200,10 +200,12 @@
                        env-fn             (assoc :env (env-fn request-with-model))
                        (:capsule-session request) (assoc :capsule-session (:capsule-session request)))
             result   (run-cli-exec exec-fn full-cmd opts)
-            response (if (= :jsonl (:buffered-output backend-config))
-                       (cli-output/parse-jsonl-output (:stream-parser backend-config)
-                                                      (:out result) (:exit result) (:err result))
-                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+            response (cond-> (if (= :jsonl (:buffered-output backend-config))
+                               (cli-output/parse-jsonl-output (:stream-parser backend-config)
+                                                              (:out result) (:exit result) (:err result))
+                               (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+                       ;; A capsule call refused before its CLI started.
+                       (:not-started? result) (assoc :not-started? true))
             _ (cli-output/log-parse-anomalies! logger backend
                                                (:stream-parse-anomalies response))]
         (log-response logger response)

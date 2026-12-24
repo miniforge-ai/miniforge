@@ -182,6 +182,7 @@
                   ["codex" "exec" "-"] {:stdin "p"})]
       (is (= 1 (:exit result)))
       (is (= (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) (:err result)))
+      (is (true? (:not-started? result)) "marked as never started")
       (is (not (.exists (io/file (nth (first (calls-of calls :copy-to!)) 3)))) "the host copy is removed")
       (is (empty? (calls-of calls :execute!)))))
   (testing "given a success with no exit code, or one that is not an integer → a failed result naming it"
@@ -189,11 +190,13 @@
                    {:ok? true :data {:stdout "out" :exit-code 0.0}}]]
       (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result reply)) ["claude" "-p" "x"])]
         (is (= [1 (msg/t :capsule/exec-result-malformed {:result (pr-str reply)})] [(:exit result) (:err result)])
-            (pr-str reply)))))
+            (pr-str reply))
+        (is (nil? (:not-started? result)) "the CLI ran"))))
   (testing "given an executor error → a failed result naming it"
     (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result {:ok? false :error {:message "gone"}}))
                   ["claude" "-p" "x"])]
-      (is (= [1 (msg/t :capsule/exec-failed {:reason "gone"})] [(:exit result) (:err result)])))))
+      (is (= [1 (msg/t :capsule/exec-failed {:reason "gone"})] [(:exit result) (:err result)]))
+      (is (nil? (:not-started? result)) "the CLI may have run"))))
 
 (defn- ^{:stratum 1} event-capsule
   "A capsule map that records into `events`, in order, each session write
@@ -243,6 +246,7 @@
             result (run! (capsule calls))]
         (is (= 1 (:exit result)))
         (is (= (msg/t :capsule/env-refused {:names ["K"]}) (:err result)))
+        (is (true? (:not-started? result)))
         (is (not (str/includes? (:err result) "secret")))
         (is (empty? @calls))))))
 
@@ -294,7 +298,7 @@
             calls (atom [])]
         (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
           (let [result ((sut/capsule-stream-exec-fn (apply capsule calls opts)) ["codex" "exec" "-"] identity {:stdin "p"})]
-            (is (= [1 err] [(:exit result) (:err result)]))
+            (is (= [1 err true] [(:exit result) (:err result) (:not-started? result)]))
             (is (zero? @starts))
             (is (= copies (count (calls-of calls :copy-to!))) "the prompt is copied only once the argv is known")))))))
 
@@ -338,8 +342,10 @@
           calls  (atom [])
           starts (atom 0)]
       (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
-        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p"] {:stdin stdin}))))
-        (is (= [1 err] ((juxt :exit :err) ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] identity {:stdin stdin})))))
+        (is (= [1 err true] ((juxt :exit :err :not-started?)
+                             ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p"] {:stdin stdin}))))
+        (is (= [1 err true] ((juxt :exit :err :not-started?)
+                             ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] identity {:stdin stdin})))))
       (is (= [] (calls-of calls :execute!) (calls-of calls :copy-to!)))
       (is (zero? @starts)))))
 
@@ -392,7 +398,7 @@
                     " the CLI does not start, the session is removed")
         (let [events (atom [])
               result (run-call kind (event-capsule events fail) events fail)]
-          (is (= [1 message] [(:exit result) (:err result)]))
+          (is (= [1 message true] [(:exit result) (:err result) (:not-started? result)]))
           (is (not-any? #{[:cli] [:copy]} @events))
           (is (= [:remove "system-1"] (last @events))))))
     (testing (str "given a " (name kind) " call that throws → the session is removed and the error propagates")
@@ -414,7 +420,8 @@
                                               (swap! events conj [:argv])
                                               {:ok? true :data {:argv ["true"]}})))
               result (run-call kind capsule events nil)]
-          (is (= [1 (msg/t :capsule/session-files-unavailable {})] [(:exit result) (:err result)]))
+          (is (= [1 (msg/t :capsule/session-files-unavailable {}) true]
+                 [(:exit result) (:err result) (:not-started? result)]))
           (is (empty? @events) "nothing written, copied or run, and no exec argv asked for")))))
   (testing "given a removal that throws an Error → the Error propagates"
     (let [capsule (assoc (event-capsule (atom []) nil)
