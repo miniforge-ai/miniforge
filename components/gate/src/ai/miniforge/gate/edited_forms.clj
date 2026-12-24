@@ -117,20 +117,36 @@
   [[#"\^\{:stratum \d+\}[ \t]*" ""]
    [#"\^\{:stratum \d+ " "^{"]])
 
+(def ^{:stratum 0} ^:private def-head
+  "The head of a `(def…` form, where stratum-lint writes a label: its
+   opening symbol and the metadata after it, each a map or a keyword or
+   symbol, up to the def's name, with the spaces before the name. It is
+   matched in code with its strings cut out, so a map holding a string,
+   such as a `:doc`, ends where the string starts. Metadata anywhere
+   else, such as on a quoted value, is data the code reads."
+  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]++))*+[ \t]*+")
+
 (def ^{:stratum 0} ^:private source-tokens
-  "The tokens of Clojure source a stratum label can fall between: a string
-   or regex body, to its closing quote or, with none, the end of the text;
-   a line comment, which opens with `;`, or with `#!` where a form can
-   begin (at the start, or after whitespace, a comma or a delimiter, as
-   `stale-references.lexical` reads it), and ends at a newline or carriage
-   return, as the reader's does; a character literal; a `#` that opens no
-   comment; and a run of any other code, the one kind that can hold
-   metadata. A label holds no quote,
-   backslash, semicolon or `#`, so it is never split across two tokens. A
-   string is matched with possessive runs, not a repeated alternation,
-   which the regex engine would follow by recursion and overflow the stack
-   on a long one."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|(?:;|(?<![^\p{javaWhitespace},\";@^`~()\[\]{}\\])#!)[^\r\n]*+|\\.?|#|[^\"\\;#]++")
+  "Clojure source split into tokens where the reader starts one, so that
+   a `#!` line comment opens only where the reader opens it: after
+   whitespace, a delimiter, a quote, a number or a `#_`, never inside a
+   symbol or keyword, which a `#` or quote does not end. The tokens are a
+   string or regex body, to its closing quote or, with none, the end of
+   the text; a line comment, from `;` or `#!` to a newline or carriage
+   return; a character literal; whitespace; a number, which a `#` ends; a
+   symbol or keyword; a `#_` or other `#` dispatch; and any other
+   character, `%` included, which is read as a `#()` argument, as it
+   almost always is. A string is matched with possessive runs, not a repeated
+   alternation, which the regex engine would follow by recursion and
+   overflow the stack on a long one."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|(?:;|#!)[^\r\n]*+|\\.?|[\p{javaWhitespace},]++|[+-]?\d[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#%]*+|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#%\d][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+|#[_=?:#]?|.")
+
+(defn- ^{:stratum 0} kept-token?
+  "True when TEXT, a token of `source-tokens` or a run of them that it
+   opens, is a string or regex body, a line comment or a character
+   literal: text that is a value or a remark, never metadata."
+  [text]
+  (or (#{\" \; \\} (first text)) (str/starts-with? text "#!")))
 
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
@@ -273,22 +289,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} without-stratum-labels
-  "CONTENT with every stratum label removed (`stratum-labels`) from its
-   code, and each line kept at its number, so that a form whose only change
-   is its label reads as its base copy. Strings, regex literals, comments
-   and character literals (`source-tokens`) keep their text: a label
-   written there is a value or a remark, and changing it is an edit. Nil
-   for nil."
-  [content]
-  (when content
-    (apply str
-           (map (fn [token]
-                  (if (or (#{\" \; \\} (first token)) (str/starts-with? token "#!"))
-                    token
-                    (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
-                            token stratum-labels)))
-                (re-seq source-tokens content)))))
+(defn- ^{:stratum 1} unlabelled-head
+  "HEAD, a def form's head (`def-head`), with its stratum label removed
+   (`stratum-labels`)."
+  [head]
+  (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
+          head stratum-labels))
 
 (defn- ^{:stratum 1} unmatched-forms
   "FORMS the base cannot vouch for: every form whose :context and :text
@@ -381,6 +387,22 @@
        (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} without-stratum-labels
+  "CONTENT with every stratum label removed (`stratum-labels`) from the
+   heads of its def forms (`def-head`), and each line kept at its number,
+   so that a form whose only change is its label reads as its base copy.
+   Strings, regex literals, comments and character literals
+   (`source-tokens`) keep their text, and so does metadata outside a def's
+   head: a label written there is a value or a remark, and changing it is
+   an edit. Nil for nil."
+  [content]
+  (when content
+    (->> (re-seq source-tokens content)
+         (partition-by kept-token?)
+         (map (partial apply str))
+         (map #(if (kept-token? %) % (str/replace % def-head unlabelled-head)))
+         (apply str))))
 
 (defn ^{:stratum 2} edited-lines
   "The set of CONTENT's line numbers a change edits, given BASE (PATH's

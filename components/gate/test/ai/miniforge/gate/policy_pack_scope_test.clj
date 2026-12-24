@@ -255,11 +255,17 @@
             content (str base-content "\n(def message \"^{:stratum 1}\")\n")]
         (is (not (:passed? (check (base-worktree base) {:content content}
                                   {:line 12 :current "(def message \"^{:stratum 1}\")"}))))))
-    (testing "a label in a string after a #! comment holding a quote, changed: the literal's value is edited"
-      (let [base    (str base-content "\n(def message\n  #! a \"\n  \"^{:stratum 0}\")\n")
-            content (str base-content "\n(def message\n  #! a \"\n  \"^{:stratum 1}\")\n")]
+    (doseq [prefix ["" "'"]]
+      (testing (str "a def head in a string after a " prefix "#! comment holding a quote, its label changed: the literal's value is edited")
+        (let [base    (str base-content "\n(def message\n  " prefix "#! a \"\n  \"(defn ^{:stratum 0} f [] 1)\")\n")
+              content (str base-content "\n(def message\n  " prefix "#! a \"\n  \"(defn ^{:stratum 1} f [] 1)\")\n")]
+          (is (not (:passed? (check (base-worktree base) {:content content}
+                                    {:line 14 :current "  \"(defn ^{:stratum 1} f [] 1)\")"})))))))
+    (testing "a label on a quoted value, changed: the value is edited"
+      (let [base    (str base-content "\n(def n (:stratum (meta '^{:stratum 0} x)))\n")
+            content (str base-content "\n(def n (:stratum (meta '^{:stratum 1} x)))\n")]
         (is (not (:passed? (check (base-worktree base) {:content content}
-                                  {:line 14 :current "  \"^{:stratum 1}\")"}))))))))
+                                  {:line 12 :current "(def n (:stratum (meta '^{:stratum 1} x)))"}))))))))
 
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"

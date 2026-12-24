@@ -131,6 +131,9 @@
   (is (= "(defn ^{:private true} b [] 2)"
          (edited-forms/without-stratum-labels "(defn ^{:stratum 2 :private true} b [] 2)"))
       "a label first in a map with other keys")
+  (is (= "(def ^{:dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"
+         (edited-forms/without-stratum-labels "(def ^{:stratum 0 :dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"))
+      "a label first in a map that holds a docstring, and the docstring's text kept")
   (is (= "{:stratum 2}" (edited-forms/without-stratum-labels "{:stratum 2}"))
       "a map that is not metadata keeps its :stratum")
   (is (= "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"
@@ -145,6 +148,16 @@
   (is (= "(def a#!b 1) (defn g [] 2)"
          (edited-forms/without-stratum-labels "(def a#!b 1) (defn ^{:stratum 1} g [] 2)"))
       "a #! inside a symbol opens no comment")
+  (is (= "(def a'#!b [:k#!b]) (defn g [] 2)"
+         (edited-forms/without-stratum-labels "(def a'#!b [:k#!b]) (defn ^{:stratum 1} g [] 2)"))
+      "a #! after a quote inside a symbol, or inside a keyword, opens no comment")
+  (doseq [prefix ["'" "1" "#_" "#'"]]
+    (let [source (str "(def m\n  [" prefix "#! a \"\n   \"(defn ^{:stratum 0} f [] 1)\"])\n")]
+      (is (= source (edited-forms/without-stratum-labels source))
+          (str "a quote in a #! comment after " prefix " opens no string"))))
+  (is (= "(def n (:stratum (meta '^{:stratum 0} x)))"
+         (edited-forms/without-stratum-labels "(def n (:stratum (meta '^{:stratum 0} x)))"))
+      "a label on a quoted value is data, not a def's label")
   (let [long-string (str "(def s \"" (str/join (repeat 20000 "a\\\"b")) "\")")]
     (is (= (str long-string " (defn f [] 1)")
            (edited-forms/without-stratum-labels (str long-string " (defn ^{:stratum 1} f [] 1)")))
