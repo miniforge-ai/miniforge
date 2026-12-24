@@ -25,7 +25,6 @@
    [ai.miniforge.workflow.isolation-support :as isolation]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.workflow.runner :as runner]
-   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.workflow.durable-stream-support :as durable]
    [ai.miniforge.llm.interface.protocols.llm-client :as llm-client]))
 
@@ -45,14 +44,6 @@
      :config {:check-interval-ms 1000        ; Check every second
               :stagnation-threshold-ms 5000  ; 5 seconds without progress
               :max-total-ms 30000}}]})  ; 30 second total timeout
-
-(def ^{:stratum 0} workflow-without-meta-agents
-  "A workflow without meta-agents for comparison."
-  {:workflow/id :test-no-monitoring
-   :workflow/version "1.0.0"
-   :workflow/pipeline
-   [{:phase :plan}
-    {:phase :done}]})
 
 ;------------------------------------------------------------------------------ Helper functions
 (def ^{:stratum 0} plan-content
@@ -95,12 +86,6 @@
   []
   (durable/durable-event-stream))
 
-(defn ^{:stratum 0} count-health-checks
-  "Count how many health checks were performed during execution."
-  [coordinator]
-  (let [history (agent/get-meta-check-history coordinator {:limit 1000})]
-    (count history)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} create-streaming-mock-llm
@@ -121,173 +106,6 @@
                         (atom 0))))
 
 ;------------------------------------------------------------------------------ Layer 2
-
-;------------------------------------------------------------------------------ Meta-agent initialization tests
-(deftest ^{:stratum 2} test-meta-coordinator-initialized
-  (testing "Meta-coordinator is initialized in workflow context"
-    (let [workflow simple-workflow-with-meta-agents
-          mock-llm (create-streaming-mock-llm {:content plan-content})
-          input {:task "Test meta-agent initialization"}
-          result (runner/run-pipeline workflow input {:llm-backend mock-llm :event-stream (quiet-event-stream)})]
-
-      ;; Workflow should complete
-      (is (= :completed (:execution/status result))
-          "Workflow should complete successfully")
-
-      ;; Context should have meta-coordinator
-      (is (contains? result :execution/meta-coordinator)
-          "Execution context should have meta-coordinator")
-
-      ;; Coordinator should be initialized
-      (let [coordinator (:execution/meta-coordinator result)]
-        (is (some? coordinator)
-            "Meta-coordinator should not be nil")
-
-        ;; Should have stats from execution
-        (let [stats (agent/get-meta-agent-stats coordinator)]
-          (is (seq (:agents stats))
-              "Should have meta-agent stats")
-          (is (some #(= :progress-monitor (:id %)) (:agents stats))
-              "Should have progress monitor agent"))))))
-
-(deftest ^{:stratum 2} test-meta-coordinator-default-creation
-  (testing "Meta-coordinator created with default progress monitor when no config"
-    (let [workflow workflow-without-meta-agents
-          mock-llm (create-streaming-mock-llm {:content plan-content})
-          input {:task "Test default meta-agents"}
-          result (runner/run-pipeline workflow input {:llm-backend mock-llm :event-stream (quiet-event-stream)})]
-
-      ;; Should still have meta-coordinator (with defaults)
-      (is (contains? result :execution/meta-coordinator)
-          "Should have meta-coordinator even without explicit config")
-
-      (let [coordinator (:execution/meta-coordinator result)
-            stats (agent/get-meta-agent-stats coordinator)]
-        ;; Should have at least the default progress monitor
-        (is (>= (count (:agents stats)) 1)
-            "Should have at least one meta-agent (default progress monitor)")))))
-
-;------------------------------------------------------------------------------ Health check execution tests
-(deftest ^{:stratum 2} test-health-checks-run-during-execution
-  (testing "Health checks are executed during workflow phases"
-    (let [workflow simple-workflow-with-meta-agents
-          mock-llm (create-streaming-mock-llm
-                    [{:content plan-content
-                      :streaming-chunks (repeat 10 "chunk")}  ; Many chunks to trigger multiple iterations
-                     {:content ":done"}])
-          input {:task "Test health check execution"}
-          result (runner/run-pipeline workflow input {:llm-backend mock-llm :event-stream (quiet-event-stream)})]
-
-      (is (= :completed (:execution/status result))
-          "Workflow should complete")
-
-      ;; Check that coordinator exists and was used
-      (let [coordinator (:execution/meta-coordinator result)]
-        (is (some? coordinator)
-            "Meta-coordinator should be present")
-
-        ;; Health checks may or may not have run depending on timing
-        ;; (workflow might complete faster than check interval)
-        ;; Just verify the coordinator infrastructure is there
-        (let [stats (agent/get-meta-agent-stats coordinator)]
-          (is (seq (:agents stats))
-              "Should have meta-agent stats")
-          (is (some #(= :progress-monitor (:id %)) (:agents stats))
-              "Should have progress monitor configured"))))))
-
-(deftest ^{:stratum 2} test-streaming-activity-tracking
-  (testing "Streaming activity is tracked in workflow context"
-    (let [workflow simple-workflow-with-meta-agents
-          ;; Create mock with lots of streaming chunks
-          chunks (vec (repeatedly 50 #(str "streaming-chunk-" (rand-int 1000))))
-          mock-llm (create-streaming-mock-llm
-                    {:content plan-content
-                     :streaming-chunks chunks})
-          input {:task "Test streaming tracking"}
-          result (runner/run-pipeline workflow input {:llm-backend mock-llm :event-stream (quiet-event-stream)})]
-
-      (is (= :completed (:execution/status result))
-          "Workflow should complete")
-
-      ;; Verify streaming infrastructure is in place
-      (is (contains? result :execution/meta-coordinator)
-          "Should have meta-coordinator for monitoring")
-
-      ;; Check final context - streaming activity cleared after execution
-      (is (vector? (:execution/streaming-activity result))
-          "Should have streaming-activity field (cleared after execution)")
-
-      (is (set? (:execution/files-written result))
-          "Should have files-written field")
-
-      ;; Verify meta-coordinator has stats (even if no checks ran due to timing)
-      (let [coordinator (:execution/meta-coordinator result)
-            stats (agent/get-meta-agent-stats coordinator)]
-        (is (seq (:agents stats))
-            "Should have meta-agent configuration")))))
-
-;------------------------------------------------------------------------------ Progress detection tests
-(deftest ^{:stratum 2} test-progress-vs-stagnation-detection
-  (testing "Meta-agents detect real progress vs stagnation"
-    ;; This test verifies the progress monitor can distinguish between:
-    ;; 1. Active streaming (making progress)
-    ;; 2. No activity (stagnation)
-
-    (let [workflow simple-workflow-with-meta-agents
-          ;; Simulate continuous streaming activity
-          mock-llm (create-streaming-mock-llm
-                    {:content plan-content
-                     :streaming-chunks (repeat 20 "active-work")})
-          input {:task "Test progress detection"}
-          result (runner/run-pipeline workflow input {:llm-backend mock-llm :event-stream (quiet-event-stream)})]
-
-      ;; Should complete successfully (no stagnation detected)
-      (is (= :completed (:execution/status result))
-          "Workflow with active streaming should complete successfully")
-
-      (let [coordinator (:execution/meta-coordinator result)
-            history (agent/get-meta-check-history coordinator {:limit 100})
-            statuses (map #(get-in % [:result :status]) history)]
-
-        ;; No health checks should have halted (all should be :healthy or :warning)
-        (is (every? #(#{:healthy :warning} %) statuses)
-            "All health checks should be healthy or warning (no halts)")))))
-
-;------------------------------------------------------------------------------ Callback integration tests
-(deftest ^{:stratum 2} test-meta-monitoring-with-callbacks
-  (testing "Meta-agent monitoring works with phase callbacks"
-    (let [workflow simple-workflow-with-meta-agents
-          mock-llm (create-streaming-mock-llm {:content plan-content})
-          phase-starts (atom [])
-          phase-completes (atom [])
-          input {:task "Test with callbacks"}
-          result (runner/run-pipeline
-                  workflow
-                  input
-                  {:llm-backend mock-llm
-                   :event-stream (quiet-event-stream)
-                   :on-phase-start (fn [_ctx ic]
-                                     (swap! phase-starts conj
-                                            (get-in ic [:config :phase])))
-                   :on-phase-complete (fn [_ctx ic res]
-                                        (swap! phase-completes conj
-                                               {:phase (get-in ic [:config :phase])
-                                                :status (or (:status res)
-                                                           (:phase/status res))}))})]
-
-      (is (= :completed (:execution/status result))
-          "Workflow should complete")
-
-      ;; Callbacks should have fired
-      (is (= [:plan :done] @phase-starts)
-          "Should have started plan and done phases")
-
-      (is (= 2 (count @phase-completes))
-          "Should have completed 2 phases")
-
-      ;; Meta-coordinator should still be present
-      (is (some? (:execution/meta-coordinator result))
-          "Meta-coordinator should be present with callbacks"))))
 
 ;------------------------------------------------------------------------------ Response chain integration tests
 (deftest ^{:stratum 2} test-meta-monitoring-response-chain

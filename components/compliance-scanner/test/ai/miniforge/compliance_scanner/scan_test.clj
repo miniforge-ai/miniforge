@@ -203,6 +203,17 @@
             (is (nil? (diff-plan/git-diff-name-only path "missing-ref")))
             (is (nil? (diff-plan/git-diff-name-only path (apply str (repeat 100000 "a")))))
             (is (nil? (diff-plan/git-diff-name-only path "--invalid")))))
+        (testing "a changed file with a name git would quote is scanned under its own name"
+          (let [path (.getAbsolutePath tmp-dir)
+                file "components/foo/src/ai/miniforge/foo/q\"\u00e9.clj"]
+            (spit (io/file tmp-dir file) (slurp (io/file tmp-dir "components/foo/src/ai/miniforge/foo/core.clj")))
+            (run-in-dir! tmp-dir "git" "add" "--" file)
+            (run-in-dir! tmp-dir "git" "-c" "user.email=test@test.com" "-c" "user.name=Test"
+                         "commit" "-q" "-m" "quoted name")
+            (is (= #{file} (diff-plan/git-diff-name-only path "HEAD~1")))
+            (is (some #(= file (:file %))
+                      (:violations (scan/scan-repo path path {:rules #{:std/clojure} :pack test-pack
+                                                              :since "HEAD~1"}))))))
         (finally
           ;; Cleanup
           (doseq [f (reverse (file-seq tmp-dir))]

@@ -146,6 +146,16 @@
     (when (zero? (:exit r))
       (not-empty (str/trim (:out r))))))
 
+(defn- ^{:stratum 1} gh-pr-cross-repository
+  "Whether `pr-number`'s head branch is in another repository than this
+   one (a fork's PR), via the GitHub CLI: true, false, or nil when gh fails
+   or answers neither. It names the PR the way `checkout-pr!` does, so it
+   asks about the PR that would be checked out."
+  [pr-number]
+  (let [r (sh! "gh" "pr" "view" (str pr-number) "--json" "isCrossRepository" "--jq" ".isCrossRepository")]
+    (when (zero? (:exit r))
+      (get {"true" true "false" false} (str/trim (:out r))))))
+
 (defn- ^{:stratum 1} gh-pr-base-ref
   "Resolve the base-branch ref for `pr-number` via the GitHub CLI.
    Returns a remote-prefixed ref like \"origin/main\", or nil on failure."
@@ -263,7 +273,11 @@
   "Check out the PR at `url`, fix its review comments in this checkout, and
    push. Runs local only: refused, before anything is checked out, when
    `--execution-mode` or the config asks for governed execution, since the
-   governed flow does not push to the PR branch yet."
+   governed flow does not push to the PR branch yet. Also refused before
+   checkout for a PR whose branch is in another repository, a fork's, or
+   when gh cannot tell: the local fix run is not isolated and uses the
+   checkout's own content, such as the lint commands its
+   `.miniforge/config.edn` declares, which run on this host."
   [opts]
   (let [{:keys [url]} opts
         mode (execution-mode/resolve-mode opts (config-interface/user-config-requires-governed?))]
@@ -285,6 +299,13 @@
         (when-not number
           (display/print-error (messages/t :pr/respond-bad-url))
           (shared/exit! 1))
+        (let [cross-repository (gh-pr-cross-repository number)]
+          (when-not (false? cross-repository)
+            (display/print-error (messages/t (if (nil? cross-repository)
+                                               :pr/respond-fork-unknown
+                                               :pr/respond-fork-refused)
+                                             {:number number}))
+            (shared/exit! 1)))
         (display/print-info (messages/t :pr/respond-checkout {:number number}))
         (let [branch (checkout-pr! number)]
           (when-not branch

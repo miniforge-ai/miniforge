@@ -7,19 +7,19 @@
   (:require [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
-            [ai.miniforge.workflow.monitoring :as monitoring]
             [ai.miniforge.workflow.runner :as runner]
+            [ai.miniforge.workflow.runner-phase-step :as phase-step]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is testing]]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} halted
-  "Supervision that halts at once, so the iteration runs no phase and goes
-   straight to its checkpoint."
-  [_runtime _state]
-  {:status :halt :halt-reason "test halt" :halting-agent :progress-monitor :checks []})
+(defn- ^{:stratum 0} skipped-phase
+  "A phase step that returns its context unchanged, so the iteration runs no
+   phase and goes straight to its checkpoint."
+  [_pipeline context _callbacks _control-state]
+  context)
 
 (defn- ^{:stratum 0} journal-stream [dir]
   (es/create-current-event-stream
@@ -34,9 +34,9 @@
       (try+
         (let [ctx (fixture/plan-completed-context (fixture/unwritable-checkpoint-root dir)
                                                 {:event-stream stream :logger logger})
-              result (with-redefs [monitoring/check-workflow-supervision halted]
+              result (with-redefs [phase-step/execute-phase skipped-phase]
                        (runner/execute-single-iteration
-                        [] ctx {} 1 (atom {:paused false :stopped false})))
+                        [] ctx {} (atom {:paused false :stopped false})))
               failures (filter #(= :workflow/checkpoint-write-failed (:event/type %))
                                (es/get-events stream))]
           (testing "the iteration returns its context instead of throwing"
@@ -56,9 +56,9 @@
     (let [[logger entries] (log/collecting-logger {:min-level :debug})
           ctx (fixture/plan-completed-context (fixture/unwritable-checkpoint-root dir)
                                               {:logger logger})
-          result (with-redefs [monitoring/check-workflow-supervision halted]
+          result (with-redefs [phase-step/execute-phase skipped-phase]
                    (runner/execute-single-iteration
-                    [] ctx {} 1 (atom {:paused false :stopped false})))]
+                    [] ctx {} (atom {:paused false :stopped false})))]
       (testing "no stream to publish on: the iteration still returns its context"
         (is (= (:execution/id ctx) (:execution/id result))))
       (testing "the operator is still warned"
@@ -72,9 +72,9 @@
           root (str (fs/create-dirs (fs/path dir "checkpoints")))]
       (try+
         (let [ctx (fixture/plan-completed-context root {:event-stream stream})
-              _ (with-redefs [monitoring/check-workflow-supervision halted]
+              _ (with-redefs [phase-step/execute-phase skipped-phase]
                   (runner/execute-single-iteration
-                   [] ctx {} 1 (atom {:paused false :stopped false})))
+                   [] ctx {} (atom {:paused false :stopped false})))
               written (filter #(= :workflow/checkpoint-written (:event/type %))
                               (es/get-events stream))]
           (is (= 1 (count written)))
@@ -89,8 +89,8 @@
         (finally (es/close-current-event-stream! stream))))))
 
 (defn- ^{:stratum 1} iterate-once [ctx]
-  (with-redefs [monitoring/check-workflow-supervision halted]
-    (runner/execute-single-iteration [] ctx {} 1 (atom {:paused false :stopped false}))))
+  (with-redefs [phase-step/execute-phase skipped-phase]
+    (runner/execute-single-iteration [] ctx {} (atom {:paused false :stopped false}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
