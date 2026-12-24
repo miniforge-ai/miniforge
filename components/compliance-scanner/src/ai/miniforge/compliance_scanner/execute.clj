@@ -41,23 +41,29 @@
 
 (defn- ^{:stratum 0} patch-tasks!
   "Patch each task's file with its auto-fixable violations. Returns
-   `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]}`; a
-   refused file was not patched. :violations holds only the violations that
-   changed the file, and a file none of them changed is left out, so a
-   skipped violation is not counted as fixed. :original is the file's text
-   before the patch, for `restore-patched!`."
+   `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]
+   :unrestored [<anomaly> ...]}`; a refused file was not patched.
+   :violations holds only the violations that changed the file, and a file
+   none of them changed is left out, so a skipped violation is not counted
+   as fixed. :original is the file's text before the patch, for
+   `restore-patched!`. A file whose patch fails with an `:io-error`, which
+   can leave it cut short, gets that text written back; :unrestored holds
+   the anomaly of each file not written back."
   [repo-path tasks]
   (reduce (fn [acc task]
-            (let [file   (get task :task/file)
-                  viols  (filterv :auto-fixable? (get task :task/violations))
-                  before (symlink/read-in-repo repo-path file)
-                  result (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))]
+            (let [file         (get task :task/file)
+                  viols        (filterv :auto-fixable? (get task :task/violations))
+                  before       (symlink/read-in-repo repo-path file)
+                  result       (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))
+                  io-failed?   (= :io-error (get-in result [:anomaly/data :reason]))
+                  not-restored (when (and (string? before) io-failed?) (symlink/write-in-repo! repo-path file before))]
               (cond
+                not-restored              (-> acc (update :refused conj result) (update :unrestored conj not-restored))
                 (anomaly/anomaly? result) (update acc :refused conj result)
                 (seq result)              (update acc :patched conj
                                                   {:file file :violations result :original before})
                 :else                     acc)))
-          {:patched [] :refused []}
+          {:patched [] :refused [] :unrestored []}
           tasks))
 
 (defn- ^{:stratum 0} write-rule-pr-doc!
@@ -162,7 +168,9 @@
    :files-refused and each patched file is restored (`restore-patched!`);
    a file not restored is refused too, with a `rollback-refusal` on which
    `execute!` stops. Either way no commit, push or PR is made, so nothing
-   is counted as fixed."
+   is counted as fixed. A file whose patch write fails is written back
+   the same way (`patch-tasks!`), and one not written back adds the
+   `rollback-refusal` too."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
@@ -170,11 +178,11 @@
     (let [pr-doc-path (pr-doc/pr-doc-filename category title)
           unwritable  (symlink/create-refusal repo-path pr-doc-path)
           auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
-          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
+          {:keys [patched refused] left :unrestored} (patch-tasks! repo-path auto-tasks)
           written     (when (seq patched)
                         (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
           doc-refused (or unwritable (when (anomaly/anomaly? written) written))
-          unrestored  (when (and doc-refused (seq patched)) (restore-patched! repo-path patched))
+          unrestored  (into left (when (and doc-refused (seq patched)) (restore-patched! repo-path patched)))
           refusals    (cond-> (into refused unrestored)
                         doc-refused      (conj doc-refused)
                         (seq unrestored) (conj (rollback-refusal rule-id)))]
