@@ -25,7 +25,6 @@
    OSS tier uses git push/fetch. Fleet tier will add object store
    (S3/GCS/MinIO) as an alternative persistence backend."
   (:require
-   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -77,22 +76,6 @@
            (str "GIT_CONFIG_KEY_" n) "safe.directory"
            (str "GIT_CONFIG_VALUE_" n) workdir)))
 
-(defn ^{:stratum 0} ls-remote-sha
-  "Parse `git ls-remote` stdout and return the SHA for exactly
-   `refs/heads/<branch>`, or nil when no such line exists.
-
-   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
-   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
-   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
-   ignored. Empty output returns nil."
-  [out branch]
-  (let [target (str "refs/heads/" branch)]
-    (some (fn [line]
-            (let [[sha ref] (str/split line #"\t" 2)]
-              (when (= ref target)
-                sha)))
-          (str/split-lines out))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-persist!
@@ -116,7 +99,7 @@
   [exec-fn {:keys [branch message remote push?]
             :or {branch "task/unknown" message "phase checkpoint" remote "origin" push? true}}]
   (if (not (safe-branch? branch))
-    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
+    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
     (try
       (let [add-r (exec-fn "git add -A")
             status-r (when-not (failed-step add-r "") (exec-fn "git status --porcelain"))
@@ -129,9 +112,7 @@
             ;; base, a parent task) says nothing about this one.
             remote-r (when (and push? (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
-            ;; ls-remote-sha performs an exact ref-column match so a decoy ref
-            ;; that merely ends with refs/heads/<branch> is ignored.
-            remote-sha (or (ls-remote-sha (get-in remote-r [:data :stdout] "") branch) "")
+            remote-sha (or (first (str/split (str/trim (get-in remote-r [:data :stdout] "")) #"\s+")) "")
             head-r (when (and remote-r (not has-changes?) (not (failed-step remote-r "")))
                      (exec-fn "git rev-parse HEAD"))
             pending-r (or (when (failed-step remote-r "") remote-r) head-r)
@@ -188,19 +169,19 @@
    Returns result monad with {:restored? bool :commit-sha string :branch string}"
   [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
   (if (not (safe-branch? branch))
-    (result/err :invalid-branch (messages/t :workspace/invalid-branch {:branch (pr-str branch)}))
+    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
     (try
       (let [fetch-r (exec-fn (fetch-cmd remote branch))]
         (if-let [e (failed-step fetch-r "git fetch failed")]
           (result/err :restore-fetch-failed e)
           (let [co-r (exec-fn ["git" "checkout" branch])]
-            (if-let [e (failed-step co-r (messages/t :workspace/checkout-failed))]
+            (if-let [e (failed-step co-r "git checkout failed")]
               (result/err :restore-checkout-failed e)
               (let [sha-r (exec-fn "git rev-parse HEAD")]
-                (if-let [e (failed-step sha-r (messages/t :workspace/rev-parse-failed))]
+                (if-let [e (failed-step sha-r "git rev-parse failed")]
                   (result/err :restore-sha-failed e)
                   (result/ok {:restored? true
                               :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
                               :branch branch})))))))
       (catch Exception e
-        (result/err :restore-failed (messages/t :workspace/restore-failed {:message (.getMessage e)}))))))
+        (result/err :restore-failed (.getMessage e))))))

@@ -71,10 +71,4 @@
   :state/log-merged             "Task merged successfully"
   :state/log-completed          "Task completed successfully"
   :state/log-failed             "Task failed"
-  :state/log-metrics-updated    "Run metrics updated"
-
-  ;; Workspace git operations
-  :workspace/invalid-branch   "Branch must be a non-empty string not starting with '-': {branch}"
-  :workspace/checkout-failed  "git checkout failed"
-  :workspace/rev-parse-failed "git rev-parse failed"
-  :workspace/restore-failed   "Workspace restore failed: {message}"}}
+  :state/log-metrics-updated    "Run metrics updated"}}
