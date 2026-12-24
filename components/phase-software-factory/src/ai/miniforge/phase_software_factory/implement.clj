@@ -64,8 +64,7 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        pack-ctx (or (get-in ctx [:execution/pack-context])
-                     (impl-context/build-context-pack worktree-path files-in-scope))
+        pack-ctx (impl-context/resolve-pack-context ctx worktree-path files-in-scope)
         existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to. Retry iterations

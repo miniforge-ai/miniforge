@@ -100,6 +100,12 @@
   [artifact]
   (:code/files artifact))
 
+(defn ^{:stratum 0} capsule-collection?
+  "True when the curator `input` names a capsule to collect from: its
+   executor, execute function, environment and checkout path."
+  [{:keys [executor execute-fn env-id worktree-path]}]
+  (boolean (and executor execute-fn env-id worktree-path)))
+
 (defn- ^{:stratum 0} executor-worktree-artifact
   [{:keys [executor execute-fn env-id worktree-path base-refs]}]
   (file-artifacts/collect-worktree-files-via-executor
@@ -367,8 +373,8 @@
 
 (defn ^{:stratum 1} files-via-executor
   "Collect files via capsule executor (governed mode)."
-  [{:keys [executor execute-fn env-id worktree-path] :as input}]
-  (when (and executor execute-fn env-id worktree-path)
+  [input]
+  (when (capsule-collection? input)
     (artifact-files (or (executor-worktree-artifact input)
                         (executor-session-artifact input)))))
 

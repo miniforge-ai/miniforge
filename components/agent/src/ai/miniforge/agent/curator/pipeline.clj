@@ -29,7 +29,8 @@
    in ONE traversal of the sources, in priority order:
    1. implementer-result :code/files (fast path)
    2. executor collection (capsule mode)
-   3. local git-status collection (non-capsule)
+   3. local git-status collection (non-capsule only: a capsule's files are
+      read only through its executor)
 
    Each source is probed at most once; later sources run only when earlier
    ones return nil (preserving the short-circuit — no executor IO / git scan
@@ -39,9 +40,12 @@
    (pre-session-snapshot?, worktree-path, collection-mode) so an empty result
    is debuggable without a second collection pass."
   [input]
-  (let [from-result (evidence/files-from-result (:implementer-result input))
+  (let [capsule?    (evidence/capsule-collection? input)
+        from-result (evidence/files-from-result (:implementer-result input))
         via-exec    (when (nil? from-result) (evidence/files-via-executor input))
-        via-local   (when (and (nil? from-result) (nil? via-exec))
+        ;; Never for a capsule: its worktree path names its checkout in the
+        ;; capsule, and git on the host would read what the host holds there.
+        via-local   (when (and (nil? from-result) (nil? via-exec) (not capsule?))
                       (evidence/files-via-local-snapshot input))
         ;; nil when every source returned nil — filterv handles it, no (or … []).
         raw         (or from-result via-exec via-local)]
@@ -51,9 +55,7 @@
                                        :via-local    (evidence/source-file-count via-local)}
                   :pre-session-snapshot? (some? (:pre-session-snapshot input))
                   :worktree-path         (:worktree-path input)
-                  :collection-mode       (if (and (:executor input) (:execute-fn input)
-                                                  (:env-id input) (:worktree-path input))
-                                           :capsule :local)
+                  :collection-mode       (if capsule? :capsule :local)
                   :env-id                (:env-id input)}}))
 
 (defn- ^{:stratum 0} conflicted-paths-via-file-walk

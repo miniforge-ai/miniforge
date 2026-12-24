@@ -199,6 +199,14 @@
             (io/file tmp ".miniforge") true)
           (.delete tmp))))))
 
+(defn- ^{:stratum 0} recording-chat
+  "An `llm/chat` stand-in that keeps its opts in `seen` and returns a
+   session id."
+  [seen]
+  (fn [_client _prompt opts]
+    (reset! seen opts)
+    {:success true :session-id "s-new"}))
+
 (deftest ^{:stratum 0} base-ref-candidates-avoid-ambiguous-branch-names
   (testing "bare branch names are not used as diff bases"
     (let [candidates (@#'impl-session/base-ref-candidates
@@ -542,6 +550,14 @@
                (get sentinel :ai.miniforge.agent.implementer/recovery-codex-answers)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} run-session-in!
+  "Run the implementer's session body in `session` with `working-dir`, the
+   LLM call recorded in `seen`."
+  [session working-dir seen]
+  (with-redefs [budget/resolve-cost-budget-usd (constantly 1.0)
+                llm/chat (recording-chat seen)]
+    (impl-session/invoke-implementer-session session nil "p" "s" {} {} nil [] working-dir)))
 
 (def ^:private ^{:stratum 1} max-turns-responses
   "The response a --max-turns cut reaches the implementer as, per Claude CLI
@@ -1292,6 +1308,27 @@
           "answers-only recovery does not manufacture an artifact success"))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-only-a-host-session-uses-the-session-checkpoint
+  (let [write! @#'impl-session/write-session-checkpoint!
+        read   @#'impl-session/read-session-checkpoint
+        tmp    (java.io.File/createTempFile "mf-wt-" "")
+        seen   (atom nil)]
+    (.delete tmp) (.mkdirs tmp)
+    (try
+      (write! (.getPath tmp) "s-host")
+      (testing "given a capsule session → the host worktree's checkpoint is neither read nor written"
+        (run-session-in! {:capsule? true} (.getPath tmp) seen)
+        (is (not (contains? @seen :resume)))
+        (is (= "s-host" (read (.getPath tmp)))))
+      (testing "given a host session → it resumes the checkpoint and records the new id"
+        (run-session-in! {} (.getPath tmp) seen)
+        (is (= "s-host" (:resume @seen)))
+        (is (= "s-new" (read (.getPath tmp)))))
+      (finally
+        (io/delete-file (io/file tmp ".miniforge" "session-id") true)
+        (io/delete-file (io/file tmp ".miniforge") true)
+        (.delete tmp)))))
 
 (deftest ^{:stratum 2} implementer-max-turns-cut-is-a-failed-result-test
   (doseq [[cli max-turns-response] max-turns-responses]
