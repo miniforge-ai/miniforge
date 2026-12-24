@@ -233,6 +233,11 @@
                  (asked? % "update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
                  (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
             #{["certificate" "cluster"]}]
+           ["request, approve and sign a node's certificate, as the kubelet's signer does"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
+                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet"))
+            #{["certificate" "cluster"]}]
            ["request and sign a certificate, but not approve it"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))

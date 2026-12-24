@@ -229,12 +229,15 @@
   [["get" "nodes" "--subresource=proxy"] ["create" "nodes" "--subresource=proxy"]])
 
 (def ^{:private true :stratum 0} certificate-steps
-  "Two steps to a client certificate from the cluster's own signer, which
-   signs one for any user name, each account's included: making the request,
-   and approving for the signer, by its name or its domain's, as
-   `kubectl auth can-i` takes each way to it."
+  "Two steps to a client certificate from the cluster's own signers, as
+   `kubectl auth can-i` takes each way to them: making the request, and
+   approving for a signer, by its name or its domain's. The API server's
+   client signer signs for any user name, each account's included. The
+   kubelet's signs for any node's, and a node may read what the pods bound
+   to it hold and make their accounts' tokens."
   [{["request"] ["create" "certificatesigningrequests.certificates.k8s.io" "-A"]}
    {["sign" "signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client" "-A"]
+    ["sign" "kubelet signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet" "-A"]
     ["sign" "domain"] ["approve" "signers.certificates.k8s.io/kubernetes.io/*" "-A"]}])
 
 (def ^{:private true :stratum 0} approving

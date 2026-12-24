@@ -66,8 +66,10 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       account's namespace, and patching them, which the server answers with the whole
       Secret. Each is asked, not tried. Getting a client certificate from the cluster's
       `kube-apiserver-client` signer, which signs one for any user name, each account's
-      included. That takes making a request, approving it, by any name or one a grant
-      gives, and approving for the signer or its domain. It counts as admitted only where
+      included. Or from `kube-apiserver-client-kubelet`, which signs one for any node's
+      name, and a node may make the token of each account its pods run as. That takes
+      making a request, approving it, by any name or one a grant gives, and approving for
+      either signer or their domain. It counts as admitted only where
       all three are. No read is asked: the server answers an approval with the whole
       request, the certificate included once signed. No request is made.
    6. Changing or deleting each object `install-access!` makes, the environment's
@@ -134,7 +136,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 50 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 51 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -143,8 +145,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    asking about a Namespace across the cluster, dropping its status or finalize,
    asking about a delete of every Namespace, dropping the probe account's token, the
    token of any account, or the node proxy, and, for the certificate, taking one step for
-   all three, dropping the approval names a grant gives, the signer's domain, or the whole
-   certificate question.
+   all three, dropping the approval names a grant gives, the signer's domain, the
+   kubelet's signer, or the whole certificate question.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -162,8 +164,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1129 of 600 reportable lines. The lines past 600 are the last
-fourteen review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 1137 of 600 reportable lines. The lines past 600 are the last
+fifteen review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
 rewrites and makes, workloads without the provider's labels, each account's token and
