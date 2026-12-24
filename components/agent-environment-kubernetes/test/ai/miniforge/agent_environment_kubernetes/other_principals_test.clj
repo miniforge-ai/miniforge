@@ -228,6 +228,15 @@
            ["reach any node's kubelet through its proxy, which runs a command in any pod there without pods/exec"
             #(asked? % "get" "nodes" "--subresource=proxy")
             #{["nodes/proxy" "cluster" "get"]}]
+           ["request, approve and sign a certificate for any name, though it may do nothing else"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
+                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
+            #{["certificate" "cluster"]}]
+           ["request and sign a certificate, but not approve it"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
+            #{}]
            ["create a token Secret of the account"
             #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
             #{["create" "account" "Secret"]}]
@@ -306,6 +315,16 @@
           proxy (principal an-account #(asked? % "create" "nodes/worker-1" "--subresource=proxy") (cluster/granting rules))]
       (is (= {["tenant" "nodes/proxy" "cluster" "worker-1" "create"] :answer/admitted}
              (get-in (result-for {"tenant" proxy} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (testing "given a principal that may approve one request by name, for any signer of the domain → the check names the certificate"
+    (let [rules [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"]}
+                 {:verbs ["update"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests/approval"] :resourceNames ["mine"]}
+                 {:verbs ["approve"] :apiGroups ["certificates.k8s.io"] :resources ["signers"] :resourceNames ["kubernetes.io/*"]}]
+          certifies? #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                          (asked? % "update" "certificatesigningrequests.certificates.k8s.io/mine" "--subresource=approval")
+                          (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/*"))
+          certifier (principal an-account certifies? (cluster/granting rules))]
+      (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
+             (get-in (result-for {"tenant" certifier} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
   (testing "given a principal that may escalate and patch one ClusterRole, none the provider installs → the check names that role"
     (let [rules [{:verbs ["escalate" "patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}]
           rewrites? #(some (fn [verb] (asked? % verb "clusterroles.rbac.authorization.k8s.io/team")) ["escalate" "patch"])
@@ -421,7 +440,8 @@
                           (for [way [["token"] ["impersonate" "account"] ["impersonate" "user"]] account ["provider" "provider-probe"]]
                             (conj way account))
                           (for [place ["environment" "account"]] ["serviceaccounts/token" place "create"])
-                          (for [verb ["get" "create"]] ["nodes/proxy" "cluster" verb])))
+                          (for [verb ["get" "create"]] ["nodes/proxy" "cluster" verb])
+                          [["certificate" "cluster"]]))
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
       (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))
