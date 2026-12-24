@@ -252,9 +252,9 @@
      is live never calls it, so what a caller publishes there (a resume's
      event) is published only by the run's owner.
    - :on-run-thrown - `(fn [run-id checkpoint-root thrown throwable])`,
-     called when the run throws after taking its owner lock, while the lock
-     is still held, with the physical path of the checkpoint root the run
-     pinned. What a caller files there for the run (its spec, its manifest)
+     called when the run (or its :on-run-owned callback) throws after
+     taking its owner lock, while the lock is still held, with the physical
+     path of the checkpoint root the run pinned. What a caller files there for the run (its spec, its manifest)
      no retry can claim first. It must not throw; the run's own exception
      is rethrown after it.
    - :skip-environment? - true runs a local workflow with no execution

@@ -202,6 +202,21 @@
           (is (= [[id (str id) true true true]] @calls))
           (is (identical? boom rethrown) "the run's own exception reaches the caller")
           (is (nil? (owner/owner root id)) "the lock is released afterwards")))
+      (testing "an :on-run-owned callback that throws: called with the lock still held"
+        (let [id (random-uuid)
+              boom (ex-info "owned hook failed" {})
+              calls (atom [])
+              rethrown (try (runner/run-pipeline workflow {}
+                                                 {:workflow-id id
+                                                  :checkpoint/root (str root)
+                                                  :on-run-owned (fn [_] (throw boom))
+                                                  :on-run-thrown (fn [run-id _ _ throwable]
+                                                                   (swap! calls conj
+                                                                          [run-id (:owner/run-id (owner/owner root run-id))
+                                                                           (identical? boom throwable)]))})
+                            (catch clojure.lang.ExceptionInfo e e))]
+          (is (= [[id (str id) true]] @calls))
+          (is (identical? boom rethrown))))
       (testing "a start refused because the run is live: never called"
         (let [id (random-uuid)
               held (owner/acquire! root id)

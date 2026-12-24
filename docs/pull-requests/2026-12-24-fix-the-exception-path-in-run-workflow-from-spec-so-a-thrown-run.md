@@ -24,7 +24,9 @@ pointed there, and the run's own exception is rethrown. A run that threw
 while it held its owner lock is filed from `run-pipeline`'s new
 `:on-run-thrown` callback, before the lock is released, so no retry can
 claim the run first. A run that threw before taking the lock has no
-manifest of its own, and only its spec file moves. An
+manifest of its own, and only its spec file moves. A run that returned,
+and then threw while its result was published or printed, is filed from
+its result, as a returned run is. An
 interrupted run is a cancellation (`execution/thrown-failure-class` gives it
 no class), and its spec stays in `work/in-progress/`, as a returned
 cancelled run's does. A start refused because another process holds the
@@ -59,9 +61,10 @@ resume of the run looked for the spec where it no longer belonged.
 ## Changes in Detail
 
 1. In the workflow component, `run-pipeline` takes `:on-run-thrown`,
-   `(fn [run-id checkpoint-root thrown throwable])`. When the run throws
-   after taking its owner lock, it is called with the root's pinned physical
-   path while the lock is still held, then the run's exception is rethrown.
+   `(fn [run-id checkpoint-root thrown throwable])`. When the run, or its
+   `:on-run-owned` callback, throws after taking its owner lock, it is
+   called with the root's pinned physical path while the lock is still
+   held, then the run's exception is rethrown.
    A start the lock refuses never calls it. The interface also exposes
    `run-owner-busy?`, true only for the lock's busy refusal.
 2. `spec-kanban/finish-spec-on-throw!` takes the run's provenance and its
@@ -81,12 +84,18 @@ resume of the run looked for the spec where it no longer belonged.
    run's `:execution-opts` can set `:workflow-id` over the generated one,
    and an alias of the root can be retargeted mid-run, so both come from
    the pipeline. An interrupted run has no class and is left in progress.
-4. The runner's catch files only a run that threw before taking the lock,
-   with no owner, so only the file moves (`file-unowned-spec!`). It does
-   nothing when the callback already handled the throw, so a failed move
-   under the lock is not retried outside it. It also does nothing for the
-   lock's busy refusal: another process runs that id, possibly from the
-   same spec file.
+4. The runner wraps the pipeline (`result-recorder`) to record the result
+   it returned. One function, `settle-spec!`, settles the spec on both
+   paths and says whether the meta-loop cycle runs:
+   1. a run that returned is finished from its result (`finish-spec!`),
+      also when publishing or printing the result threw afterwards;
+   2. an interrupted run's spec stays in progress;
+   3. a run that threw as its owner was already filed under the lock, so
+      a failed move there is not retried outside it, and the lock's busy
+      refusal leaves the spec alone: another process runs that id,
+      possibly from the same spec file;
+   4. a run that threw before taking the lock has no manifest of its own,
+      and only its file moves.
 5. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
    which repoints the manifest and warns when it cannot. `finish-spec!`
    keeps its behaviour; its nested conditionals are now one guard.
@@ -121,10 +130,14 @@ lock was released.
       manifest still names its own spec.
    7. The pipeline throws an `InterruptedException`. The caller gets it,
       and the spec stays in `work/in-progress/`.
+   8. The pipeline writes a manifest and returns a completed result, then
+      printing the result throws. The caller gets that exception, the spec
+      is in `work/done/`, and the manifest names it.
 2. `run_owner_lock_test`: `run-pipeline` calls `:on-run-thrown` once, with
    the run id, the root's real path and the throw, while this process
    still owns the run, rethrows the run's exception, and releases the lock
-   afterwards; a refused start never calls it. `busy?` is true only for a
+   afterwards. A throwing `:on-run-owned` callback reaches it the same way;
+   a refused start never calls it. `busy?` is true only for a
    second claim of a held run.
 3. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
    `work/` is not moved; the spec moves with or without a manifest; an
@@ -133,14 +146,17 @@ lock was released.
    `spec-kanban-tracking-test`, `run-identity-test`, `meta-loop-feed-test`,
    `runner-control-wiring-test`, `manifest-wiring-test`, `resume-test`,
    `resume-spec-drift-test`, `run-owner-lock-test`, `host-restore-test` and
-   `runner-test`, 148 tests, 938 assertions, 0 failures. Stratum lint
+   `runner-test`, 149 tests, 944 assertions, 0 failures. Stratum lint
    passes on the changed sources.
 5. Mutations of the final code, each failing a test:
-   1. The catch filing again after the callback handled the throw: 1
+   1. The catch filing again after the run threw as its owner: 1
       failure.
    2. The callback filing an interrupted run: 2 failures.
    3. `run-pipeline` not calling `:on-run-thrown`: 1 failure.
-   4. Earlier rounds, on the code as it stood then: no filing call (4
+   4. `:on-run-owned` called outside the region that reports throws: 1
+      failure.
+   5. The runner not recording the returned result: 3 failures.
+   6. Earlier rounds, on the code as it stood then: no filing call (4
       failures), a failed move escaping (2), filing a busy refusal (2),
       the generated id instead of the owned one (1), the options' root
       instead of the pinned one (2).

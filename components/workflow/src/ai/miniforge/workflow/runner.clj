@@ -92,8 +92,9 @@
    lock is held, before anything else. A refused run never calls it.
 
    `:on-run-thrown`, when given, is called as
-   `(on-run-thrown run-id checkpoint-root thrown throwable)` when the run
-   throws after taking the owner lock, with the root's pinned physical path,
+   `(on-run-thrown run-id checkpoint-root thrown throwable)` when the run,
+   or its `:on-run-owned` callback, throws after taking the owner lock, with
+   the root's pinned physical path,
    while the lock is still held, so no retry can claim the run first. It
    must not throw. The run's own exception is then rethrown.
 
@@ -126,9 +127,9 @@
         ;; Held, and nothing acquired yet: what a caller may publish only
         ;; as the run's owner (a resume's event) is published here, so a
         ;; refused start publishes nothing.
-        (when-let [on-run-owned (:on-run-owned opts)]
-          (on-run-owned run-id))
         (try+
+          (when-let [on-run-owned (:on-run-owned opts)]
+            (on-run-owned run-id))
           (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
                 owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
                                       build-pipeline extract-output)

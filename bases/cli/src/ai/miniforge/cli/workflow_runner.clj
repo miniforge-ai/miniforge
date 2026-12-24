@@ -52,24 +52,52 @@
 (defn- ^{:stratum 0} thrown-spec-filer
   "An `:on-run-thrown` callback, which run-pipeline calls while the run still
    holds its owner lock: files the spec of a run that threw a classified
-   failure under work/failed/ and points the run's manifest there, and sets
-   HANDLED so the runner's catch leaves the spec alone. A throw with no
-   class (an interruption) is a cancellation, and its spec stays."
-  [provenance handled]
+   failure under work/failed/ and points the run's manifest there, and
+   records in OUTCOME that the run threw as its owner, so the runner's catch
+   leaves the spec alone. A throw with no class (an interruption) is a
+   cancellation, and its spec stays."
+  [provenance outcome]
   (fn [run-id root thrown throwable]
-    (reset! handled true)
+    (reset! outcome {:run/threw-as-owner? true})
     (when (execution/thrown-failure-class thrown throwable)
       (spec-kanban/finish-spec-on-throw! provenance {:run-id (str run-id) :checkpoint-root root}))))
 
-(defn- ^{:stratum 0} file-unowned-spec!
-  "File the spec of a run that threw before its pipeline took the owner lock,
-   which leaves it no manifest of its own: only the file moves. Nothing when
-   the pipeline handled the throw under the lock (HANDLED?), or when the lock
-   refused the start because another process runs the id: that run may be
-   running the same file."
-  [provenance handled? thrown]
-  (when-not (or handled? (workflow/run-owner-busy? thrown))
-    (spec-kanban/finish-spec-on-throw! provenance nil)))
+(defn- ^{:stratum 0} result-recorder
+  "RUN-PIPELINE, recording in OUTCOME the result it returned, for a throw
+   that comes after the run returned (publishing or printing the result)."
+  [run-pipeline outcome]
+  (fn [workflow input opts]
+    (let [result (run-pipeline workflow input opts)]
+      (reset! outcome {:run/result result})
+      result)))
+
+(defn- ^{:stratum 0} settle-spec!
+  "Settle a run's work spec from OUTCOME, how the run ended, and return
+   whether its meta-loop cycle runs. OUTCOME holds the result the run
+   returned (`:run/result`), or what it threw (`:run/thrown`, carried by
+   `:run/throwable`) and whether it threw as its owner
+   (`:run/threw-as-owner?`).
+
+   1. A returned run's spec is finished from its result (`finish-spec!`),
+      also when publishing or printing the result threw afterwards. A cancel
+      runs no cycle: its terminal event adds no workflow entry (N3: consumers
+      that count failures do not count it), and the entries its earlier
+      events added wait for the next run's cycle.
+   2. An interrupted run's throw names no failure class: it was cancelled,
+      so it feeds nothing and its spec stays where it is.
+   3. A classified failure has fed its entry, so its cycle runs. A run that
+      threw as its owner had its spec filed under the owner lock
+      (`thrown-spec-filer`). The lock's busy refusal leaves the spec alone:
+      another process runs the id, possibly from the same file.
+   4. A run that threw before taking the lock has no manifest of its own:
+      only the file moves."
+  [provenance {:run/keys [result thrown throwable threw-as-owner?]}]
+  (cond
+    result (do (spec-kanban/finish-spec! provenance result)
+               (not= :cancelled (workflow/run-outcome result)))
+    (not (execution/thrown-failure-class thrown throwable)) false
+    (or threw-as-owner? (workflow/run-owner-busy? thrown)) true
+    :else (do (spec-kanban/finish-spec-on-throw! provenance nil) true)))
 
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
   "Run a meta-loop cycle over the metrics the run's events fed through the
@@ -325,15 +353,16 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              ;; Set by the :on-run-thrown callback, which the pipeline calls
-              ;; while it holds the run's owner lock.
-              handled (atom false)
+              ;; What the run recorded: that it threw as its owner (the
+              ;; :on-run-thrown callback, called under the owner lock), or
+              ;; the result it returned.
+              outcome (atom nil)
               result (try+
-                       (execution/execute-with-events {:run-pipeline run-pipeline
+                       (execution/execute-with-events {:run-pipeline (result-recorder run-pipeline outcome)
                                                        :workflow workflow
                                                        :workflow-input run-input
                                                        :context (assoc context :on-run-thrown
-                                                                       (thrown-spec-filer provenance handled))
+                                                                       (thrown-spec-filer provenance outcome))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -341,27 +370,12 @@
                                                        :opts opts
                                                        :usage-ledger usage-ledger})
                        (catch Object thrown
-                         ;; A run that threw a classified failure failed: it
-                         ;; has no result for finish-spec!. One that threw as
-                         ;; the owner had its spec filed under the owner lock
-                         ;; (thrown-spec-filer); one that threw before taking
-                         ;; it only moves the file. A classified failure has
-                         ;; also fed its entry, so its cycle runs as a
-                         ;; returned run's does. An interrupted run's failed
-                         ;; event names no class: it was cancelled, so it
-                         ;; feeds nothing and its spec stays where it is, as
-                         ;; a returned cancelled run's does.
-                         (when (execution/thrown-failure-class thrown (:throwable &throw-context))
-                           (file-unowned-spec! provenance @handled thrown)
+                         (when (settle-spec! provenance (assoc @outcome :run/thrown thrown
+                                                               :run/throwable (:throwable &throw-context)))
                            (trigger-meta-loop-after-workflow!))
-                         (throw+)))
-              status (workflow/run-outcome result)]
-          (spec-kanban/finish-spec! provenance result)
-          ;; Run a meta-loop learning cycle. A cancel is
-          ;; neither outcome: its terminal event adds no workflow entry (N3:
-          ;; consumers that count failures do not count it), and the entries
-          ;; its earlier events added wait for the next run's cycle.
-          (when-not (= :cancelled status)
+                         (throw+)))]
+          ;; Run a meta-loop learning cycle unless the run was cancelled.
+          (when (settle-spec! provenance {:run/result result})
             (trigger-meta-loop-after-workflow!))
           result)
         (finally

@@ -21,7 +21,8 @@
    own checkpoint root follows it, and the caller gets the run's exception.
    An interrupted run is a cancellation, and its spec stays in
    work/in-progress/. The fake pipelines call `:on-run-thrown` as
-   run-pipeline does when a run throws while it holds its owner lock.
+   run-pipeline does when a run throws while it holds its owner lock. A run
+   that returned before printing its result threw is filed from its result.
 
    Layer 0: with-work-spec
    Layer 1: tests"
@@ -30,6 +31,7 @@
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
    [slingshot.slingshot :refer [throw+]]))
@@ -197,6 +199,30 @@
             (is (not (fs/exists? (str root "/work/failed/thrown.spec.edn"))))
             (is (= "live-owner.spec.edn" (:workflow/spec-path (read-string (slurp manifest))))
                 "the live run's manifest still names its own spec")))))))
+
+(deftest ^{:stratum 1} a-run-that-returned-before-printing-threw-is-filed-from-its-result-test
+  (testing "the pipeline wrote a manifest and completed; printing the result then threw"
+    (with-work-spec
+      (fn [root spec]
+        (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
+          (let [manifest (atom nil)
+                completes (fn [_workflow _input opts]
+                            (reset! manifest (write-manifest! (:checkpoint/root opts) (:workflow-id opts) "in-progress"))
+                            {:execution/status :completed
+                             :execution/id (:workflow-id opts)
+                             :execution/checkpoint-root (:checkpoint/root opts)})
+                boom (ex-info "terminal gone" {})
+                out (run-spec-at! completes spec
+                                  {:quiet true :execution-opts {:checkpoint/root (str checkpoints)}}
+                                  {#'kanban/finish-spec! kanban/finish-spec!
+                                   #'display/print-result (fn [& _] (throw boom))})
+                done (str root "/work/done/thrown.spec.edn")]
+            (is (identical? boom (:thrown out)) "the caller gets the printing's exception")
+            (is (fs/exists? done) "the completed run's spec is filed under work/done/")
+            (is (not (fs/exists? (str root "/work/failed/thrown.spec.edn"))))
+            (is (= (str (fs/absolutize done))
+                   (:workflow/spec-path (read-string (slurp @manifest))))
+                "the manifest follows the spec")))))))
 
 (deftest ^{:stratum 1} an-interrupted-run-leaves-its-spec-in-progress-test
   (testing "an interruption is a cancellation, so the spec stays where a cancelled run's does"
