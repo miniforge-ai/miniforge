@@ -96,8 +96,6 @@
    ### Artifacts & Tracking
    :execution/artifacts        — Vector of lightweight provenance artifacts
                                  produced by phases (not serialized code)
-   :execution/files-written    — Set of file paths written (supervision
-                                 tracking; populated from environment)
    :execution/metrics          — Accumulated metrics:
                                  {:tokens N :cost-usd N :duration-ms N}
    :execution/started-at       — System time millis at workflow start
@@ -119,11 +117,14 @@
                                  never mint their own. Never persisted
                                  (checkpoint-store-records whitelists keys).
 
-   ### Supervision Support
-   :execution/supervision-runtime — Runtime for workflow health supervision
-   :execution/meta-coordinator    — DEPRECATED alias for
-                                    :execution/supervision-runtime
-   :execution/streaming-activity  — Transient streaming activity tracking
+   ### Policy Judge
+   :execution/judge-verdicts   — Atom of the LLM judge's answers in this
+                                 run, by rule and file content. The policy
+                                 gates read and add to it, so a file
+                                 unchanged since an earlier round or phase
+                                 keeps its verdict. Never persisted: a
+                                 resumed run starts with none. Not in the
+                                 run's result (`returned-context` drops it).
 
    ### Pass-Through from opts
    :llm-backend    — LLM backend configuration
@@ -138,9 +139,7 @@
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
-            [ai.miniforge.workflow.fsm :as fsm]
-            [ai.miniforge.workflow.monitoring :as monitoring]
-            [ai.miniforge.agent.interface :as agent]))
+            [ai.miniforge.workflow.fsm :as fsm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -154,6 +153,13 @@
   "True for a run that ended :cancelled (N2 2.2)."
   [ctx]
   (= :cancelled (:execution/status ctx)))
+
+(defn ^{:stratum 0} returned-context
+  "CTX as a run returns it to its caller: without :execution/judge-verdicts,
+   which only the run's gates read and which holds every file revision they
+   judged."
+  [ctx]
+  (dissoc ctx :execution/judge-verdicts))
 
 ;------------------------------------------------------------------------------ Internal helpers
 (def ^{:stratum 0} execution-passthrough-option-keys
@@ -177,15 +183,6 @@
   ;; :debug fallback) — a quieter default here would silently drop
   ;; debug entries those paths used to emit.
   (log/create-logger {:min-level :debug :output :human}))
-
-(defn- ^{:stratum 0} monitoring-runtime-fields
-  [workflow]
-  (let [supervisors (monitoring/create-supervisors workflow)
-        supervision-runtime (agent/create-supervision-coordinator supervisors)]
-    {:execution/supervision-runtime supervision-runtime
-     :execution/meta-coordinator supervision-runtime
-     :execution/streaming-activity []
-     :execution/files-written #{}}))
 
 (defn- ^{:stratum 0} reset-terminal-snapshot-fields
   [machine-snapshot workflow]
@@ -457,8 +454,8 @@
        ;; owner rather than an error.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
       (passthrough-option-values opts)))))
 
@@ -500,8 +497,8 @@
        ;; :execution/acting, for a later reader to pick up by mistake.
        :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} transition-to-completed

@@ -1,11 +1,18 @@
-;; Qualification gates `bb qualify <gate-id>` can run.
+;; Qualification gates `bb qualify <gate-id> <arguments>` can run.
 ;;
 ;; Each entry names the namespace whose `-main` runs the gate's scenario
 ;; through `ai.miniforge.qualification.interface/run-gate!`, and the deps.edn
-;; aliases that put it on the classpath. `-main` receives the repeat command
-;; ("bb" "qualify" "<gate-id>") as its arguments, passes it as `:command`,
-;; and exits with `qualification/exit-code`.
+;; aliases that put it on the classpath. A gate that takes arguments names
+;; them in `:args`. `-main` receives the repeat command ("bb" "qualify"
+;; "<gate-id>", then the arguments), passes it as `:command`, and exits with
+;; `qualification/exit-code`.
 {:pipeline/preflight {:ns      ai.miniforge.etl.qualification.preflight
                       :aliases [:dev :test]}
  :pipeline/admitted-plan {:ns      ai.miniforge.etl.qualification.admitted-plan
-                          :aliases [:dev :test]}}
+                          :aliases [:dev :test]}
+
+ ;; The target file names an adapter for each need. An owner's target file
+ ;; can be anywhere; its adapters must be on the classpath.
+ :hosting-target/conformance {:ns      ai.miniforge.hosting-target.interface
+                              :aliases [:dev]
+                              :args    ["target-file"]}}
