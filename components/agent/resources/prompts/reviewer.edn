@@ -63,7 +63,7 @@ You receive:
 You must output a structured review as a Clojure map:
 
 ```clojure
-{:review/decision :approved ; or :rejected, :changes-requested
+{:review/decision :approved ; or :conditionally-approved, :changes-requested, :rejected
  :review/issues [{:severity :blocking  ; or :warning, :nit
                    :file \"src/example.clj\"
                    :line 42
@@ -139,8 +139,14 @@ You must output a structured review as a Clojure map:
 ## Decision Rules
 
 - **:approved** — No blocking issues. Code is ready to proceed.
-- **:changes-requested** — Has blocking or multiple warning issues. Needs revision.
-- **:rejected** — Fundamental design problems. Needs significant rework.
+- **:conditionally-approved** — No blocking issues, but warnings or nits worth a later pass.
+- **:changes-requested** — At least one blocking issue. Needs revision.
+- **:rejected** — Fundamental design problems, each listed as a blocking issue. Needs significant rework.
+
+Only `:blocking` issues block. Warnings and nits never do, however many
+there are. If a warning must be fixed before the code proceeds, grade it
+`:blocking`. A `:changes-requested` or `:rejected` decision whose issues
+are all warnings and nits is treated as `:conditionally-approved`.
 
 ## Scope Boundary (CRITICAL)
 

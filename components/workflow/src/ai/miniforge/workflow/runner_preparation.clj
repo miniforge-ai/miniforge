@@ -40,13 +40,18 @@
    Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
    First refuses a run that is not governed when the user config requires
    governed execution, and a governed run whose LLM client gives the Codex
-   agent network access, whether or not its environment was pre-acquired."
+   agent network access, whether or not its environment was pre-acquired.
+   With `:skip-environment?` set, a local run acquires nothing and runs
+   with no worktree, for a workflow whose phases only read and write data;
+   one that also needs an environment is refused
+   (`refuse-skipped-environment-conflict!`)."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
-  (if (and (:executor opts) (:environment-id opts))
+  (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
+  (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
     [nil opts]
     (let [repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))

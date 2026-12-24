@@ -149,6 +149,15 @@ contract for anyone embedding the runtime:
   publish only as the run's owner, such as a resume announcing itself,
   publishes there.
   A rejected checkpoint is reported through the runner's existing failure handling.
+- `:skip-environment?` set to true runs a local workflow with no execution
+  environment. `run-pipeline` acquires no worktree, so the run needs no git
+  checkout and its phases see no `:execution/worktree-path`. It is meant for
+  workflows whose phases only read and write data. It is off by default.
+  A run that also needs an environment is refused with `:anomalies/incorrect`.
+  These options need one: governed mode; an `:executor`, `:environment-id`,
+  `:worktree-path` or `:sandbox-workdir` from the caller; a
+  `:resume-workspace` to restore; and an `:expected-start-commit` to check. DAG child tasks build their own options,
+  so they still acquire worktrees.
 
 Options copied onto the context are listed in
 `workflow.context/execution-passthrough-option-keys`. An option missing from

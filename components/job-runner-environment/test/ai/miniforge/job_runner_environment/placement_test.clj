@@ -158,7 +158,7 @@
         (let [answer! (fn [command answer]
                         (cond
                           (and (= :launch failure) (:exec/stdin command)) (anomaly/anomaly :fault "fixture launch failed" {})
-                          (and (= :running failure) (str/includes? (last (:exec/argv command)) "'status'"))
+                          (and (= :running failure) (str/includes? (last (:exec/argv command)) "if live; then"))
                           (assoc answer :exec/stdout "running")
                           :else answer))
               {:keys [options commands receipts]} (fixture/runtime root answer!)

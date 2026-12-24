@@ -464,6 +464,14 @@
   "Alias of `cli-config/server-command`."
   cli-config/server-command)
 
+(defn- ^{:stratum 0} codex-read-root
+  "Where a host session's Codex context server reads: the explicit worktree,
+   else the source root. A Codex role without a shell reads only through
+   that server, so a server reading the source root would show a reviewer
+   the code before the work in the worktree."
+  [{:keys [explicit-workdir? workdir source-root]}]
+  (if explicit-workdir? workdir source-root))
+
 (def ^{:stratum 0} uuid-str?
   "Alias of `parsing/uuid-str?`."
   parsing/uuid-str?)
@@ -511,9 +519,11 @@
    writer that throws removes the session and the exception propagates."
   [session]
   (let [write!     (:write-session-files! session)
+        ;; Inside the capsule, bb and miniforge are available directly
+        srv-cmd    {:command "bb" :args ["miniforge" "context-server" "--artifact-dir" (:dir session)]}
         mcp-config (json/generate-string
-                    {"mcpServers" {"context" {"command" "bb"
-                                              "args"    ["miniforge" "context-server" "--artifact-dir" (:dir session)]}}}
+                    {"mcpServers" {"context" {"command" (:command srv-cmd)
+                                              "args"    (:args srv-cmd)}}}
                     {:pretty true})
         hook-cmd   (hook-eval-command ["bb" "miniforge"] (:role session) (:workdir session))
         settings   (json/generate-string (cli-config/pre-tool-use-settings
@@ -543,6 +553,7 @@
              :supervision {:hook-eval-cmd hook-cmd
                            :settings-path (str config-dir "/claude-settings.json")
                            :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                           :codex (cli-config/codex-supervision (:role session) srv-cmd)
                            :policy :workspace-write}))))
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
@@ -596,6 +607,7 @@
    Returns: session (for threading)"
   [session]
   (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
+        codex-cmd     (server-command (:dir session) (codex-read-root session) (:workdir session))
         config-root   (:config-root session)
         ;; A config file with a link on its path is not written, so that
         ;; neither the write nor the restore follows the link.
@@ -625,6 +637,7 @@
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                         :codex (cli-config/codex-supervision (:role session) codex-cmd)
                          :policy :workspace-write
                          :task-context (:task-context session)
                          :phase (:phase session)})))
