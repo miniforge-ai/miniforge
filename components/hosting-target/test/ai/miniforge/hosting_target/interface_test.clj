@@ -27,6 +27,7 @@
                        ["{:target/id :owned :target/adapters {} :target/vendor :any}" "is not a hosting target"]
                        [(runs/target {:coffee [`owner/key-custody nil]}) "is not a hosting target"]
                        [(runs/target {:key-custody [`owner/nothing nil]}) "owner/nothing does not exist"]
+                       [(runs/target {:key-custody [`owner/secret nil]}) "owner/secret is not a function"]
                        [(runs/target {:key-custody ['no.such.namespace/adapter nil]})
                         "no.such.namespace/adapter could not be loaded: java.io.FileNotFoundException"]]]
     (let [{:keys [exit report err]} (runs/run-text text)]

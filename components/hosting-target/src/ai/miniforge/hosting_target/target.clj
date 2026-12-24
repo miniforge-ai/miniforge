@@ -55,12 +55,14 @@
 (defn- ^{:stratum 1} opened
   "`adapter` with the function it names as `:adapter/open`, or an anomaly.
    The function is the target owner's, so it is found only when a file
-   names it."
+   names it. A name that holds anything else is refused before any check."
   [{adapter-name :adapter/name :as adapter}]
   (try
-    (if-let [open (requiring-resolve adapter-name)]
-      (assoc adapter :adapter/open open)
-      (refused :target/no-adapter {:adapter adapter-name}))
+    (let [open (requiring-resolve adapter-name)]
+      (cond
+        (nil? open) (refused :target/no-adapter {:adapter adapter-name})
+        (fn? @open) (assoc adapter :adapter/open open)
+        :else (refused :target/not-a-function {:adapter adapter-name})))
     (catch Exception e
       (refused :target/not-loaded {:adapter adapter-name :type (class-name e)}))))
 

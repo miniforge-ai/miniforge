@@ -53,7 +53,8 @@ Application: a new component, `hosting-target`, over the fixtures' interfaces an
 3. **A report says whose adapter it ran.** That comes from the adapter's namespace, not
    from the target file.
 4. **`requiring-resolve` loads the adapters.** They are the owner's code, which miniforge
-   cannot require. An adapter that cannot be loaded is refused before anything runs.
+   cannot require. An adapter that cannot be loaded, or a name that holds no function, is
+   refused before anything runs.
 5. **Each need's adapter gets a directory of its own.** The contract promises an empty
    one, and adapters that shared one could see or overwrite each other's files.
 

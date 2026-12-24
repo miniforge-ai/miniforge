@@ -24,4 +24,5 @@
   :target/unreadable   "The target file {file} could not be read: {type}"
   :target/invalid      "The target file {file} is not a hosting target: {problems}"
   :target/no-adapter   "The target's adapter {adapter} does not exist"
-  :target/not-loaded   "The target's adapter {adapter} could not be loaded: {type}"}}
+  :target/not-loaded   "The target's adapter {adapter} could not be loaded: {type}"
+  :target/not-a-function "The target's adapter {adapter} is not a function"}}
