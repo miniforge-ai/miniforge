@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.worktree
   "Reads a changed file's entry from the execution worktree, and never from
-   outside it."
+   outside it. A governed run's is the capsule's checkout, which the agent
+   edited; its host worktree still holds the base."
   (:require
+   [ai.miniforge.gate.git-change :as git-change]
    [clojure.java.io :as io]
    [clojure.string :as str]))
 
@@ -43,11 +45,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} code-file-entry
-  [worktree-path file-path action]
-  (let [file    (safe-worktree-file worktree-path file-path)
-        content (cond
+  "FILE-PATH's {:path :content :action} entry: from the capsule checkout
+   when CTX carries :execution/execute-fn (a governed run), where only a
+   file that resolves inside it is read (`git-change/capsule-file-text`),
+   else from :execution/worktree-path on the host. No :content when it
+   cannot be read."
+  [ctx file-path action]
+  (let [content (cond
                   (= :delete action) ""
-                  (and file (.isFile file)) (slurp file))]
+                  (get ctx :execution/execute-fn) (git-change/capsule-file-text ctx file-path)
+                  :else (let [file (safe-worktree-file (:execution/worktree-path ctx) file-path)]
+                          (when (and file (.isFile file)) (slurp file))))]
     (cond-> {:path file-path}
       content (assoc :content content)
       action  (assoc :action action))))

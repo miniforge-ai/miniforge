@@ -19,7 +19,10 @@
   "Resolves the artifact the policy gate evaluates, and the per-file inputs
    its rules check."
   (:require
-   [ai.miniforge.gate.policy-pack.worktree :as worktree]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.gate.messages :as msg]
+   [ai.miniforge.gate.policy-pack.worktree :as worktree]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -60,15 +63,25 @@
       content (assoc :artifact/content content))))
 
 (defn- ^{:stratum 0} rehydrate-code-files
-  [artifact worktree-path]
+  "ARTIFACT with :code/files read for its recorded paths. For a governed
+   run (:execution/execute-fn), an :unavailable anomaly naming the paths it
+   could not read from the capsule: rules that saw only the rest would pass
+   a change they had not seen whole."
+  [artifact ctx]
   (when-let [paths (seq (:code/file-paths artifact))]
     (let [actions (get artifact :code/file-actions [])
           files   (mapv (fn [idx path]
-                          (worktree/code-file-entry worktree-path path
+                          (worktree/code-file-entry ctx path
                                            (or (nth actions idx nil) :modify)))
                         (range)
-                        paths)]
-      (assoc artifact :code/files files))))
+                        paths)
+          unread  (when (get ctx :execution/execute-fn)
+                    (into [] (comp (remove :content) (map :path)) files))]
+      (if (seq unread)
+        (anomaly/anomaly :unavailable
+                         (msg/t :policy-pack/capsule-unreadable {:paths (str/join ", " (map pr-str unread))})
+                         {:paths unread})
+        (assoc artifact :code/files files)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -84,16 +97,18 @@
    Verify emits test metadata and review emits a verdict, but policy rules
    target the code-under-review. Prefer an explicit code artifact when present;
    otherwise use the implement phase artifact, rehydrating paths-only metadata
-   from the execution worktree when available."
+   from the execution worktree when available: a governed run's capsule
+   checkout, else the host worktree. Returns `rehydrate-code-files`'s
+   anomaly when the capsule's files cannot be read."
   [artifact ctx]
   (let [impl-artifact (implement-artifact ctx)
-        worktree-path (:execution/worktree-path ctx)]
+        checkout?     (or (:execution/worktree-path ctx) (:execution/execute-fn ctx))]
     (cond
       (artifact-has-code? artifact)
       artifact
 
-      (and worktree-path (seq (:code/file-paths impl-artifact)))
-      (rehydrate-code-files impl-artifact worktree-path)
+      (and checkout? (seq (:code/file-paths impl-artifact)))
+      (rehydrate-code-files impl-artifact ctx)
 
       (artifact-has-code? impl-artifact)
       impl-artifact
