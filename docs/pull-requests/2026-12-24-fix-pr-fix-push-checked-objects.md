@@ -8,15 +8,15 @@
 
 ## Overview
 
-PR 4g of 24 that replace PR #2263. Stacked on PR 4d (`fix/pr-fix-verified-objects`, #3295), which makes the fix's
-recheck read only objects whose bytes hash to their id; until PR 4d merges, this PR's base is PR 4d's branch, so its
-diff shows only its own part. The fix loop now pushes its fix commit from a store of its own
-(`fix-head/write-store!`). The store holds a checked copy of each object the push reads: the fix and base commits, and
-the fix's and base's trees and blobs on each changed path (`fix-head/commit-files`' new `:objects`). Each object is
-read and hashed again as it is copied (`fix-objects/copy-object!`). The store also has a shallow file that lists base,
-so git reads no parent of base. Git runs with `GIT_OBJECT_DIRECTORY` and `GIT_SHALLOW_FILE` naming the two, and with
-`--no-lazy-fetch` (`release/push-commit!`'s new `store` argument). An object forged in the repository's own store then
-reaches neither the push nor git's fast-forward check, and a push that needs an object the store lacks fails.
+PR 4g of 24 that replace PR #2263. It follows PR 4d (`fix/pr-fix-verified-objects`, #3295), which makes the fix's
+recheck read only objects whose bytes hash to their id. PR 4d is merged, so this PR's base is main. The fix loop now
+pushes its fix commit from a store of its own (`fix-head/write-store!`). The store holds a checked copy of each object
+the push reads: the fix and base commits, and the fix's and base's trees and blobs on each changed path
+(`fix-head/commit-files`' new `:objects`). Each object is read and hashed again as it is copied
+(`fix-objects/copy-object!`). The store also has a shallow file that lists base, so git reads no parent of base. Git
+runs with `GIT_OBJECT_DIRECTORY` and `GIT_SHALLOW_FILE` naming the two, and with `--no-lazy-fetch`
+(`release/push-commit!`'s new `store` argument). An object forged in the repository's own store then reaches neither
+the push nor git's fast-forward check, and a push that needs an object the store lacks fails.
 
 ## Motivation
 
@@ -40,11 +40,13 @@ hashed. Origin's new tip is absent from the store, so git refuses that push ("fe
       global option `--no-lazy-fetch` (`store-args`), so no missing object is fetched from a promisor remote.
       `shell/run-bounded` already drops an inherited `GIT_ALTERNATE_OBJECT_DIRECTORIES`, and a new directory has no
       `info/alternates`, so git reads no other store.
-   2. The shallow file makes git treat base as a commit with no parents. Git's fast-forward check walks commits by
-      date. When a parent of base is dated after base, as two authors' clocks can make it, the check parses commits
-      below base. Without the shallow file the push then fails with "could not parse commit", with or without
-      `--force-with-lease` (checked with plain git). A clone made with `--depth`, which lacks base's parents, pushes the
-      same way.
+   2. The shallow file makes git treat base as a commit with no parents. The store holds no parent of base, and git's
+      fast-forward check parses base's parents once its walk from the fix reaches base, so without the shallow file
+      every push from the store fails with "could not parse commit". Copying base's parents would not do: the check
+      walks commits by date, so when a parent of base is dated after base, as two authors' clocks can make it, it
+      parses commits further down, with or without `--force-with-lease`; and a clone made with `--depth` lacks base's
+      parents. Both were checked with plain git. Git also tells origin that base is a shallow boundary; an origin that
+      holds base on a branch records nothing for it.
    3. `validate-store` refuses the push before git runs when `:objects` is not a directory (`:push/no-object-dir`).
    4. The interface's `push-commit!` docstring names the argument.
 2. `git-object`: `object-bytes` is an object's header and content, which `object-id` now hashes; `loose-object`
@@ -90,8 +92,8 @@ hashed. Origin's new tip is absent from the store, so git refuses that push ("fe
    5. `a-base-forged-to-reach-origin-s-tip-does-not-replace-it-test`: origin's branch moves on to another author's
       commit, then base's commit is forged to name it as a parent. A plain push to a second bare remote replaces that
       commit; the push from the store is refused with "fetch first", and origin keeps it.
-   6. `a-base-dated-before-its-parent-pushes-test`: base's parent is committed after base, and `push-fix` gives origin
-      the fix.
+   6. `a-base-dated-before-its-parent-pushes-test`: base's parent is committed after base, the case that fails a push
+      whose store holds base's parents instead of the shallow file, and `push-fix` gives origin the fix.
    7. `a-shallow-clone-pushes-a-fix-test`: in a clone made with `--depth 1`, `push-fix` gives origin the fix.
 2. `fix-git-integration-test/an-ext-remote-never-runs-test` passes `push-fix` the fix's objects, so the push reaches
    git, and asserts git's refusal of the `ext` transport.
@@ -109,7 +111,8 @@ hashed. Origin's new tip is absent from the store, so git refuses that push ("fe
    `push-config-integration-test` and `push-objects-integration-test` use `git-repo-fixtures/own-store`.
 8. Placement: the new tests that build a git repository are project tests under `projects/miniforge/test`; the new
    brick tests build none. `fix-loop-test/commit-fix-runs-git-with-hooks-disabled-test` builds one and was already a
-   brick test on main, so it stays there.
+   brick test on main, so it stays there; its push now also lists and copies the objects, and it takes about 850 ms
+   against about 530 ms on PR 4d.
 9. Under babashka, 128 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
    `workflow`; 4 of them are test support namespaces. 1678 tests, 7301 passing. The 3 failures and 3 errors fail the
@@ -151,9 +154,10 @@ In the default local mode the session runs with the user's own rights; see PR 4 
 process the session left running can change in what is pushed: the push and git's fast-forward check read only
 objects this process hashed and wrote, so a forged object in the repository's store no longer reaches origin.
 
-Not changed here: the push still reads the repository's own config, and a `core.sshCommand` set there runs when
-origin is an ssh URL. That program carries the push to the remote. This was so before this PR, and this PR does not
-address it.
+Not changed here: the push still reads the repository's own config. A `core.sshCommand` set there runs when origin is
+an ssh URL, and a `credential.helper` set there runs on an https push; either program can push whatever it likes with
+the user's credentials. `remote.origin.url`, `remote.origin.pushurl` or a `url.*.insteadOf` rule there choose where
+the push goes. This was so before this PR, and this PR does not address it.
 
 ## Known Limits
 
@@ -165,20 +169,32 @@ credentials or the remote.
 1. The store is a temporary directory this process owns, as the same user. A process that also writes it between the
    copy and the push races the push itself, which is outside the boundary.
 2. A remote branch deleted meanwhile is created again only when origin advertises a ref at a commit the store holds,
-   such as base. Otherwise git needs every object the fix commit reaches down to base, and the push fails at the first
-   one the store lacks (checked with plain git: "unable to read"). PR 4e (`fix/pr-fix-push-lease`) refuses that case
-   outright with its lease on base's id.
+   such as base. Otherwise git sends every object the fix commit reaches down to base. When the store lacks one, the
+   push fails at it ("unable to read" for a blob, "bad tree object" for a tree). When the store holds them all, as
+   when every file of base is on a changed path, origin is told base is a shallow boundary it does not hold on a
+   branch: by default it refuses ("shallow update not allowed"), and with `receive.shallowUpdate` set it takes the
+   push and becomes a shallow repository at base. Checked with plain git and with this PR's `push-fix`. PR 4e
+   (`fix/pr-fix-push-lease`) refuses these cases outright with its lease on base's id.
 3. A remote branch moved back to any commit before base is absent from the store, so the push is refused ("fetch
    first"); on main it was pushed.
-4. A git older than 2.44 does not know `--no-lazy-fetch` and refuses to run, so the push is refused. The refusal
-   reads as an unreadable config, because the config listing runs first with the same options.
+4. A git older than 2.44 does not know `--no-lazy-fetch` and refuses to run, so the push is refused, after the
+   session, the gates and the commit have run. The refusal reads as an unreadable config, because the config listing
+   runs first with the same options.
 5. The tests push to local bare remotes. Over https, git runs the push's `send-pack` in its remote helper, which
-   inherits the same environment; no test here covers that transport.
+   inherits the same environment; no test here covers that transport. No test pushes from the store in a SHA-256
+   repository or onto a deleted remote branch, and `git-env-test`'s case of a branch deleted meanwhile pushes from the
+   repository's own object directory with no shallow file, which is not what `push-fix` does.
+6. The copies read each object through `git cat-file --batch` with no deadline, as PR 4d's reads do, so a loose object
+   replaced with a FIFO holds the fix loop at the copy. A refused copy is reported as `:fix/objects-uncopied`, which
+   names neither the object nor whether it failed its check or could not be read or written.
+7. After an interrupt, `push-fix` deletes the store while git may still be running from it; that git is then likely to
+   fail, and the result says the outcome is unknown.
 
 ## Related Issues/PRs
 
 Part of a stack of 24 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-The code comes from PR #2263's last head, with review fixes added. This is PR 4g, stacked on PR 4d (#3295).
+The code comes from PR #2263's last head, with review fixes added. This is PR 4g; PR 4d (#3295), which it follows, is
+merged, so it is based on main.
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -198,7 +214,8 @@ The code comes from PR #2263's last head, with review fixes added. This is PR 4g
 9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id (#3286, merged).
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
     refuses ext (#3288, merged).
-11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id (#3295).
+11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id (#3295,
+    merged).
 12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed (this PR).
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
     base.
