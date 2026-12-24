@@ -821,8 +821,8 @@
    when `sha` does not descend from `expected`, or when the store lacks
    `expected` (a plain push's \"fetch first\"). The caller pushes only a
    commit whose one parent is `expected`. Git reads parents only down to
-   the commits :shallow lists. `sha` and `expected`
-   must be full commit ids. Token handling as push-branch!.
+   the commits :shallow lists. `sha` and `expected` must be full commit
+   ids. Token handling as push-branch!.
    Returns {:success? bool :error string}"
   [worktree-path sha branch-name github-token git-args store expected]
   (let [push-git-args (into (vec git-args) (concat pinned-object-args store-args))]
