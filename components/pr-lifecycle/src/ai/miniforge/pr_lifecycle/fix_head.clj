@@ -23,7 +23,11 @@
    commits a credential and removes it in a second commit leaves a clean
    tree and the credential in the pushed history. The fix loop reads
    `state` before and after each session and refuses the fix when it
-   changed. Every attempt measures from one commit, pinned when the fix loop
+   changed. A process the session left running can still commit or edit
+   files before the fix is committed, so the fix commit itself must be
+   one commit on the recorded head (`unpushable-commits`), and its files
+   (`commit-files`) pass the gates again before it is pushed by its id.
+   Every attempt measures from one commit, pinned when the fix loop
    starts: the PR branch's tip on origin (`remote-tip`). An attempt whose
    commit step failed may leave a commit behind, and an attempt that
    read HEAD afresh would take it as its base and push it unread.
@@ -63,12 +67,42 @@
       sha            {:sha sha}
       :else          {:error (messages/system-t :fix/no-remote-branch {:branch branch})})))
 
+(def ^{:stratum 0} file-modes
+  "The tree entry modes of a file: regular, executable and symbolic link."
+  #{"100644" "100755" "120000"})
+
+(defn ^{:stratum 0} raw-entry
+  "{:path :mode :oid} of one `git diff-tree -z --raw` record: `header`
+   (`:<old-mode> <new-mode> <old-id> <new-id> <status>`) and `path`;
+   :mode and :oid are its new side's."
+  [[header path]]
+  (let [[_old-mode new-mode _old-id new-id] (str/split (subs header 1) #" ")]
+    {:path path
+     :mode new-mode
+     :oid  new-id}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-output
   "`git-out`, trimmed."
   [worktree-path git-env & args]
   (some-> (apply git-out worktree-path git-env args) str/trim))
+
+(defn ^{:stratum 1} committed-file
+  "A commit's tree entry `path` -> `oid`, as a `:code/files` entry
+   holding that object's content. :content is nil when git cannot read
+   the object, when `mode` is not a file's (`file-modes`; a gitlink can
+   name a blob), or when the object is not a blob: `cat-file blob` would
+   read the blob an annotated tag points at, while the push sends the
+   tag."
+  [worktree-path git-env {:keys [path mode oid]}]
+  (let [blob?   (and (contains? file-modes mode)
+                     (= "blob" (some-> (git-out worktree-path git-env "cat-file" "-t" oid) str/trim)))
+        content (when blob?
+                  (git-out worktree-path git-env "cat-file" "blob" oid))]
+    {:path    path
+     :content content
+     :action  :modify}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -99,3 +133,41 @@
                  (remove str/blank?)
                  vec)
         [])))
+
+(defn ^{:stratum 2} commit-files
+  "The files commit `sha` adds or changes against `base`, as `:code/files`
+   entries holding the committed content: what a push of `sha` sends, for
+   the fix gates to read. Each entry is read by the object id the tree
+   names (`diff-tree --raw`), not looked up by path: a lookup can land on
+   another entry of the same name, as when a tree holds two or, on macOS,
+   two Unicode forms of one name. Every gitlink is listed
+   (`--ignore-submodules=none`), whatever a .gitmodules says, and makes
+   the commit unreadable. Deleted files are left out. Nil when git cannot
+   read one of them."
+  [worktree-path git-env base sha]
+  (when-let [out (git-out worktree-path git-env "diff-tree" "-r" "-z" "--raw" "--no-renames"
+                          "--ignore-submodules=none" "--diff-filter=d" base sha)]
+    (let [files (mapv (comp (partial committed-file worktree-path git-env) raw-entry)
+                      (partition 2 (str/split out #"\u0000")))]
+      (when (every? :content files)
+        files))))
+
+(defn ^{:stratum 2} unpushable-commits
+  "Nil when commit `sha` is one commit whose only parent is `base`, so a
+   push of it carries nothing but `sha` on top of `base`. The parents are
+   read from the commit object (`git cat-file commit`, with replace refs
+   off as in every `git-out` call), which neither `.git/info/grafts` nor
+   the commit-graph file changes. Otherwise the commits from `base` to
+   `sha`, oldest first, or [sha] when git lists none."
+  [worktree-path git-env base sha]
+  (let [header  (some->> (git-out worktree-path git-env "cat-file" "commit" sha)
+                         str/split-lines
+                         (take-while seq))
+        parents (keep #(second (re-matches #"parent (\S+)" %)) header)]
+    (when-not (= [base] parents)
+      (or (some->> (git-output worktree-path git-env "rev-list" "--reverse" (str base ".." sha))
+                   str/split-lines
+                   (remove str/blank?)
+                   not-empty
+                   vec)
+          [sha]))))
