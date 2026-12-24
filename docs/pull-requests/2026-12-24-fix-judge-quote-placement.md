@@ -1,0 +1,103 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(gate): a judge finding cited far from base code it quotes is the base's
+
+## Overview
+
+The policy gates turn a judge finding inside an edited form into a warning
+when the code it quotes sits only on lines the change leaves alone
+(`scope/pre-existing?`). Two things kept that from working when the judge
+cited a line far from its quote, or cut its quote short before the closing
+brackets:
+
+1. `pre-existing?` required the finding's cited line to lie inside a place
+   the file holds the quote. A judge counts lines itself and can be off by
+   more than a form; then no place covers the cited line, and the finding
+   blocked.
+2. Placement dropped an elision only at the end of a quote line. A quote
+   that elides a form's body and keeps its closing brackets, as in
+   `(catch Exception e ...))`, matched no line.
+
+Now an elision cuts its quote line wherever it is. A finding is the base's
+when the file holds its quote, its cited line is untouched, and every place
+the file holds the quote is untouched: whichever of the two the finding is
+about, the base had it.
+
+## Motivation
+
+Dogfood run 7 (spec `work/spec-kanban-thrown-run.spec.edn`) failed after 5
+redirects. In its second review round, `:policy-review` blocked on rule 211
+with this finding:
+
+- cited line 243 of `bases/cli/src/ai/miniforge/cli/workflow_runner.clj`,
+  inside `run-workflow-from-spec!`, which the run edited (lines 319-322);
+- naming `resume-workflow-from-spec!`, which the run never touched;
+- quoting `(try (workflow-resume/resume-context workflow-id-str) (catch
+  Exception e ...))`, which the file holds at lines 366-368.
+
+The run then converted that untouched `try` to `try+`, and a later review
+blocked the conversion as an unrelated change. Replayed through this
+change, the finding matches lines 366-368, its cited line and those lines
+are untouched, and it is a warning.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `gate/policy_pack/placement.clj` | `elision` (was `trailing-elision`) matches an ellipsis and the rest of its line. `quote-text`, `quote-lines` and `collapsed-quote` cut there. |
+| `gate/policy_pack/scope.clj` | `pre-existing?` requires the quote to be held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. The ns doc says why. |
+| `gate/policy_pack/placement_test.clj` | Quotes cut at an elision before closing brackets, line for line and on one line. |
+| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting untouched code elsewhere with its body elided: warns, naming the cited line. Cited on an untouched line, quoting the line the change wrote: blocks. |
+
+What still blocks is unchanged:
+
+1. A finding cited on a line the change wrote or touched, whatever it
+   quotes (`a-finding-the-change-wrote-or-touched-blocks-test`, including
+   "quoting untouched code far from the line it cites").
+2. A finding whose quote the file does not hold, or that has no quote.
+3. A finding whose quote is held at any touched place.
+4. Every finding inside an edited form under
+   `[:policy-judge :policy-judge/finding-scope] :edited-forms`.
+
+Placement (`placed-line`) does not change: a finding still moves only to a
+line within two of its cited line. Moving it to a far quote would demote a
+finding cited on a written line that quotes base code, which (1) keeps
+blocking.
+
+## Testing Plan
+
+1. `placement_test`, `policy_pack_scope_test` and `policy_pack_test` under
+   babashka: 57 tests, 194 assertions, 0 failures.
+2. Mutations, each failing a test:
+   1. Elision only at the end of a line: 4 failures, 2 errors.
+   2. No cited-line check: 1 failure.
+   3. No check that the quote is held: 15 failures.
+   4. The old rule (cited line inside a place): 1 failure, 2 errors.
+3. Run 7's round-2 file and diff, with the judge's quote: places
+   `[[366 368]]`, touched lines `#{319 320 321 322}`, pre-existing.
+4. All 30 gate test namespaces under babashka: 370 tests, 1527 assertions.
+   The 3 failures and 2 errors are in `format_test`, which fails the same
+   way on main under babashka.
+5. The commit hook's brick tests.
+
+## Deployment Plan
+
+None. The change applies to the next verify or review run.
+
+## Related Issues/PRs
+
+1. Follows #3243, #3248 and #3256, which added `pre-existing?`, the
+   collapsed-quote match and the edited-lines default.
+2. #3204 made that default a governance setting; `:edited-forms` is
+   unaffected.
+
+## Checklist
+
+- [x] Apache 2.0 headers unchanged on edited sources
+- [x] clj-kondo clean on changed files
+- [x] Stratum labels unchanged; no namespace gains a layer
+- [x] Gate tests pass under babashka

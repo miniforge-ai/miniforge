@@ -229,6 +229,17 @@
         (is (not (:passed? result)))
         (is (= [12] (map :line (-> result :errors first :location :matches))))))))
 
+(deftest ^{:stratum 2} a-finding-cited-away-from-its-quote-is-the-base's-when-both-are-untouched-test
+  (testing "cited on an untouched line of the edited form, quoting form b, its body elided"
+    (let [result (check (base-worktree base-content) {:content edit-a} {:line 4 :current "(defn b\n  []\n  ...)"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base"))
+      (is (str/includes? (-> result :warnings first :message) (str path ":4")))))
+  (testing "cited on an untouched line of the edited form, quoting the line the change wrote"
+    (let [result (check (base-worktree base-content) {:content edit-a} {:line 3 :current "  10)"})]
+      (is (not (:passed? result)))
+      (is (= [3] (map :line (-> result :errors first :location :matches)))))))
+
 (deftest ^{:stratum 2} a-finding-the-base-already-had-warns-test
   (testing "inside the edited form, quoting a line the change leaves alone"
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current "  ;; tmp"})]

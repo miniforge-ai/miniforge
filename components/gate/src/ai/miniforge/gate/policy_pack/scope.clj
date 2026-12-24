@@ -21,9 +21,11 @@
    a touched file predates the change and becomes a non-blocking warning.
    So does one inside an edited form whose quoted code is, everywhere the
    file holds it, on lines the change leaves alone: the base had it there
-   already, and the change did not make it worse; the governance setting
-   [:policy-judge :policy-judge/finding-scope] turns that off (see
-   `finding-scope`). A form whose only change is its stratum label, as a
+   already, and the change did not make it worse. Its cited line must be
+   one the change leaves alone too, since a judge can cite a line far from
+   what it quotes: whichever of the two it is about, the base had it. The
+   governance setting [:policy-judge :policy-judge/finding-scope] turns
+   that off (see `finding-scope`). A form whose only change is its stratum label, as a
    lint autofix rewrites it, is not edited, wherever the change moved it:
    its code is the base's.
 
@@ -68,15 +70,16 @@
                   (not (contains? edited line))))))
 
 (defn- ^{:stratum 0} pre-existing?
-  "True when judge FINDING's line is in a place its file holds the code it
-   quotes, and every such place (`placement/quote-spans`) is on lines its
-   diff in SCOPE leaves alone, with nothing removed beside them. False for
-   a finding with no quote, a quote not held on its line, or a file SCOPE
-   does not cover."
+  "True when judge FINDING's file holds the code it quotes, and its line and
+   every place the file holds that code (`placement/quote-spans`) are on
+   lines its diff in SCOPE leaves alone, with nothing removed beside them.
+   False for a finding with no quote, a quote the file does not hold, or a
+   file SCOPE does not cover."
   [scope {:keys [line] :as finding}]
   (let [{:keys [line-texts touched]} (get scope (:file finding))
         spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
-    (boolean (and (some (partial placement/span-covers? #{line}) spans)
+    (boolean (and (seq spans)
+                  (not (contains? touched line))
                   (not-any? (partial placement/span-covers? touched) spans)))))
 
 (defn- ^{:stratum 0} placed

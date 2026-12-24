@@ -51,6 +51,9 @@
     (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
     (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
         "across a blank line"))
+  (testing "an elision inside a line ends it, as before a form's closing brackets"
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3)\n(def d ...)"})))
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3) (def d …)"}))))
   (testing "nothing held, or nothing quoted"
     (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))
@@ -85,6 +88,7 @@
   (is (= 1 (placed 2 "  (def a 1)  ")) "trimmed")
   (is (= 1 (placed 2 "(def a...")) "a trailing elision dropped")
   (is (= 1 (placed 2 "(def a …")) "a trailing ellipsis character dropped")
+  (is (= 1 (placed 2 "(def a ...)")) "cut at an elision before closing brackets")
   (is (= 1 (placed 2 "(def a 1)\n(def x 9)")) "later lines ignored"))
 
 (deftest ^{:stratum 2} a-finding-with-nothing-to-place-stays-test
