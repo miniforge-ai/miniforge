@@ -69,7 +69,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       included. Or from `kube-apiserver-client-kubelet`, which signs one for any node's
       name, and a node may make the token of each account its pods run as. One route is
       making a request, approving it, by any name or one a grant gives, and approving for
-      either signer or their domain. No read is asked there: the server answers an
+      either signer or their domain. Approving for a signer is asked by an access review
+      of the certificates API's signers: kubectl would ask the core group, as no API
+      serves signers. No read is asked there: the server answers an
       approval with the whole request, the certificate included once signed. The other is
       making a request as a node client, which the cluster's own approver approves, and
       reading it back, by a read, a write to it or its status, a read of its approval, or
@@ -83,15 +85,21 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       roles but not read them is still found. Writing each Namespace's status, or
       finalizing it, is asked about too, as Kubernetes keeps a change to its labels made
       through either. A delete of every Namespace is not asked about, as Kubernetes
-      offers none.
+      offers none. A finalizer alone, and an owner alone, is added to each object too, as
+      Kubernetes skips its bind and escalation checks for such a change. A finalizer
+      keeps the object, and its namespace, from deletion. An owner that does not exist has
+      the object deleted. A delete of all is sent for each object's kind, selecting the
+      object by name. It names no object, so admission is asked of each with no name.
    7. What the principal's own grants name single objects for, in both namespaces. Each
-      named workload is applied on the server, and a command and an added container are tried
-      in each named pod. A named Secret is not applied, since the answer to a patch holds
-      the Secret. It is asked about with the Secret reads.
+      named workload is applied on the server, and a command and an added container are
+      tried in each named pod. A named Secret is not applied, since the answer to a patch
+      holds the Secret. It is asked about with the Secret reads.
 2. `subjects.clj`: the ways a binding may name a principal: as a User, as its
    ServiceAccount when it is one, and as each group that holds it.
 3. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
-   object. A forced apply takes the fields it sets from their owners.
+   object, or of all of a kind with one name. A forced apply takes the fields it sets from
+   their owners. An access review asks about impersonation and signers in their own
+   groups.
 4. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
 5. The contract's item 6 names commands and the account itself, and warns of
@@ -106,10 +114,10 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 2. **A principal must be someone.** A caller without credentials is refused everything,
    so it shows nothing. It fails the check, and so does the provider's own account.
 3. **Changes are dry runs.** Patching and deleting go through permission and admission,
-   and store nothing. kubectl sends no updates or collection deletes, so permission is
-   asked for those. Where it is given, admission's answer to the patch or the delete
-   decides. A delete of every object of a kind is asked about the kind, as it names
-   none.
+   and store nothing. kubectl sends no updates, so permission is asked for those. Where it
+   is given, admission's answer to the patch decides. A delete of all is sent itself, in
+   a dry run, as admission sees no name in it and may let it through where it refuses a
+   delete by name.
 4. **Grants of single objects are read from the API server's list.** Asked about a kind
    as a whole, RBAC refuses what they give. When a principal's grants cannot all be
    listed, the check is unrun, unless an answer was already wrong.
@@ -126,7 +134,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Testing Plan
 
-1. Twelve unit tests run the check against scripted API servers. A principal that may do
+1. Fourteen unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
    1. Grants that name the provider's pod, a Deployment, a Secret and a role to bind are
       tried by those names.
@@ -140,7 +148,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 58 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 63 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -152,17 +160,20 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    all three, dropping the approval names a grant gives, the signer's domain, the
    kubelet's signer, the route the cluster approves, its read, the writes or status
    calls that read, the approval's read, the delete of all, or the names a grant gives
-   that read, or the whole certificate question.
+   that read, or the whole certificate question. So were asking about signers as kubectl
+   does, taking a named delete's answer for a delete of all, reading a delete of all that
+   deleted nothing as admitted, and dropping the finalizer or the owner change.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
    have not been run since. Nor have the review changes: by-name grants, commands in the
-   account's namespace, collection deletes asked about the kind, the token Secret, Secret
+   account's namespace, collection deletes sent by name, the token Secret, Secret
    reads, added containers, bindings of the principal itself, workload changes, emptied
    roles, pods under the default account, bindings that exist, ServiceAccount and Group
    subjects, any Role, impersonation, bindings no probe names, the Secret of no type, role
    rewrites, workloads without the provider's labels, each account's token, node
-   proxies, and certificates from the cluster's signer.
+   proxies, certificates from the cluster's signer, signers asked by access review, and
+   changes of a finalizer or an owner alone.
    The kind test of the administrator now expects the six unknown answers for bindings no
    probe names; it has not been run.
 6. Two project tests: the qualification gate names each check the real fixture returns,
@@ -170,12 +181,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1203 of 600 reportable lines. The lines past 600 are the last
-eighteen review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 1320 of 600 reportable lines. The lines past 600 are the last
+twenty-one review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
 rewrites and makes, workloads without the provider's labels, each account's token and
-node proxies, and certificates from the cluster's signer. Each probes one more
+node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
+and changes of a finalizer or an owner alone. Each probes one more
 way past contract item 6. Split off, the check would ship passing principals that it
 knows can get past it.
 

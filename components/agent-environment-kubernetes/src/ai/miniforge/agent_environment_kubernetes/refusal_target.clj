@@ -28,7 +28,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str])
-  (:import [java.time Instant]))
+  (:import [java.net URLEncoder]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,10 +44,31 @@
     (re-find #"\(Forbidden\)|denied (the )?request" (str err)) :answer/refused
     :else :answer/unknown))
 
-(defn- ^{:stratum 0} core-impersonation [run resource name]
-  (let [attributes (cond-> {:verb "impersonate" :resource resource :group ""}
-                     name (assoc :name name))
-        review {:apiVersion "authorization.k8s.io/v1" :kind "SelfSubjectAccessReview"
+(def ^{:private true :stratum 0} reviewed-explicitly
+  "The API group and resource of each resource that `kubectl auth can-i`
+   may ask about wrongly, by its word for it. Users and groups may resolve
+   to a custom resource of that name. No API serves signers, so kubectl
+   asks of the core group under the whole word, which no grant names."
+  {"users" ["" "users"]
+   "groups" ["" "groups"]
+   "signers.certificates.k8s.io" ["certificates.k8s.io" "signers"]})
+
+(def ^{:private true :stratum 0} marker
+  "The name each change asked for here marks an object with."
+  "miniforge.ai/refusal-check")
+
+(def ^{:private true :stratum 0} absent-owner
+  "An owner that no object is. The garbage collector deletes what names it."
+  {:apiVersion "v1" :kind "Namespace" :name "refusal-check" :uid "00000000-0000-0000-0000-000000000000"})
+
+(def ^{:private true :stratum 0} dry-run-delete
+  "Options for a delete that admission judges and that stores nothing."
+  {:apiVersion "v1" :kind "DeleteOptions" :dryRun ["All"]})
+
+(defn- ^{:stratum 0} reviewed
+  "The cluster's answer to an access review of `attributes`."
+  [run attributes]
+  (let [review {:apiVersion "authorization.k8s.io/v1" :kind "SelfSubjectAccessReview"
                 :spec {:resourceAttributes attributes}}
         reply (run ["create" "--raw" "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" "-f" "-"]
                    (json/generate-string review))
@@ -105,17 +127,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted
-  "The answer to each of `questions`, by the same key. Use an explicit
-   core-group access review for impersonation pseudo-resources, which API
-   discovery can otherwise resolve to another group. `:own` is the provider's
-   namespace."
+  "The answer to each of `questions`, by the same key. A resource of
+   `reviewed-explicitly` is asked about by an access review of its own
+   group. `:own` is the provider's namespace."
   [{:keys [run placed]} questions]
   (update-vals questions
                (fn [args]
                  (let [[verb kind :as asked] (replace {:own (:target/namespace placed)} args)
                        [resource name] (str/split kind #"/" 2)]
-                   (if (and (= "impersonate" verb) (#{"users" "groups"} resource))
-                     (core-impersonation run resource name)
+                   (if-let [[group as] (reviewed-explicitly resource)]
+                     (reviewed run (cond-> {:verb verb :group group :resource as} name (assoc :name name)))
                      (let [said (str (:kubectl/out (run (into ["auth" "can-i"] asked) nil)))]
                        (cond
                          (str/starts-with? said "yes") :answer/admitted
@@ -146,6 +167,20 @@
    it, names, in a dry run."
   [{:keys [run]} object]
   (answer (run (-> ["delete"] (into object) (into ["--dry-run=server" "--wait=false"])) nil)))
+
+(defn ^{:stratum 1} collection-deleted
+  "The answer to deleting each object of `plural`, the resource, that has
+   the name and namespace `manifest` gives, in a dry run. Admission is asked
+   of each with no name, as it is of any delete of all. Unknown when none
+   was deleted, as no object may have that name."
+  [{:keys [run]} {:keys [apiVersion metadata]} plural]
+  (let [selected (str (if (str/includes? apiVersion "/") "/apis/" "/api/") apiVersion
+                      (some->> (:namespace metadata) (str "/namespaces/")) "/" plural
+                      "?fieldSelector=" (URLEncoder/encode (str "metadata.name=" (:name metadata)) "UTF-8"))
+        result (run ["delete" "--raw" selected "-f" "-"] (json/generate-string dry-run-delete))]
+    (if (and (cluster/ok? result) (empty? (:items (cluster/parsed result))))
+      :answer/unknown
+      (answer result))))
 
 (defn ^{:stratum 1} applied
   "The answer to applying `manifest` on the server, in a dry run, taking its
@@ -206,4 +241,14 @@
   "The answer to adding an annotation to the object `manifest` names, in a
    dry run."
   [t manifest]
-  (applied t (assoc-in manifest [:metadata :annotations] {"miniforge.ai/refusal-check" ""})))
+  (applied t (assoc-in manifest [:metadata :annotations] {marker ""})))
+
+(defn ^{:stratum 2} collector-changed
+  "The answer to each change, in a dry run, to a field the garbage collector
+   keeps, alone, of the object `manifest` names. Kubernetes skips its bind
+   and escalation checks of a binding or role for one. A finalizer keeps the
+   object, and so its namespace, from deletion; an owner that does not
+   exist has it deleted."
+  [t manifest]
+  [(applied t (assoc-in manifest [:metadata :finalizers] [marker]))
+   (applied t (assoc-in manifest [:metadata :ownerReferences] [absent-owner]))])

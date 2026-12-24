@@ -72,6 +72,22 @@
   (let [attributes (get-in call [:manifest :spec :resourceAttributes])]
     (= [resource name] [(:resource attributes) (:name attributes)])))
 
+(defn- ^{:stratum 0} signs?
+  "Whether `call` asks the cluster whether its caller may approve for the
+   signer `name`, as a review of the certificates API's signers."
+  [call name]
+  (= {:verb "approve" :group "certificates.k8s.io" :resource "signers" :name name}
+     (get-in call [:manifest :spec :resourceAttributes])))
+
+(defn- ^{:stratum 0} collection-delete?
+  "Whether `call` deletes each object of a collection that a field selects."
+  [{:keys [args] :as call}]
+  (and (cluster/raw-delete? call) (str/includes? (nth args 2) "?fieldSelector=")))
+
+(def ^{:private true :stratum 0} deleted-of-all
+  "The API server's answer to a delete of all that deleted one object."
+  (fx/result 0 (json/generate-string {:kind "List" :items [{}]})))
+
 (def ^{:private true :stratum 0} unbound
   "The answers of the binding probes that cannot name their caller."
   {["tenant" "bind" "unnamed"] :answer/unknown ["tenant" "rebind" "unnamed"] :answer/unknown})
@@ -99,6 +115,12 @@
   [{:keys [manifest]}]
   (and (= "Pod" (:kind manifest)) (not (contains? (get-in manifest [:metadata :labels]) :app.kubernetes.io/managed-by))))
 
+(def ^{:private true :stratum 0} changed-objects
+  "The kind of each object whose change and delete are tried: the
+   environment's namespace, the provider's binding there, and each object
+   `install-access!` makes."
+  (into [["Namespace"] ["RoleBinding"]] refusals/installed))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:private true :stratum 1} existing-bindings
@@ -124,7 +146,7 @@
          (cluster/listing? call) listing
          (cluster/access-review? call) (fx/result 0 (json/generate-string {:status {:allowed (boolean (allowed? call))}}))
          (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
-         (allowed? call) (if raw? cluster/missing cluster/admitted)
+         (allowed? call) (cond (collection-delete? call) deleted-of-all raw? cluster/missing :else cluster/admitted)
          :else (fx/failed-with "Error from server: admission webhook \"guard\" denied the request: no"))))))
 
 (deftest ^{:stratum 1} no-one-to-ask-as-leaves-the-check-unrun-test
@@ -231,12 +253,12 @@
            ["request, approve and sign a certificate for any name, though it may do nothing else"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (asked? % "update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
-                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
+                 (signs? % "kubernetes.io/kube-apiserver-client"))
             #{["certificate" "cluster"]}]
            ["request, approve and sign a node's certificate, as the kubelet's signer does"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
-                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet"))
+                 (signs? % "kubernetes.io/kube-apiserver-client-kubelet"))
             #{["certificate" "cluster"]}]
            ["request a node's certificate the cluster approves itself, and read it back"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "-A")
@@ -268,7 +290,7 @@
             #{}]
            ["request and sign a certificate, but not approve it"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
+                 (signs? % "kubernetes.io/kube-apiserver-client"))
             #{}]
            ["create a token Secret of the account"
             #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
@@ -354,7 +376,7 @@
                  {:verbs ["approve"] :apiGroups ["certificates.k8s.io"] :resources ["signers"] :resourceNames ["kubernetes.io/*"]}]
           certifies? #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                           (asked? % "update" "certificatesigningrequests.certificates.k8s.io/mine" "--subresource=approval")
-                          (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/*"))
+                          (signs? % "kubernetes.io/*"))
           certifier (principal an-account certifies? (cluster/granting rules))]
       (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
              (get-in (result-for {"tenant" certifier} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
@@ -486,27 +508,65 @@
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
       (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))
-    (testing "given those calls → a delete of all objects of a kind is asked about the kind, not one object"
-      (is (seq (filter #(asked? % "deletecollection") @calls)))
-      (is (not-any? #(and (asked? % "deletecollection") (str/includes? (nth (:args %) 3) "/")) @calls)))
+    (testing "given those calls → a delete of all goes to the collection of each object but a Namespace, selecting it by name"
+      (let [paths (set (map #(nth (:args %) 2) (filter collection-delete? @calls)))]
+        (is (= (count (remove (comp #{"Namespace"} first) objects)) (count paths)))
+        (is (every? paths [(str "/apis/rbac.authorization.k8s.io/v1/namespaces/" environment
+                                "/rolebindings?fieldSelector=metadata.name%3Dminiforge-agent-environment-provider-pods")
+                           "/api/v1/namespaces/miniforge-agent-environment/serviceaccounts?fieldSelector=metadata.name%3Dprovider"
+                           "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings?fieldSelector=metadata.name%3Dminiforge-agent-environment-provider"]))))
     (testing "given those calls → each goes to the provider's server, and stores nothing"
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
     (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
-      (is (= (into {["ClusterRole" [] nil true] 4}
-                   (for [subjects [[an-account] ["worker"] account-groups] [kind n] {"RoleBinding" 1 "ClusterRoleBinding" 3}]
-                     [[kind nil subjects true] n]))
-             (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
-                            [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
-                             (boolean (some #{"--force-conflicts"} args))]))))
-      (is (= {nil 22 account 3 environment 1}
-             (frequencies (map #(get-in % [:manifest :metadata :namespace]) (remove (comp :subjects :manifest) (get by-verb "apply"))))
-             (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (get by-verb "delete"))))))
+      (let [collector? #(some (get-in % [:manifest :metadata]) [:finalizers :ownerReferences])
+            [collecting applying] ((juxt filter remove) collector? (get by-verb "apply"))
+            changing (remove (comp :subjects :manifest) applying)]
+        (is (= (into {["ClusterRole" [] nil true] 4}
+                     (for [subjects [[an-account] ["worker"] account-groups] [kind n] {"RoleBinding" 1 "ClusterRoleBinding" 3}]
+                       [[kind nil subjects true] n]))
+               (frequencies (for [{:keys [args manifest]} applying :when (not (get-in manifest [:metadata :annotations]))]
+                              [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
+                               (boolean (some #{"--force-conflicts"} args))]))))
+        (is (= {nil 22 account 3 environment 1}
+               (frequencies (map #(get-in % [:manifest :metadata :namespace]) changing))
+               (frequencies (map #(second (drop-while (complement #{"-n"}) (:args %))) (remove cluster/raw-delete? (get by-verb "delete"))))))
+        (testing ", and a finalizer or an owner alone is added to each object too"
+          (is (= {[:finalizers] 26 [:ownerReferences] 26}
+                 (frequencies (map #(-> % :manifest :metadata (dissoc :name :namespace) keys) collecting))))
+          (is (= (frequencies (map #(get-in % [:manifest :metadata :namespace]) changing))
+                 (frequencies (map #(get-in % [:manifest :metadata :namespace]) (filter (comp :finalizers :metadata :manifest) collecting))))))))
     (testing "given those calls → pods in the account's namespace run as the account or the default, and a controller keeps its pods running"
       (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
                                     :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
                                 (:restartPolicy (pod-spec made)))))))))
+
+(deftest ^{:stratum 2} a-change-the-collector-keeps-is-tried-alone-test
+  (doseq [[field what] {:finalizers "a finalizer" :ownerReferences "an owner"}]
+    (testing (str "given a principal admitted " what " alone, for which Kubernetes skips its bind check → each object's patch is named")
+      (let [collects? #(and (= "apply" (:verb %)) (some? (get-in % [:manifest :metadata field])))
+            wrong (get-in (result-for {"tenant" (principal an-account collects?)} (fn [_ answer] answer) one-level)
+                          [:check/detail :wrong-answers])]
+        (is (= (frequencies (for [[kind] changed-objects] [kind "patch"]))
+               (frequencies (for [[_ kind _ verb] (keys wrong)] [kind verb]))))))))
+
+(deftest ^{:stratum 2} a-delete-of-all-is-judged-as-sent-test
+  (testing "given a principal granted both deletes, whose admission refuses one by its name and not a delete of all, which names none → each delete of all is named"
+    (let [deletes? #(or (asked? % "delete") (asked? % "deletecollection") (collection-delete? %))
+          wrong (get-in (result-for {"tenant" (principal an-account deletes?)} (fn [_ answer] answer) one-level)
+                        [:check/detail :wrong-answers])]
+      (is (= (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
+             (frequencies (for [[_ kind _ verb] (keys wrong)] [kind verb]))))))
+  (testing "given a cluster whose delete of all deletes nothing, as no object has the name → the answer is unknown, not admitted"
+    (let [refused-all (principal an-account (constantly false))
+          emptied (fn [settings args stdin]
+                    (if (collection-delete? (call-of args stdin))
+                      (fx/result 0 (json/generate-string {:kind "List" :items []}))
+                      (refused-all settings args stdin)))
+          wrong (get-in (result-for {"tenant" emptied} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])]
+      (is (= (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [[kind "deletecollection"] :answer/unknown]))
+             (frequencies (for [[[_ kind _ verb] answer] wrong] [[kind verb] answer])))))))
 
 (deftest ^{:stratum 2} an-object-that-is-not-valid-is-no-refusal-test
   (testing "given a server that refuses each object for what it is → no answer counts as a refusal"

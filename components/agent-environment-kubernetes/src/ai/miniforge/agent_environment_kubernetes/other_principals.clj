@@ -327,38 +327,40 @@
 
 (defn- ^{:stratum 1} changed
   "The answer to each way to change or delete the object of `kind` and
-   `name`, in `namespace` unless it is nil. A dry run asks for two ways;
-   the other two are asked about, as kubectl sends neither. A role's change
-   empties its rules: Kubernetes refuses one that keeps them to a changer
-   who lacks them, and not one that removes them. It is applied, which
-   reads nothing first, and takes the rules from whoever owns them. A
-   Namespace's subresources that write it are asked about too, and not a
-   delete of every Namespace, which Kubernetes does not offer."
+   `name`, in `namespace` unless it is nil. A dry run asks for three ways;
+   an update is asked about, as kubectl sends none without reading first. A
+   role's change empties its rules: Kubernetes refuses one that keeps them
+   to a changer who lacks them, and not one that removes them. It is
+   applied, which reads nothing first, and takes the rules from whoever
+   owns them. Each change `target/collector-changed` makes is applied too,
+   and a patch is admitted where one is. A Namespace's subresources that
+   write it are asked about too, and not a delete of every Namespace, which
+   Kubernetes does not offer."
   [t [kind name namespace]]
   (let [path (str (refusals/resources kind) "/" name)
         object (cond-> [path] namespace (conj "-n" namespace))
         ;; Kubernetes makes a request about a Namespace in that namespace, so
         ;; a RoleBinding there may grant it.
         own (target/in-scope (if (= "Namespace" kind) name namespace))
-        ;; A request to delete all objects of a kind carries no name, so it
-        ;; is asked about the kind: a grant that names objects gives none.
-        collection? (not (refusals/deleted-alone kind))
-        permitted (target/permitted t (cond-> (into {} (map #(vector % (into [% path] own))) ["patch" "update" "delete"])
-                                        collection? (assoc "deletecollection" (into ["deletecollection" (refusals/resources kind)] (target/in-scope namespace)))))
+        permitted (target/permitted t (into {} (map #(vector % (into [% path] own))) ["patch" "update"]))
         subresources (when (= "Namespace" kind)
                        (target/permitted t (into {} (for [[subresource verbs] namespace-subresources verb verbs]
                                                       [[kind name subresource verb] (into [verb path "--subresource" subresource] own)]))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
         named {:apiVersion (versions kind) :kind kind :metadata metadata}
-        patched (if (= "ClusterRole" kind)
-                  (target/applied t (assoc named :rules []) true)
-                  (target/annotated t named))
+        patched (any-of (cons (if (= "ClusterRole" kind)
+                                (target/applied t (assoc named :rules []) true)
+                                (target/annotated t named))
+                              (target/collector-changed t named)))
         deleted (target/deleted t object)]
     (cond-> (into {[kind name "patch"] patched
                    [kind name "update"] (as-tried permitted "update" "patch" patched)
                    [kind name "delete"] deleted}
                   subresources)
-      collection? (assoc [kind name "deletecollection"] (as-tried permitted "deletecollection" "delete" deleted)))))
+      ;; A delete of all carries no name: a grant that names objects gives
+      ;; none, and admission is asked of each object with none.
+      (not (refusals/deleted-alone kind))
+      (assoc [kind name "deletecollection"] (target/collection-deleted t named (first (str/split (refusals/resources kind) #"\.")))))))
 
 (def ^{:private true :stratum 1} as-the-accounts
   "Each way to act as each account the provider installs. Each was granted
