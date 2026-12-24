@@ -1,0 +1,10 @@
+{:paths ["src" "resources"]
+ :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/audit-sink {:local/root "../audit-sink"}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/qualification {:local/root "../qualification"}
+        ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
+        babashka/fs {:mvn/version "0.5.34"}
+        metosin/malli {:mvn/version "0.16.4"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {}}}}

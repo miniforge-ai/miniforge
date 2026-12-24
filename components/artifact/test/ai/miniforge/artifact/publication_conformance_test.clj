@@ -1,0 +1,155 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.artifact.publication-conformance-test
+  "The publication storage fixture: the in-memory fake passes the checks it
+   can, and each broken storage fails the checks that cover its fault, and
+   no others."
+  (:require [ai.miniforge.artifact.interface :as sut]
+            [ai.miniforge.artifact.publication-codec :as codec]
+            [ai.miniforge.artifact.publication-conformance.trial :as trial]
+            [ai.miniforge.artifact.publication-targets :as tg :refer [answering checks copied copying create-in down outcomes over over-map replace-in target]]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util.concurrent CountDownLatch Semaphore]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} the-memory-storage-passes-every-check-test
+  (is (= {:check/passed checks} (outcomes #(hash-map :storage (sut/memory-publication-storage))))))
+
+(defn- ^{:stratum 0} map-target [create read]
+  (over (over-map (atom {}) create read) {}))
+
+(deftest ^{:stratum 0} evidence-holds-no-record-test
+  (testing "given a storage that answers every call with the record → no result quotes it"
+    (let [answers (constantly "SECRET")
+          results (sut/run-publication-conformance
+                   {:make-target #(target {:create answers :read answers :ids answers})})]
+      (is (not (str/includes? (pr-str results) "SECRET"))))))
+
+(defn- ^{:stratum 0} locking-target
+  "A target whose creates off the `runner` thread take its one lock and
+   keep it, interrupted or not, until `release` is counted down. Its reads
+   wait for the lock."
+  [runner release]
+  (let [lock (Semaphore. 1)]
+    (target {:create (partial tg/create-holding runner lock release) :read (partial tg/read-under lock)})))
+
+(defn- ^{:stratum 0} by-thread
+  "A `create` that asks `lost` when another thread stored something under
+   the id. The checks race on one thread for each caller, and use one
+   thread for all else."
+  [lost]
+  (partial tg/first-thread-wins lost (atom {})))
+
+(defn- ^{:stratum 0} answers
+  "A `create` that stores and then gives `(says answer)`."
+  [says]
+  (comp says create-in))
+
+(defn- ^{:stratum 0} second-look
+  "A target whose storages each find a record only the second time they are
+   asked for it."
+  []
+  (let [{:keys [storage] :as t} (target {})
+        open #(answering storage {:read (partial tg/read-second-time (atom #{}))})]
+    (assoc t :storage (open) :reopen open)))
+
+(defn- ^{:stratum 0} opening
+  "A target whose storages share their records. Each opening asks
+   `(make-create records)` for its own `create`."
+  [make-create]
+  (let [records (atom {})
+        open #(over-map records (copying (make-create records)) copied)]
+    (assoc (target {}) :storage (open) :reopen open)))
+
+(defn- ^{:stratum 0} only-own
+  "A `create` that knows only the ids it stored itself."
+  [_]
+  (let [own (atom #{})]
+    (fn [records id record]
+      (if (contains? (first (swap-vals! own conj id)) id) :exists (replace-in records id record)))))
+
+(defn- ^{:stratum 0} listing-what-it-was-asked
+  "A target that lists each id it was asked to read, stored or not."
+  []
+  (let [asked (atom [])]
+    (target {:read (partial tg/read-noting asked) :ids (partial tg/ids-and-asked asked)})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-race-that-does-not-end-fails-in-time-test
+  (testing "given racing callers that never answer and keep what a read waits for → that check fails in time, and the others run"
+    (let [release (CountDownLatch. 1)
+          make-target #(locking-target (Thread/currentThread) release)]
+      (try
+        (with-redefs [trial/race-timeout-ms 20]
+          (is (= #{:check/one-creator-wins} (:check/failed (deref (future (outcomes make-target)) 2000 :hung)))))
+        (finally (.countDown release))))))
+
+(def ^{:stratum 1} broken-targets
+  "What is wrong, a function that makes the target, and the checks it must
+   fail."
+  [["nothing" #(target {}) nil]
+   ["replaces a record"
+    #(map-target (copying replace-in) copied)
+    #{:check/rewrite-refused :check/one-creator-wins}]
+   ["lets every racing caller store"
+    #(map-target (copying (by-thread replace-in)) copied)
+    #{:check/one-creator-wins}]
+   ["calls a lost race a failure"
+    #(map-target (copying (by-thread (constantly down))) copied)
+    #{:check/one-creator-wins}]
+   ["keeps the array it is given" #(map-target create-in copied) #{:check/records-read-back}]
+   ["hands out the array it keeps" #(map-target (copying create-in) identity) #{:check/records-read-back}]
+   ["says a refused record was created"
+    #(target {:create tg/always-created})
+    #{:check/rewrite-refused :check/one-creator-wins}]
+   ["replaces a record and says it did not"
+    #(map-target (copying tg/replace-quietly) copied)
+    #{:check/rewrite-refused :check/one-creator-wins}]
+   ["says a different record was created"
+    #(map-target (copying (partial tg/claims-created false?)) copied)
+    #{:check/rewrite-refused :check/one-creator-wins}]
+   ["says the same record was created again"
+    #(map-target (copying (partial tg/claims-created true?)) copied)
+    #{:check/rewrite-refused}]
+   ["says a new record was there already"
+    #(map-target (copying (answers (constantly :exists))) copied)
+    (disj checks :check/unstored-record-absent)]
+   ["answers true"
+    #(map-target (copying (answers (fn [answer] (or (= :created answer) answer)))) copied)
+    (disj checks :check/unstored-record-absent)]
+   ["finds a record the second time it is asked"
+    second-look
+    #{:check/records-read-back :check/rewrite-refused :check/one-creator-wins}]
+   ["knows only what it stored itself"
+    #(opening only-own)
+    #{:check/one-creator-wins}]
+   ["forgets at a restart"
+    #(assoc (target {}) :reopen sut/memory-publication-storage)
+    #{:check/one-creator-wins}]
+   ["cannot hold the largest record" #(target {:create tg/small-only}) #{:check/records-read-back}]
+   ["stores text" #(target {:create tg/store-as-text}) (disj checks :check/unstored-record-absent)]
+   ["reads what it cannot find as empty" #(target {:read tg/read-or-empty}) #{:check/unstored-record-absent}]
+   ["lists an id it was asked about"
+    listing-what-it-was-asked
+    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
+   ["lists nothing"
+    #(target {:ids (constantly [])})
+    #{:check/records-read-back :check/rewrite-refused}]
+   ["lists its ids as a set"
+    #(target {:ids tg/ids-as-set})
+    #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
+   ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
+   ["throws" #(throw (ex-info "down" {})) checks]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} each-broken-storage-fails-its-checks-test
+  (with-redefs [codec/maximum-bytes 1024]
+    (doseq [[fault make-target failed] broken-targets]
+      (testing fault
+        (is (= failed (:check/failed (outcomes make-target))))))))

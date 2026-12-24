@@ -77,19 +77,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} base-worktree
-  "A temp git worktree with `path` committed as BASE, or with only a README
-   when BASE is nil (so `path` is new). Returns [dir sha]."
-  [base]
-  (let [dir  (.toFile (java.nio.file.Files/createTempDirectory
-                       "policy-scope" (make-array java.nio.file.attribute.FileAttribute 0)))
-        file (io/file dir (if base path "README.md"))]
-    (.mkdirs (.getParentFile file))
-    (spit file (or base "base"))
-    (git! dir "init" "-q")
-    (git! dir "add" "-A")
-    (git! dir "-c" "user.email=test@test" "-c" "user.name=test" "-c" "commit.gpgsign=false"
-          "commit" "-q" "-m" "base")
-    [dir (str/trim (:out (git! dir "rev-parse" "HEAD")))]))
+  "A temp git worktree with FILE (`path` unless given) committed as BASE,
+   or with only a README when BASE is nil (so FILE is new). Returns
+   [dir sha]."
+  ([base] (base-worktree base path))
+  ([base file]
+   (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                            "policy-scope" (make-array java.nio.file.attribute.FileAttribute 0)))
+         location (io/file dir (if base file "README.md"))]
+     (.mkdirs (.getParentFile location))
+     (spit location (or base "base"))
+     (git! dir "init" "-q")
+     (git! dir "add" "-A")
+     (git! dir "-c" "user.email=test@test" "-c" "user.name=test" "-c" "commit.gpgsign=false"
+           "commit" "-q" "-m" "base")
+     [dir (str/trim (:out (git! dir "rev-parse" "HEAD")))])))
 
 (def ^{:stratum 1} ^:private edit-a
   "Changes form A's body only."
@@ -101,15 +103,16 @@
   (str/replace base-content "  []\n  ;; tmp" "  []\n  (prn :x)\n  ;; tmp"))
 
 (defn- ^{:stratum 1} check
-  "The verify policy gate on CONTENT as the change to `path` in REPO
-   ([dir base-sha] from `base-worktree`, deleted afterwards), with the
-   judge reporting at LINES and rule evidence published to STREAM, if any."
-  [[dir sha] {:keys [content worktree? stream] :or {worktree? true}} & lines]
-  (let [artifact {:code/files     [{:path path :content content :action :modify}]
+  "The verify policy gate on CONTENT as the change to FILE (`path` unless
+   given) in REPO ([dir base-sha] from `base-worktree`, deleted
+   afterwards), with the judge reporting at LINES and rule evidence
+   published to STREAM, if any."
+  [[dir sha] {:keys [content file worktree? stream] :or {file path worktree? true}} & lines]
+  (let [artifact {:code/files     [{:path file :content content :action :modify}]
                   :code/base-refs [sha]}
         ctx      (cond-> {:policy-packs        [{:pack/id "scope-test" :pack/rules [judge-rule]}]
                           :llm-backend         :fake-client
-                          :semantic-analyze-fn (findings-at path lines)}
+                          :semantic-analyze-fn (findings-at file lines)}
                    worktree? (assoc :execution/worktree-path (str dir))
                    stream    (assoc :event-stream stream :workflow/id "wf-scope"))]
     (try
@@ -226,6 +229,67 @@
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
+
+(deftest ^{:stratum 2} a-form-the-change-only-relabelled-is-not-edited-test
+  (let [b-first   (str "(ns demo.core)\n\n(defn ^{:stratum 1} b\n  []\n  2)\n\n"
+                       "(defn a\n  []\n  ;; tmp\n  1)\n")
+        outside?  #(str/includes? (-> % :warnings first :message) "Outside the forms this change edits")]
+    (testing "form b labelled and moved above form a, as a lint autofix does"
+      (let [result (check (base-worktree base-content) {:content b-first} {:line 5 :current "  2)"})]
+        (is (:passed? result))
+        (is (outside? result)))
+      (is (:passed? (check (base-worktree base-content) {:content b-first} {:line 3 :current "(defn ^{:stratum 1} b"}))))
+    (testing "a label beside other metadata, renumbered as the form moves"
+      (let [base (str/replace base-content "(defn b" "(defn ^{:stratum 0 :private true} b")]
+        (is (:passed? (check (base-worktree base) {:content (str/replace b-first "^{:stratum 1}" "^{:stratum 1 :private true}")}
+                             {:line 5 :current "  2)"})))))
+    (testing "form b labelled and moved, its body changed"
+      (is (not (:passed? (check (base-worktree base-content) {:content (str/replace b-first "  2)" "  3)")}
+                                {:line 5 :current "  3)"})))))
+    (testing "a labelled copy of form b above form a, the original kept"
+      (let [content (str/replace base-content "(defn a" "(defn ^{:stratum 1} b\n  []\n  2)\n\n(defn a")]
+        (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  2)"}))))))
+    (testing "a guard removed from a form as it is labelled: the call it guarded is edited"
+      (let [base    (str base-content "\n(defn c\n  [x]\n  (when (ok? x)\n    (run! x)))\n")
+            content (str base-content "\n(defn ^{:stratum 1} c\n  [x]\n  (run! x))\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content} {:line 14 :current "(run! x))"}))))))
+    (testing "a label written inside a string literal, changed: the literal's value is edited"
+      (let [base    (str base-content "\n(def message \"^{:stratum 0}\")\n")
+            content (str base-content "\n(def message \"^{:stratum 1}\")\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content}
+                                  {:line 12 :current "(def message \"^{:stratum 1}\")"}))))))
+    (doseq [prefix ["" "'"]]
+      (testing (str "a def head in a string after a " prefix "#! comment holding a quote, its label changed: the literal's value is edited")
+        (let [base    (str base-content "\n(def message\n  " prefix "#! a \"\n  \"(defn ^{:stratum 0} f [] 1)\")\n")
+              content (str base-content "\n(def message\n  " prefix "#! a \"\n  \"(defn ^{:stratum 1} f [] 1)\")\n")]
+          (is (not (:passed? (check (base-worktree base) {:content content}
+                                    {:line 14 :current "  \"(defn ^{:stratum 1} f [] 1)\")"})))))))
+    (testing "a label on a quoted value, changed: the value is edited"
+      (let [base    (str base-content "\n(def n (:stratum (meta '^{:stratum 0} x)))\n")
+            content (str base-content "\n(def n (:stratum (meta '^{:stratum 1} x)))\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content}
+                                  {:line 12 :current "(def n (:stratum (meta '^{:stratum 1} x)))"}))))))
+    (doseq [form ["(def n (:stratum (meta (second '(def ^{:stratum %s} x 1)))))"
+                  "(def n (:stratum (meta (second (quote (def ^{:stratum %s} x 1))))))"]]
+      (testing (str "a label in a quoted def form, changed: the value is edited: " form)
+        (let [base    (str base-content "\n" (format form 0) "\n")
+              content (str base-content "\n" (format form 1) "\n")]
+          (is (not (:passed? (check (base-worktree base) {:content content}
+                                    {:line 12 :current (format form 1)})))))))
+    (doseq [[form line] [["(defn ^{:example #! }\n  ^{:stratum %s} [1]} f [] 1)" 13]
+                         ["(def ^#_ignored ^{:stratum %s} String x \"value\")" 12]]]
+      (testing (str "a label a comment or discard gives to another form, changed: the form is edited: " form)
+        (let [base    (str base-content "\n" (format form 0) "\n")
+              content (str base-content "\n" (format form 1) "\n")
+              current (nth (str/split-lines content) (dec line))]
+          (is (not (:passed? (check (base-worktree base) {:content content}
+                                    {:line line :current current})))))))
+    (testing "a label in EDN data, changed: the value is edited"
+      (let [file    "resources/demo.edn"
+            base    "{:a 1\n :template (def ^{:stratum 0} x 1)}\n"
+            content "{:a 1\n :template (def ^{:stratum 1} x 1)}\n"]
+        (is (not (:passed? (check (base-worktree base file) {:content content :file file}
+                                  {:line 2 :current " :template (def ^{:stratum 1} x 1)}"}))))))))
 
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"
