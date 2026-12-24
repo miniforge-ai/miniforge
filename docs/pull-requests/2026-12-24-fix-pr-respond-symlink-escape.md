@@ -37,14 +37,17 @@ Neither stops a link the PR author commits.
 3. `repo-index.scanner-git/blob-entries` lists with `git ls-tree -z`, so each path is taken as stored. Without `-z` git
    C-quotes an unusual name (`a"b` prints as `"a\"b"`), and the quoted string can be the name of another entry, such as
    a link, on disk.
-4. `compliance-scanner.scan/symlinked-files` also reads the index's `:files-skipped`, so `mf scan` and `mf pr review`
+4. `compliance-scanner.scan-diff-plan/git-diff-name-only` lists with `git diff --name-only -z` too, so an incremental
+   scan's changed paths match the index's. On main a changed file with a name git quotes was never scanned: its
+   quoted name could not be read from disk. With the index raw and the diff quoted, it would match no entry.
+5. `compliance-scanner.scan/symlinked-files` also reads the index's `:files-skipped`, so `mf scan` and `mf pr review`
    still list a committed link as skipped. `:files-scanned` now counts the filtered index.
-5. `pr-lifecycle.responder-fix/read-file-content`, which `gather-context` uses for each comment group's file, reads
+6. `pr-lifecycle.responder-fix/read-file-content`, which `gather-context` uses for each comment group's file, reads
    through `policy-eval.fs/safe-worktree-path`, the confinement the fix loop already uses for its writes. It refuses a
    link anywhere on the path, a `..` segment, an absolute path and git metadata. On main this content reaches no
    prompt: `build-fix-spec` puts it in `:task/existing-files`, which `spec->workflow-input` does not carry into the
    workflow. The change keeps the read confined for when it is carried.
-6. The first commit splits `repo-index.scanner` into `scanner-git` (`blob-entries`, `tree-sha`), `scanner-classify`
+7. The first commit splits `repo-index.scanner` into `scanner-git` (`blob-entries`, `tree-sha`), `scanner-classify`
    (`detect-language`, `generated-by-path?`, the scanner config read once in a delay) and `scanner` (`count-lines`,
    `enrich-blob-entry`, `scan`), with no change in behavior. `scanner.clj` used 7 strata on main, over SL003's 3, so
    stratum-lint refused any commit that touched it. Only `scan` is used outside it.
@@ -57,7 +60,8 @@ Neither stops a link the PR author commits.
    worktree. A link that stays inside the worktree still loads there.
 3. The responder's pre-read gives nothing for a commented path that is or passes through a link, even one inside the
    worktree.
-4. `mf scan` and `mf pr review` list skipped links as before.
+4. `mf scan` and `mf pr review` list skipped links as before, and an incremental scan now scans a changed file whose
+   name git would quote.
 
 ## Known Limits
 
@@ -86,7 +90,9 @@ Neither stops a link the PR author commits.
       output, and with `-z` the final NUL ends it, so no space is trimmed.
 4. The existing scan test's commit passes `-c commit.gpgsign=false`, as the new ones do, so a signing setup in the
    user's global config is not invoked.
-5. `compliance-scanner.symlink-test/linked-files-are-skipped-not-scanned-test` (unchanged) still sees both linked
+5. `compliance-scanner.scan-test/scan-repo-detects-210-in-temp-dir` gains a case: a committed file named `q"é.clj`
+   is a changed path under its own name and its violation is found.
+6. `compliance-scanner.symlink-test/linked-files-are-skipped-not-scanned-test` (unchanged) still sees both linked
    files skipped and one file scanned.
 
 ## Results
@@ -96,10 +102,11 @@ Neither stops a link the PR author commits.
 2. Under babashka, after the fix: `file-context-test`, `responder-fix-read-test`, `responder-test` and the repo-index
    suite, 82 tests, 0 failures; the compliance-scanner suite, 177 tests, 0 failures.
 3. Mutants, each failing its test: M1, no containment check in `file-within-root` (4 failures); M2,
-   `read-file-content` slurps the joined path (2); M7, the listing trimmed after its final NUL is dropped (2); M3, no
+   `read-file-content` slurps the joined path (2); M3, no
    link check in `skip-reason` (10); M4, the link check on the
    last segment only (4); M5, main's `ls-tree` listing and parser (1, the quoted case's name); M6, `symlinked-files`
-   without `:files-skipped` (2).
+   without `:files-skipped` (2); M7, the listing trimmed after its final NUL is dropped (2); M8, main's
+   `git diff --name-only` listing (2).
 4. An independent review reproduced the case-insensitive bypass against this PR's first version on macOS, through
    `git worktree add`: `get-file` on `B/credentials` returned the outside file. On the current head the same tree's
    index holds only `a.txt`, and `get-file` and search return nothing.
