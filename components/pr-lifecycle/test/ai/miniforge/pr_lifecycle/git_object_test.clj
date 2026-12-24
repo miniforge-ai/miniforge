@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.git-object-test
   "Git object bytes read and written with no git: a `git cat-file --batch`
-   record, and an object's bytes, id and loose file."
+   record, and an object's header, id and loose file."
   (:require
    [ai.miniforge.pr-lifecycle.git-object :as git-object :refer [blob-type-name]]
    [clojure.test :refer [deftest is testing]])
@@ -37,11 +37,11 @@
         (is (nil? (record out)) out)))))
 
 (deftest ^{:stratum 0} loose-object-holds-the-bytes-git-hashes-test
-  (testing "an object's bytes are its header and content, its id is their hash, and its loose file inflates to them"
+  (testing "the header is type and size; the id hashes header and content; the loose file inflates to both"
     (let [content (.getBytes "ab" StandardCharsets/UTF_8)
           text    #(String. ^bytes % StandardCharsets/UTF_8)
           file    (git-object/loose-object blob-type-name content)]
-      (is (= "blob 2\u0000ab" (text (git-object/object-bytes blob-type-name content))))
+      (is (= "blob 2\u0000" (text (git-object/object-header blob-type-name content))))
       (is (= "9ae9e86b7bd6cb1472d9373702d8249973da0832" (git-object/object-id "SHA-1" blob-type-name content))
           "what git hash-object gives")
       (is (= "blob 2\u0000ab" (text (with-open [in (InflaterInputStream. (ByteArrayInputStream. file))]

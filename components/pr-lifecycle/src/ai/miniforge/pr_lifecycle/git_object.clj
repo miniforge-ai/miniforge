@@ -146,14 +146,11 @@
     (when (Arrays/equals bs (.getBytes text StandardCharsets/UTF_8))
       text)))
 
-(defn ^{:stratum 0} object-bytes
-  "A git object of `type` holding `content`, as git hashes and stores it:
-   `<type> <size>\\0` and the content."
+(defn ^{:stratum 0} object-header
+  "The header git puts before the content of an object of `type` holding
+   `content`, as it hashes and stores the object: `<type> <size>\\0`."
   [type ^bytes content]
-  (let [out (ByteArrayOutputStream.)]
-    (.write out (.getBytes (str type " " (alength content) "\u0000") StandardCharsets/UTF_8))
-    (.write out content)
-    (.toByteArray out)))
+  (.getBytes (str type " " (alength content) "\u0000") StandardCharsets/UTF_8))
 
 (defn ^{:stratum 0} byte-index
   "The index of the first byte `b` in `bs` at or after `from`, or nil."
@@ -197,17 +194,22 @@
 
 (defn ^{:stratum 1} object-id
   "The id of a git object of `type` holding `content`: `algorithm` over
-   its `object-bytes`."
+   its `object-header` and then the content, with no copy of the two
+   joined."
   [algorithm type ^bytes content]
-  (hex-text (.digest (MessageDigest/getInstance algorithm) (object-bytes type content))))
+  (let [digest (MessageDigest/getInstance algorithm)]
+    (.update digest ^bytes (object-header type content))
+    (hex-text (.digest digest content))))
 
 (defn ^{:stratum 1} loose-object
   "The bytes of a loose object file holding a git object of `type` with
-   `content`: its `object-bytes`, zlib-compressed."
+   `content`: its `object-header` and then the content, zlib-compressed,
+   each written to the compressor as it is."
   [type ^bytes content]
   (let [out (ByteArrayOutputStream.)]
     (with-open [deflate (DeflaterOutputStream. out)]
-      (.write deflate ^bytes (object-bytes type content)))
+      (.write deflate ^bytes (object-header type content))
+      (.write deflate content))
     (.toByteArray out)))
 
 (defn ^{:stratum 1} batch-record

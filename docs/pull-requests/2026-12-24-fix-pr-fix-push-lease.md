@@ -8,12 +8,12 @@
 
 ## Overview
 
-PR 4e of 24 that replace PR #2263. Stacked on PR 4g (`fix/pr-fix-push-checked-objects`, #3298), which pushes the fix
-from a store of checked copies with base listed as shallow; until PR 4g merges, this PR's base is PR 4g's branch, so
-its diff shows only its own part. `release/push-commit!` takes the commit the push expects origin's branch at, and
-pushes with `--force-with-lease=refs/heads/<branch>:<expected>`. The fix loop passes base, the tip it pinned when it
-started. Git then refuses the push ("stale info") unless origin reports the branch at base, so a branch moved, rewound
-or deleted meanwhile is refused.
+PR 4e of 25 that replace PR #2263. Stacked on PR 4g (`fix/pr-fix-push-checked-objects`, #3298, merged), which pushes
+the fix from a store of checked copies with base listed as shallow; this PR's base is now main. `release/push-commit!`
+takes the commit the push expects origin's branch at, and pushes with
+`--force-with-lease=refs/heads/<branch>:<expected>`. The fix loop passes base, the tip it pinned when it started. Git
+then refuses the push ("stale info") unless origin reports the branch at base, so a branch moved, rewound or deleted
+meanwhile is refused.
 
 ## Motivation
 
@@ -40,6 +40,10 @@ or deleted meanwhile is refused.
    3. The interface's `push-commit!` docstring names the argument.
 2. `fix-loop`: `push-fix` passes `base` as the lease, and its docstring says the push is refused once the branch has
    left base.
+3. `git-object`, from PR 4g's review: `object-id` feeds the digest the header (`object-header`) and then the content,
+   and `loose-object` writes the two to the compressor in turn, so neither copies the object into a second array;
+   `object-bytes`, used by nothing else, is gone. A read still holds `cat-file`'s whole output for the object and
+   copies the content out of it (`batch-record`).
 
 ## Testing Plan
 
@@ -57,18 +61,23 @@ or deleted meanwhile is refused.
    `push-objects-integration-test` pass a lease; `fix-loop-test` reads the store from its argument position.
 4. Under babashka, 128 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
-   `workflow`; 4 of them are test support namespaces. 1678 tests, 7303 passing. The 3 failures and 3 errors fail the
-   same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
-   `StackOverflowError` there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions.
-   On the JVM, the 5 brick test namespaces of the changed code and its callers (pr-lifecycle's `fix-loop-test`,
-   `fix-loop-head-test` and `fix-loop-stage-test`, and release-executor's `git-test` and `git-env-test`): 109 tests,
-   579 assertions; and through `-M:test:integration`, the four project namespaces that push: 17 tests, 97 assertions.
-   No failures or errors.
+   `workflow`; 4 of them are test support namespaces. On this head with main merged: 1681 tests, 7328 passing. The 3
+   failures and 3 errors fail the same way on main under babashka:
+   `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a `StackOverflowError` there, and four
+   `gate.format-test` `repair-format-*` tests, one of which fails two assertions. On the JVM, on this head with main
+   merged, the 7 brick test namespaces of the changed code and its callers (pr-lifecycle's `git-object-test`,
+   `fix-head-test`, `fix-loop-test`, `fix-loop-head-test` and `fix-loop-stage-test`, and release-executor's `git-test`
+   and `git-env-test`): 112 tests, 590 assertions; and through `-M:test:integration`, the five project namespaces that
+   push or read a fix's objects: 27 tests, 148 assertions. No failures or errors.
 5. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
-   babashka: all 59 killed. PR 4d's 33 and PR 4g's 23 run again except G2, and 4 are new: the push sent with no lease
-   (E1, and E2 against `git-env-test`), a lease that is not a full commit id taken (E3), and the fix loop leasing the
-   fix instead of base (E4). G2, PR 4g's store edit run against the forged base commit, is not run: the lease refuses
-   that push before the store matters, so the test cannot fail under it. No mutant sends a signal.
+   babashka, on this head with main merged: all 63 killed. PR 4d's 33 and PR 4g's 23 run again except G2, G14 and
+   G15, and 10 are new. E1 to E4: the push sent with no lease (E1, and E2 against `git-env-test`), a lease that is not
+   a full commit id taken (E3), and the fix loop leasing the fix instead of base (E4). S1 to S6, for item 3 of the
+   changes: `object-id` without the header (S1) or the content (S2), `loose-object` without the header (S3, and S6
+   against a push) or the content (S4), and a header without the size (S5). G2, PR 4g's store edit run against the
+   forged base commit, is not run: the lease refuses that push before the store matters, so the test cannot fail
+   under it. G14 and G15 dropped the header from `loose-object`'s call to `object-bytes`, which is gone; S3 and S6
+   drop the header write instead. No mutant sends a signal.
 
 ## Deployment Plan
 
@@ -104,8 +113,8 @@ credentials or the remote.
 
 ## Related Issues/PRs
 
-Part of a stack of 24 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-The code comes from PR #2263's last head, with review fixes added. This is PR 4e, stacked on PR 4g (#3298).
+Part of a stack of 25 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+The code comes from PR #2263's last head, with review fixes added. This is PR 4e, stacked on PR 4g (#3298, merged).
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -127,21 +136,23 @@ The code comes from PR #2263's last head, with review fixes added. This is PR 4e
     refuses ext (#3288, merged).
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id (#3295,
     merged).
-12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed (#3298).
+12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed (#3298, merged).
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
-    base (this PR).
-14. PR 4f, `fix/pr-fix-bounded-git`: the fix path's local git calls run with a deadline.
-15. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-16. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-17. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
-18. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
+    base (#3300, this PR).
+14. PR 4f, `fix/pr-fix-bounded-git`: the fix path's local git calls run with a deadline, and an interrupt kills what
+    they started.
+15. PR 4h, `fix/pr-fix-bounded-gates`: the gates' git and pr-lifecycle's gh calls run with a deadline.
+16. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+17. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+18. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
+19. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
     the commit and the gates' read of it.
-19. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-20. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-21. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-22. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-23. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-24. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+20. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+21. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+22. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+23. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+24. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+25. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 
