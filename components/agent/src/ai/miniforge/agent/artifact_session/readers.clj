@@ -147,6 +147,16 @@
               (when (Files/isSymbolicLink entry) entry)))
           (range 1 (inc (.getNameCount rel))))))
 
+(defn- ^{:stratum 0} restore-targets
+  "What `restore-role-files!` puts back for `role`, each as `[root file
+   original]`: its file under `workdir` as `originals` has it, and the file
+   behind a link recorded there."
+  [workdir originals role]
+  (let [original (get originals role)
+        {:keys [root file bytes]} (:behind original)]
+    (cond-> [[workdir (parsing/worktree-artifact-file workdir role) original]]
+      file (conj [root file bytes]))))
+
 (defn ^{:stratum 0} path-identity
   "Where `dir` leads now, links followed: its real path and its file key
    (device and inode, where the file system has them), or nil when it
@@ -345,31 +355,38 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} restore-role-file!
-  "Put the role file `f` back as `original`: no file for nil, its old
-   bytes when the session changed them, and for a link `role-file-bytes`
+  "Put the file `f` under `root` back as `original`, and return nil. A
+   link on its path (`linked-entry`) other than the one `original` records
+   is left alone and returned instead. Back as `original` is no file for
+   nil, its old bytes when the session changed them, and for a link `role-file-bytes`
    recorded, the same link, after whatever the session left at its path
    is deleted without following links. A directory at `f` is deleted the
    same way. A regular file with no original, or one the process cannot
    read, is deleted unread; the saved bytes then go to a new file, which
    does not take the unreadable file's mode. A role file recorded as
    `::unread` is left alone. Any failure leaves the rest undone, unlogged."
-  [f original]
-  (try+
-   (if-let [{:keys [link target]} (when (map? original) original)]
-     (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
-       (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
-       (fs/create-dirs (fs/parent link))
-       (fs/create-sym-link link target))
-     (when-not (= ::unread original)
-       (let [nofollow {:nofollow-links true}]
-         (when (fs/directory? f nofollow) (fs/delete-tree f))
-         (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
-           (fs/delete f))
-         (when (and original (not (java.util.Arrays/equals ^bytes original
-                                                           ^bytes (when (fs/regular-file? f nofollow)
-                                                                    (fs/read-all-bytes f)))))
-           (replace-file! f original)))))
-   (catch Exception _ nil)))
+  [root f original]
+  (let [linked (linked-entry root f)]
+    (if (and linked (not= (str linked) (:link original)))
+      (str linked)
+      (do
+        (try+
+         (if-let [{:keys [link target]} (when (map? original) original)]
+           (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
+             (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
+             (fs/create-dirs (fs/parent link))
+             (fs/create-sym-link link target))
+           (when-not (= ::unread original)
+             (let [nofollow {:nofollow-links true}]
+               (when (fs/directory? f nofollow) (fs/delete-tree f))
+               (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
+                 (fs/delete f))
+               (when (and original (not (java.util.Arrays/equals ^bytes original
+                                                                 ^bytes (when (fs/regular-file? f nofollow)
+                                                                          (fs/read-all-bytes f)))))
+                 (replace-file! f original)))))
+         (catch Exception _ nil))
+        nil))))
 
 (defn ^{:stratum 1} read-capsule-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.
@@ -501,21 +518,11 @@
    link on a file's path (`linked-entry`) other than one `originals`
    recorded is left alone and returned."
   [workdir originals]
-  (let [restore! (fn [[root f original]]
-                   (let [linked (linked-entry root f)]
-                     (if (and linked (not= (str linked) (:link original)))
-                       (str linked)
-                       (do (restore-role-file! f original)
-                           nil))))]
-    (into []
-          (comp (mapcat (fn [role]
-                          (let [original (get originals role)
-                                {:keys [root file bytes]} (:behind original)]
-                            (cond-> [[workdir (parsing/worktree-artifact-file workdir role) original]]
-                              file (conj [root file bytes])))))
-                (keep restore!)
-                (distinct))
-          parsing/worktree-roles)))
+  (into []
+        (comp (mapcat (partial restore-targets workdir originals))
+              (keep #(apply restore-role-file! %))
+              (distinct))
+        parsing/worktree-roles))
 
 (defn ^{:stratum 2} role-reader-for-mode
   "Return a 1-arg fn from role keyword to parsed worktree artifact, picked
