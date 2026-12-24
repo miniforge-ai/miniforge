@@ -303,7 +303,7 @@
   (with-checkouts
     (fn [host capsule]
       (let [ctx   (assoc (governed-ctx host capsule (atom []))
-                         :execution/input {:description "d" :title "t" :files-in-scope ["src/a.clj"]}
+                         :execution/input {:description "d" :title "t" :context {:files-in-scope ["src/a.clj"]}}
                          :execution/pack-context {:repo-map-text "host map"})
             built (atom [])
             task  #(implement-task % built)]
