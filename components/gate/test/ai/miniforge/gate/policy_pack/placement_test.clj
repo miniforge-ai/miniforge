@@ -32,6 +32,11 @@
    hold `))`."
   ["(defn f [x]" "  (let [y (h (k x))]" ";; a note" "    (m y)))" "" "(defn g [] (m 1))"])
 
+(def ^{:stratum 0} ^:private shared-lines
+  "A file where `(defn before ...)` ends on line 2 and `(defn f ...)`
+   starts on that line and runs to line 4, and line 2 also holds `))`."
+  ["(defn before []" "  0) (defn f [x] (inc (dec x))" "  (prn :added)" "  x)"])
+
 (def ^{:stratum 0} ^:private print-lines
   "A file whose line 2 prints a literal ellipsis and line 3 prints
    something else."
@@ -81,7 +86,9 @@
     (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x] ... ))"}))
         "on to the end of the top-level form, past a comment in its first column, and no further")
     (is (= [[1 6]] (placement/quote-spans form-lines {:file prose-file :current "(defn f [x] ... ))"}))
-        "on to the end of a file not read as forms"))
+        "on to the end of a file not read as forms")
+    (is (= [[2 4]] (placement/quote-spans shared-lines {:file source-file :current "(defn f [x] ... ))"}))
+        "on to the latest end of the forms that share the line"))
   (testing "an ellipsis the file holds is the code's, not the judge's"
     (is (= [[2 2]] (placement/quote-spans print-lines {:file source-file :current "(println \"...\")"}))))
   (testing "nothing held, or nothing quoted"

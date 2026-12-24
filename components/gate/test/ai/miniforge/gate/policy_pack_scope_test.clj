@@ -340,6 +340,10 @@
     (let [base    "(ns demo.core)\n\n(defn a\n  []\n  (inc (dec 1))\n;; note\n  2)\n"
           content (str/replace base "  2)" "  (prn :x)\n  2)")]
       (is (not (:passed? (check (base-worktree base) {:content content} {:line 3 :current "(defn a ... ))"}))))))
+  (testing "quoting a form's head and end with its middle left out, where the form starts on the line another form ends on and runs onto the added line"
+    (let [base    "(ns demo.core)\n\n(defn before []\n  0) (defn f [x] (inc (dec x))\n  x)\n"
+          content (str/replace base "  x)" "  (prn :added)\n  x)")]
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 4 :current "(defn f [x] ... ))"}))))))
   (testing "quoting a line the change also added a copy of"
     (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))

@@ -99,13 +99,15 @@
 
 (defn- ^{:stratum 0} widened
   "SPAN, the [first last] lines of a quote matched with part of it left
-   out, run on to the end of the top-level form of FORMS (from
-   `top-level-forms`) that holds its last line, or to LAST-LINE, the
-   file's last, when FORMS is nil or none holds that line. The nearest
-   place that holds the quote's end can close an inner form; where the
-   forms are not known, the quote is not known to end sooner."
+   out, run on to the end of the top-level forms of FORMS (from
+   `top-level-forms`) that hold its last line, the latest end when two
+   forms share that line, or to LAST-LINE, the file's last, when FORMS is
+   nil or none holds that line. The nearest place that holds the quote's
+   end can close an inner form; where the forms are not known, the quote
+   is not known to end sooner."
   [forms last-line [from to]]
-  [from (or (some #(when (<= (:start %) to (:end %)) (:end %)) forms) last-line)])
+  (let [ends (keep #(when (<= (:start %) to (:end %)) (:end %)) forms)]
+    [from (if (seq ends) (apply max ends) last-line)]))
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
