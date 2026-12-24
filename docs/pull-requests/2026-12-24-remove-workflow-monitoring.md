@@ -18,8 +18,9 @@ made into `runner_test`.
 ## Motivation
 
 Nothing requires `workflow.monitoring` since the previous change, so it and the
-tests that exercise only it are dead code. The removal was split in two so each
-PR stays under the 600-line PR budget, as the maintainer directed.
+tests that exercise only it are dead code. The workflow component's part of the
+removal was split in two so each PR stays under the 600-line PR budget, as the
+maintainer directed.
 
 ## Changes in detail
 
@@ -56,8 +57,18 @@ PR stays under the 600-line PR budget, as the maintainer directed.
 
 ## Testing plan
 
-- The workflow component's full test suite passes.
-- `bb test:integration` passes.
+Run as root in a Linux container, with main merged in:
+
+- Workflow component suite: 1226 tests, 5107 assertions, 0 failures, 0 errors.
+- `bb test:integration`: the agent-environments, data-foundry and job-service
+  projects pass (84, 3 and 35 tests). The miniforge project ran 1089 tests with
+  11 failures, all in `stop-tree-integration-test`,
+  `environment-deadline-integration-test` and
+  `agent-process-exit-integration-test`. This change touches none of them. The
+  same three namespaces also fail on main in this container, with 11 failures
+  in the same process-stop timing tests.
+- In the same run, `cancel-reaches-llm-test`, `initial-attempt-integration-test`
+  and `run-authority-safety-test` pass.
 - `git grep` finds no reference to `workflow.monitoring`, `meta-agent-test`,
   `:supervision/unsupported-supervisor`,
   `:anomalies.workflow/invalid-supervisor` or
