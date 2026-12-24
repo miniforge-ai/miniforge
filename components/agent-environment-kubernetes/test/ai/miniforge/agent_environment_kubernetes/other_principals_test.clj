@@ -251,6 +251,18 @@
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"))
             #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and read its approval"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"))
+            #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and delete all requests, which answers with each"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "deletecollection" "certificatesigningrequests.certificates.k8s.io"))
+            #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and delete one, which answers with a status"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "delete" "certificatesigningrequests.certificates.k8s.io"))
+            #{}]
            ["request a node's certificate the cluster approves itself, but not read it back"
             #(asked? % "create" "certificatesigningrequests.certificates.k8s.io")
             #{}]

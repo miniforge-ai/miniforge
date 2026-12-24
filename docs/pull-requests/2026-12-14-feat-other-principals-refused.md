@@ -72,9 +72,10 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       either signer or their domain. No read is asked there: the server answers an
       approval with the whole request, the certificate included once signed. The other is
       making a request as a node client, which the cluster's own approver approves, and
-      reading it back, by a read or by a write to it or its status, which the server
-      answers with the whole request. The certificate counts as admitted where every
-      step of a route is. No request is made.
+      reading it back, by a read, a write to it or its status, a read of its approval, or
+      a delete of all requests, each of which the server answers with the whole request. A
+      delete of one answers with a status alone. The certificate counts as admitted where
+      every step of a route is. No request is made.
    6. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it. A change to a role empties its rules: a change
       that keeps them is refused to a principal without them, and one that empties them is
@@ -139,7 +140,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 56 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 58 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -150,8 +151,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    token of any account, or the node proxy, and, for the certificate, taking one step for
    all three, dropping the approval names a grant gives, the signer's domain, the
    kubelet's signer, the route the cluster approves, its read, the writes or status
-   calls that read, or the names a grant gives that read, or the whole certificate
-   question.
+   calls that read, the approval's read, the delete of all, or the names a grant gives
+   that read, or the whole certificate question.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -169,8 +170,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1189 of 600 reportable lines. The lines past 600 are the last
-seventeen review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 1203 of 600 reportable lines. The lines past 600 are the last
+eighteen review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
 rewrites and makes, workloads without the provider's labels, each account's token and

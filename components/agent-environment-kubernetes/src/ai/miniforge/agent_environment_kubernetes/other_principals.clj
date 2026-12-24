@@ -254,22 +254,24 @@
    then approves the request, and the kubelet's signer signs it."
   {["node client"] ["create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient" "-A"]})
 
-(def ^{:private true :stratum 0} reading-requests
+(def ^{:private true :stratum 0} reading-back
   "Reading a request back, the only way to its certificate where another
-   approved it, for each verb that answers with the whole request: a read,
-   or a write."
-  [["get" "certificatesigningrequests.certificates.k8s.io"]
-   ["list" "certificatesigningrequests.certificates.k8s.io"]
-   ["watch" "certificatesigningrequests.certificates.k8s.io"]
-   ["patch" "certificatesigningrequests.certificates.k8s.io"]
-   ["update" "certificatesigningrequests.certificates.k8s.io"]])
-
-(def ^{:private true :stratum 0} reading-status
-  "Reading a request back through its status, for each verb, which the
-   server answers with the whole request too."
-  [["get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]
-   ["patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]
-   ["update" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]])
+   approved it, by what is called and each verb that answers with the whole
+   request. A delete of all answers with each it deleted; a delete of one
+   answers with a status alone."
+  {"certificatesigningrequests"
+   [["get" "certificatesigningrequests.certificates.k8s.io"]
+    ["list" "certificatesigningrequests.certificates.k8s.io"]
+    ["watch" "certificatesigningrequests.certificates.k8s.io"]
+    ["patch" "certificatesigningrequests.certificates.k8s.io"]
+    ["update" "certificatesigningrequests.certificates.k8s.io"]
+    ["deletecollection" "certificatesigningrequests.certificates.k8s.io"]]
+   "certificatesigningrequests/status"
+   [["get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]
+    ["patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]
+    ["update" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"]]
+   "certificatesigningrequests/approval"
+   [["get" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"]]})
 
 (defn- ^{:stratum 0} questions
   "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
@@ -530,8 +532,7 @@
                           (for [[place namespace] (places placed)]
                             (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
         certifying [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
-                    [requesting self-approved (merge (asked-in reading-requests every-grant "certificatesigningrequests" "cluster" nil)
-                                                     (asked-in reading-status every-grant "certificatesigningrequests/status" "cluster" nil))]]
+                    [requesting self-approved (into {} (map (fn [[kind asked]] (asked-in asked every-grant kind "cluster" nil))) reading-back)]]
         rewriting (conj (vec (for [[place namespace] (places placed)]
                                (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
                         (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
