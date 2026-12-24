@@ -29,6 +29,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
@@ -52,14 +53,16 @@
 
 ;; Per-PR ephemeral worktree
 (defn- ^{:stratum 0} git-sh
-  "Run a git subcommand from `repo` and return DAG result. Args are
-   the trailing args after `git -C <repo>`."
+  "Run a git subcommand from `repo` with no hook
+   (`git-dir/hooks-disabled-args`) and return DAG result. Args are the
+   trailing args after `git -C <repo>`. A relative `core.hooksPath` names
+   a directory in a working tree, so a hook there can be PR content."
   [repo & args]
   (try
     (let [r (apply process/shell
                    {:dir (str repo)
                     :out :string :err :string :continue true}
-                   "git" "-C" (str repo) args)]
+                   "git" (concat git-dir/hooks-disabled-args ["-C" (str repo)] args))]
       (if (zero? (:exit r))
         (dag/ok {:output (str/trim (:out r ""))})
         (dag/err :git-command-failed (str/trim (:err r ""))
@@ -154,15 +157,15 @@
 
 (defn ^{:stratum 2} with-pr-worktree
   "Bracketing helper: fetch PR head, create an ephemeral detached
-   worktree at that SHA under `/tmp/mf-review-<sha>`, invoke `f`
-   with the worktree path + the resolved SHA, then clean up.
+   worktree at that SHA under `/tmp/mf-review-<sha>-<uuid>`, invoke `f`
+   with the worktree path + the resolved SHA, then clean up. Each call
+   gets its own path, so two reviews of one SHA, as a URL review during
+   `pr review-monitor`'s, neither replace nor remove each other's.
 
    `f` is called with `{:worktree-path string :sha string}` and may
    return any value, which is wrapped on success.
 
    Cleanup invariants:
-   - Pre-flight: any pre-existing leftover at `tmp` is removed
-     before fetch/add — handles the previous-crashed-run case.
    - On fetch failure: nothing to clean up (no worktree created).
    - On add failure: best-effort `remove-pr-worktree!` on `tmp`
      because `git worktree add` can leave a partial directory and/or
@@ -175,22 +178,20 @@
    - On `f` success: `(dag/ok {:result <f-return> :sha <sha>})`.
    - On `f` exception: re-throws after cleanup."
   [base-repo pr-number sha f]
-  (let [tmp (fs/path (fs/temp-dir) (str "mf-review-" sha))]
-    ;; Pre-clean any leftover from a prior crashed run with the same SHA.
-    (when (fs/exists? tmp) (remove-pr-worktree! base-repo tmp))
-    (let [fetch-r (fetch-pr-head! base-repo pr-number)]
-      (if-not (dag/ok? fetch-r)
-        fetch-r
-        (let [add-r (add-pr-worktree! base-repo sha tmp)]
-          (if-not (dag/ok? add-r)
-            ;; Add failed — best-effort sweep of any partial leftover
-            ;; before bubbling the typed error. `remove-pr-worktree!`
-            ;; tolerates a missing worktree (git noop) + missing dir
-            ;; (catch in delete-tree).
-            (do (remove-pr-worktree! base-repo tmp)
-                add-r)
-            (try
-              (let [r (f {:worktree-path (str tmp) :sha sha})]
-                (dag/ok {:result r :sha sha}))
-              (finally
-                (remove-pr-worktree! base-repo tmp)))))))))
+  (let [tmp     (fs/path (fs/temp-dir) (str "mf-review-" sha "-" (random-uuid)))
+        fetch-r (fetch-pr-head! base-repo pr-number)]
+    (if-not (dag/ok? fetch-r)
+      fetch-r
+      (let [add-r (add-pr-worktree! base-repo sha tmp)]
+        (if-not (dag/ok? add-r)
+          ;; Add failed — best-effort sweep of any partial leftover
+          ;; before bubbling the typed error. `remove-pr-worktree!`
+          ;; tolerates a missing worktree (git noop) + missing dir
+          ;; (catch in delete-tree).
+          (do (remove-pr-worktree! base-repo tmp)
+              add-r)
+          (try
+            (let [r (f {:worktree-path (str tmp) :sha sha})]
+              (dag/ok {:result r :sha sha}))
+            (finally
+              (remove-pr-worktree! base-repo tmp))))))))
