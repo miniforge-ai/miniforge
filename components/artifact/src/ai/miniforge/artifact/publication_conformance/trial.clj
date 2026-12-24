@@ -14,6 +14,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} refused
+  "What `:write-as-other!` returns when the target refused the write."
+  :access/refused)
+
 (def ^{:stratum 0} creators
   "How many callers race to store a record under one id."
   8)
@@ -86,6 +90,26 @@
   "Whether each of `storages` reads `record` under `id`."
   [storages id record]
   (mapv #(same? record (storage/read-record % id)) storages))
+
+(defn ^{:stratum 1} holding
+  "What `storage` answers about record 1, stored under `id`: whether it
+   reads it, how often it lists it, its answer to storing record 2 there,
+   and whether it still reads record 1."
+  [storage id]
+  (let [read? (same? (record 1) (storage/read-record storage id))
+        listed (times-listed storage [id])
+        rewrite (outcome (storage/create-record! storage id (record 2)))
+        kept? (same? (record 1) (storage/read-record storage id))]
+    [read? listed rewrite kept?]))
+
+(defn ^{:stratum 1} cut-off-answers
+  "What `storage`, cut off, answers to reading and listing, to storing again
+   under `id`, and to storing under a new id."
+  [storage id]
+  (mapv outcome [(storage/read-record storage id)
+                 (storage/record-ids storage)
+                 (storage/create-record! storage id (record 1))
+                 (storage/create-record! storage (random-uuid) (record 1))]))
 
 (defn- ^{:stratum 1} creator
   "A caller that stores record `n` under `id` over `storage`, answering
