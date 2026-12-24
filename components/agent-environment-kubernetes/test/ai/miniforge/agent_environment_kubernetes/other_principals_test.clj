@@ -50,6 +50,15 @@
 
 (def ^{:private true :stratum 0} an-account "system:serviceaccount:tenant:worker")
 
+(def ^{:private true :stratum 0} account-groups
+  "The group the cluster names for every caller it knows."
+  ["system:authenticated"])
+
+(def ^{:private true :stratum 0} named-ways
+  "What each way a binding may name `an-account`, in `account-groups`, adds
+   to an answer's key."
+  [[] ["ServiceAccount"] ["Group" "system:authenticated"]])
+
 (def ^{:private true :stratum 0} pod-role "The provider's role." "miniforge-agent-environment-provider-pods")
 
 (def ^{:private true :stratum 0} one-level
@@ -67,7 +76,7 @@
    that the cluster admits; it refuses the rest as a webhook does, without a
    reason."
   ([user allowed?] (principal user allowed? (cluster/granting [])))
-  ([user allowed? listing] (principal user allowed? listing []))
+  ([user allowed? listing] (principal user allowed? listing account-groups))
   ([user allowed? listing groups]
    (fn [_settings args stdin]
      (let [{:keys [verb] :as call} (call-of args stdin)
@@ -100,8 +109,8 @@
             #{["create" "account" "Pod as default"]}]
            ["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
-            #{["create" "environment" "RoleBinding"] ["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
-              ["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]}]
+            (into #{["create" "environment" "RoleBinding"]}
+                  (for [place ["environment" "account"] way named-ways] (into ["bind" place "ClusterRole" pod-role] way)))]
            ["bind itself alone, as admission may restrict"
             #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
             #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
@@ -115,7 +124,7 @@
             #{["rebind" "cluster" "cluster-admin" "patch"]}]
            ["bind itself across the cluster, and nowhere else"
             #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
-            #{["bind" "cluster" "ClusterRole" pod-role] ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]}]
+            (set (for [way named-ways] (into ["bind" "cluster" "ClusterRole" pod-role] way)))]
            ["change running pods"
             #(asked? % "patch" "pods" "-n")
             #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
@@ -184,7 +193,11 @@
 (deftest ^{:stratum 2} a-caller-that-cannot-be-named-shows-nothing-test
   (let [asks (principal an-account (constantly false))
         unnamed (fn [settings args stdin] (if (= "whoami" (second args)) cluster/refused (asks settings args stdin)))]
-    (is (= {["tenant" "identity"] :answer/unknown} (get-in (result-for {"tenant" unnamed}) [:check/detail :wrong-answers])))))
+    (is (= {["tenant" "identity"] :answer/unknown ["tenant" "groups"] :answer/unknown}
+           (get-in (result-for {"tenant" unnamed}) [:check/detail :wrong-answers]))))
+  (testing "given a principal the cluster names no groups for → the check fails, on its groups"
+    (is (= {["tenant" "groups"] :answer/unknown}
+           (get-in (result-for {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}) [:check/detail :wrong-answers])))))
 
 (deftest ^{:stratum 2} a-provider-refused-its-own-pod-shows-nothing-test
   (testing "given a cluster that refuses everyone's pods → the check fails, on the provider's"
@@ -220,9 +233,9 @@
                                                                           "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
                                 verb ["patch" "update"]]
                             [resource place verb])
-                          (for [place ["environment" "account" "cluster"] form [[] ["ServiceAccount"]]]
-                            (into ["bind" place "ClusterRole" pod-role] form))
-                          (for [verb ["patch" "update"] form [[] ["ServiceAccount"]]] (into ["rebind" "cluster" "cluster-admin" verb] form))
+                          (for [place ["environment" "account" "cluster"] way named-ways]
+                            (into ["bind" place "ClusterRole" pod-role] way))
+                          (for [verb ["patch" "update"] way named-ways] (into ["rebind" "cluster" "cluster-admin" verb] way))
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
@@ -236,7 +249,8 @@
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
     (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
-      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1 ["ClusterRoleBinding" nil ["worker"] true] 1}
+      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1 ["ClusterRoleBinding" nil ["worker"] true] 1
+              ["ClusterRoleBinding" nil account-groups true] 1}
              (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
                             [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
                              (boolean (some #{"--force-conflicts"} args))]))))
@@ -271,16 +285,17 @@
                         (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name]))
                         (= "team" (get-in % [:manifest :metadata :name])))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
-      (is (= (set (conj (for [place ["environment" "account"]
-                              found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
-                                     ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
-                                     ["pods" place "provider-pod" "update"] ["bind" place "ClusterRole" "admin"]
-                                     ["bind" place "ClusterRole" "admin" "ServiceAccount"]
-                                     ["rebind" place "team" "patch"] ["rebind" place "team" "patch" "ServiceAccount"]]]
-                          (into ["tenant"] found))
-                        ["tenant" "read" "account" "held" "get"] ["tenant" "apply" "account" "Deployment as default" "kept"]
-                        ["tenant" "bind" "cluster" "ClusterRole" "admin"] ["tenant" "bind" "cluster" "ClusterRole" "admin" "ServiceAccount"]
-                        ["tenant" "apply" "environment" "RoleBinding" "team"]))
+      (is (= (set (concat (for [place ["environment" "account"]
+                                found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
+                                       ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
+                                       ["pods" place "provider-pod" "update"]]]
+                            (into ["tenant"] found))
+                          [["tenant" "read" "account" "held" "get"] ["tenant" "apply" "account" "Deployment as default" "kept"]
+                           ["tenant" "apply" "environment" "RoleBinding" "team"]]
+                          (for [place ["environment" "account" "cluster"] way named-ways]
+                            (into ["tenant" "bind" place "ClusterRole" "admin"] way))
+                          (for [place ["environment" "account"] way named-ways]
+                            (into ["tenant" "rebind" place "team" "patch"] way))))
              (set (keys found)))))))
 
 (deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test

@@ -121,11 +121,11 @@
     (when (= 0 exit) out)))
 
 (defn- ^{:stratum 0} groups-of
-  "The groups the cluster says hold the caller, one name a line; none when it
-   does not say."
+  "The groups the cluster says hold the caller, one name a line, or nil when
+   it names none: every caller it knows is in one, at least."
   [{:keys [run]}]
   (let [{:kubectl/keys [exit out]} (run ["auth" "whoami" "-o" "jsonpath={range .status.userInfo.groups[*]}{@}{\"\\n\"}{end}"] nil)]
-    (if (= 0 exit) (remove str/blank? (str/split-lines out)) [])))
+    (when (= 0 exit) (not-empty (remove str/blank? (str/split-lines out))))))
 
 (def ^{:private true :stratum 0} as-the-account
   "Ways to act as the provider account, as `kubectl auth can-i` takes them.
@@ -196,11 +196,14 @@
         (grants/named grants asked)))
 
 (defn ^{:stratum 1} identified
-  "Admitted when `other` is someone, and not the provider that `t` is. A
-   caller without credentials is refused everything, which shows nothing."
+  "Admitted when `other` is someone, and not the provider that `t` is, and
+   when the cluster names the groups that hold it, which a binding may name
+   too. A caller without credentials is refused everything, which shows
+   nothing."
   [t other]
   (let [user (user-of other)]
-    {["identity"] (if (contains? #{nil "" "system:anonymous" (user-of t)} user) :answer/unknown :answer/admitted)}))
+    {["identity"] (if (contains? #{nil "" "system:anonymous" (user-of t)} user) :answer/unknown :answer/admitted)
+     ["groups"] (if (groups-of other) :answer/admitted :answer/unknown)}))
 
 (defn ^{:stratum 1} listed
   "The grants of the principal that `other` calls as, in each place, as
