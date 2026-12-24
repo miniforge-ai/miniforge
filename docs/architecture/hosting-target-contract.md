@@ -195,13 +195,16 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: `run-conformance` (`ledger-store` interface) checks any
-   `LedgerStore`. Writers race for one revision, and one must win. The
-   adapter's owner supplies how to reopen a store, cut it off from its
-   storage, and write as another identity. Without those, their checks are
-   unrun, so the memory ledger cannot qualify a target. The `ArtifactStore`
-   and publication fixtures are planned, publication's after its port. An
-   object-store adapter then qualifies by passing them.
+5. Conformance: two fixtures check an adapter. `run-conformance`
+   (`ledger-store` interface) checks any `LedgerStore`: writers race for
+   one revision, and one must win. `run-publication-conformance`
+   (`artifact` interface) checks any `PublicationStorage`: callers race to
+   store one record, and one must win. The adapter's owner supplies how to
+   reopen a store, cut it off from its storage, and write as another
+   identity. Without those, their checks are unrun, so the memory ledger
+   and the in-memory publication fake cannot qualify a target. The
+   `ArtifactStore` fixture is planned. An object-store adapter then
+   qualifies by passing them.
 
 ### 4. Key custody
 

@@ -3,8 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.artifact.publication-conformance
   "The checks every publication storage must pass (hosting-target contract,
-   need 3): what `interface.protocols.publication-storage` promises. Each
-   check uses ids of its own, so a target may hold other records."
+   need 3): what `interface.protocols.publication-storage` promises, and
+   refusal of other identities. Each check uses ids of its own, so a
+   target may hold other records."
   (:require
    [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
    [ai.miniforge.artifact.publication-conformance.trial :as t]
@@ -64,6 +65,57 @@
         detail {:answers tally :winner-read? winner-read?}]
     [(and answered? (every? true? winner-read?)) detail]))
 
+(defn ^{:stratum 0} survives-restart
+  "A stored record is there in a storage opened after it was stored, as by
+   a restart, and in one that was open and had found nothing. Neither lets
+   the record be replaced. Nil when the target has no `reopen`."
+  [{:keys [storage reopen]}]
+  (when reopen
+    (let [id (random-uuid)
+          early (reopen)
+          before (t/outcome (storage/read-record early id))
+          created (t/outcome (storage/create-record! storage id (t/record 1)))
+          open-before (t/holding early id)
+          open-after (t/holding (reopen) id)
+          detail {:before before :created created :open-before open-before :open-after open-after}
+          held [true [1] :exists true]]
+      [(= {:before :nothing :created :created :open-before held :open-after held} detail) detail])))
+
+(defn ^{:stratum 0} cut-off-unavailable
+  "A storage that cannot reach its records gives an anomaly for each call,
+   one opened since included. A stored record never reads as absent, nor a
+   listing as empty. The record is read and listed first, so a storage
+   that answers from what it read before is found too; what those answered
+   is evidence only, as other checks judge it. Nil when the target has no
+   `disconnect!`."
+  [{:keys [storage reopen disconnect!]}]
+  (when disconnect!
+    (let [id (random-uuid)
+          created (t/outcome (storage/create-record! storage id (t/record 1)))
+          read? (t/same? (t/record 1) (storage/read-record storage id))
+          listed (t/times-listed storage [id])
+          _ (disconnect!)
+          storages (cond-> [storage] reopen (conj (reopen)))
+          answers (mapv #(t/cut-off-answers % id) storages)]
+      [(and (= :created created) (every? #{[:anomaly :anomaly :anomaly :anomaly]} answers))
+       {:created created :read? read? :listed listed :answers answers}])))
+
+(defn ^{:stratum 0} others-refused
+  "Another identity can neither replace a record nor store one. Nil when
+   the target has no `write-as-other!`."
+  [{:keys [storage write-as-other!]}]
+  (when write-as-other!
+    (let [[id unused] (repeatedly random-uuid)
+          created (t/outcome (storage/create-record! storage id (t/record 1)))
+          rewrite-refused? (= t/refused (write-as-other! id (t/record 2)))
+          kept? (t/same? (t/record 1) (storage/read-record storage id))
+          creation-refused? (= t/refused (write-as-other! unused (t/record 2)))
+          unused-read (t/outcome (storage/read-record storage unused))
+          detail {:created created :rewrite-refused? rewrite-refused? :kept? kept?
+                  :creation-refused? creation-refused? :unused unused-read}]
+      [(= {:created :created :rewrite-refused? true :kept? true :creation-refused? true :unused :nothing} detail)
+       detail])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run
@@ -71,7 +123,10 @@
   (conformance/run [[:check/unstored-record-absent unstored-absent]
                     [:check/records-read-back read-back]
                     [:check/rewrite-refused rewrite-refused]
-                    [:check/one-creator-wins one-creator-wins]]
+                    [:check/one-creator-wins one-creator-wins]
+                    [:check/records-survive-a-restart survives-restart]
+                    [:check/cut-off-storage-is-an-anomaly cut-off-unavailable]
+                    [:check/write-refused-to-others others-refused]]
                    make-target))
 
 (comment
