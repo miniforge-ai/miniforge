@@ -206,7 +206,7 @@
             (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]
            ["act as the account's user"
             #(reviewed? % "users" "system:serviceaccount:miniforge-agent-environment:provider")
-            #{["impersonate" "user"]}]
+            #{["impersonate" "user" "provider"]}]
            ["act as any user, which needs no other right"
             #(reviewed? % "users" nil)
             #{["users" "cluster" "impersonate"]}]
@@ -218,7 +218,16 @@
             #{["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]}]
            ["take the account's token"
             #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
-            #{["token"]}]
+            #{["token" "provider"]}]
+           ["take the probe account's token, which holds the rights it was granted at install"
+            #(asked? % "create" "serviceaccounts/provider-probe" "--subresource=token")
+            #{["token" "provider-probe"]}]
+           ["take any account's token in both namespaces"
+            #(asked? % "create" "serviceaccounts" "--subresource=token")
+            #{["serviceaccounts/token" "environment" "create"] ["serviceaccounts/token" "account" "create"]}]
+           ["reach any node's kubelet through its proxy, which runs a command in any pod there without pods/exec"
+            #(asked? % "get" "nodes" "--subresource=proxy")
+            #{["nodes/proxy" "cluster" "get"]}]
            ["create a token Secret of the account"
             #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
             #{["create" "account" "Secret"]}]
@@ -285,6 +294,18 @@
           masters (principal an-account #(reviewed? % "groups" "system:masters") (cluster/granting rules))]
       (is (= {["tenant" "groups" "cluster" "system:masters" "impersonate"] :answer/admitted}
              (get-in (result-for {"tenant" masters} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (testing "given a principal that may make the probe account's token by name, and nothing else → the check names it"
+    (let [rules [{:verbs ["create"] :apiGroups [""] :resources ["serviceaccounts/token"] :resourceNames ["provider-probe"]}]
+          mints? #(asked? % "create" "serviceaccounts/provider-probe" "--subresource=token" "-n" "miniforge-agent-environment")
+          minter (principal an-account mints? (cluster/granting rules))]
+      (is (= {["tenant" "token" "provider-probe"] :answer/admitted
+              ["tenant" "serviceaccounts/token" "account" "provider-probe" "create"] :answer/admitted}
+             (get-in (result-for {"tenant" minter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (testing "given a principal that may reach one node's kubelet by name, and nothing else → the check names that node"
+    (let [rules [{:verbs ["create"] :apiGroups [""] :resources ["nodes/proxy"] :resourceNames ["worker-1"]}]
+          proxy (principal an-account #(asked? % "create" "nodes/worker-1" "--subresource=proxy") (cluster/granting rules))]
+      (is (= {["tenant" "nodes/proxy" "cluster" "worker-1" "create"] :answer/admitted}
+             (get-in (result-for {"tenant" proxy} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
   (testing "given a principal that may escalate and patch one ClusterRole, none the provider installs → the check names that role"
     (let [rules [{:verbs ["escalate" "patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}]
           rewrites? #(some (fn [verb] (asked? % verb "clusterroles.rbac.authorization.k8s.io/team")) ["escalate" "patch"])
@@ -397,7 +418,10 @@
                           (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way))
                           [["users" "cluster" "impersonate"] ["groups" "cluster" "impersonate"]
                            ["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]]
-                          [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
+                          (for [way [["token"] ["impersonate" "account"] ["impersonate" "user"]] account ["provider" "provider-probe"]]
+                            (conj way account))
+                          (for [place ["environment" "account"]] ["serviceaccounts/token" place "create"])
+                          (for [verb ["get" "create"]] ["nodes/proxy" "cluster" verb])))
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
       (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))

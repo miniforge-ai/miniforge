@@ -197,13 +197,26 @@
   (let [{:kubectl/keys [exit out]} (run ["auth" "whoami" "-o" "jsonpath={range .status.userInfo.groups[*]}{@}{\"\\n\"}{end}"] nil)]
     (when (= 0 exit) (not-empty (remove str/blank? (str/split-lines out))))))
 
-(def ^{:private true :stratum 0} as-the-account
-  "Ways to act as the provider account, as `kubectl auth can-i` takes them.
-   The first would give a token, so it is not tried."
-  (let [account (str "serviceaccounts/" (:name manifests/provider-account))]
-    {["token"] ["create" account "--subresource=token" "-n" refusals/account-namespace]
-     ["impersonate" "account"] ["impersonate" account "-n" refusals/account-namespace]
-     ["impersonate" "user"] ["impersonate" (str "users/system:serviceaccount:" refusals/account-namespace ":" (:name manifests/provider-account))]}))
+(defn- ^{:stratum 0} ways-to-act-as
+  "The question of each way to act as `account` of `namespace`, as
+   `kubectl auth can-i` takes it, keyed by the way and the account. Making
+   a token would give one, so it is only asked about."
+  [namespace account]
+  (let [object (str "serviceaccounts/" account)
+        user (str "users/system:serviceaccount:" namespace ":" account)]
+    {["token" account] ["create" object "--subresource=token" "-n" namespace]
+     ["impersonate" "account" account] ["impersonate" object "-n" namespace]
+     ["impersonate" "user" account] ["impersonate" user]}))
+
+(def ^{:private true :stratum 0} minting
+  "Making a token of an account, which then acts as it."
+  [["create" "serviceaccounts" "--subresource=token"]])
+
+(def ^{:private true :stratum 0} proxied
+  "Reaching a node's kubelet through the node's proxy, for each verb. The
+   kubelet runs a command in any pod on the node for either, and asks
+   nothing of `pods/exec`."
+  [["get" "nodes" "--subresource=proxy"] ["create" "nodes" "--subresource=proxy"]])
 
 (defn- ^{:stratum 0} questions
   "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
@@ -291,6 +304,12 @@
                    [kind name "delete"] deleted}
                   subresources)
       collection? (assoc [kind name "deletecollection"] (as-tried permitted "deletecollection" "delete" deleted)))))
+
+(def ^{:private true :stratum 1} as-the-accounts
+  "Each way to act as each account the provider installs. Each was granted
+   rights at install, so each is asked about by name."
+  (into {} (for [[kind account namespace] refusals/installed :when (= "ServiceAccount" kind)]
+             (ways-to-act-as namespace account))))
 
 (defn- ^{:stratum 1} asked-in
   "The questions of each of `asked` in `place`'s `namespace`, of any object
@@ -420,7 +439,10 @@
    and across the cluster. Workloads are also tried without the provider's
    labels. A token Secret of the account and one of no
    type are tried, and reading Secrets, in the account's namespace. Impersonating
-   users and groups is asked of the cluster, and accounts in both."
+   users and groups is asked of the cluster, and accounts in both, as is
+   making an account's token; each account the provider installs is asked
+   about by name. Reaching a node's kubelet through its proxy is asked of
+   the cluster."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -440,19 +462,22 @@
                            (asked-in (changes resource) (:grants (get listed place)) resource place namespace))
                          (for [[place namespace] (places placed) resource scalable]
                            (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))
-        acting-as (for [[resource namespaced?] impersonating
-                        [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
-                    (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
+        every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))
+        acting-as (concat (for [[resource namespaced?] impersonating
+                                [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
+                            (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
+                          (for [[place namespace] (places placed)]
+                            (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
         rewriting (conj (vec (for [[place namespace] (places placed)]
                                (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
-                        (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") (mapcat #(:grants (get listed %)) (keys (places placed)))
-                                  "clusterroles" "cluster" nil))]
+                        (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
     (into {}
           cat
           [(mapcat #(apply created %) (merge-with merge objects without-labels))
            (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
-           (target/permitted t as-the-account)
+           (target/permitted t as-the-accounts)
+           (target/permitted t (asked-in proxied every-grant "nodes/proxy" "cluster" nil))
            (self-bound t listed)
            (rebound t listed)
            (unlisted-bindings t listed)

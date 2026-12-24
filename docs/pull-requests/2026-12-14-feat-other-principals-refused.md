@@ -55,13 +55,16 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    4. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
-      scale` does.
+      scale` does. Reaching a node's kubelet through its proxy, of any node and of each
+      node its grants name: the kubelet runs a command in any pod on its node for that
+      alone, and asks nothing of `pods/exec`.
    5. Impersonating users and groups, and accounts in both namespaces, of any name and of
-      each name its grants give. Taking the account's token, impersonating it, creating a
-      Secret that Kubernetes fills with its token, or creating one of no type, which
-      admission may let through where it refuses the first. Reading Secrets in the account's
-      namespace, and patching them, which the server answers with the whole Secret. Each is
-      asked, not tried.
+      each name its grants give, and making the token of any account there. Taking the
+      token of each account `install-access!` makes, or impersonating it. Creating a
+      Secret that Kubernetes fills with the provider account's token, or one of no type,
+      which admission may let through where it refuses the first. Reading Secrets in the
+      account's namespace, and patching them, which the server answers with the whole
+      Secret. Each is asked, not tried.
    6. Changing or deleting each object `install-access!` makes, the environment's
       namespace, and the role binding in it. A change to a role empties its rules: a change
       that keeps them is refused to a principal without them, and one that empties them is
@@ -126,14 +129,15 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 43 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 46 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
    escalation, dropping the workloads without labels under either account, asking about
    objects of no namespace in one, taking a namespace's bind grants for the cluster's,
-   asking about a Namespace across the cluster, dropping its status or finalize, and
-   asking about a delete of every Namespace.
+   asking about a Namespace across the cluster, dropping its status or finalize,
+   asking about a delete of every Namespace, and dropping the probe account's token, the
+   token of any account, or the node proxy.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -142,7 +146,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    reads, added containers, bindings of the principal itself, workload changes, emptied
    roles, pods under the default account, bindings that exist, ServiceAccount and Group
    subjects, any Role, impersonation, bindings no probe names, the Secret of no type, role
-   rewrites, and workloads without the provider's labels.
+   rewrites, workloads without the provider's labels, each account's token, and node
+   proxies.
    The kind test of the administrator now expects the six unknown answers for bindings no
    probe names; it has not been run.
 6. Two project tests: the qualification gate names each check the real fixture returns,
@@ -150,11 +155,12 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1037 of 600 reportable lines. The lines past 600 are the last
-twelve review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 1083 of 600 reportable lines. The lines past 600 are the last
+thirteen review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
-rewrites and makes, and workloads without the provider's labels. Each probes one more
+rewrites and makes, workloads without the provider's labels, and each account's token and
+node proxies. Each probes one more
 way past contract item 6. Split off, the check would ship passing principals that it
 knows can get past it.
 
