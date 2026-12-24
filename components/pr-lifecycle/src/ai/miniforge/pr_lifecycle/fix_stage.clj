@@ -22,15 +22,18 @@
 
    This follows git's protocol for writing an index: create
    `<gitdir>/index.lock` exclusively (another git process holding it
-   makes the fix fail), copy the index into it and replace that with HEAD
-   (`git read-tree HEAD`, which needs a valid index to read), stage
-   exactly the fix's files and commit with GIT_INDEX_FILE pointing at the
-   lock file, then rename the lock file over the index on success or
+   makes the fix fail), copy the index into it and replace that with the
+   commit HEAD names, read once (`git read-tree <head>`, which needs a
+   valid index to read), stage exactly the fix's files with
+   GIT_INDEX_FILE pointing at the lock file, refresh its stat data and
+   build the commit from it (`commit-tree!`), move HEAD to that commit
+   (`move-head!`), then rename the lock file over the index on success or
    delete it on any failure. Other git commands see the lock and wait or
    fail, as they do for git itself. A retry therefore never commits what
    an earlier attempt staged.
 
-   The commit holds HEAD plus the fix's files and nothing else. When the
+   The commit holds that commit's files plus the fix's and nothing else,
+   unless a process that ignores the lock rewrites the lock file. When the
    index already differs from HEAD (someone staged changes in the
    worktree), the fix is refused rather than committing or discarding
    them.
@@ -43,12 +46,17 @@
 
    The git dir comes from `git rev-parse --absolute-git-dir`, so a relative
    worktree path and a linked worktree both resolve to the right index.
-   Every git command here runs with hooks disabled
-   (`git-dir/hooks-disabled-args`; `git add` can run post-index-change)
-   and literal pathspecs, so a name with glob characters stages only
-   itself."
+   Every git command here but the one that finds the git dir
+   (`index-paths`, which reads no object and runs no hook) runs with the
+   hooks directory turned off (`git-dir/hooks-disabled-args`; `git add`
+   can run post-index-change); staging uses literal pathspecs, so a name with
+   glob characters stages only itself. The commit steps return dag
+   results."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
    [clojure.java.io :as io]
@@ -56,6 +64,13 @@
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} error-text
+  "The message of `t`, or its class when it has none (an
+   InterruptedException), so a caught failure is never read as nil, the
+   result of a step that succeeded."
+  [^Throwable t]
+  (or (ex-message t) (str t)))
 
 (defn ^{:stratum 0} git-env
   "`environment` (a map) without the variables that bind git to a
@@ -71,7 +86,30 @@
   (when lock
     (io/delete-file lock true)))
 
+(defn ^{:stratum 0} failure-text
+  "The message of a dag/err result."
+  [result]
+  (:anomaly/message (dag/unwrap-anomaly result)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} commit-object
+  "`git` is a fn of git's arguments returning a dag result of its output
+   (`git-result`). Returns dag/ok {:commit-sha :parent}, or dag/err
+   :commit-failed with git's own error."
+  [git tree parent sign message]
+  (let [built (apply git (concat ["commit-tree" tree "-p" parent] sign ["-m" message]))
+        sha   (dag/unwrap-or built nil)]
+    (if (dag/ok? built)
+      (dag/ok {:commit-sha sha :parent parent})
+      (dag/err :commit-failed (messages/system-t :fix/commit-tree-failed {:error (failure-text built)})))))
+
+(defn ^{:stratum 1} abandon-index!
+  "Release the lock of a `stage-files!` result (`discard-index!`) and
+   return `result`, the failure of a step after staging."
+  [staged result]
+  (discard-index! staged)
+  result)
 
 (defn ^{:stratum 1} index-paths
   "`{:index :lock}`: absolute paths of the index git uses in
@@ -93,6 +131,19 @@
                 {:dir (str worktree-path) :continue true :out :string :err :string
                  :env (git-env environment index)}
                 "git" (concat git-dir/hooks-disabled-args args))))
+
+(defn ^{:stratum 1} git-result
+  "`git <hooks-disabled-args> <args>` in `worktree-path`, with
+   GIT_INDEX_FILE set to `index` when given: dag/ok of its trimmed
+   stdout, or dag/err :git-failed with its trimmed stderr, redacted."
+  [worktree-path environment index & args]
+  (let [r (apply process/shell
+                 {:dir (str worktree-path) :continue true :out :string :err :string
+                  :env (git-env environment index)}
+                 "git" (concat git-dir/hooks-disabled-args args))]
+    (if (zero? (:exit r))
+      (dag/ok (str/trim (str (:out r))))
+      (dag/err :git-failed (redaction/redact (str/trim (str (:err r))))))))
 
 (defn ^{:stratum 1} stage-file!
   "Stage one fix file into the index at `index`: `git add` for a write,
@@ -122,16 +173,17 @@
    nil
    (catch Exception e
      (discard-index! staged)
-     (.getMessage e))))
+     (error-text e))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} stage-files!
-  "Take git's index lock in `worktree-path`, fill it from HEAD, and stage
-   `files` (an artifact's `:code/files`: `:path`, `:action`) into the lock
-   file. Refuses when the index already has staged changes. Returns
-   `{:index :lock}` with the lock held, for the commit (GIT_INDEX_FILE =
-   `:lock`) and then `install-index!` or `discard-index!`; or
+  "Take git's index lock in `worktree-path`, fill it from the commit HEAD
+   names, read once as `:head`, and stage `files` (an artifact's
+   `:code/files`: `:path`, `:action`) into the lock file. Refuses when the
+   index already has staged changes. Returns `{:index :lock :head}` with
+   the lock held, for the commit (GIT_INDEX_FILE = `:lock`, parent
+   `:head`) and then `install-index!` or `discard-index!`; or
    `{:error msg}` with the lock released, or never taken when another
    process holds it. The index itself is not written. `environment`
    defaults to this process's."
@@ -152,28 +204,105 @@
 
         :else
         (try+
-         (let [diff  (git-exit worktree-path environment index
-                               ["diff-index" "--cached" "--quiet" "HEAD" "--"])
+         (let [git   (partial git-result worktree-path environment index)
+               head  (dag/unwrap-or (git "rev-parse" "--verify" "HEAD^{commit}") nil)
+               diff  (when head
+                       (git-exit worktree-path environment index ["diff-index" "--cached" "--quiet" head "--"]))
                error (cond
+                       (nil? head)
+                       (messages/system-t :fix/stage-head-unreadable)
+
                        (= 1 diff)
                        (str "the index already has staged changes; the fix loop commits only"
                             " its own files and will not include or discard them")
 
                        (not (zero? diff))
-                       "git cannot compare the index with HEAD"
+                       (messages/system-t :fix/index-uncompared)
 
                        :else
                        (do (io/copy (io/file index) (io/file lock))
-                           (if (zero? (git-exit worktree-path environment lock ["read-tree" "HEAD"]))
+                           (if (zero? (git-exit worktree-path environment lock ["read-tree" head]))
                              (some #(stage-file! worktree-path environment lock %) files)
-                             "git cannot read HEAD into the index lock")))]
+                             (messages/system-t :fix/index-unfilled))))]
            (if error
              (do (discard-index! paths)
                  {:error error})
-             paths))
+             (assoc paths :head head)))
          (catch Exception e
            (discard-index! paths)
-           {:error (.getMessage e)})))
+           {:error (error-text e)})
+         (catch map? _
+           (discard-index! paths)
+           {:error (error-text (:throwable &throw-context))})))
       {:error "git cannot locate the worktree's git dir"})
     (catch Exception e
-      {:error (.getMessage e)}))))
+      {:error (error-text e)})
+    (catch map? _
+      {:error (error-text (:throwable &throw-context))}))))
+
+(defn ^{:stratum 2} commit-tree!
+  "Build one commit from the lock file of a `stage-files!` result on its
+   `:head`, the commit HEAD named when the lock was filled, with `message`
+   redacted (`git commit-tree`), and leave HEAD where it is; a HEAD moved
+   since then makes `move-head!` fail. Its id is the one commit-tree
+   prints, not one read back from a ref that a process outside the fix
+   loop could move. It first refreshes the lock file's stat data (`git
+   update-index -q --refresh`), as `git commit` refreshes the index; that
+   changes no entry's id. The commit is what `git commit` would make from
+   that index: author and committer from the same environment and config,
+   and signed when commit.gpgSign is set. No hook from a hooks directory
+   runs. A tree equal to its parent's is refused,
+   as `git commit` refuses to commit nothing, and so is a commit.gpgSign
+   git cannot read as a boolean. Unlike `git commit`, the message is
+   recorded as given (no commit.cleanup), CHERRY_PICK_HEAD gives no
+   author, MERGE_HEAD gives no second parent, and a merge in progress
+   stays in progress: MERGE_HEAD and its companions are left for the
+   operator.
+   Returns dag/ok {:commit-sha :parent}, or dag/err :commit-failed."
+  [worktree-path environment {:keys [lock head]} message]
+  (try+
+   (let [git        (partial git-result worktree-path environment lock)
+         refreshed  (git "update-index" "-q" "--refresh")
+         written    (git "write-tree")
+         tree       (dag/unwrap-or written nil)
+         signing    (git "config" "--type=bool" "--default" "false" "--get" "commit.gpgsign")
+         sign       (when (= "true" (dag/unwrap-or signing nil)) ["-S"])
+         head-read  (git "rev-parse" "--verify" (str head "^{tree}"))
+         head-tree  (dag/unwrap-or head-read nil)
+         tree-error (some failure-text (remove dag/ok? [refreshed written head-read]))]
+     (cond
+       tree-error
+       (dag/err :commit-failed (messages/system-t :fix/tree-unwritable {:error tree-error}))
+
+       (dag/err? signing)
+       (dag/err :commit-failed (messages/system-t :fix/signing-unreadable {:error (failure-text signing)}))
+
+       (= tree head-tree)
+       (dag/err :commit-failed (messages/system-t :fix/nothing-to-commit))
+
+       :else
+       (commit-object git tree head sign (redaction/redact message))))
+   (catch Exception e
+     (dag/err :commit-failed (error-text e)))
+   (catch map? _
+     (dag/err :commit-failed (error-text (:throwable &throw-context))))))
+
+(defn ^{:stratum 2} move-head!
+  "Point HEAD (the branch it names, or HEAD itself when detached) at the
+   commit of a `commit-tree!` result, only while HEAD still names that
+   commit's parent: `git update-ref HEAD <commit> <parent>`, which git
+   checks under the ref's lock. Returns dag/ok of `built`, or dag/err
+   :commit-failed with git's own error when HEAD moved or git failed."
+  [worktree-path environment {:keys [commit-sha parent] :as built}]
+  (try+
+   (let [moved (git-result worktree-path environment nil
+                           "update-ref" "-m" (messages/system-t :fix/head-reflog)
+                           "HEAD" commit-sha parent)]
+     (if (dag/ok? moved)
+       (dag/ok built)
+       (dag/err :commit-failed (messages/system-t :fix/head-not-recorded
+                                                  {:parent parent :sha commit-sha :error (failure-text moved)}))))
+   (catch Exception e
+     (dag/err :commit-failed (error-text e)))
+   (catch map? _
+     (dag/err :commit-failed (error-text (:throwable &throw-context))))))

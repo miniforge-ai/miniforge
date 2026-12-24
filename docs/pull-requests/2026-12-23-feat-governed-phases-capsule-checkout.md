@@ -183,6 +183,10 @@ Each applies to a governed run only.
    fails the gate with `:capsule-read-failed`.
 3. `workflow.governed-host-reads-test`: verify and review leave the refused examples; the refused phase that
    ends a run without a redirect is now implement.
+4. `release-committed-work-test`'s `failing-diff` stub runs a command that is not git with `sh -c` in its
+   workdir, as a capsule does, so `recorded-files-carry-the-release-when-the-scan-fails-test` reads its recorded
+   file from the capsule's checkout. The stub failed every command but `rev-parse`, so a governed release could
+   not read the file and raised; CI caught it. Its other git answers are unchanged.
 
 ### Measured
 
@@ -217,10 +221,15 @@ Items 1, 2 and 4 ran under babashka, item 3 on the JVM; CI runs the bricks on th
    `release-resume-base-test`, `git-change-test` and the gate's `interface-test`: 165 tests, 600 assertions, 0
    failures.
 4. The gate, phase-software-factory and workflow bricks under babashka fail the same tests as #3265's head.
+   That comparison missed the stale stub in New and changed tests 4: the test failed on both sides under
+   babashka for an unrelated reason, so on the JVM it failed only here.
+5. After the stub fix and the merge of #3265 (with main), on the JVM: every `release*-test` of
+   phase-software-factory, `capsule-checkout-test` and every gate test namespace, 38 namespaces: 459 tests,
+   1991 assertions, 0 failures.
 
 ## Size
 
-`bb pr-budget`: 587/600, against #3265's head.
+`bb pr-budget`: 598/600, against #3265's head.
 
 ## Deployment Plan
 

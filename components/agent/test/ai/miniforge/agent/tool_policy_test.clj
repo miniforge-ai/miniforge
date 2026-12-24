@@ -154,9 +154,9 @@
               :reviewer    #{}
               :releaser    #{:write :image}}
              (into {} (map (juxt identity (comp :abilities grants))) (keys (:roles shipped))))))
-    (testing "every role reads through the context server, and all but the reviewer write through it"
+    (testing "every role reads through the context server, and none writes through it, as no hook checks a Codex call's paths"
       (doseq [role (keys (:roles shipped))]
-        (is (= (cond-> reads (not= :reviewer role) (conj "context_write")) (:context-tools (grants role))) (str role))))
+        (is (= reads (:context-tools (grants role))) (str role))))
     (testing "a role the policy does not list gets nothing, the common tools included"
       (is (= {:abilities #{} :context-tools []} (grants :unlisted) (grants nil))))
     (testing "an ability the llm client does not know fails the policy's schema"

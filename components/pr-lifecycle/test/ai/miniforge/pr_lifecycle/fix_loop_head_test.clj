@@ -20,15 +20,19 @@
    fix worktree whatever repository variables this process inherited, a
    session that commits or moves the PR branch is refused, an artifact
    cannot choose the commit the gates measure from, commits that land
-   after the session check are still read, and malformed Clojure, in the
-   artifact or on disk, is refused by the syntax gate. Real git repositories;
-   the session, the push and origin's tip of the PR branch are
-   stubbed."
+   after the session check are still read, malformed Clojure, in the
+   artifact or on disk, is refused by the syntax gate, the fix commit's
+   only parent is the head it was built on and it is not recorded when
+   HEAD moved meanwhile, and a commit a failed attempt leaves behind is
+   not built on. Real git repositories; the session is
+   stubbed, and so, except where an origin is set up, are origin's tip of
+   the PR branch and the push."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
@@ -53,6 +57,29 @@
       (do (io/make-parents file) (spit file content))
       (fs/delete file))))
 
+(defn- ^{:stratum 0} after
+  "`f`, then `(side-effect)` after its first call only; returns what `f`
+   returned. Stands in for a fix-loop step, to change the worktree right
+   after it."
+  [f side-effect]
+  (let [done? (atom false)]
+    (fn [& args]
+      (let [result (apply f args)]
+        (when (compare-and-set! done? false true)
+          (side-effect))
+        result))))
+
+(defn- ^{:stratum 0} push-fix!
+  "One review fix for branch fix/x through the fix loop in `dir`, pushed
+   to its origin. The session returns `artifact`; `redefs` (var to value)
+   replace fix-loop steps. Returns the fix loop's result."
+  [dir artifact redefs]
+  (with-redefs-fn (merge {#'fix/generate-fix (constantly {:success true :artifact artifact :metrics {}})}
+                         redefs)
+    #(fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                       {:type :review-changes} (fn [& _]) {}
+                       :worktree-path dir :max-attempts 1)))
+
 (defn- ^{:stratum 0} run-fix!
   "One review fix for branch fix/x through the fix loop in `dir`, with
    fix/x and its tip on origin at HEAD and HEAD left where it is. fix/x is
@@ -71,6 +98,17 @@
       (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                         {:type :review-changes} (fn [& _]) (or context {})
                         :worktree-path dir :max-attempts (or attempts 1)))))
+
+(defn- ^{:stratum 0} origin!
+  "Put `dir` on branch fix/x and give it a bare origin holding that
+   branch. Returns the origin's path."
+  [dir]
+  (let [remote (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))]
+    (git! remote "init" "-q" "--bare")
+    (git! dir "checkout" "-q" "-B" "fix/x")
+    (git! dir "remote" "add" "origin" remote)
+    (git! dir "push" "-q" "origin" "fix/x")
+    remote))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -417,6 +455,48 @@
                                  (atom false)))))
         (is (= "" (git! dir "status" "--porcelain")))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-merge-head-does-not-make-the-fix-a-merge-test
+  (testing "a MERGE_HEAD written after the session, naming a commit already in the history, is not read: the fix commit's only parent is the recorded head"
+    (let [dir (repo! {"README" "base\n"})
+          _ (commit! dir {"README" "second\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          older-line (str (git! dir "rev-parse" "HEAD~1") "\n")
+          ;; no-ff: otherwise git drops a parent the other already reaches.
+          merge-head #(run! (partial apply write! dir) {".git/MERGE_HEAD" older-line ".git/MERGE_MODE" "no-ff"})]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix/check-fix (after fix/check-fix merge-head)})]
+          (is (:success? result))
+          (is (= (str (:commit-sha result) " " head)
+                 (git! remote "rev-list" "--parents" "-n" "1" "fix/x")))
+          (is (fs/exists? (fs/path dir ".git" "MERGE_HEAD")) "the merge state stays for the operator"))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-head-moved-before-the-fix-is-recorded-is-refused-test
+  (doseq [step [#'fix-stage/stage-files! #'fix-stage/commit-tree!]]
+    (testing (str "a commit lands on HEAD after " (:name (meta step)) " and before HEAD moves to the fix commit: the fix is not recorded, that commit is left, and nothing is pushed")
+      (let [dir (repo! {"README" "base\n"})
+            remote (origin! dir)
+            head (git! dir "rev-parse" "HEAD")
+            landed (atom nil)
+            built (atom nil)
+            ;; The fix holds the index lock, so the commit is made without the index.
+            land #(reset! landed (git! dir "commit-tree" "HEAD^{tree}" "-p" head "-m" "agent commit"))
+            intrude #(git! dir "update-ref" "HEAD" (land))
+            building (comp (partial reset! built) fix-stage/commit-tree!)
+            steps {#'fix-stage/stage-files! fix-stage/stage-files! #'fix-stage/commit-tree! building}]
+        (try
+          (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                  (update steps step after intrude))]
+            (is (:commit-sha (dag/unwrap-or @built nil)) "the fix commit was built; moving HEAD to it failed")
+            (is (false? (:success? result)))
+            (is (= @landed (git! dir "rev-parse" "HEAD")))
+            (is (= head (git! remote "rev-parse" "fix/x")))
+            (is (= "" (git! dir "diff" "--cached" "--name-only")) "the staged fix is not installed as the index")
+            (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
+          (finally (fs/delete-tree dir) (fs/delete-tree remote)))))))
 
 (deftest ^{:stratum 2} a-commit-a-failed-attempt-left-is-not-built-on-test
   (testing "with the PR branch checked out, the commit step commits and then fails once: the next attempt finds HEAD past the pinned tip, stops as :fix-head-moved naming that commit, starts no second session and pushes nothing"

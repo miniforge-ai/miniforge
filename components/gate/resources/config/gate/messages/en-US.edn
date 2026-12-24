@@ -196,6 +196,10 @@
   :policy-pack/pre-existing
   "Already in the base, on lines this change leaves alone, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — a finding scope setting it does not know
+  :policy-pack/unknown-finding-scope
+  "Unknown policy judge finding scope {value} at [:governance :policy-judge :policy-judge/finding-scope]; use :edited-lines or :edited-forms."
+
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor
   "Graded minor by the judge, so not blocking: {message} ({sites})"
