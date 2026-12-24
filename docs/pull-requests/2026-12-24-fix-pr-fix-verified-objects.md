@@ -113,8 +113,8 @@ mismatch, so the check hashes the bytes it reads itself.
    `src` tree is rewritten to hold `new.txt` with the credential. The empty base texts `commit-files` read still reach
    the gates, so the fix is refused and origin is unchanged.
 9. `a-forged-fix-tree-or-commit-is-not-read-test`: the fix commit's root tree, or the fix commit object, rewritten so
-   that git shows a clean blob at a fix file whose id holds the credential: `commit-files` returns nil. So it does
-   when the fix blob's object is stored under a tree header with its bytes unchanged, which git reports as a tree.
+   that git shows a clean blob at a fix file whose id holds the credential: `commit-files` returns nil. It also
+   does when the fix blob's object is stored under a tree header with its bytes unchanged, which git reports as a tree.
 10. `gate.git-change-integration-test/base-text-answers-from-the-caller-s-base-texts-test`: the map's text, not git's,
    and nil for a path the map does not hold.
 11. Placement: every test this PR adds that builds a git repository takes over 100 ms, so it is a project test under
@@ -273,6 +273,6 @@ based on main.
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass, the PR budget with the override below
 - [ ] Copilot review comments answered
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1148/600 lines; the checked reads, the tree walk and the base texts passed to the gates
-close the forged-object gap only together, and 671 of the lines are tests and test fixtures, most of them the fixtures
+MINIFORGE_PR_BUDGET_OVERRIDE: 1177/600 lines; the checked reads, the tree walk and the base texts passed to the gates
+close the forged-object gap only together, and 691 of the lines are tests and test fixtures, most of them the fixtures
 that forge loose objects and packs and the tests that use them.
