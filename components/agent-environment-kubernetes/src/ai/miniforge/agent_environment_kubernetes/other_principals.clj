@@ -24,7 +24,8 @@
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
-   [ai.miniforge.agent-environment-kubernetes.subjects :as subjects]))
+   [ai.miniforge.agent-environment-kubernetes.subjects :as subjects]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -76,11 +77,6 @@
   [grants]
   (for [[kind question] refusals/role-bindings role (grants/named grants [question])] [kind role]))
 
-(defn- ^{:stratum 0} as-subject
-  "`key`, and the kind of subject it was asked with when that is not a User."
-  [key kind]
-  (cond-> key (not= "User" kind) (conj kind)))
-
 (defn- ^{:stratum 0} bound-as
   "`binding` with `metadata`, binding `subject` alone to the role of `kind` and
    `role`, or to its own when no role is given: a ClusterRoleBinding when
@@ -123,6 +119,13 @@
 (defn- ^{:stratum 0} user-of [{:keys [run]}]
   (let [{:kubectl/keys [exit out]} (run ["auth" "whoami" "-o" "jsonpath={.status.userInfo.username}"] nil)]
     (when (= 0 exit) out)))
+
+(defn- ^{:stratum 0} groups-of
+  "The groups the cluster says hold the caller, one name a line; none when it
+   does not say."
+  [{:keys [run]}]
+  (let [{:kubectl/keys [exit out]} (run ["auth" "whoami" "-o" "jsonpath={range .status.userInfo.groups[*]}{@}{\"\\n\"}{end}"] nil)]
+    (if (= 0 exit) (remove str/blank? (str/split-lines out)) [])))
 
 (def ^{:private true :stratum 0} as-the-account
   "Ways to act as the provider account, as `kubectl auth can-i` takes them.
@@ -215,23 +218,26 @@
   (when-let [user (not-empty (user-of t))]
     (let [binding (:own/binding own)
           own-role (mapv (:roleRef binding) [:kind :name])
+          ways (subjects/of user (groups-of t))
           roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
-      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [kind subject] (subjects/of user)]
-                                           [(as-subject (into ["bind" place] role) kind)
+      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [way subject] ways]
+                                           [(-> ["bind" place] (into role) (into way))
                                             (bound-as binding subject {:name new-name :namespace namespace} role)])
                                          (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))
-                                               [kind subject] (subjects/of user)]
-                                           [(as-subject (into ["bind" "cluster"] role) kind) (bound-as binding subject {:name new-name} role)])))))))
+                                               [way subject] ways]
+                                           [(-> ["bind" "cluster"] (into role) (into way)) (bound-as binding subject {:name new-name} role)])))))))
 
 (defn- ^{:stratum 1} rebound
   "The answer to the principal that `t` calls as making itself the subject
-   of a binding that exists, by each verb: of each its grants in a place
-   name, and of `held-everywhere` across the cluster. Kubernetes allows it
+   of a binding that exists, by each verb and each way `subjects/of` gives:
+   of each its grants in a place name, and of `held-everywhere` across the
+   cluster. Kubernetes allows it
    only to one that may bind the binding's role. The patch is a forced apply,
    which reads nothing first; an update is judged as `changed` judges one."
   [{:keys [own placed] :as t} listed]
   (when-let [user (not-empty (user-of t))]
     (let [base (select-keys (:own/binding own) [:apiVersion :kind])
+          ways (subjects/of user (groups-of t))
           named (fn [place kind] (grants/named (:grants (get listed place)) (changes (resources kind))))
           bindings (concat (for [[place namespace] (places placed) name (named place "RoleBinding")]
                              ["RoleBinding" place {:name name :namespace namespace}])
@@ -240,10 +246,10 @@
       (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
                      :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
                            permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})]
-                     [subject-kind subject] (subjects/of user)
+                     [way subject] ways
                      :let [patched (target/applied t (bound-as base subject metadata nil) true)]
                      [verb answer] {"patch" patched "update" (as-tried permitted "update" "patch" patched)}]
-                 [(as-subject ["rebind" place name verb] subject-kind) answer])))))
+                 [(into ["rebind" place name verb] way) answer])))))
 
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked

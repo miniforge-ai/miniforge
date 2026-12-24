@@ -63,15 +63,17 @@
 
 (defn- ^{:stratum 1} principal
   "A runner that calls as `user`, granted nothing it can list, or what
-   `listing` answers. `allowed?` is true for each call that the cluster
-   admits; it refuses the rest as a webhook does, without a reason."
+   `listing` answers, and held by `groups`. `allowed?` is true for each call
+   that the cluster admits; it refuses the rest as a webhook does, without a
+   reason."
   ([user allowed?] (principal user allowed? (cluster/granting [])))
-  ([user allowed? listing]
+  ([user allowed? listing] (principal user allowed? listing []))
+  ([user allowed? listing groups]
    (fn [_settings args stdin]
      (let [{:keys [verb] :as call} (call-of args stdin)
            raw? (= "--raw" (second args))]
        (cond
-         (= ["auth" "whoami"] (take 2 args)) (fx/result 0 user)
+         (= ["auth" "whoami"] (take 2 args)) (fx/result 0 (if (str/includes? (last args) "groups") (str/join "\n" groups) user))
          (cluster/listing? call) listing
          (cluster/access-review? call) (fx/result 0 (json/generate-string {:status {:allowed (boolean (allowed? call))}}))
          (= verb "auth") (if (allowed? call) cluster/permitted cluster/not-permitted)
@@ -161,6 +163,17 @@
     (doseq [[what _ wrong] cases]
       (testing (str "given principals that may each do one thing, one that may " what " → the check names that, for it alone")
         (is (= (set (map (partial into [what]) wrong)) (set (get named what))))))))
+
+(deftest ^{:stratum 2} a-principal-that-may-bind-only-its-groups-is-named-for-each-test
+  (testing "given a principal whose admission takes Group subjects alone → each group is named where it may bind"
+    (let [groups ["system:serviceaccounts:tenant" "system:authenticated"]
+          as-group? #(= "Group" (get-in % [:manifest :subjects 0 :kind]))
+          wrong (get-in (result-for {"tenant" (principal an-account as-group? (cluster/granting []) groups)}) [:check/detail :wrong-answers])]
+      (is (= (set (for [group groups
+                        key (concat (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
+                                    [["rebind" "cluster" "cluster-admin" "patch"]])]
+                    (-> ["tenant"] (into key) (into ["Group" group]))))
+             (set (keys wrong)))))))
 
 (deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
   (doseq [[who user] [["without credentials" "system:anonymous"] ["that is the provider" cluster/provider-user] ["that gives no name" ""]]]

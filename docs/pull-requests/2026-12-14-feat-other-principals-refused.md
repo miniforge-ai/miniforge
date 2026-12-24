@@ -33,8 +33,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       across the cluster, binding the principal itself to the provider's role and to each
       role its grants let it bind. Making itself the subject of a binding that exists:
       each one its grants name, and `cluster-admin`'s, by a forced apply that reads nothing
-      first. A ServiceAccount principal is named both as a User and as its ServiceAccount,
-      as admission may judge the two apart.
+      first. Each is tried with the principal named as a User, as its ServiceAccount when it
+      is one, and as each group the cluster says holds it, as admission may judge each apart.
    3. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does.
@@ -48,8 +48,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    6. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
       in each named pod. Each named Secret in the account's namespace is read.
-2. `subjects.clj`: the ways a binding may name a principal, as a User and, for a
-   ServiceAccount, as that ServiceAccount.
+2. `subjects.clj`: the ways a binding may name a principal: as a User, as its
+   ServiceAccount when it is one, and as each group that holds it.
 3. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
    object. A forced apply takes the fields it sets from their owners.
 4. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
@@ -101,17 +101,18 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    have not been run since. Nor have the review changes: by-name grants, commands in the
    account's namespace, collection deletes asked about the kind, the token Secret, Secret
    reads, added containers, bindings of the principal itself, workload changes, emptied
-   roles, pods under the default account, bindings that exist and ServiceAccount subjects.
+   roles, pods under the default account, bindings that exist, and ServiceAccount and Group
+   subjects.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 682 of 600 reportable lines. The lines past 600 are the last
-five review fixes: emptied roles, bindings across the cluster, pods under the default
-account, bindings that exist, and ServiceAccount subjects. Each probes one more way past contract item 6. Split off, the
-check would ship
-passing principals that it knows can get past it.
+MINIFORGE_PR_BUDGET_OVERRIDE: 702 of 600 reportable lines. The lines past 600 are the last
+six review fixes: emptied roles, bindings across the cluster, pods under the default
+account, bindings that exist, and ServiceAccount and Group subjects. Each probes one more
+way past contract item 6. Split off, the check would ship passing principals that it
+knows can get past it.
 
 ## Deployment Plan
 

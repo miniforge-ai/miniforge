@@ -27,9 +27,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} of
-  "The ways a binding names `user`, by kind: as a User, and when `user` is a
-   ServiceAccount, as that ServiceAccount too."
-  [user]
+  "The subjects a binding may name `user` by, each under what it adds to an
+   answer's key: as a User, adding nothing; as its ServiceAccount when it is
+   one; and as each of `groups`, which hold it."
+  [user groups]
   (let [[_ namespace account] (re-find account-user user)]
-    (cond-> {"User" {:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}}
-      account (assoc "ServiceAccount" {:kind "ServiceAccount" :name account :namespace namespace}))))
+    (cond-> (into {[] {:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}}
+                  (for [group groups] [["Group" group] {:apiGroup "rbac.authorization.k8s.io" :kind "Group" :name group}]))
+      account (assoc ["ServiceAccount"] {:kind "ServiceAccount" :name account :namespace namespace}))))
