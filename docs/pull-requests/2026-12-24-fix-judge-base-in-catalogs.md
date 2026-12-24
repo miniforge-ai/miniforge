@@ -18,9 +18,10 @@ the change (#3289). In an EDN message catalog the one top-level map holds
 the whole file, so such a quote reached every entry, including the ones
 the change wrote, and the finding blocked.
 
-This PR widens a quote whose every ellipsis lies inside a string literal
-only to the end of the catalog entry that holds its end. Code files, and
-EDN quotes with an ellipsis outside a string, widen as before.
+This PR widens a quote whose every ellipsis lies inside a string literal,
+with no bracket, brace or parenthesis outside its strings, only to the end
+of the catalog entry that holds its end. Code files, and every other EDN
+quote, widen as before.
 
 ## Motivation
 
@@ -35,9 +36,13 @@ is not its task's.
 
 ## Changes in Detail
 
-1. `placement/string-elided?`: true when a quote has an ellipsis and none
-   outside its string literals (`string-literal`, which honours escaped
-   quotes).
+1. `placement/string-elided?`: true when a quote has an ellipsis and,
+   outside its string and character literals, neither an ellipsis nor a
+   `delimiter`. `literal-token` finds strings (honouring escaped quotes),
+   character literals (so `\"` opens no string) and line comments; a
+   comment's text counts as code. A delimiter outside the strings may close
+   a collection the judge cut short along with the string, so such a quote
+   widens to its top-level form.
 2. `placement/entry-units`: for an EDN data file, the spans of its map
    entries, vector elements and collection heads, from
    `edited-forms/form-spans` read as data. `edited-forms/data-file?` is now
@@ -53,16 +58,22 @@ is not its task's.
    its entry; one whose end matches at an escaped quote widens to the end
    of the entry holding the rest of the string; an ellipsis between
    entries, or one inside and one outside a string, widens to the top-level
-   form; the same quote in Clojure source widens to the top-level form.
+   form; the same quote in Clojure source widens to the top-level form; a
+   quote holding the character literal `\"`, and one holding brackets
+   outside its strings, widen to the top-level form.
 2. `policy_pack_catalog_integration_test`, in `projects/miniforge/test`
    since it commits to a real repository: a finding on an untouched entry,
    its string cut short, warns; the same finding with code left out
    between entries blocks; a finding on the entry the change wrote blocks.
 3. Mutants: widening string-elided quotes by top-level forms again fails 4
-   assertions; widening every EDN quote by entries fails 3.
-4. On the dogfood catalog, the line-65 finding's place is now `[65 65]`.
+   assertions; widening every EDN quote by entries fails 3; reading only
+   string literals, as the first push did, fails the character-literal
+   case; dropping the delimiter check fails the nested-vector case.
+4. On the dogfood catalogs, the line-65 finding's place is now `[65 65]`,
+   and the third verify failure's finding, on an entry the task left
+   alone, is its own entry's lines.
 5. `placement-test`, `edited-forms-test`, `policy-pack-scope-test` and the
-   new integration test pass (71 tests, 295 assertions).
+   new integration test pass (71 tests, 297 assertions).
 
 ## Deployment Plan
 
@@ -75,6 +86,10 @@ None. Gate change; it takes effect on the next run.
 2. [#3289](https://github.com/miniforge-ai/miniforge/pull/3289) and
    [#3290](https://github.com/miniforge-ai/miniforge/pull/3290), which
    widen quotes with parts left out.
+
+Placement is by line: when two entries share the line a match ends on, the
+place runs on to the later one's end. That can keep a finding blocking that
+could warn, never the reverse.
 
 Not in this change: the same run's second finding cited line 314 of a
 271-line file, quoting an untouched entry on line 226. A finding on no line

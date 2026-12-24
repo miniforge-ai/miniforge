@@ -60,10 +60,23 @@
    whitespace on either side of it."
   #"\s*(?:\.\.\.|…)\s*")
 
-(def ^{:stratum 0} ^:private string-literal
-  "A string literal in a quote: from a double quote to the next one no
-   backslash escapes."
-  #"\"(?:[^\"\\]|\\.)*\"")
+(def ^{:stratum 0} ^:private literal-token
+  "A string literal, a character literal or a line comment in a quote,
+   whichever starts first: a string runs to the next double quote no
+   backslash escapes, a backslash outside one starts a character literal,
+   so `\\\"` opens no string, and a semicolon outside one starts a comment."
+  #"\"(?:[^\"\\]|\\.)*\"|\\.|;[^\n]*")
+
+(def ^{:stratum 0} ^:private delimiter
+  "A bracket, brace or parenthesis. Outside a quote's strings it may open
+   or close a collection or form the judge cut short."
+  #"[\[\]{}()]")
+
+(defn- ^{:stratum 0} code-text
+  "TOKEN, a `literal-token` match, as the code outside a quote's strings
+   keeps it: a comment kept, a string or character literal dropped."
+  [token]
+  (if (str/starts-with? token ";") token ""))
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -196,13 +209,17 @@
   (boolean (re-find ellipsis-onward (str current))))
 
 (defn- ^{:stratum 1} string-elided?
-  "True when QUOTE has an ellipsis and none outside its string literals
-   (`string-literal`): what the judge left out is part of a string, so it
-   lies inside the entry of EDN data that holds the string."
+  "True when QUOTE has an ellipsis and, outside its string and character
+   literals (`literal-token`), neither an ellipsis nor a `delimiter`: what
+   the judge left out is part of a string, so it lies inside the entry of
+   EDN data that holds the string. A delimiter outside the strings may
+   close a collection the judge cut short along with the string."
   [quote]
-  (let [text (str quote)]
+  (let [text (str quote)
+        code (str/replace text literal-token code-text)]
     (boolean (and (re-find ellipsis-onward text)
-                  (not (re-find ellipsis-onward (str/replace text string-literal "")))))))
+                  (not (re-find ellipsis-onward code))
+                  (not (re-find delimiter code))))))
 
 (defn- ^{:stratum 1} gapped?
   "True when QUOTE has a `trailing-elision` on a line before its last that

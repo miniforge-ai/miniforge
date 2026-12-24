@@ -54,6 +54,23 @@
    "   to all\""
    "  :a/four \"Fourth\"}}"])
 
+(def ^{:stratum 0} ^:private char-lines
+  "EDN data whose first entry's value is the character literal for a
+   double quote, with an entry added on line 3 between two alike ones."
+  ["{:quote \\\""
+   " :old \"done\""
+   " :changed \"added\""
+   " :new \"done\"}"])
+
+(def ^{:stratum 0} ^:private nested-lines
+  "EDN data whose first entry's value is a vector holding a vector, the
+   inner one closing on line 2 and the outer on line 4."
+  ["{:a [\"prefix\""
+   " [\"near\"]"
+   " \"unchanged\""
+   " \"changed\"]"
+   " :b \"base\"}"])
+
 (def ^{:stratum 0} ^:private data-file
   "A path read as EDN data, so that its entries are known."
   "messages.edn")
@@ -152,7 +169,11 @@
     (is (= [[2 6]] (placement/quote-spans catalog-lines {:file data-file :current ":a/one \"First ...\" ... :a/two"}))
         "one ellipsis inside a string and one outside: on to the end of the top-level form")
     (is (= [[2 6]] (placement/quote-spans catalog-lines {:file source-file :current ":a/one \"First message, a ...\""}))
-        "in Clojure source: on to the end of the top-level form"))
+        "in Clojure source: on to the end of the top-level form")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\\" ... \"done\""}))
+        "a character literal for a double quote opens no string, so the ellipsis is outside one")
+    (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
+        "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"
     (let [reads (atom 0)]
       (with-redefs [edited-forms/form-spans (fn [& _] (swap! reads inc) [])]
