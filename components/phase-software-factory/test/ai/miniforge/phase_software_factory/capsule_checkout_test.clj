@@ -25,6 +25,7 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.capsule-checkout :as sut]
    [ai.miniforge.phase-software-factory.explore :as explore]
+   [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.release-state :as release-state]
    [ai.miniforge.phase-software-factory.review :as review]
@@ -78,6 +79,13 @@
               :phase-config             {:phase :verify}}]
     (verify/enter-verify ctx)
     (is (= "/workspace" (:workdir @opts)))))
+
+(defn- ^{:stratum 0} implement-task
+  "`build-implement-task`'s task for `ctx`, a context pack built from a
+   worktree recorded in `built`."
+  [ctx built]
+  (with-redefs [impl-context/build-context-pack (fn [wt _] (swap! built conj wt) {:repo-map-text "built"})]
+    (:task (implement/build-implement-task ctx))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -290,6 +298,22 @@
         (testing "and a host run reads the host worktree and the pack, as before"
           (is (= [["src/a.clj" "base"]] (explored (dissoc ctx :execution/mode))))
           (is (= [["src/a.clj" "pack"]] (existing (dissoc ctx :execution/mode)))))))))
+
+(deftest ^{:stratum 2} test-a-governed-implement-task-carries-no-context-pack-of-the-host-worktree
+  (with-checkouts
+    (fn [host capsule]
+      (let [ctx   (assoc (governed-ctx host capsule (atom []))
+                         :execution/input {:description "d" :title "t" :files-in-scope ["src/a.clj"]}
+                         :execution/pack-context {:repo-map-text "host map"})
+            built (atom [])
+            task  #(implement-task % built)]
+        (testing "given a governed run → no repo map, neither the context's pack nor one built on the host"
+          (is (nil? (:task/repo-map (task ctx))))
+          (is (= [] @built)))
+        (testing "given a host run → the context's pack, else one built from the host worktree, as before"
+          (is (= "host map" (:task/repo-map (task (dissoc ctx :execution/mode)))))
+          (is (= "built" (:task/repo-map (task (dissoc ctx :execution/mode :execution/pack-context)))))
+          (is (= [host] @built)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

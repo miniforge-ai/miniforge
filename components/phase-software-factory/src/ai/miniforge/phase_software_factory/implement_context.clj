@@ -200,6 +200,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} resolve-pack-context
+  "The context pack for `files-in-scope`: the context's, else one built
+   from `worktree-path`; nil for a governed run
+   (`capsule-checkout/capsule-target`). The pack indexes the host worktree
+   and carries its files' content, and a governed run's host worktree
+   holds the base, not the capsule's checkout the agent edits."
+  [ctx worktree-path files-in-scope]
+  (when-not (capsule-checkout/capsule-target ctx worktree-path)
+    (or (get-in ctx [:execution/pack-context])
+        (build-context-pack worktree-path files-in-scope))))
+
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
    denials, from `prior-gate-failures`) does not already carry, oldest first,
