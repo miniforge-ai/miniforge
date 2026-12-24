@@ -1,4 +1,4 @@
-#:pack{:created-at #inst "2026-12-24T12:55:30.599-00:00",
+#:pack{:created-at #inst "2026-12-24T13:15:47.056-00:00",
        :version "2026.12",
        :rules
        [#:rule{:title
@@ -506,7 +506,7 @@
         #:rule{:title
                "Localization — every emitted prose string flows through a catalog; user-facing strings into a user locale (en-US, etc.), developer-facing strings into the system locale",
                :agent-behavior
-               "1. Every **prose** string literal in code that gets emitted is a violation —\n2. When adding a new emitted **prose** string, decide locale by audience: any user (operator dashboard included) will see it → user locale; logs, metric descriptions, observability-bound anomaly text, and internal tags → system locale.\n3. Add the key to the matching catalog file FIRST, then reference it.",
+               "1. Every **prose** string literal in code that gets emitted is a violation — replace it with a catalog lookup using the language's localization accessor (Clojure: `(msg/t :key)`; other languages: use the equivalent accessor in the component's localization module). (Machine dispatch tags, programmer-error / invariant assertion messages, and dynamically-rendered values are NOT prose; see \"Not localizable\" above.)",
                :enforcement
                {:action :hard-halt,
                 :message
@@ -525,7 +525,7 @@
         #:rule{:title
                "Named constants — no magic numbers or magic strings in code, always extract to a well-named constant with an explanatory comment or docstring",
                :agent-behavior
-               "1. Every numeric literal larger than 2 or smaller than -1 → check if it deserves a name. 2. Every string literal with structure (path fragment, format placeholder, enum value) → check if it deserves a name *or* belongs in i18n. 3. If the same magic literal appears across files — or many times within one file — it MUST be extracted to a shared constant. This covers every \"Magic\" category above: numbers, opaque strings, and structured strings (file paths, format placeholders, status codes).",
+               "1. Every numeric literal larger than 2 or smaller than -1 → check if it deserves a name.\n2. Every string literal with structure (path fragment, format placeholder, enum value) → check if it deserves a name *or* belongs in i18n.\n3. If the same magic literal appears across files — or many times within one file — it MUST be extracted to a shared constant. This covers every \"Magic\" category above: numbers, opaque strings, and structured strings (file paths, format placeholders, status codes).",
                :enforcement
                {:action :hard-halt,
                 :message
@@ -711,7 +711,7 @@
                "Engineering standard (715): Pre-commit hook discipline and bypass constraints"}
         #:rule{:title "Python + Poetry rules",
                :agent-behavior
-               "- Structure packages as stratified components — `interface.py` surface,\n- Use Poetry and `pyproject.toml`; add console scripts for CLIs under\n- Source layout: `src/<package>/`; never implicit namespace packages.",
+               "- Structure packages as stratified components — `interface.py` surface, explicit state, labeled strata (`languages/python-stratified-components`).\n- Use Poetry and `pyproject.toml`; add console scripts for CLIs under `[tool.poetry.scripts]`.\n- Source layout: `src/<package>/`; never implicit namespace packages.",
                :enforcement
                {:action :audit,
                 :message "Standard: Python + Poetry rules"},
@@ -748,7 +748,7 @@
         #:rule{:title
                "Result handling — use succeeded?/failed? predicates and success/failure constructors",
                :agent-behavior
-               "1. **Determine context first** — component function or pipeline operation? Component\n2. Use `schema/success` or `schema/failure` — never `{:success? true ...}`.\n3. When checking a result from a called function, use `schema/succeeded?` or `schema/failed?` — never `:success?` key access.",
+               "1. **Determine context first** — component function or pipeline operation? Component functions use the anomaly-return protocol (rule 005, `foundations/exceptions-as-data`). Pipeline operations that compose results for an orchestrator use this rule's `schema/*` constructors and predicates.\n2. Use `schema/success` or `schema/failure` — never `{:success? true ...}`.\n3. When checking a result from a called function, use `schema/succeeded?` or `schema/failed?` — never `:success?` key access.",
                :enforcement
                {:action :hard-halt,
                 :message
@@ -805,7 +805,7 @@
         #:rule{:title
                "Use ALWAYS when asked to CREATE A RULE or UPDATE A RULE or taught a lesson from the user that should be retained as a new rule",
                :agent-behavior
-               "1. Pick the right Dewey category (see `## Dewey Ranges` below) and put the\n2. Choose activation. Either `alwaysApply: true` (injected into every\n3. Author the body to the `## Core Structure` template. Keep it tight — see",
+               "1. Pick the right Dewey category (see `## Dewey Ranges` below) and put the numeric code in frontmatter (`dewey: \"NNN\"`), never in the filename or path.\n2. Choose activation. Either `alwaysApply: true` (injected into every prompt) or `globs: [...]` (scoped to matching files). A rule with neither is never injected.\n3. Author the body to the `## Core Structure` template. Keep it tight — see `## Formatting Guidelines` and `## AI Context Efficiency` for length and token-density expectations.",
                :enforcement
                {:action :audit,
                 :message
@@ -1067,7 +1067,7 @@
         #:rule{:title
                "Simple Made Easy — choose constructs with simpler artifacts, not easier authoring",
                :agent-behavior
-               "- When proposing a design, include:\n- When editing code that’s overly complex:\n  - Suggest a “data first” rewrite of the hot path.",
+               "- When proposing a design, include: 1) A short “simple vs easy” comparison (2–3 bullets). 2) The minimal set of pure functions and data structures. 3) Where any state/concurrency is confined and why it’s necessary. 4) A rules/policy section expressed as data (table/map) if applicable.\n- When editing code that’s overly complex:\n  - Suggest a “data first” rewrite of the hot path.",
                :enforcement
                {:action :warn,
                 :message
@@ -1283,7 +1283,7 @@
         #:rule{:title
                "Author work specs with required priority, theme, normative-refs, and testable acceptance criteria",
                :agent-behavior
-               "1. Check `work/themes.edn` first — pick the existing theme that fits,\n2. Set `:spec/priority :tier` honestly — do not inflate tier to jump\n3. Write acceptance criteria as testable assertions — one per line",
+               "1. Check `work/themes.edn` first — pick the existing theme that fits, or propose a new theme entry (with `:theme/informative-spec`) in the same PR\n2. Set `:spec/priority :tier` honestly — do not inflate tier to jump the queue; the `bb work:queue` renderer reveals this to reviewers\n3. Write acceptance criteria as testable assertions — one per line",
                :enforcement
                {:action :audit,
                 :message
@@ -1384,7 +1384,7 @@
                     :std/pre-commit-discipline
                     :std/tests-with-code]}],
        :trust-level :trusted,
-       :updated-at #inst "2026-12-24T12:55:30.599-00:00",
+       :updated-at #inst "2026-12-24T13:15:47.056-00:00",
        :author "miniforge.ai",
        :taxonomy-ref
        #:taxonomy{:id :miniforge/dewey, :min-version "1.0.0"},
