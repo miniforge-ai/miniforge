@@ -102,4 +102,18 @@
   :fix/prior-unreadable
   "Fix not applied: a file it names in {path} cannot be read, so a refused fix could not be put back"
   :fix/head-not-at-base
-  "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."}}
+  "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
+  :fix/stage-head-unreadable
+  "git cannot read the commit HEAD names"
+  :fix/tree-unwritable
+  "git cannot refresh the staged index, write its tree or read the tree of the commit it was staged on: {error}"
+  :fix/nothing-to-commit
+  "nothing to commit: the fix changes no file"
+  :fix/signing-unreadable
+  "git cannot read commit.gpgSign as a boolean, so the fix is not committed: {error}"
+  :fix/commit-tree-failed
+  "git commit-tree failed: {error}"
+  :fix/head-reflog
+  "commit: fix loop"
+  :fix/head-not-recorded
+  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"}}
