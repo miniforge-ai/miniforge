@@ -103,13 +103,14 @@
           (run! #(Files/deleteIfExists %) (reverse (vec (iterator-seq (.iterator paths))))))))))
 
 (defn- ^{:stratum 1} execute-recording
-  "Run `execute!` on a plan fixing `files`, with the tree clean and git and
-   gh recorded rather than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
+  "Run `execute!` on a plan fixing `files`, with the tree clean, HEAD taken
+   to track every file, and git and gh recorded rather than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
   [repo files]
   (let [calls (atom [])]
     (with-redefs [git/clean-tree?           (constantly true)
                   git/reset-to-origin-main! (constantly true)
                   git/create-rule-branch!   (constantly true)
+                  git/in-head?              (constantly true)
                   git/start-ref             (fn [_] [:branch "main"])
                   git/return-to!            (fn [& _] true)
                   git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})

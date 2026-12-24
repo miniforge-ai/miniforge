@@ -31,8 +31,10 @@
 
    The same repository pins that `execute!` refuses a tree holding an
    untracked file it would write, a file its plan names or one at the PR
-   doc path: the rule's commit would take that file over. Nor does its
-   checkout of origin/main overwrite a file the branch ignores.
+   doc path: the rule's commit would take that file over. A planned file
+   HEAD does not track, as one git ignores, is refused before it is
+   patched. Nor does its checkout of origin/main overwrite a file the
+   branch ignores.
 
    It also pins where `execute!` leaves the repo: on the branch, or the
    detached commit, it started on, so `scan --execute` can run the linter
@@ -250,28 +252,44 @@
            (spit (File. repo rel) "x"))
          (is (= stub-pr-url (get-in (execute env repo) [:prs 0 :pr-url]))))))))
 
-(deftest ^{:stratum 2} test-execute-refuses-a-fix-git-does-not-commit
-  (call-with-sandbox
-   (fn [{:keys [env origin repo]}]
-     (spit (File. repo ".gitignore") "ignored.clj\n")
-     (git! env repo "add" ".gitignore")
-     (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "ignore")
-     (git! env repo "push" "--quiet" "origin" "main")
-     (spit (File. repo "ignored.clj") original-content)
-     (let [commits   #(:out (git! env repo "rev-list" "--all" "--count"))
-           before    (commits)
-           violation (scanner/->violation :std/clojure "210" "Sample rule" "ignored.clj" target-line
-                                          "(or (:timeout m) 5000)" "(get m :timeout 5000)" true "Literal default")
-           result    (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
-                       (scanner/execute! (scanner/plan [violation] repo) repo))]
-       (testing "given a plan naming a file git ignores → a refusal, no commit, no push and no PR"
-         (is (= [:commit-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
-         (is (empty? (:prs result)))
-         (is (= before (commits)))
-         (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)")))))
-       (testing "given that refusal → a clean tree, the file holding its text"
-         (is (= "" (:out (git! env repo "status" "--porcelain" "--untracked-files=all"))))
-         (is (= original-content (slurp (File. repo "ignored.clj")))))))))
+(deftest ^{:stratum 2} test-execute-refuses-a-file-head-does-not-track
+  (let [seed!   (fn [env repo]
+                  (spit (File. repo ".gitignore") "ignored.clj\n")
+                  (git! env repo "add" ".gitignore")
+                  (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "ignore")
+                  (git! env repo "push" "--quiet" "origin" "main")
+                  (spit (File. repo "ignored.clj") original-content))
+        run     (fn [env repo violations]
+                  (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                    (scanner/execute! (scanner/plan violations repo) repo)))
+        reasons (fn [result] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result)))]
+    (testing "given a plan naming a file git ignores → refused before it is patched: no commit, push or PR"
+      (call-with-sandbox
+       (fn [{:keys [env origin repo]}]
+         (seed! env repo)
+         (let [commits #(:out (git! env repo "rev-list" "--all" "--count"))
+               before  (commits)
+               result  (run env repo [(sample-violation "ignored.clj")])]
+           (is (= [:not-in-head] (reasons result)))
+           (is (empty? (:prs result)))
+           (is (= before (commits)))
+           (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)"))))
+           (is (= "" (:out (git! env repo "status" "--porcelain" "--untracked-files=all"))))
+           (is (= original-content (slurp (File. repo "ignored.clj"))))))))
+    (testing "given one rule patching .gitignore so it stops ignoring ignored.clj, and ignored.clj →
+              ignored.clj is refused and keeps its text, and the PR holds .gitignore and its doc"
+      (call-with-sandbox
+       (fn [{:keys [env origin repo]}]
+         (seed! env repo)
+         (let [unignore (scanner/->violation :std/clojure "210" "Sample rule" ".gitignore" 1
+                                             "ignored.clj" "kept.clj" true "A stale plan's fix")
+               result   (run env repo [unignore (sample-violation "ignored.clj")])]
+           (is (= [:not-in-head] (reasons result)))
+           (is (= stub-pr-url (get-in result [:prs 0 :pr-url])))
+           (is (= (str ".gitignore\n" (pr-doc/pr-doc-filename "210" "Sample rule") "\n")
+                  (:out (git! env origin "diff" "--name-only" "main" (git/branch-slug "210" "Sample rule")))))
+           (is (= "" (:out (git! env repo "ls-files" "--" "ignored.clj"))))
+           (is (= original-content (slurp (File. repo "ignored.clj"))))))))))
 
 ;; Names git would read as an option (`-f`), a pattern (`*`) or pathspec
 ;; magic (`:(literal)n.clj`, which names `n.clj`), beside a file git
@@ -301,13 +319,15 @@
            (is (= (str "*\n-f\n:(literal)n.clj\n" (pr-doc/pr-doc-filename "210" "Sample rule") "\n")
                   (:out (git! env origin "diff" "--name-only" "main" (git/branch-slug "210" "Sample rule"))))))
          (is (= "notes.txt\n" (:out (git! env repo "diff" "--cached" "--name-only")))))))
-    (testing "given a rule patching -f and a file git ignores → git is not told to force it in"
+    (testing "given a rule patching -f and a file git ignores → the ignored file is refused, and -f is
+              committed as a file, not read as --force"
       (call-with-sandbox
        (fn [{:keys [env origin repo]}]
          (seed! env repo)
          (let [result (run env repo ["-f" "ignored.clj"])]
-           (is (= [:commit-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
-           (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)"))))
+           (is (= [:not-in-head] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
+           (is (= (str "-f\n" (pr-doc/pr-doc-filename "210" "Sample rule") "\n")
+                  (:out (git! env origin "diff" "--name-only" "main" (git/branch-slug "210" "Sample rule")))))
            (is (= "" (:out (git! env repo "ls-files" "--" "ignored.clj"))))))))))
 
 (deftest ^{:stratum 2} test-execute-refuses-a-pr-doc-path-head-does-not-track

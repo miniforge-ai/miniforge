@@ -77,9 +77,9 @@
           (is (not (str/starts-with? file "."))))))))
 
 (defn- ^{:stratum 0} run-execute
-  "Run `execute!` over `tasks` with the date fixed, the tree clean, each
-   file write recorded as `[:write <file>]`, and git and gh recorded rather
-   than run. `stubs`, vars to fns, replace more. Returns
+  "Run `execute!` over `tasks` with the date fixed, the tree clean, HEAD
+   taken to track every file, each file write recorded as
+   `[:write <file>]`, and git and gh recorded rather than run. `stubs`, vars to fns, replace more. Returns
    `{:result <execute! result> :calls [[<arg> ...] ...]}`."
   ([repo tasks] (run-execute repo tasks {}))
   ([repo tasks stubs]
@@ -88,6 +88,7 @@
                              #'git/clean-tree?           (constantly true)
                              #'git/reset-to-origin-main! (constantly true)
                              #'git/create-rule-branch!   (constantly true)
+                             #'git/in-head?              (constantly true)
                              #'git/start-ref             (fn [_] [:branch "main"])
                              #'git/return-to!            (fn [& _] true)
                              #'git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})

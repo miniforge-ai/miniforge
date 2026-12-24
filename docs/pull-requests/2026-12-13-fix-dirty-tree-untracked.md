@@ -39,7 +39,10 @@ only when the run created it.
 
 A plan from the scan itself does not name untracked files. Content-scan rules read the files
 `repo-index/build-index` lists from `git ls-tree -r HEAD`, and the exceptions-as-data walk is never
-auto-fixable.
+auto-fixable. A stale plan still can, and an ignored file passes the clean check: when the same rule
+patched `.gitignore` so it stopped ignoring that file, `git add` took the file, the PR pushed it, and the
+return to the start branch deleted it. Now a planned file HEAD does not track is refused before it is
+read.
 
 The run now reads the files it writes back exactly. Before, a file whose bytes are not UTF-8 was read
 with each bad byte replaced, and the patch, or a restore after a failed commit, wrote the replacements
@@ -51,9 +54,10 @@ an ignored path lets past the clean-tree check, made the run wait forever on the
 `doc-before`'s read in this PR, and at the doc write on `main`. Such a path is now refused before any
 open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two Copilot findings from
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for three Copilot findings from
 merge-gate reviews: on 2bbf73a41, the files execute writes back were read with a lenient UTF-8 decode;
-on 7c0f241a9, a FIFO at the PR doc path hung the run. It also fixes a delete guard that 741647009, in
+on 7c0f241a9, a FIFO at the PR doc path hung the run; on 635eff9f9, an ignored file a stale plan named
+was committed and then deleted. It also fixes a delete guard that 741647009, in
 this PR, added and that a fresh review found to fail open on a stat error, and `patch-file!`'s own read,
 which the merge-gate review of a0578efe7 found still lenient. Each fix changes the restore paths this PR
 adds and cannot land apart from them.
@@ -106,7 +110,10 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    or doc not restored, or `:index-left`, adds the `rollback-refusal` on which `execute!` stops
    (`halts?`). When git does not check out origin/main or the rule's branch, `checkout-refusal` is the
    rule's only refusal and nothing is patched; `:reset-failed`, for origin/main, ends the run too. The
-   `dirty-refusal` and `execute!` docstrings name untracked files.
+   `dirty-refusal` and `execute!` docstrings name untracked files. `patch-tasks!` refuses a planned file
+   HEAD does not track (`git/in-head?`) before reading it, with a `:conflict` of
+   `{:reason :not-in-head}`, built in place: a helper would add a fourth layer to `execute.clj`. The test harnesses that
+   record git calls take HEAD to track every file.
 3. `symlink.clj`: `read-exact-in-repo` is new. It reads as `read-in-repo` does, through no link, but
    with a UTF-8 decoder that reports malformed or unmappable bytes, which give a `:fault` with
    `{:reason :not-utf8}` (`io-anomaly`, `not-utf8-fault`).
@@ -127,7 +134,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 5. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
    `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
    `:execute/rollback-failed` names no single cause, since a failed commit gives it too.
-   `:execute/checkout-failed`, `:file/not-utf8` and `:file/not-regular` are new.
+   `:execute/checkout-failed`, `:execute/untracked-refused`, `:file/not-utf8` and `:file/not-regular`
+   are new. `:execute/commit-failed` gives an index lock, not an ignored file, as its example.
 
 ## Behavior Changes
 
@@ -152,12 +160,16 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    `:not-regular` refusal, and no file is patched. Before, a FIFO there made the run wait forever on the
    rule branch, and a directory was an `:io-error` refusal. Any other read or write of such a path, the
    scan's included, is a `:not-regular` refusal, and the path is not opened.
+9. A planned file HEAD does not track, such as one git ignores, is a `:not-in-head` refusal and is not
+   patched; the rule's other files are fixed and its PR opens. On `main`, `git add` refused an ignored
+   file unless the same rule's `.gitignore` patch stopped ignoring it; then the file was committed,
+   pushed in the PR, and deleted from the tree by the return to the start branch.
 
 ## Known Limits
 
-1. Ignored files do not appear in `git status`. A plan naming an ignored file patches it, but `git add`
-   refuses ignored paths, so the rule's commit fails and is undone: nothing from that rule is committed,
-   where before its other files were. A plan from the scan names only tracked files.
+1. Ignored files do not appear in `git status`, so the clean check does not see them. A plan naming
+   one is refused at that file (`:not-in-head`), so a plan cannot fix a file HEAD does not track. A plan
+   from the scan names only tracked files.
 2. Untracked files under `.miniforge/` and `docs/compliance/` are not checked. Neither directory holds a
    file the scan fixes, and the run writes no PR doc there.
 3. The scan and the semantic judge read a file that is not UTF-8 with each bad byte replaced, so a
@@ -181,9 +193,13 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    4. A staged `notes.txt`, with `clean-tree?` stubbed to pass it: the PR opens, and no commit holds
       `notes.txt`.
    5. Only the plan phase's report and work spec are untracked: the fix runs and opens its PR.
-3. `execute_repo_config_test.clj`, `test-execute-refuses-a-fix-git-does-not-commit`: a plan naming a
-   file `.gitignore` lists ends with one `:commit-failed` refusal, no PR, no new commit, no branch on
-   the origin, a clean `git status --untracked-files=all`, and the file's text back.
+3. `execute_repo_config_test.clj`, `test-execute-refuses-a-file-head-does-not-track`, on a real
+   repository whose `.gitignore` lists `ignored.clj`:
+   1. A plan naming `ignored.clj` ends with one `:not-in-head` refusal, no PR, no new commit, no branch
+      on the origin, a clean `git status --untracked-files=all`, and the file's text unchanged.
+   2. One rule patching `.gitignore` so it no longer lists `ignored.clj`, and `ignored.clj`: one
+      `:not-in-head` refusal, and the PR opens with `.gitignore` and its doc only. `ignored.clj` stays
+      untracked and keeps its text.
 4. `pr_doc_refusal_test.clj`, `a-fix-git-does-not-commit-is-undone-test`, with git stubbed so `git add`
    fails: both rules' files are put back, their PR docs deleted, nothing pushed, and each rule refused.
    With the restore refused too, the run ends after the first rule with a `:rollback-failed` refusal.
@@ -198,8 +214,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    1. With `notes.txt` staged and `clean-tree?` stubbed to pass it, a rule patching `-f`, `*` and
       `:(literal)n.clj` opens its PR, whose branch changes those three and the PR doc only, and
       afterwards only `notes.txt` is staged.
-   2. A rule patching `-f` and `ignored.clj` is refused as `:commit-failed`, pushes nothing, and
-      leaves `ignored.clj` untracked.
+   2. A rule patching `-f` and `ignored.clj` refuses `ignored.clj` as `:not-in-head` and opens its PR
+      with `-f` and the PR doc, so `-f` was staged as a file, not read as `--force`. `ignored.clj` stays
+      untracked.
    `a-fix-git-does-not-commit-is-undone-test`'s git stub, and `execute-refuses-linked-files-test` in
    `symlink_test.clj` where it finds the `add` call, look for the subcommand after the new global
    option.
@@ -252,8 +269,8 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
 and `scan-execute-test`, and the semantic analyzer's `judge-test`: 229 tests, 1011 assertions, 0 failures, 0 errors.
 
-After `patch-file!`'s read was made exact, the `compliance-scanner` suite under Babashka: 175 tests, 647
-assertions, 0 failures, 0 errors.
+After `patch-file!`'s read was made exact and planned files HEAD does not track were refused, the
+`compliance-scanner` suite under Babashka: 175 tests, 652 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
@@ -300,6 +317,8 @@ Each mutant was applied in memory and `pr-doc-refusal-test`, `execute-repo-confi
 38. U8, only the doc's own directory is checked for a file: 1 failure.
 39. U9, `patch-file!` reads leniently, run under Babashka on disk: 2 failures in `pr-doc-refusal-test`, 4 in
     `symlink-test`.
+40. H1, no HEAD check on a planned file, run under Babashka on disk: 4 failures and 2 errors in
+    `execute-repo-config-test`.
 
 ## Deployment Plan
 

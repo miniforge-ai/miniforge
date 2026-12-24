@@ -45,14 +45,22 @@
    `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]}`; a
    refused file was not patched. :violations holds only the violations that
    changed the file, and a file none of them changed is left out, so a
-   skipped violation is not counted as fixed. :original is the file's text
-   before the patch, for `restore-patched!`, read exactly: a file whose
-   bytes are not UTF-8 is refused, not patched."
+   skipped violation is not counted as fixed. A file HEAD does not track,
+   after a clean tree one git ignores, is refused before it is read, with
+   a `:conflict` of reason :not-in-head: its fix could be committed only
+   with the file, as when the same rule's patch to `.gitignore` stops
+   ignoring it, which pushes the file and deletes it from the tree when
+   the run goes back to its start. :original is the file's text before the
+   patch, for `restore-patched!`, read exactly: a file whose bytes are not
+   UTF-8 is refused, not patched."
   [repo-path tasks]
   (reduce (fn [acc task]
             (let [file   (get task :task/file)
                   viols  (filterv :auto-fixable? (get task :task/violations))
-                  before (symlink/read-exact-in-repo repo-path file)
+                  before (if (git/in-head? repo-path file)
+                           (symlink/read-exact-in-repo repo-path file)
+                           (anomaly/anomaly :conflict (msg/t :execute/untracked-refused {:file file})
+                                            {:file file :reason :not-in-head}))
                   result (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))]
               (cond
                 (anomaly/anomaly? result) (update acc :refused conj result)
@@ -155,7 +163,8 @@
 
 (defn- ^{:stratum 0} commit-refusal
   "The `:fault` anomaly for rule `rule-id`, whose fix git did not commit,
-   as when a patched file is one git ignores: no push or PR is made."
+   as when another git process holds the index lock: no push or PR is
+   made."
   [rule-id pr-doc-path]
   (anomaly/anomaly :fault (msg/t :execute/commit-failed {:rule rule-id})
                    {:file pr-doc-path :reason :commit-failed :rule/id rule-id}))
@@ -253,8 +262,8 @@
    is not a regular file, such as a FIFO, is there, or when it holds a file
    that cannot be read or one HEAD does not track (`doc-exists-refusal`),
    its anomaly joins :files-refused and no file is patched. When the write itself fails after
-   patching, or git does not commit the fix (`commit-rule!`), as for a
-   patched file git ignores, its anomaly joins :files-refused and each
+   patching, or git does not commit the fix (`commit-rule!`), its anomaly
+   joins :files-refused and each
    patched file is restored (`restore-patched!`), and after a failed write
    or commit the PR doc path too (`restore-doc!`, from `doc-before`): a
    write can fail part way, after truncating the doc. A file not
