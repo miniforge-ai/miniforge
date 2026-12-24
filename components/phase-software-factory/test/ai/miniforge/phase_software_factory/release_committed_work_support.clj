@@ -16,10 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.release-committed-work-support
-  "The git fixtures `release-committed-work-test` uses: a git run with a
-   fixed identity, and a task branch whose commit sits past its base.
-   Split out of that test (rule 210 layer budget); the definitions moved
-   unchanged."
+  "The git fixtures `release-committed-work-test` and
+   `release-checking-commits-test` use: a git run with a fixed identity, a
+   commit of one file, and a task branch whose commit sits past its base.
+   Split out of `release-committed-work-test` (rule 210 layer budget); the
+   definitions moved unchanged."
   (:require
    [clojure.test :refer [is]]
    [clojure.java.io :as io]

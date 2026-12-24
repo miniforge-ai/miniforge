@@ -41,8 +41,8 @@
     (spit file content)
     (support/git! dir "add" "--" path)
     (support/git! dir "commit" "-q" "-m"
-                    (boundary-commit/with-phase-trailers
-                      (str (name (last phases)) " phase completed") phases))))
+                  (boundary-commit/with-phase-trailers
+                    (str (name (last phases)) " phase completed") phases))))
 
 (defn ^{:stratum 0} shell-execute
   "Capsule executor stub that runs each command under `sh -c` in its workdir."

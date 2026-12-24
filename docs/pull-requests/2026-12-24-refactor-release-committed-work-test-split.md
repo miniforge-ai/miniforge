@@ -29,9 +29,10 @@ A change to this test file cannot be committed until the file fits the layer bud
 1. New `release-committed-work-support`, holding `git!` (layer 0), `commit-file!` (1) and `with-task-branch` (2),
    moved unchanged.
 2. `release-committed-work-test` drops the three and refers `git!` and `with-task-branch` from the support
-   namespace, so the tests that call them are unchanged. With `with-task-branch` outside the file, its tests drop
-   from layer 3 to layer 1. The stratum autofix relabels them and regroups the file's tests by layer, which
-   reorders them.
+   namespace, so the tests that call them are unchanged. The tests that use `with-task-branch` drop from layer 3:
+   to layer 1, or to layer 0 for the two that use no other helper of the file. The stratum autofix relabels them
+   and `failing-diff` (0 to 1: it uses `some-sha`), then regroups the file's definitions by layer, which reorders
+   them.
 3. `release-checking-commits-test` used `git!` and `commit-file!` from `release-committed-work-test` (alias
    `committed`). It now calls them through the support namespace (alias `support`). It keeps `committed` for the
    other helpers it uses. The autofix lowers that file's labels by one layer for `with-base-repo`,
@@ -46,20 +47,24 @@ None. Every test runs the same code with the same assertions.
 
 1. `release-checking-commits-test` still requires a test namespace (`release-committed-work-test`) for its other
    helpers, as before.
+2. A failed `is` inside `git!` or `with-task-branch` now reports `release_committed_work_support.clj` as its
+   file.
 
 ## Testing Plan
 
 ### Checks
 
-1. A script compared each top-level form with the original, ignoring stratum tags: all 28 match across the test
-   and the support namespace, with none added or missing.
+1. A script compared each top-level form with the original, ignoring stratum tags and the alias change: all 28
+   of the committed-work test and all 14 of the checking-commits test match, with none missing. The only added
+   form is the support namespace's empty Rich Comment block. A fresh reviewer's own comparison agreed.
 2. `bb lint:stratum-files` passes for the three files; `clj-kondo` reports no errors or warnings.
 3. On the JVM, the 7 `release*-test` namespaces of `phase-software-factory`: 83 tests, 411 assertions,
    0 failures. Main gives the same counts.
 
 ## Size
 
-`bb pr-budget`: 265/600. The largest commit, the move, is 179 lines; most of that is the autofix's regrouping.
+`bb pr-budget`: 270/600. The largest commit, the committed-work test's, is 179 lines; most of that is the
+autofix's regrouping.
 
 ## Deployment Plan
 
