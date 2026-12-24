@@ -28,7 +28,8 @@
    call it, when that differs. `:registry/connect-timeout-ms` and
    `:registry/answer-timeout-ms` replace the waits that
    config/registry-gateway/gateway.edn gives; an answer's body must arrive
-   within the answer timeout too. It speaks plain HTTP, so a client on
+   within the answer timeout too. `:gateway/max-requests` replaces the
+   number it serves at once; it closes a connection past that unanswered. It speaks plain HTTP, so a client on
    another machine needs TLS in front of it."
   [options]
   (core/start! options #(Instant/now)))

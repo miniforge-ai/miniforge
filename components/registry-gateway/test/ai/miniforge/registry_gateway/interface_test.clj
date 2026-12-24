@@ -40,6 +40,9 @@
                            ["no registry" {}]
                            ["a registry with no scheme" {:registry/url "127.0.0.1:5000"}]
                            ["a timeout that is not a count" {:registry/url "http://127.0.0.1:5000" :registry/answer-timeout-ms 0}]
+                           ["no request taken at once" {:registry/url "http://127.0.0.1:5000" :gateway/max-requests 0}]
+                           ["more requests at once than a thread pool counts"
+                            {:registry/url "http://127.0.0.1:5000" :gateway/max-requests (inc Integer/MAX_VALUE)}]
                            ["a port no host has" {:registry/url "http://127.0.0.1:5000" :gateway/port 70000}]
                            ["a registry host with a space in it" {:registry/url "http://host name"}]
                            ["a registry port that is not a number" {:registry/url "http://registry:bad"}]

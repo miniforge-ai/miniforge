@@ -38,9 +38,10 @@
   #"\A[\t\x20-\x7E\x80-\xFF]*\z")
 
 (def ^{:private true :stratum 0} defaults
-  "The timeouts a gateway uses unless its options give others. The answer
-   timeout counts the upload of a request's body, and apart from it the
-   download of an answer's, so it allows for a large layer."
+  "The timeouts and the request limit a gateway uses unless its options
+   give others. The answer timeout counts the upload of a request's body,
+   and apart from it the download of an answer's, so it allows for a large
+   layer."
   (delay (edn/read-string (slurp (io/resource "config/registry-gateway/gateway.edn")))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -52,6 +53,7 @@
    [:registry/authorization {:optional true} [:re {:error/message "must be a header value: tabs and visible characters, no line break"} header-value]]
    [:registry/connect-timeout-ms pos-int?]
    [:registry/answer-timeout-ms pos-int?]
+   [:gateway/max-requests [:int {:min 1 :max Integer/MAX_VALUE}]]
    [:gateway/address {:optional true} :string]
    [:gateway/port {:optional true} [:int {:min 0 :max 65535}]]
    [:gateway/host {:optional true} :string]])

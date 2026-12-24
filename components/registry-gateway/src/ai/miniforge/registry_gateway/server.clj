@@ -10,13 +10,17 @@
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
    [java.net InetSocketAddress URI]
    [java.nio.charset StandardCharsets]
-   [java.util.concurrent ExecutorService Executors]))
+   [java.util.concurrent ExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} default-backlog
   "Tells the server to let the system choose how many connections may wait."
   0)
+
+(def ^{:private true :stratum 0} idle-seconds
+  "How long a worker with no request waits for one before it ends."
+  60)
 
 (defn- ^{:stratum 0} stop-serving!
   [^HttpServer server ^ExecutorService executor]
@@ -44,6 +48,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} workers
+  "At most `most` daemon platform threads, one per request. Past that the
+   executor refuses a request, and the server then closes its connection
+   unread."
+  ^ExecutorService [most]
+  (ThreadPoolExecutor. 0 (int most) (long idle-seconds) TimeUnit/SECONDS (SynchronousQueue.)
+                       (.factory (.daemon (Thread/ofPlatform) true))))
+
 (defn- ^{:stratum 1} answer!
   "Answer `exchange`, then close its connection, so a client cannot pile up
    answers it does not read. An answer the gateway gives itself is sent
@@ -67,10 +79,12 @@
    a function that stops serving. Throws when it cannot bind. Each request
    gets a daemon platform thread: on JDK 21 a virtual thread blocked in the
    server's synchronized streams holds its carrier, so a few stuck clients
-   would stall every other request."
-  [address port context]
+   would stall every other request. At most `max-requests` are served at
+   once, so clients that hold requests open cannot use up the machine's
+   threads; a connection past that is closed unanswered."
+  [address port max-requests context]
   (let [server (HttpServer/create (InetSocketAddress. ^String address (int port)) default-backlog)
-        ^ExecutorService executor (Executors/newCachedThreadPool (.factory (.daemon (Thread/ofPlatform) true)))]
+        executor (workers max-requests)]
     (doto server
       (.createContext "/" (reify HttpHandler (handle [_ exchange] (answer! context exchange))))
       (.setExecutor executor)

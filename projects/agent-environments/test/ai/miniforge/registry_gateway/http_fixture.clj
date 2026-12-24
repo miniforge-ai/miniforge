@@ -34,6 +34,11 @@
     (bytes? content) (HttpRequest$BodyPublishers/ofByteArray content)
     :else (HttpRequest$BodyPublishers/ofInputStream (reify Supplier (get [_] content)))))
 
+(defn ^{:stratum 0} authorization
+  "The header value a client sends `credential` in."
+  [{:credential/keys [username secret]}]
+  (str "Basic " (.encodeToString (Base64/getEncoder) (.getBytes (str username ":" secret) "UTF-8"))))
+
 (defn ^{:stratum 0} outcome
   [^HttpResponse answer]
   (let [status (.statusCode answer)]
@@ -48,10 +53,9 @@
   "The answer, with its body as bytes, to a request to `uri`. `content` is
    bytes, or an InputStream, whose length the request does not state.
    `headers` are pairs."
-  ^HttpResponse [{:credential/keys [username secret]} method uri & [content headers]]
-  (let [login (.encodeToString (Base64/getEncoder) (.getBytes (str username ":" secret) "UTF-8"))
-        builder (.method (HttpRequest/newBuilder (URI/create uri)) method (publisher content))]
-    (doseq [[header value] (conj (vec headers) ["Authorization" (str "Basic " login)])]
+  ^HttpResponse [credential method uri & [content headers]]
+  (let [builder (.method (HttpRequest/newBuilder (URI/create uri)) method (publisher content))]
+    (doseq [[header value] (conj (vec headers) ["Authorization" (authorization credential)])]
       (.header builder header value))
     (with-open [client (HttpClient/newHttpClient)]
       (.send client (.build builder) (HttpResponse$BodyHandlers/ofByteArray)))))
