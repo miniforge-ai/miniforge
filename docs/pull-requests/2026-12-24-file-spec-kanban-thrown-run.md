@@ -1,0 +1,33 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# chore(work): file the thrown-run spec under work/done
+
+**Branch:** `chore/file-spec-kanban-thrown-run`
+
+## Overview
+
+`work/spec-kanban-thrown-run.spec.edn` is done: dogfood run 8 implemented
+it, and the change merged as #3293 after review. This PR moves the spec to
+`work/done/`, as the run's own kanban move did in the checkout it ran in,
+so the spec is no longer listed as outstanding work.
+
+## Changes in Detail
+
+1. `work/spec-kanban-thrown-run.spec.edn` moves to
+   `work/done/spec-kanban-thrown-run.spec.edn`, unchanged.
+
+## Testing Plan
+
+1. The file's content is byte-identical to main's copy.
+
+## Deployment Plan
+
+None.
+
+## Related Issues/PRs
+
+1. #3293, which implemented the spec.
