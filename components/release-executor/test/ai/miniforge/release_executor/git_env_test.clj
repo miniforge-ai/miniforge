@@ -115,8 +115,10 @@
         (testing "a branch name starting with '-', which git would take, is refused"
           (is (not (:success? (git/push-commit! worktree fix "-x" nil nil))))
           (is (str/blank? (git! remote "for-each-ref" "refs/heads/-x"))))
-        (testing "a push that is not a fast-forward is rejected"
-          (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
+        (testing "a push that is not a fast-forward is rejected, with no graft hint in the error"
+          (let [rejected (git/push-commit! worktree init "fix/x" nil nil)]
+            (is (not (:success? rejected)))
+            (is (not (str/includes? (str (:error rejected)) "graft")))))
         (is (= fix (git! remote "rev-parse" "fix/x")))
         (testing "with push.followTags set, an annotated tag on the pushed history is not sent"
           (git! worktree "config" "push.followTags" "true")
@@ -132,6 +134,81 @@
           (let [after (commit! "after\n")]
             (is (:success? (git/push-commit! worktree after "fix/x" nil nil)))
             (is (= after (git! remote "rev-parse" "fix/x")))))
+        (testing "a pre-push hook in the hooks directory does not run, as the push passes --no-verify"
+          (let [marker  (str (fs/path base "pre-push-ran"))
+                hook    (fs/path worktree ".git" "hooks" "pre-push")
+                checked (commit! "no-verify\n")]
+            (fs/create-dirs (fs/parent hook))
+            (spit (str hook) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+            (fs/set-posix-file-permissions hook "rwx------")
+            (is (:success? (git/push-commit! worktree checked "fix/x" nil nil)))
+            (is (not (fs/exists? marker)))
+            (fs/delete hook)))
+        (testing "a hook the repository's config defines, on reference-transaction: the push is refused, naming it, and the hook never runs"
+          (let [marker (str (fs/path base "config-hook-ran"))
+                pushed (git! remote "rev-parse" "fix/x")
+                held   (commit! "held\n")]
+            (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
+            (git! worktree "config" "hook.marker.event" "reference-transaction")
+            (let [refused (git/push-commit! worktree held "fix/x" nil nil)]
+              (is (not (:success? refused)))
+              (is (str/includes? (str (:error refused)) "hook.marker.command")))
+            (is (not (fs/exists? marker)))
+            (is (= pushed (git! remote "rev-parse" "fix/x")))
+            (git! worktree "config" "--remove-section" "hook.marker")
+            (testing "one set on the command line, outside the repository's config, does not stop the push"
+              (is (:success? (git/push-commit! worktree held "fix/x" nil ["-c" "hook.cl.command=true"]))))
+            (testing "one in the worktree's own config is refused too"
+              (git! worktree "config" "extensions.worktreeConfig" "true")
+              (git! worktree "config" "--worktree" "hook.wt.command" (str "touch '" marker "'"))
+              (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) "hook.wt.command"))
+              (git! worktree "config" "--worktree" "--remove-section" "hook.wt")
+              (git! worktree "config" "--unset" "extensions.worktreeConfig"))
+            (testing "one in a file the repository's config includes is refused too"
+              (let [included (str (fs/path base "hooks.cfg"))]
+                (spit included (str "[hook \"inc\"]\n\tcommand = touch '" marker "'\n"))
+                (git! worktree "config" "include.path" included)
+                (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) "hook.inc.command"))
+                (git! worktree "config" "--unset" "include.path")))
+            (testing "a hook with no name (`hook.command`, `hook.event`) is refused too"
+              (git! worktree "config" "hook.command" (str "touch '" marker "'"))
+              (git! worktree "config" "hook.event" "reference-transaction")
+              (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) "hook.command"))
+              (git! worktree "config" "--unset" "hook.command")
+              (git! worktree "config" "--unset" "hook.event"))
+            (testing "an enabled key alone, which can turn back on a hook another config defines, is refused too"
+              (git! worktree "config" "hook.en.enabled" "true")
+              (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) "hook.en.enabled"))
+              (git! worktree "config" "--remove-section" "hook.en"))
+            (testing "an event key alone, whose command another config could define, is refused too"
+              (git! worktree "config" "hook.ev.event" "reference-transaction")
+              (let [error (str (:error (git/push-commit! worktree held "fix/x" nil nil)))]
+                (is (str/includes? error "hook.ev.event"))
+                (is (str/includes? error "config sets hook keys")))
+              (git! worktree "config" "--remove-section" "hook.ev"))
+            (testing "a config git cannot list stops the push"
+              (let [run git/exec!
+                    refusal "fake config error"
+                    failing (fn [dir args]
+                              (if (some #{"config"} args)
+                                {:success? false :error refusal}
+                                (run dir args)))]
+                (with-redefs [git/exec! failing]
+                  (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) refusal)))))
+            (is (not (fs/exists? marker)))))
+        (testing "with push.gpgSign set and a remote that offers signed pushes, the push runs no signing program"
+          (let [marker (str (fs/path base "push-signer-ran"))
+                signer (str (fs/path base "signer"))
+                signed (commit! "signed\n")]
+            (spit signer (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+            (fs/set-posix-file-permissions signer "rwx------")
+            (git! remote "config" "receive.certNonceSeed" "fake-seed")
+            (doseq [[k v] {"push.gpgSign" "true" "gpg.format" "openpgp" "gpg.program" signer}]
+              (git! worktree "config" k v))
+            (is (:success? (git/push-commit! worktree signed "fix/x" nil nil)))
+            (is (= signed (git! remote "rev-parse" "fix/x")))
+            (is (not (fs/exists? marker)))
+            (git! worktree "config" "--unset" "push.gpgSign")))
         (testing "a replace ref that turns the commit's id into a tag on another commit does not change what is pushed"
           (let [replaced (commit! "replaced\n")
                 parent (str replaced "~1")
