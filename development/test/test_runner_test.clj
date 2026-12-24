@@ -80,6 +80,10 @@
           "ai.miniforge.workflow.kernel-loader-integration-test"]
          (sut/discovered-project-tests "miniforge-core"))))
 
+(deftest ^{:stratum 0} discovers-qualification-project-test-test
+  (is (= ["ai.miniforge.hosting-target.local-target-integration-test"]
+         (sut/discovered-project-tests "qualification"))))
+
 (deftest ^{:stratum 0} external-tests-are-skipped-by-default-test
   (testing "the skip form drops :test from ^:external vars only"
     (let [test-ns (create-ns 'test-runner-test.external-fixture)

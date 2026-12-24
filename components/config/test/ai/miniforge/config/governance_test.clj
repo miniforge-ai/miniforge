@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.config.governance-test
   (:require
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.governance :as gov]))
 
@@ -86,6 +88,14 @@
   (testing "tier-2 has constraints"
     (let [cfg (gov/load-governance-config :tiers {:skip-digest? true})]
       (is (= :medium (get-in cfg [:tier-2 :constraints :max-risk-level]))))))
+
+(deftest ^{:stratum 0} load-governance-config-policy-judge-test
+  (testing "the shipped policy judge scope is :edited-lines, whatever the host's config says"
+    (is (= :edited-lines
+           (:policy-judge/finding-scope (edn/read-string (slurp (io/resource "config/governance/policy-judge.edn"))))))
+    (with-redefs [gov/load-user-overrides (constantly nil)]
+      (is (= :edited-lines
+             (:policy-judge/finding-scope (gov/load-governance-config :policy-judge {:profile :default})))))))
 
 (deftest ^{:stratum 0} load-governance-config-knowledge-safety-test
   (testing "loads knowledge-safety config with compiled injection patterns"

@@ -27,8 +27,7 @@
    [ai.miniforge.agent.capsule-session-support :as support]
    [ai.miniforge.dag-executor.result :as result])
   (:import
-   [java.nio.file Files]
-   [java.nio.file.attribute PosixFilePermissions]))
+   [java.nio.file CopyOption Files]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -301,16 +300,24 @@
   (testing "a role file in a .miniforge/ that cannot be searched is not the session's"
     ;; `test ! -e` also succeeds when it cannot search the directory. Read
     ;; as missing, an earlier session's implement.edn would count as
-    ;; written once the session restored the permission.
+    ;; written once the directory could be searched again. A .miniforge
+    ;; that is a plain file cannot be searched by any user, root included,
+    ;; so the session body puts the earlier session's directory in its
+    ;; place.
     (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-noexec-" (random-uuid))
           roles     (io/file dir ".miniforge")
+          parked    (io/file (str dir "-earlier") ".miniforge")
           implement (io/file roles "implement.edn")
-          set-mode! #(Files/setPosixFilePermissions (.toPath roles) (PosixFilePermissions/fromString %))]
-      (.mkdirs roles)
-      (spit implement "{:code/summary \"an earlier session's\" :code/files []}")
-      (set-mode! "rw-------")
+          unpark!   (fn [& _]
+                      (io/delete-file roles)
+                      (Files/move (.toPath parked) (.toPath roles) (make-array CopyOption 0))
+                      :ok)]
+      (.mkdirs parked)
+      (.mkdirs (io/file dir))
+      (spit (io/file parked "implement.edn") "{:code/summary \"an earlier session's\" :code/files []}")
+      (spit roles "")
       (try
-        (is (not (.exists implement)) "precondition: the test does not run as root")
+        (is (not (.exists implement)) "File.exists reads the role file as missing")
         (let [session {:workdir           dir
                        :explicit-workdir? true
                        :capsule?          true
@@ -321,17 +328,18 @@
               err    (java.io.StringWriter.)
               result (binding [*err* err]
                        (run-session* session
-                                     (fn [& _] (set-mode! "rwx------") :ok)
+                                     unpark!
                                      session/read-capsule-session-outputs
                                      (constantly nil)
                                      :capsule))]
+          (is (.exists implement) "the session body put the earlier session's file in place")
           (is (not (contains? (:worktree-artifacts result) :implement))
               "without a baseline, the unchanged file is not the session's output")
           (is (str/includes? (str err) "WARN: could not read role file")
               "the failed read is logged"))
         (finally
-          (set-mode! "rwx------")
-          (delete-dir! dir))))))
+          (delete-dir! dir)
+          (delete-dir! (.getParent parked)))))))
 
 (deftest ^{:stratum 1} shell-commands-quote-paths-with-spaces-test
   (testing "lifecycle commands single-quote workdir paths containing spaces"

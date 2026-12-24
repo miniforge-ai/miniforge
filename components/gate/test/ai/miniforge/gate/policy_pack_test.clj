@@ -265,6 +265,50 @@
       (is (not (:passed? result)))
       (is (= 2 (count (:errors result))) "both rules block"))))
 
+(deftest ^{:stratum 1} interrupted-judge-is-not-asked-again-test
+  (testing "given a judge interrupted while judging for two acting rules → one call, and both rules block"
+    (let [calls       (atom 0)
+          interrupted (fn [_client _request]
+                        (swap! calls inc)
+                        (throw (InterruptedException. "process wait interrupted")))
+          ctx         (assoc (ctx-with
+                              [(pack (semantic-rule :id :test/sem-a :phases #{:verify})
+                                     (semantic-rule :id :test/sem-b :phases #{:verify}))])
+                             :llm-backend ::client
+                             :complete-fn interrupted)
+          result      (sut/check-policy-verify dirty-code-artifact ctx)]
+      (is (= 1 @calls) "the second rule reports the interrupted batch instead of calling the judge again")
+      (is (not (:passed? result)))
+      (is (= 2 (count (:errors result))) "both rules block"))))
+
+(deftest ^{:stratum 1} unchanged-file-keeps-its-verdict-test
+  (let [judge-fails-after (fn [clean-answers]
+                            (let [asked (atom 0)]
+                              (fn [_client _request]
+                                {:content (if (< clean-answers (swap! asked inc))
+                                            "[{:line 1 :message \"found this time\"}]"
+                                            "[]")})))
+        codes   (fn [result] (mapv :code (:errors result)))
+        run-ctx (fn [complete-fn & {:as extra}]
+                  (merge (ctx-with [(pack (semantic-rule)
+                                          (semantic-rule :id :test/review-only :phases #{:review}))])
+                         {:llm-backend ::client :complete-fn complete-fn} extra))
+        edited  (assoc-in dirty-code-artifact [:code/files 0 :content] "(def x 2)")]
+    (testing "given a file the judge passed → a later round passes it too, and the review phase
+              judges it only by the rule verify does not have"
+      (let [ctx (run-ctx (judge-fails-after 1) :execution/judge-verdicts (atom {}))]
+        (is (= [[] [] [:test/review-only]]
+               (mapv codes [(sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-review dirty-code-artifact ctx)])))
+        (is (= [:test/semantic] (codes (sut/check-policy-verify edited ctx)))
+            "an edited file is judged again")))
+    (testing "given a context with nowhere to keep verdicts → every check asks the judge"
+      (let [ctx (run-ctx (judge-fails-after 1))]
+        (is (= [[] [:test/semantic]]
+               (mapv codes [(sut/check-policy-verify dirty-code-artifact ctx)
+                            (sut/check-policy-verify dirty-code-artifact ctx)])))))))
+
 ;------------------------------------------------------------------------------ Phase scoping
 (deftest ^{:stratum 1} phase-scoping-test
   (testing "a rule targeting only :review does NOT fire in verify, but DOES in review"

@@ -195,13 +195,16 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: `run-conformance` (`ledger-store` interface) checks any
-   `LedgerStore`. Writers race for one revision, and one must win. The
-   adapter's owner supplies how to reopen a store, cut it off from its
-   storage, and write as another identity. Without those, their checks are
-   unrun, so the memory ledger cannot qualify a target. The `ArtifactStore`
-   and publication fixtures are planned, publication's after its port. An
-   object-store adapter then qualifies by passing them.
+5. Conformance: two fixtures check an adapter. `run-conformance`
+   (`ledger-store` interface) checks any `LedgerStore`: writers race for
+   one revision, and one must win. `run-publication-conformance`
+   (`artifact` interface) checks any `PublicationStorage`: callers race to
+   store one record, and one must win. The adapter's owner supplies how to
+   reopen a store, cut it off from its storage, and write as another
+   identity. Without those, their checks are unrun, so the memory ledger
+   and the in-memory publication fake cannot qualify a target. The
+   `ArtifactStore` fixture is planned. An object-store adapter then
+   qualifies by passing them.
 
 ### 4. Key custody
 
@@ -268,22 +271,34 @@ Where miniforge sends the events it must keep outside its own process.
 
 ## Conformance suite
 
-1. One command runs every need's fixture against a target named by
-   configuration: an EDN file naming the adapter and settings for each
-   need.
-2. Fixtures run their checks through the `conformance` component. The
+1. One command runs every need's fixture against one target:
+   `bb qualify hosting-target/conformance <target-file>`.
+   `resources/qualification/hosting-targets/local.edn` describes miniforge's
+   local adapters.
+2. A target file is EDN. For each need it names the function that opens the
+   target's adapter, and the settings that function takes. The function also
+   gets an empty directory of its own that lasts for the run. It returns the options
+   the need's fixture takes, such as `:make-target`. Settings say where a
+   secret is kept, never the secret. The report holds only their hash.
+3. An owner's adapters must be on the classpath. An owner who keeps them in
+   their own project runs `ai.miniforge.hosting-target.interface` from there.
+   Its arguments are the command that repeats the run, the target file last.
+4. Fixtures run their checks through the `conformance` component. The
    cluster's older fixture does not yet. Each check gets a fresh target,
    and one that throws is failed. Its result names the exception's class
    only, since the text can quote a secret.
-3. Results go through the `qualification` component (`run-gate!`), one
-   criterion per check. A check is `:status/pass`, `:status/fail`,
-   `:status/unrun` or `:status/unsupported`. Only a pass counts; a missing
-   adapter or an unrun check keeps the gate from passing.
-4. Each result records whether its adapter is a miniforge local adapter or
-   the target owner's. A run against local adapters qualifies the local
-   target only.
-5. A target missing a required grant, or granting a forbidden one, fails
-   with that need and that check named.
+5. Results go through the `qualification` component (`run-gate!`), one
+   criterion per check. A check is `:status/pass`, `:status/fail` or
+   `:status/unrun`. Only a pass counts. A need without an adapter, and a
+   check that did not run, are unrun and keep the gate from passing.
+6. A need whose fixture the suite does not run yet has one unrun criterion,
+   so no target passes before the suite covers every need. Today it runs
+   the fixtures for key custody and the audit sink.
+7. Each result names its adapter, and records whether that is a miniforge
+   local adapter or the target owner's. A run against local adapters
+   qualifies the local target only.
+8. A target missing a required grant, or granting a forbidden one, fails
+   with that need and that check named: `:key-custody/key-export-refused`.
 
 ### Owner-run cluster confinement and egress
 
@@ -367,7 +382,8 @@ configuration outside the repository and use synthetic names in public evidence.
    and the runtime's signatures made through it.
 7. Cluster refusal checks: each forbidden workload and verb, submitted
    through the provider account, is refused.
-8. The suite command and its report.
+8. The suite command and its report. Exists; each need joins it with its
+   fixture.
 
 ## Not in scope
 
