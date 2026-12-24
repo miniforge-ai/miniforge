@@ -8,15 +8,15 @@
 
 ## Overview
 
-PR 4c of 22 that replace PR #2263. Stacked on PR 4b (`fix/pr-fix-push-checked-id`, #3286), which checks the fix commit
-and pushes it by its id; until PR 4b merges, this PR's base is that branch, so its diff shows only its own part. One
-definition, `release/pinned-object-args` with `release/pinned-object-env`, turns off four git switches that change
-what an object id names, or which objects a walk from it reaches, without changing the id: replace refs, grafts, the
-commit-graph file and pack bitmaps (`.git/shallow` and alternates stay on; see Known Limits). The fix's push, the fix
-loop's reads of the commit (`fix-head`) and the commit step (`fix-stage`) all run with it, so they see one set of
-objects. The fix path's git and the task worktree's persist calls also refuse the `ext::` transport, and the fix
-path's git runs no fsmonitor hook. The fix's push is refused while the repository's own config defines a hook, which
-runs whatever `core.hooksPath` says, and runs no signing program.
+PR 4c of 23 that replace PR #2263. It follows PR 4b (`fix/pr-fix-push-checked-id`, #3286), which checks the fix commit
+and pushes it by its id; PR 4b is merged, so this PR's base is main. One definition, `release/pinned-object-args` with
+`release/pinned-object-env`, turns off four git switches that change what an object id names, or which objects a walk
+from it reaches, without changing the id: replace refs, grafts, the commit-graph file and pack bitmaps (`.git/shallow`
+and alternates stay on; see Known Limits). The fix's push, the fix loop's reads of the commit (`fix-head`) and the
+commit step (`fix-stage`) all run with it, so they see one set of objects. The fix path's git and the task worktree's
+persist calls also refuse the `ext::` transport, and the fix path's git runs no fsmonitor hook. The fix's push is
+refused while the repository's own config defines a hook, which runs whatever `core.hooksPath` says, and runs no
+signing program.
 
 Main releases on every green push, so this PR ships alone; it keeps main's exposure the same or narrows it: it only
 adds git options and refusals to calls PR 4b and main already make.
@@ -72,12 +72,17 @@ reads, and tests them as a set.
    passes no token of its own (`fix-loop/push-fix` gives nil), so that is the monitor's environment, with any
    credential the operator set in it. `release/push-commit!` lists the configuration first (`git config --list
    --show-scope --name-only -z`, includes followed) and refuses to push while the repository's own scopes, local and
-   worktree, define a hook command, event or enabled key (`release/config-hooks-failure`), a hook with no name
-   (`hook.command`) included; a hook from the user's global or system config, or the command line, does not stop it.
-   An event or enabled key alone also stops it, since the command could come from another scope, and so does a listing
-   git cannot produce. The push also passes `--no-verify`, so a pre-push hook from a hooks directory does not run when
-   a caller leaves `core.hooksPath` alone. `--no-verify` also skips a pre-push hook the user's global or system config
-   defines.
+   worktree, define a hook command, event or enabled key (`release-executor.git/config-hooks-failure`), a hook with no
+   name (`hook.command`) included; a hook from the user's global or system config, or the command line, does not stop
+   it. An event or enabled key alone also stops it, since the command could come from another scope, and so does a
+   listing git cannot produce. The listing runs through `release-executor.shell/run-bounded` with a 30-second deadline
+   (`release-executor.git/config-list-timeout-ms`): the configuration, or a file it includes, can be a FIFO no process
+   writes, and git would wait on it with no end. A listing stopped at its deadline, or interrupted, refuses the push
+   with a message that says which; an interrupt also sets the thread's interrupt flag again. Neither refusal carries
+   `:timed-out?` or `:interrupted?`, which on a push result mean the push may have reached origin (`fix-loop/push-fix`
+   reports such a push as of unknown outcome): no push has started. The push also passes `--no-verify`, so a pre-push
+   hook from a hooks directory does not run when a caller leaves `core.hooksPath` alone. `--no-verify` also skips a
+   pre-push hook the user's global or system config defines.
 6. The push passes `--no-signed`, so `push.gpgSign` set in the configuration does not run the signing program when the
    remote offers signed pushes.
 
@@ -95,32 +100,40 @@ reads, and tests them as a set.
    hook's marker file is never written and the remote is unchanged; a hook key given with `-c` (`hook.cl.command`),
    outside the repository's config, does not stop the push; a hook in the worktree's own config
    (`extensions.worktreeConfig`), in a file the config includes, a hook with no name (`hook.command` and
-   `hook.event`), an enabled key alone or an event key alone is refused, naming the key; a config listing that fails
-   (its `exec!` redefined) stops the push with the listing's error text. With `push.gpgSign=true`, a signing program
-   that writes a marker and exits 1, and a remote that offers signed pushes (`receive.certNonceSeed`), the push
-   succeeds and the marker is absent. `push-commit-sends-the-commit-s-own-tree-test`: the fix commit's real tree is
-   one the remote holds, and its commit-graph record names a tree with a credential blob: the push succeeds and the
-   remote has no such blob, while git's own push of the same commit to a second remote sends it.
+   `hook.event`), an enabled key alone or an event key alone is refused, naming the key. With `push.gpgSign=true`, a
+   signing program that writes a marker and exits 1, and a remote that offers signed pushes (`receive.certNonceSeed`),
+   the push succeeds and the marker is absent. `push-commit-sends-the-commit-s-own-tree-test`: the fix commit's real
+   tree is one the remote holds, and its commit-graph record names a tree with a credential blob: the push succeeds
+   and the remote has no such blob, while git's own push of the same commit to a second remote sends it.
+   `push-commit-refuses-a-config-it-cannot-list-test`: a config listing that fails, or cannot start (its `run-bounded`
+   redefined), stops the push with the listing's error text, and no push starts after a start failure. With
+   `include.path` naming a FIFO no process writes and a 1-second deadline, the push is refused with the deadline's
+   message and no `:timed-out?`; if it has not returned after 30 seconds the test opens the FIFO itself, so a listing
+   with no deadline fails the test instead of hanging it. An interrupt during the listing refuses the push with no
+   `:interrupted?`, starts no push, and sets the interrupt flag again. The remote branch never moves.
 3. `fix-loop-head-test/a-graft-does-not-hide-commits-test`: commits before the fix commit, hidden by a
    `.git/info/grafts` line naming the recorded head as its parent: the refusal names the hidden commits.
 4. `fix-loop-stage-test/commit-fix-reads-head-without-replace-refs-test`: a replace ref gives HEAD an empty tree and
    the index is emptied to match it: the fix is refused as `:stage-failed` and HEAD stays. On PR 4b staging reads the
-   empty tree, and the fix commit drops the files HEAD holds.
+   empty tree, and the fix commit drops the files HEAD holds. `commit-fix-runs-no-fsmonitor-the-config-names-test`:
+   with `core.fsmonitor` naming a program that writes a marker and exits 1, the fix is committed and the marker is
+   absent; on PR 4b the program runs.
 5. `fix-loop-config-test/an-ext-remote-never-runs-test`: with `protocol.ext.allow=always` in the checkout and an
    `ext::` origin, the fix loop's `ls-remote`, through `fix-head/remote-tip` as the fix loop pins the tip, and the
    fix's push (`fix-loop/push-fix`) fail, and the command has not run after each call. `git-change-test` and
    `worktree-persist-commit-test` check that the gate's and the persist commit's git calls carry the option.
-6. Under babashka, the 127 test namespaces of the components this stack touches (`pr-lifecycle`, `release-executor`,
-   `dag-executor`, `gate`, `cli`, `phase-software-factory` and `workflow`): 1665 tests, 7205 passing. The 3 failures
-   and 3 errors fail the same way on main under babashka:
-   `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a `StackOverflowError` there, and four
-   `gate.format-test` `repair-format-*` tests, one of which fails two assertions. On the JVM, the 10 test namespaces
-   of the changed code (`fix-loop-head-test`, `fix-loop-stage-test`, `fix-loop-test`, `fix-loop-config-test`,
-   `controller-test`, `policy-eval-responder-test`, release-executor's `git-env-test`, `git-test` and
-   `release-write-redaction-test`, and `worktree-persist-commit-test`): 194 tests, 862 assertions, no failures or
-   errors.
+6. Under babashka, 127 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
+   `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
+   `workflow`; 4 of them are test support namespaces. 1667 tests, 7219 passing. The 3 failures and 3 errors fail the
+   same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
+   `StackOverflowError` there (for that run, one head-test throw of `AccessDeniedException`, which babashka cannot
+   build either, is swapped for `IOException`), and four `gate.format-test` `repair-format-*` tests, one of which
+   fails two assertions. On the JVM, the 10 test namespaces of the changed code (`fix-loop-head-test`,
+   `fix-loop-stage-test`, `fix-loop-test`, `fix-loop-config-test`, `controller-test`, `policy-eval-responder-test`,
+   release-executor's `git-env-test`, `git-test` and `release-write-redaction-test`, and
+   `worktree-persist-commit-test`): 196 tests, 876 assertions, no failures or errors.
 7. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), under
-   babashka, 23 of 24 killed: the definition without `--no-replace-objects` (RO2), `core.commitGraph=false` (CG1) or
+   babashka, 31 of 32 killed: the definition without `--no-replace-objects` (RO2), `core.commitGraph=false` (CG1) or
    `pack.useBitmaps=false` (BM1), or printing git's graft hint (AD1); the push reading root trees from the
    commit-graph file (CG2); the push without `pinned-object-env` (GR1); `fix-head` without the definition's args (N5)
    or its environment (GF1); staging and the commit without its args (RO1); the task worktree's git (H13c), the fix
@@ -129,20 +142,24 @@ reads, and tests them as a set.
    push not checking the configuration for hooks (CH1), a hook from any configuration scope stopping it (CH2), a hook
    in the worktree's config not counted (CH3), an event key alone not counted (CH4), a config git cannot list taken as
    hook-free (CH5), a hook with no name (CH6) or an enabled key (CH7) not counted, the push running a pre-push hook
-   (NV1) or a push-signing program (NS1); `fix-head`'s git without the fix path's args (EX1). Mutant FE1, the commit
-   step without `pinned-object-env`, survives: grafts change a commit's parents in a history walk, and the commit step
-   walks no history, so no test can tell. It stays so that every fix-path git call reads objects one way. Run in PR 8,
-   whose test approves an fsmonitor: the fix path's git running one (R9a).
+   (NV1) or a push-signing program (NS1); the config listing run through `exec!`, with no deadline (CH8), an
+   interrupted listing not setting the interrupt flag again (CH9) or reported as an unreadable config (CH10), a
+   listing stopped at its deadline reported as an unreadable config (CH11), a listing that cannot start taken as
+   hook-free (CH14), or a refused listing marked as a push of unknown outcome after a deadline (CH12) or an interrupt
+   (CH13); `fix-head`'s git without the fix path's args (EX1); the fix path's git without `core.fsmonitor=false`
+   (R9a). Mutant FE1, the commit step without `pinned-object-env`, survives: grafts change a commit's parents in a
+   history walk, and the commit step walks no history, so no test can tell. It stays so that every fix-path git call
+   reads objects one way.
 
 ## Deployment Plan
 
 No migration. A fix-path git call in a checkout whose config sets `core.fsmonitor` no longer starts that program, and
-one whose remote or `insteadOf` rule uses `ext::` fails, the review monitor's fetch included. A fix is not pushed from a
-checkout whose own config defines a hook (`hook.<name>.command`, `.event` or `.enabled`, or `hook.command`); the
-refusal names the keys. The check needs `git config --show-scope`, git 2.26 or later: on an older git every fix push is
-refused as unreadable config. A pre-push
-hook from the user's global or system config no longer runs at the fix's push, and nor does a `push.gpgSign` signing
-program; a remote that requires signed pushes rejects the fix's push.
+one whose remote or `insteadOf` rule uses `ext::` fails, the review monitor's fetch included. A fix is not pushed from
+a checkout whose own config defines a hook (`hook.<name>.command`, `.event` or `.enabled`, or `hook.command`); the
+refusal names the keys. The check needs `git config --show-scope`, git 2.26 or later: on an older git every fix push
+is refused as unreadable config. A fix push is also refused when listing the configuration takes more than 30 seconds.
+A pre-push hook from the user's global or system config no longer runs at the fix's push, and nor does a
+`push.gpgSign` signing program; a remote that requires signed pushes rejects the fix's push.
 
 ## Security Considerations
 
@@ -206,15 +223,25 @@ the commit changes, which PR 4d's `fix-head/commit-files` reads from objects it 
 `-c protocol.ext.allow=never` does not hold against `GIT_ALLOW_PROTOCOL` in the monitor's own environment: when the
 operator sets it and names `ext`, git allows the transport. Nor does `core.commitGraph=false` hold against
 `GIT_TEST_COMMIT_GRAPH=1` there: git then reads the commit-graph file anyway (git 2.54 and 2.48). A session cannot set
-either; the fix path passes them on as it does the rest of the operator's environment. No test in this PR runs an
-fsmonitor: dropping `core.fsmonitor=false` is mutant R9a, run in PR 8, and `git-dir/tracked-exactly?` reading the
-index without these args has no mutant run.
+either; the fix path passes them on as it does the rest of the operator's environment.
+`commit-fix-runs-no-fsmonitor-the-config-names-test` runs an fsmonitor the configuration names through the commit step
+(mutant R9a); `git-dir/tracked-exactly?` reading the index without these args has no mutant run.
+
+Of the fix path's local git calls, only the push's configuration listing has a deadline. The push itself and the
+`ls-remote` that pins the tip (`release/remote-branch-sha!`) run through `release-executor.shell/run-bounded` with its
+5-minute default. The rest run without one, as on main: `fix-head/git-out`, the calls of `fix-stage` and `git-dir`,
+`remote-branch-sha!`'s two `git remote get-url` calls, the gates' git, and, after the push, the `git config --get
+remote.origin.url` in `github-review-threads/repository-coordinates`. A FIFO as the configuration, or in a file it
+includes, therefore blocks the fix loop before it reaches the push. PR 4f (`fix/pr-fix-bounded-git`), not yet written,
+is to run them with a deadline. An interrupt during the listing returns at once but leaves the listing's git process
+running, and nothing kills it afterwards, so a listing blocked on a FIFO stays blocked; an interrupt does the same to
+every `run-bounded` call on main.
 
 ## Related Issues/PRs
 
-Part of a stack of 22 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-PRs 0 to 4 are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
-PR #2263, with review fixes added. This is PR 4c, stacked on PR 4b (#3286).
+Part of a stack of 23 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+PRs 0 to 4b are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
+PR #2263, with review fixes added. This is PR 4c; PR 4b (#3286) is merged, so it is based on main.
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -231,23 +258,24 @@ PR #2263, with review fixes added. This is PR 4c, stacked on PR 4b (#3286).
    merged).
 8. PR 4, `fix/pr-fix-commit-tree`: the fix commit built with commit-tree, and HEAD moved to it by compare-and-swap
    (#3277, merged).
-9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id.
+9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id (#3286, merged).
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
     refuses ext (this PR).
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id.
 12. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
     base.
-13. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-14. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-15. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
-16. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
+13. PR 4f, `fix/pr-fix-bounded-git`: the fix path's local git calls run with a deadline.
+14. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+15. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+16. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
+17. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
     the commit and the gates' read of it.
-17. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-18. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-19. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-20. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-21. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-22. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+18. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+19. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+20. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+21. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+22. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+23. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 
@@ -255,8 +283,13 @@ PR #2263, with review fixes added. This is PR 4c, stacked on PR 4b (#3286).
   rejected push's error has no graft hint, which PR 4b also passes, since it sets no `GIT_GRAFT_FILE`, and, in
   `push-commit-sends-only-the-commit-s-own-parents-test`, the walk assertion for the bitmap and the push assertion for
   the replace ref (Testing Plan 1), its setup checks that git's own walk sees the second parent and that the push
-  succeeds, and the check that a hook key given with `-c` does not stop the push, since PR 4b checks no config. The
-  test file does not load on PR 4b, which lacks the definition; mutants CH1 to CH7, CG2, NV1 and NS1 stand in for its
-  new assertions
-- [x] Stratum lint, clj-kondo, commit and PR budgets pass
+  succeeds, the check that a hook key given with `-c` does not stop the push, since PR 4b checks no config, and the
+  fsmonitor test's checks that the fix is committed. The test file does not load on PR 4b, which lacks the definition;
+  mutants CH1 to CH14, CG2, NV1 and NS1 stand in for the assertions they fail. The interrupt test's check of the
+  interrupt flag also passes with the listing removed, since the push sets the flag again; only CH9 and CH10 fail it
+- [x] Stratum lint, clj-kondo and the commit budget pass; the PR budget passes through the override below
 - [ ] Copilot review comments answered
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 649/600 lines; the fixes for two review comments, a deadline on the push's config
+listing and a test that the fix path runs no fsmonitor, took the PR 49 lines over, and 394 of the lines are tests and
+test fixtures.
