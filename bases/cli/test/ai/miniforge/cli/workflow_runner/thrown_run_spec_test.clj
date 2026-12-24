@@ -224,6 +224,26 @@
                    (:workflow/spec-path (read-string (slurp @manifest))))
                 "the manifest follows the spec")))))))
 
+(deftest ^{:stratum 1} a-failed-move-after-a-returned-run-keeps-the-runs-exception-test
+  (testing "the run returned, printing threw, and the move to work/done/ failed"
+    (with-work-spec
+      (fn [root spec]
+        (let [boom (ex-info "terminal gone" {})
+              real-move fs/move
+              moves (atom 0)
+              err (java.io.StringWriter.)
+              out (binding [*err* err]
+                    (run-spec-at! (constantly {:execution/status :completed}) spec {:quiet true}
+                                  {#'kanban/finish-spec! kanban/finish-spec!
+                                   #'display/print-result (fn [& _] (throw boom))
+                                   #'fs/move (fn [& args]
+                                               (if (= 1 (swap! moves inc))
+                                                 (apply real-move args)
+                                                 (throw (java.io.IOException. "disk full"))))}))]
+          (is (identical? boom (:thrown out)) "the move's failure does not replace the run's exception")
+          (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
+          (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
+
 (deftest ^{:stratum 1} an-interrupted-run-leaves-its-spec-in-progress-test
   (testing "an interruption is a cancellation, so the spec stays where a cancelled run's does"
     (with-work-spec

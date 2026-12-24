@@ -66,6 +66,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} try-filing!
+  "Call FILE!, which files the spec of a run that threw, without letting its
+   failure replace the run's exception: returns what FILE! returns, or nil
+   when it threw, after warning on stderr that the spec could not be filed.
+   An interrupt during it is kept on the thread."
+  [file!]
+  (try+
+    (file!)
+    (catch InterruptedException ie
+      (.interrupt (Thread/currentThread))
+      (warn-not-filed! (ex-message ie))
+      nil)
+    (catch Object _
+      (warn-not-filed! (or (:anomaly/message (:object &throw-context))
+                           (ex-message (:throwable &throw-context))))
+      nil)))
+
 (defn- ^{:stratum 1} move-spec!
   "Move a work spec file to the target kanban folder.
    No-op if the spec isn't under work/ or the file doesn't exist."
@@ -171,16 +188,7 @@
    file (`record-spec-path!` returns nil); a manifest that could not be
    updated is warned about on stderr, as `finish-spec!` does. A failure to
    move the spec is also warned about on stderr; an interrupt during it is
-   kept on the thread."
+   kept on the thread (`try-filing!`)."
   [provenance {:keys [run-id checkpoint-root]}]
-  (try+
-    (some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root))
-    nil
-    (catch InterruptedException ie
-      (.interrupt (Thread/currentThread))
-      (warn-not-filed! (ex-message ie))
-      nil)
-    (catch Object _
-      (warn-not-filed! (or (:anomaly/message (:object &throw-context))
-                           (ex-message (:throwable &throw-context))))
-      nil)))
+  (try-filing! #(some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root)))
+  nil)

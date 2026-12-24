@@ -370,8 +370,12 @@
                                                        :opts opts
                                                        :usage-ledger usage-ledger})
                        (catch Object thrown
-                         (when (settle-spec! provenance (assoc @outcome :run/thrown thrown
-                                                               :run/throwable (:throwable &throw-context)))
+                         ;; A failure settling the spec is warned about, and
+                         ;; the run's own exception is still rethrown.
+                         (when (spec-kanban/try-filing!
+                                (partial settle-spec! provenance
+                                         (assoc @outcome :run/thrown thrown
+                                                :run/throwable (:throwable &throw-context))))
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))]
           ;; Run a meta-loop learning cycle unless the run was cancelled.

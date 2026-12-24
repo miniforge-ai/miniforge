@@ -76,7 +76,7 @@ resume of the run looked for the spec where it no longer belonged.
       `finish-spec!` does;
    3. a failed move is warned about on stderr
       (`:workflow-runner/finish-spec-on-throw-failed`), and an interrupt
-      during it is kept on the thread.
+      during it is kept on the thread (`try-filing!`).
 3. `run-workflow-from-spec!` passes `thrown-spec-filer` as
    `:on-run-thrown`. For a thrown failure with a class, the test that
    already decides whether the meta-loop cycle runs, it calls
@@ -96,6 +96,10 @@ resume of the run looked for the spec where it no longer belonged.
       possibly from the same spec file;
    4. a run that threw before taking the lock has no manifest of its own,
       and only its file moves.
+
+   On the throw path the runner calls it through `try-filing!`, so a
+   failure there (a move to `work/done/` that fails) is warned about and
+   the run's own exception is still rethrown.
 5. `finish-spec!` and `finish-spec-on-throw!` share `record-spec-move!`,
    which repoints the manifest and warns when it cannot. `finish-spec!`
    keeps its behaviour; its nested conditionals are now one guard.
@@ -133,6 +137,9 @@ lock was released.
    8. The pipeline writes a manifest and returns a completed result, then
       printing the result throws. The caller gets that exception, the spec
       is in `work/done/`, and the manifest names it.
+   9. As 8, with the move to `work/done/` failing. The caller still gets
+      the printing's exception, the spec stays in `work/in-progress/`, and
+      stderr carries the failure.
 2. `run_owner_lock_test`: `run-pipeline` calls `:on-run-thrown` once, with
    the run id, the root's real path and the throw, while this process
    still owns the run, rethrows the run's exception, and releases the lock
@@ -146,7 +153,7 @@ lock was released.
    `spec-kanban-tracking-test`, `run-identity-test`, `meta-loop-feed-test`,
    `runner-control-wiring-test`, `manifest-wiring-test`, `resume-test`,
    `resume-spec-drift-test`, `run-owner-lock-test`, `host-restore-test` and
-   `runner-test`, 149 tests, 944 assertions, 0 failures. Stratum lint
+   `runner-test`, 150 tests, 947 assertions, 0 failures. Stratum lint
    passes on the changed sources.
 5. Mutations of the final code, each failing a test:
    1. The catch filing again after the run threw as its owner: 1
@@ -156,7 +163,8 @@ lock was released.
    4. `:on-run-owned` called outside the region that reports throws: 1
       failure.
    5. The runner not recording the returned result: 3 failures.
-   6. Earlier rounds, on the code as it stood then: no filing call (4
+   6. The throw path settling the spec without `try-filing!`: 2 failures.
+   7. Earlier rounds, on the code as it stood then: no filing call (4
       failures), a failed move escaping (2), filing a busy refusal (2),
       the generated id instead of the owned one (1), the options' root
       instead of the pinned one (2).
