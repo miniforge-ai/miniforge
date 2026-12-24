@@ -15,7 +15,8 @@
 (def ^{:stratum 0} checks
   "Every check the fixture runs."
   #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
-    :check/one-creator-wins})
+    :check/one-creator-wins :check/records-survive-a-restart
+    :check/cut-off-storage-is-an-anomaly})
 
 (def ^{:stratum 0} down
   "What a storage that cannot reach its records answers."
@@ -79,10 +80,33 @@
   [s id ^bytes record]
   (storage/create-record! s id (.getBytes (String. record "UTF-8") "UTF-8")))
 
+(defn ^{:stratum 0} claims-stored
+  "A `create` that answers `:created` where the storage answers an anomaly."
+  [s id record]
+  (let [answer (storage/create-record! s id record)]
+    (if (keyword? answer) answer :created)))
+
+(defn ^{:stratum 0} guessing
+  "A `create` that, where the storage answers an anomaly, answers `known`
+   for an id it stored, kept in `stored`, and `unknown` for one it did not.
+   Nil passes the anomaly on."
+  [known unknown stored s id record]
+  (let [answer (storage/create-record! s id record)]
+    (cond
+      (keyword? answer) (do (swap! stored conj id) answer)
+      (@stored id) (or known answer)
+      :else (or unknown answer))))
+
 (defn ^{:stratum 0} read-or-empty
   "A `read` that finds an empty record where there is none."
   [s id]
   (or (storage/read-record s id) (byte-array 0)))
+
+(defn ^{:stratum 0} read-bytes-only
+  "A `read` that finds nothing where the storage answers an anomaly."
+  [s id]
+  (let [read (storage/read-record s id)]
+    (when (bytes? read) read)))
 
 (defn ^{:stratum 0} read-noting
   "A `read` that adds each id it is asked for to `asked`."
@@ -96,11 +120,28 @@
   (let [ids (storage/record-ids s)]
     (cond-> ids (vector? ids) (into (distinct @asked)))))
 
+(defn ^{:stratum 0} ids-or-none
+  "A listing that is empty where the storage answers an anomaly."
+  [s]
+  (let [ids (storage/record-ids s)]
+    (if (vector? ids) ids [])))
+
 (defn ^{:stratum 0} ids-as-set
   "A listing given as a set."
   [s]
   (let [ids (storage/record-ids s)]
     (cond-> ids (vector? ids) set)))
+
+(defn ^{:stratum 0} stored-ids
+  "The ids `s` lists, as a set: empty where it lists none."
+  [s]
+  (let [ids (storage/record-ids s)]
+    (if (vector? ids) (set ids) #{})))
+
+(defn ^{:stratum 0} read-unless
+  "A `read` that finds nothing under an id in `past`."
+  [past s id]
+  (when-not (past id) (storage/read-record s id)))
 
 (defn ^{:stratum 0} read-second-time
   "A `read` that finds a record only the second time it is asked for it,
@@ -110,6 +151,13 @@
     (if (or (not (bytes? read)) (@found id))
       read
       (do (swap! found conj id) nil))))
+
+(defn ^{:stratum 0} read-remembering-misses
+  "A `read` that finds nothing under an id it once found nothing under,
+   kept in `missed`."
+  [missed s id]
+  (when-not (@missed id)
+    (or (storage/read-record s id) (do (swap! missed conj id) nil))))
 
 (defn ^{:stratum 0} hold-until!
   "Take `lock` and keep it until `release` is counted down, deaf to
@@ -181,6 +229,14 @@
   (let [me (Thread/currentThread)
         owner (get (swap! owners #(merge {id me} %)) id)]
     (if (= me owner) (create-in records id record) (lost records id record))))
+
+(defn ^{:stratum 1} replace-past
+  "A `create` that replaces a record under an id in `past`, and answers
+   `:exists`. It stores under any other id as `create-in` does."
+  [past records id record]
+  (if (past id)
+    (do (replace-in records id record) :exists)
+    (create-in records id record)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

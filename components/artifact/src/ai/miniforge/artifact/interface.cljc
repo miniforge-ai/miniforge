@@ -91,11 +91,13 @@
 
 (defn ^{:stratum 0} run-publication-conformance
   "Run the checks every publication storage must pass. `:make-target` makes
-   a target for each check, a map. `:storage` is the adapter. An optional
-   `:reopen` opens another storage over the same records, as after a
-   restart; racing callers then use both.
+   a target for each check, a map. `:storage` is the adapter. Two optional
+   hooks: `:reopen` opens another storage over the same records, as after a
+   restart; racing callers then use both. `:disconnect!` makes the records
+   unreachable for every storage of the target.
    Returns one `{:check/id :check/outcome :check/detail}` per check. Only
-   `:check/passed` counts. No detail holds a record."
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`. No detail holds a record."
   [opts]
   (publication-conformance/run opts))
 

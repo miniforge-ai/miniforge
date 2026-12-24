@@ -64,6 +64,36 @@
         detail {:answers tally :winner-read? winner-read?}]
     [(and answered? (every? true? winner-read?)) detail]))
 
+(defn ^{:stratum 0} survives-restart
+  "A stored record is there in a storage opened after it was stored, as by
+   a restart, and in one that was open and had found nothing. Neither lets
+   the record be replaced. Nil when the target has no `reopen`."
+  [{:keys [storage reopen]}]
+  (when reopen
+    (let [id (random-uuid)
+          early (reopen)
+          before (t/outcome (storage/read-record early id))
+          created (t/outcome (storage/create-record! storage id (t/record 1)))
+          open-before (t/holding early id)
+          open-after (t/holding (reopen) id)
+          detail {:before before :created created :open-before open-before :open-after open-after}
+          held [true [1] :exists true]]
+      [(= {:before :nothing :created :created :open-before held :open-after held} detail) detail])))
+
+(defn ^{:stratum 0} cut-off-unavailable
+  "A storage that cannot reach its records gives an anomaly for each call,
+   one opened since included. A stored record never reads as absent, nor a
+   listing as empty. Nil when the target has no `disconnect!`."
+  [{:keys [storage reopen disconnect!]}]
+  (when disconnect!
+    (let [id (random-uuid)
+          created (t/outcome (storage/create-record! storage id (t/record 1)))
+          _ (disconnect!)
+          storages (cond-> [storage] reopen (conj (reopen)))
+          answers (mapv #(t/cut-off-answers % id) storages)]
+      [(and (= :created created) (every? #{[:anomaly :anomaly :anomaly :anomaly]} answers))
+       {:created created :answers answers}])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run
@@ -71,7 +101,9 @@
   (conformance/run [[:check/unstored-record-absent unstored-absent]
                     [:check/records-read-back read-back]
                     [:check/rewrite-refused rewrite-refused]
-                    [:check/one-creator-wins one-creator-wins]]
+                    [:check/one-creator-wins one-creator-wins]
+                    [:check/records-survive-a-restart survives-restart]
+                    [:check/cut-off-storage-is-an-anomaly cut-off-unavailable]]
                    make-target))
 
 (comment
