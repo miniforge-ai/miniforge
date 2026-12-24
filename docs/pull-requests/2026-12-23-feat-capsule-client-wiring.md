@@ -299,10 +299,10 @@ These ran under babashka on this branch after merging main `ca09d5713`; CI runs 
 
 ## Size
 
-`bb pr-budget`: 885/600, over by the guard (Changes in Detail 11 and 12, its tests and the registry test, 385
+`bb pr-budget`: 883/600, over by the guard (Changes in Detail 11 and 12, its tests and the registry test, 383
 lines).
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 885/600. The fail-closed guard lands with the capsule client, not after it.
+MINIFORGE_PR_BUDGET_OVERRIDE: 883/600. The fail-closed guard lands with the capsule client, not after it.
 Releases are cut on every green main push. Without the guard, a governed run of a workflow with no verify phase
 would release capsule code that its policy gates and reviewer judged on the host's base content.
 
