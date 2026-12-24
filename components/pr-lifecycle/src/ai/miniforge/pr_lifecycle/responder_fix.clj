@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [babashka.process :as process]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,10 +35,14 @@
     (when (zero? (:exit r)) (:out r))))
 
 (defn- ^{:stratum 0} read-file-content
-  "Read a file's content from the worktree. Returns nil if missing."
+  "Read a file's content from the worktree. Returns nil if missing, and when
+   `policy-fs/safe-worktree-path` refuses the path: a link on it, a `..`
+   segment, an absolute path, or git metadata. The worktree holds the PR's
+   tree, a fork's included, and a symlink in it can point at any file on
+   this host, which would go into the fix agent's prompt."
   [worktree-path path]
   (try
-    (slurp (str worktree-path "/" path))
+    (some-> (policy-fs/safe-worktree-path worktree-path path) slurp)
     (catch Exception _ nil)))
 
 ;; Fix spec generation
