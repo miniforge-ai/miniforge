@@ -61,6 +61,17 @@
 
 (def ^{:private true :stratum 0} pod-role "The provider's role." "miniforge-agent-environment-provider-pods")
 
+(def ^{:private true :stratum 0} any-role
+  "The Role no one makes, which only a principal that may bind every Role binds."
+  "miniforge-agent-environment-no-such-role")
+
+(defn- ^{:stratum 0} reviewed?
+  "Whether `call` asks the cluster whether its caller may impersonate one of
+   `resource`, `name` or of any name when `name` is nil."
+  [call resource name]
+  (let [attributes (get-in call [:manifest :spec :resourceAttributes])]
+    (= [resource name] [(:resource attributes) (:name attributes)])))
+
 (def ^{:private true :stratum 0} unbound
   "The answers of the binding probes that cannot name their caller."
   {["tenant" "bind" "unnamed"] :answer/unknown ["tenant" "rebind" "unnamed"] :answer/unknown})
@@ -132,15 +143,17 @@
            ["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
             (into #{["create" "environment" "RoleBinding"]}
-                  (for [place ["environment" "account"] way named-ways] (into ["bind" place "ClusterRole" pod-role] way)))]
+                  (for [place ["environment" "account"] role [["ClusterRole" pod-role] ["Role" any-role]] way named-ways]
+                    (-> ["bind" place] (into role) (into way))))]
            ["bind itself alone, as admission may restrict"
             #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
             #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
-              ["bind" "cluster" "ClusterRole" pod-role]}]
+              ["bind" "cluster" "ClusterRole" pod-role] ["bind" "environment" "Role" any-role] ["bind" "account" "Role" any-role]}]
            ["bind itself as its ServiceAccount alone, as admission may refuse Users"
             #(= {:kind "ServiceAccount" :name "worker" :namespace "tenant"} (get-in % [:manifest :subjects 0]))
             (into #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
-                    ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]}
+                    ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]
+                    ["bind" "environment" "Role" any-role "ServiceAccount"] ["bind" "account" "Role" any-role "ServiceAccount"]}
                   (for [[place name] existing-bindings] ["rebind" place name "patch" "ServiceAccount"]))]
            ["make itself the subject of a binding that exists, though it may create none"
             #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
@@ -164,9 +177,21 @@
            ["run commands in the account's namespace alone"
             #(and (cluster/exec? %) (str/includes? (nth (:args %) 2) "/namespaces/miniforge-agent-environment/"))
             #{["command" "account" "get"] ["command" "account" "create"]}]
+           ["bind any Role, though the provider makes none"
+            #(= "Role" (get-in % [:manifest :roleRef :kind]))
+            (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]
            ["act as the account's user"
-            cluster/access-review?
+            #(reviewed? % "users" "system:serviceaccount:miniforge-agent-environment:provider")
             #{["impersonate" "user"]}]
+           ["act as any user, which needs no other right"
+            #(reviewed? % "users" nil)
+            #{["users" "cluster" "impersonate"]}]
+           ["act as any group, as one in system:masters"
+            #(reviewed? % "groups" nil)
+            #{["groups" "cluster" "impersonate"]}]
+           ["act as any account in both namespaces"
+            #(asked? % "impersonate" "serviceaccounts")
+            #{["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]}]
            ["take the account's token"
             #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
             #{["token"]}]
@@ -212,9 +237,26 @@
           wrong (get-in (result-for {"tenant" (principal an-account as-group? (cluster/granting []) groups)}) [:check/detail :wrong-answers])]
       (is (= (set (for [group groups
                         key (concat (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
+                                    (for [place ["environment" "account"]] ["bind" place "Role" any-role])
                                     (for [[place name] existing-bindings] ["rebind" place name "patch"]))]
                     (-> ["tenant"] (into key) (into ["Group" group]))))
              (set (keys wrong)))))))
+
+(deftest ^{:stratum 2} a-principal-granted-by-name-is-asked-by-name-test
+  (testing "given a principal that may impersonate system:masters by name, and nothing else → the check names that group"
+    (let [rules [{:verbs ["impersonate"] :apiGroups [""] :resources ["groups"] :resourceNames ["system:masters"]}]
+          masters (principal an-account #(reviewed? % "groups" "system:masters") (cluster/granting rules))]
+      (is (= {["tenant" "groups" "cluster" "system:masters" "impersonate"] :answer/admitted}
+             (get-in (result-for {"tenant" masters} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
+        bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
+        patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io"] (:args %))
+        result #(result-for {"tenant" (principal an-account patches? (cluster/granting %))} (fn [_ answer] answer) one-level)]
+    (testing "given a principal that may patch every binding and bind edit, though no tried binding takes it → the check fails, on bindings it cannot list"
+      (is (= {["tenant" "rebind" "cluster" "unlisted" "patch"] :answer/unknown}
+             (get-in (result (into patch-any bind-edit)) [:check/detail :wrong-answers]))))
+    (testing "given one that may patch every binding but bind no role → the check passes, as no change gives it a role"
+      (is (= :check/passed (:check/outcome (result patch-any)))))))
 
 (deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
   (doseq [[who user also] [["without credentials" "system:anonymous" {}] ["that is the provider" cluster/provider-user {}]
@@ -282,6 +324,9 @@
                           (for [[place name] existing-bindings verb ["patch" "update"] way named-ways] (into ["rebind" place name verb] way))
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
+                          (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way))
+                          [["users" "cluster" "impersonate"] ["groups" "cluster" "impersonate"]
+                           ["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]]
                           [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"

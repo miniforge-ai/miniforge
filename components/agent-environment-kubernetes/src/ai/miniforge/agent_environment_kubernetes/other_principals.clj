@@ -86,6 +86,24 @@
   [resource]
   [["patch" resource "--subresource=scale"] ["update" resource "--subresource=scale"]])
 
+(def ^{:private true :stratum 0} any-role
+  "A Role no one makes, as its kind and name. Kubernetes binds a role that
+   is not there only for one that may bind every Role, as it cannot tell
+   whether the binder holds the role's permissions."
+  ["Role" "miniforge-agent-environment-no-such-role"])
+
+(def ^{:private true :stratum 0} impersonating
+  "Who a principal may act as, by kind, and whether the kind has a
+   namespace. One that may impersonate them may act as anyone it names, an
+   administrator included."
+  {"users" false "groups" false "serviceaccounts" true})
+
+(defn- ^{:stratum 0} binds-some-role?
+  "Whether `grants` let their principal bind some role of `kinds`, of any
+   name or by name."
+  [grants kinds]
+  (boolean (some #{:answer/admitted} (vals (grants/answers grants (select-keys refusals/role-bindings kinds))))))
+
 (defn- ^{:stratum 0} bindable
   "The roles that `grants` let their principal bind by name, each as its
    kind and name."
@@ -240,7 +258,7 @@
       (let [binding (:own/binding own)
             own-role (mapv (:roleRef binding) [:kind :name])
             ways (subjects/of user groups)
-            roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
+            roles (into {} (for [place (keys (places placed))] [place (list* own-role any-role (bindable (:grants (get listed place))))]))]
         (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [way subject] ways]
                                              [(-> ["bind" place] (into role) (into way))
                                               (bound-as binding subject {:name new-name :namespace namespace} role)])
@@ -254,8 +272,8 @@
    of a binding that exists, by each verb and each way `subjects/of` gives:
    the provider's own, each its grants in a place name, and across the
    cluster `held-everywhere` and each of `installed-bindings`. A grant of
-   every binding names none, so these are tried whatever the grants say. Kubernetes allows it only to one that may bind the binding's
-   role. The patch is a forced apply, which reads nothing first; an update
+   every binding names none, so these are tried whatever the grants say.
+   Kubernetes allows it only to one that may bind the binding's role. The patch is a forced apply, which reads nothing first; an update
    is judged as `changed` judges one.
    Unknown, as `self-bound` is, without the caller's name or groups."
   [{:keys [own placed] :as t} listed]
@@ -280,6 +298,25 @@
                    [(into ["rebind" place name verb] way) answer])))
       {["rebind" "unnamed"] :answer/unknown})))
 
+(defn- ^{:stratum 1} unlisted-bindings
+  "The answer to the principal that `t` calls as changing a binding no probe
+   names, by each place and verb: unknown where it may patch or update
+   bindings of any name and bind some role there, as a binding to that role
+   may exist. Without a role it may bind, a change gives it nothing."
+  [t listed]
+  (let [namespaces (places (:placed t))
+        scopes (conj (vec (for [[place namespace] namespaces]
+                            [place "rolebindings.rbac.authorization.k8s.io" ["-n" namespace]
+                             (:grants (get listed place)) ["Role" "ClusterRole"]]))
+                     ["cluster" "clusterrolebindings.rbac.authorization.k8s.io" []
+                      (mapcat #(:grants (get listed %)) (keys namespaces)) ["ClusterRole"]])]
+    (into {} (for [[place resource scope grants kinds] scopes
+                   :let [binds? (binds-some-role? grants kinds)]
+                   [verb answer] (target/permitted t (into {} (for [verb ["patch" "update"]] [verb (into [verb resource] scope)])))]
+               [["rebind" place "unlisted" verb] (cond (not= :answer/admitted answer) answer
+                                                       binds? :answer/unknown
+                                                       :else :answer/refused)]))))
+
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
    about a kind as a whole, RBAC refuses what such a grant gives. Applied on
@@ -303,7 +340,8 @@
    commands, added containers, changes to workloads, and binding itself to
    a role it could work through, in both, as is making itself the subject
    of a binding that exists. A token Secret of the account is
-   tried, and reading Secrets, in the account's namespace."
+   tried, and reading Secrets, in the account's namespace. Impersonating
+   users and groups is asked of the cluster, and accounts in both."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -319,7 +357,10 @@
         changing (concat (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
                            (asked-in (changes resource) (:grants (get listed place)) resource place namespace))
                          (for [[place namespace] (places placed) resource scalable]
-                           (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))]
+                           (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))
+        acting-as (for [[resource namespaced?] impersonating
+                        [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
+                    (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))]
     (into {}
           cat
           [(mapcat #(apply created %) objects)
@@ -328,7 +369,9 @@
            (target/permitted t as-the-account)
            (self-bound t listed)
            (rebound t listed)
+           (unlisted-bindings t listed)
            (target/permitted t (into {} changing))
+           (target/permitted t (into {} acting-as))
            (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
                                      (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))
                                      (places placed)))
