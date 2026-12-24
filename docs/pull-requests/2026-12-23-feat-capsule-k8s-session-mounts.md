@@ -160,6 +160,9 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    the writer not ready, keeps polling until both are ready (three reads, each with the container jsonpath);
    a Running Pod whose writer or task has terminated fails with `:kubernetes/container-ended` naming it.
 4. `kubernetes-session-mount-test`: the caller's GIT_CONFIG_COUNT is a keyword key with a number value.
+5. `kubernetes-readiness-integration-test`: its Running reply lists both containers ready, so the late
+   and the cancelled reply are still refused by the deadline and interrupt checks, not by missing
+   containers. Removing either check fails a test (two mutants, both killed).
 
 ### Counts and mutants
 
