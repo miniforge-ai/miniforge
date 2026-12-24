@@ -68,7 +68,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       not. It is a forced apply, which reads nothing first, so a principal that may patch
       roles but not read them is still found. Writing each Namespace's status, or
       finalizing it, is asked about too, as Kubernetes keeps a change to its labels made
-      through either.
+      through either. A delete of every Namespace is not asked about, as Kubernetes
+      offers none.
    7. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
       in each named pod. A named Secret is not applied, since the answer to a patch holds
@@ -131,7 +132,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
    escalation, dropping the workloads without labels under either account, asking about
    objects of no namespace in one, taking a namespace's bind grants for the cluster's,
-   asking about a Namespace across the cluster, and dropping its status or finalize.
+   asking about a Namespace across the cluster, dropping its status or finalize, and
+   asking about a delete of every Namespace.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -148,7 +150,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1024 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 1037 of 600 reportable lines. The lines past 600 are the last
 twelve review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role

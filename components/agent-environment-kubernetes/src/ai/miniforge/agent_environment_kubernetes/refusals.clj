@@ -62,6 +62,11 @@
 
 (def ^{:stratum 0} account-namespace (:namespace manifests/provider-account))
 
+(def ^{:stratum 0} deleted-alone
+  "The kinds whose objects Kubernetes deletes only one at a time: it offers
+   no delete of every Namespace, so a grant of one admits nothing."
+  #{"Namespace"})
+
 (def ^{:stratum 0} resources
   "Each kind the provider's access is made of, as kubectl takes its resource."
   {"Namespace" "namespaces"
@@ -431,6 +436,6 @@
            [[:refusal/installed kind name verb]
             (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])
          (for [[kind namespace] (distinct (map (juxt first #(nth % 2 nil)) installed))
-               :when (not= "Namespace" kind)]
+               :when (not (deleted-alone kind))]
            [[:refusal/all-installed kind "deletecollection"]
             (cond-> ["deletecollection" (resources kind)] namespace (conj "-n" namespace))])]))

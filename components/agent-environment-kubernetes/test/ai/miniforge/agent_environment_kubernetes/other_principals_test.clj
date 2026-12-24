@@ -242,6 +242,9 @@
            ["update its account's namespace by a grant in that namespace alone, where Kubernetes asks about it"
             #(asked? % "update" "namespaces/miniforge-agent-environment" "-n" refusals/account-namespace)
             #{["Namespace" "miniforge-agent-environment" "update"]}]
+           ["delete every namespace at once, which Kubernetes does not offer"
+            #(asked? % "deletecollection" "namespaces")
+            #{}]
            ["write its account's namespace through a subresource alone, which keeps a change to its labels"
             #(asked? % "update" "namespaces/miniforge-agent-environment" "--subresource" "status")
             #{["Namespace" "miniforge-agent-environment" "status" "update"]}]
@@ -385,7 +388,9 @@
                           (for [place ["environment" "account" "cluster"] way named-ways]
                             (into ["bind" place "ClusterRole" pod-role] way))
                           (for [[place name] existing-bindings verb ["patch" "update"] way named-ways] (into ["rebind" place name verb] way))
-                          (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
+                          (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]
+                                :when (not= ["Namespace" "deletecollection"] [kind verb])]
+                            [kind object verb])
                           (for [object [environment account] [subresource verb] [["status" "patch"] ["status" "update"] ["finalize" "update"]]]
                             ["Namespace" object subresource verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
