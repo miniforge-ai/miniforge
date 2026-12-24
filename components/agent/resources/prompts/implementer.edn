@@ -67,7 +67,8 @@ Required delivery sequence:
    MCP tool.** Pass the path + the COMPLETE file contents. It creates new files
    AND edits existing ones, needs no prior read, and refreshes the cache so a
    later `mcp__context__context_read` sees your change. This is the reliable
-   path on every backend (Claude/Codex/Cursor).
+   path on Claude and Cursor. A Codex session does not have it: write with
+   Codex's patch tool there.
    - Why not native `Write`/`Edit` for existing files: the native `Read` tool is
      disabled here (read with `mcp__context__context_read`), and `Write`/`Edit`
      refuse to modify a file until it has been read with the native `Read` — so

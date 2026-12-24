@@ -28,6 +28,8 @@ such as a hook script the host's git later runs, or into a path the policy prote
    `codex-grants` leaves it out of `:context-tools`. Every role keeps its read tools and
    its `:write` ability, which gives Codex its patch tool in a `workspace-write` sandbox.
 2. The tool policy test and the Codex session test expect no `context_write` for any role.
+3. `prompts/implementer.edn` no longer says `context_write` works on Codex. It tells a
+   Codex implementer to write with its patch tool.
 
 ## Testing Plan
 
@@ -38,12 +40,10 @@ such as a hook script the host's git later runs, or into a path the policy prote
 
 ## Known Limits
 
-1. The implementer prompt names `context_write` as its write tool. A Codex implementer
-   finds it missing and falls back to its own writes, as the prompt tells it to.
-2. The context server still checks no protected paths itself. Giving Codex
+1. The context server still checks no protected paths itself. Giving Codex
    `context_write` back needs that check in `handle-context-write`, which this PR does
    not add.
-3. Inside the worktree, Codex's own writes are bounded by its sandbox, not by miniforge's
+2. Inside the worktree, Codex's own writes are bounded by its sandbox, not by miniforge's
    protected-path policy. PR 3212's Known Limits already note that Codex runs no such check.
 
 ## Related Issues/PRs
