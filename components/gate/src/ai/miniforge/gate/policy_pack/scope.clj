@@ -77,22 +77,18 @@
   "True when judge FINDING is on a line of its file, the file holds the code
    it quotes, and its line and every place the file holds that code
    (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
-   with nothing removed beside them. A quote with an ellipsis
-   (`placement/abridged?`) may have left the change out, so each place must
-   also lie outside the forms the change edits. False for a finding on no
-   line of its file, with no quote, with a quote the file does not hold, or
-   with an elision before its quote's last line (`placement/gapped?`),
-   whose gap may hold the change, and for a file SCOPE does not cover."
+   with nothing removed beside them. The places of a quote the judge cut
+   short or left code out of take in the code it left out
+   (`placement/quote-spans`), so a change there keeps the finding. False
+   for a finding on no line of its file, with no quote, or with a quote the
+   file does not hold, and for a file SCOPE does not cover."
   [scope {:keys [line] :as finding}]
-  (let [{:keys [line-texts touched edited line-count]} (get scope (:file finding))
+  (let [{:keys [line-texts touched line-count]} (get scope (:file finding))
         spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
     (boolean (and (seq spans)
-                  (not (placement/gapped? finding))
                   (pos-int? line) (<= line line-count)
                   (not (contains? touched line))
-                  (not-any? (partial placement/span-covers? touched) spans)
-                  (or (not (placement/abridged? finding))
-                      (not-any? (partial placement/span-covers? edited) spans))))))
+                  (not-any? (partial placement/span-covers? touched) spans)))))
 
 (defn- ^{:stratum 0} placed
   "Judge FINDING moved to the line its quote is on (see
