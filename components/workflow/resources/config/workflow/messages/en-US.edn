@@ -151,8 +151,6 @@
   :phase/agent-failed-phase  "Agent failed in phase {phase}"
 
   ;; Supervision
-  :supervision/unsupported-supervisor
-  "Unsupported workflow supervisor id: {supervisor-id}"
   :supervision/terminal-state
   "Cannot transition from terminal state: {state}"
   :supervision/invalid-state
