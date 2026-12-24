@@ -3,10 +3,11 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.governed-host-reads
   "The phases and gates that still read a change's files from the host
-   worktree. A governed run's agent CLI edits only the capsule's checkout
-   (N11 §6.1), and nothing copies it back to the host worktree, which stays
-   at the base. Each of these would judge, test or ship content the agent
-   did not write, so a governed run is refused before one runs."
+   worktree, or change them there. A governed run's agent CLI edits only
+   the capsule's checkout (N11 §6.1), and nothing copies it back to the
+   host worktree, which stays at the base. Each of these would judge, test
+   or ship content the agent did not write, or do the run's work outside
+   the capsule, so a governed run is refused before one runs."
   (:require [ai.miniforge.workflow.messages :as messages]
             [clojure.string :as str]))
 
@@ -15,8 +16,10 @@
 (def ^{:stratum 0} host-reading-phases
   "Phases that read implement's files from the host worktree: verify runs
    its tests with the host path as the capsule's workdir, and review and
-   release rehydrate implement's recorded files from the host."
-  #{:verify :review :release})
+   release rehydrate implement's recorded files from the host. The
+   compliance scanner's execute phase applies its fixes in the host
+   worktree, commits there and opens pull requests from it."
+  #{:verify :review :release :compliance-execute})
 
 (def ^{:stratum 0} host-reading-gates
   "Gates that read a change's files on the host: the policy-pack gates

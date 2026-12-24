@@ -33,12 +33,14 @@
 
 (deftest ^{:stratum 0} each-host-reader-is-refused-only-when-governed-test
   (let [governed {:execution/mode :governed}]
-    (doseq [phase [:verify :review :release]]
+    (doseq [phase [:verify :review :release :compliance-execute]]
       (is (= phase (:phase (sut/refusal {:config {:phase phase}} governed))) (str phase))
       (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local")))
     (doseq [gate [:policy-verify :policy-review :stale-references :format]]
       (is (= [gate] (:gates (sut/refusal {:config {:phase :implement :gates [:syntax gate]}} governed)))
-          (str gate)))
+          (str gate))
+      (is (nil? (sut/refusal {:config {:phase :implement :gates [gate]}} {:execution/mode :local}))
+          (str gate " local")))
     (testing "a phase and gates that read the capsule run"
       (is (nil? (sut/refusal {:config {:phase :implement :gates [:syntax :lint :no-secrets]}} governed)))
       (is (nil? (sut/refusal {:config {:phase :plan}} governed))))))

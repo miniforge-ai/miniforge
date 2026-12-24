@@ -75,8 +75,9 @@ was not read; other files Codex reads from HOME now start empty too.
     implementer's working dir. In a governed run that working dir is the host worktree, a path the capsule does
     not have, so the governed implementer's written files were not collected. `governed-session-args` uses the
     same function.
-11. New `workflow.governed-host-reads`: the phases (`:verify`, `:review`, `:release`) and gates
-    (`:policy-verify`, `:policy-review`, `:stale-references`, `:format`) that read a change's files on the host.
+11. New `workflow.governed-host-reads`: the phases (`:verify`, `:review`, `:release`, `:compliance-execute`)
+    and gates (`:policy-verify`, `:policy-review`, `:stale-references`, `:format`) that read a change's files on
+    the host, or change them there.
     `refusal` gives a governed run's phase a refusal when it is one of those phases or any of its configured
     gates (the ones `apply-gate-validation` runs) is one of those gates. `execution-step/execute-selected`
     checks it before the phase's start callback: a refused phase does not start or run, an
@@ -99,8 +100,8 @@ was not read; other files Codex reads from HOME now start empty too.
 6. A governed implementer retry starts a new Claude session instead of resuming the last one.
 7. A governed run stops at the first phase that is, or has a gate that is, a host reader (Known Limits 10). The
    implement phase type's default gates include `:stale-references`, and a workflow's `:gates` override cannot
-   drop it (`phase/policy-gates`), so a governed run stops at implement, before the implementer runs. A local
-   run is unchanged.
+   drop it (`phase.registry/policy-gates`), so a governed run stops at implement, before the implementer runs.
+   It has run explore and plan by then, with the planner's call in the capsule. A local run is unchanged.
 
 ## Known Limits
 
@@ -139,11 +140,17 @@ was not read; other files Codex reads from HOME now start empty too.
        the host worktree (`policy-pack.artifact/policy-artifact`), so they would judge the base.
     5. The stale-references gate runs its git in the host worktree.
     6. The format gate reads and rewrites files in the host worktree.
-    The guard refuses each of these. Two host reads it does not refuse, since neither judges or ships the change:
-    the implementer's context pack indexes the host worktree (`implement-context/build-context-pack`), and its
-    files win over the capsule read in `resolve-existing-files`; the implementer's session checkpoint is read
-    and written there, and no capsule call reads it. The next PR (`feat/governed-phases-capsule-checkout`) makes
-    items 1–5 read the capsule's checkout, and lifts the guard for each.
+    7. The compliance scanner's execute phase (`workflow-compliance-scanner/phases`) applies its fixes in the
+       host worktree, commits there and opens pull requests from it.
+    The guard refuses each of these. It does not refuse implement for its own host reads, which do not judge or
+    ship the change: the implementer's context pack indexes the host worktree
+    (`implement-context/build-context-pack`), and its files win over the capsule read in
+    `resolve-existing-files`; the implementer's session checkpoint is read and written there. With this PR
+    implement is refused anyway, for its `:stale-references` gate. The guard refuses at the phase, not when the
+    run is admitted, so a refused run has already run its earlier phases. The next PR
+    (`feat/governed-phases-capsule-checkout`) makes items 1–5 read the capsule's checkout and lifts the guard for
+    each. Items 6 and 7 stay refused: the implement phase type's default gates include `:format`, so a governed
+    run of a workflow that keeps implement's default gates (quick-fix) still stops at implement.
 11. A capsule call keeps the system prompt in argv (`call-with-system-prompt`), since a host file need not
     exist in the capsule. Linux refuses any one argv string over 128 KiB, and `backends.edn` notes the
     reviewer's system prompt runs past 200 KB (not measured for this PR), so such a call fails to start. The
@@ -188,7 +195,7 @@ was not read; other files Codex reads from HOME now start empty too.
       implement does not run again.
    3. `a-host-reading-gate-refuses-its-phase-before-it-runs`: an implement with `:stale-references` among its
       gates is refused before it runs, the error naming that gate.
-   4. `each-host-reader-is-refused-only-when-governed`: each of the three phases and four gates is refused in a
+   4. `each-host-reader-is-refused-only-when-governed`: each of the four phases and four gates is refused in a
       governed run and not in a local one; implement with `:syntax`, `:lint` and `:no-secrets`, and plan, are
       not refused.
 
@@ -244,16 +251,16 @@ These ran under babashka on this branch after merging main `ca09d5713`; CI runs 
        compound command, which would skip the removal.
 
 6. The guard: `workflow.governed-host-reads-test`, `workflow.execution-step-test` and
-   `workflow.dag-delivered-run-test`, 14 tests, 111 assertions, 0 failures; 12 mutants, all killed: the mode
-   check never or always true; `:verify`, `:review`, `:release`, `:format` or `:policy-verify` left out of its
-   sets; the gates ignored; the refusal not failing the run, or not recorded; the check after the start
-   callback; the refused phase redirected instead of failing the run.
+   `workflow.dag-delivered-run-test`, 14 tests, 117 assertions, 0 failures; 13 mutants, all killed: the mode
+   check never or always true; `:verify`, `:review`, `:release`, `:compliance-execute`, `:format` or
+   `:policy-verify` left out of its sets; the gates ignored; the refusal not failing the run, or not recorded;
+   the check after the start callback; the refused phase redirected instead of failing the run.
 
 ## Size
 
-`bb pr-budget`: 642/600, over by the guard (Changes in Detail 11 and its tests, 142 lines).
+`bb pr-budget`: 647/600, over by the guard (Changes in Detail 11 and its tests, 147 lines).
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 642/600. The fail-closed guard lands with the capsule client, not after it.
+MINIFORGE_PR_BUDGET_OVERRIDE: 647/600. The fail-closed guard lands with the capsule client, not after it.
 Releases are cut on every green main push. Without the guard, a governed run of a workflow with no verify phase
 would release capsule code that its policy gates and reviewer judged on the host's base content.
 
