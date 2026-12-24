@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.bb-qualify.interface
-  "`bb qualify <gate-id>`: run one qualification gate's scenario from the
+  "`bb qualify <gate-id> <arguments>`: run one qualification gate's scenario from the
    gate registry and pass on its exit code."
   (:refer-clojure :exclude [run!])
   (:require
