@@ -22,6 +22,7 @@
    git's fast-forward check, which reads no commit under base. Real git
    repositories and bare remotes."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
@@ -67,6 +68,14 @@
   [base worktree head objects]
   (fix-head/write-store! (str (fs/create-dirs (fs/path base "store"))) worktree (release/local-git-env)
                             head objects))
+
+(defn- ^{:stratum 0} dated-commit!
+  "A commit in `worktree` of `tree` on `parents`, committed at `date`.
+   Returns its id."
+  [worktree tree parents date]
+  (let [env  (assoc (release/local-git-env) "GIT_COMMITTER_DATE" date "GIT_AUTHOR_DATE" date)
+        args (concat ["commit-tree" tree] (mapcat #(vector "-p" %) parents) ["-m" date])]
+    (str/trim (:out (apply process/sh {:dir (str worktree) :env env} "git" "-c" "core.hooksPath=/dev/null" args)))))
 
 (defn- ^{:stratum 0} control-remote!
   "A bare repository under `base`, given `worktree`'s commits `shas` in
@@ -118,6 +127,16 @@
           (is (:success? (release/push-commit! worktree fix branch nil git-dir/hooks-disabled-args store)))
           (is (= fix (git! remote "rev-parse" branch)))
           (is (not (holds-text? remote token-value))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} the-fix-loop-pushes-a-fix-from-its-store-test
+  (testing "a fix the gates pass: the loop pushes it from its own store, and origin's branch is the fix on base"
+    (let [{:keys [base worktree remote head]} (base-with-dir! "fix-push-")]
+      (try
+        (let [result (run-fix! worktree [(modified "a.txt" "fixed\n")] (constantly nil) (constantly nil))]
+          (is (:success? result))
+          (is (= head (git! remote "rev-parse" (str branch "~1"))))
+          (is (= "fixed" (git! remote "show" (str branch ":a.txt")))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} the-fix-loop-refuses-a-base-forged-before-its-push-test
@@ -178,6 +197,38 @@
             (is (not (:success? refused)))
             (is (str/includes? (str (:error refused)) "fetch first") "origin's tip is not in the store"))
           (is (= other (git! remote "rev-parse" branch))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-base-dated-before-its-parent-pushes-test
+  (testing "base's parent committed after base, as two authors' clocks can disagree: git's fast-forward check reads no commit under base, which the store lists as shallow, so the push succeeds"
+    (let [{:keys [base worktree remote]} (pushed-repo! "fix-push-")
+          tree-of #(git! worktree "rev-parse" (str % "^{tree}"))
+          tree    (tree-of "HEAD")
+          root    (dated-commit! worktree tree [] "2026-01-01T00:00:00")
+          parent  (dated-commit! worktree tree [root] "2026-01-05T00:00:00")
+          head    (dated-commit! worktree tree [parent] "2026-01-02T00:00:00")
+          fixed   (tree-of (tree-commit! worktree head {"a.txt" (blob! worktree "fixed\n")}))
+          fix     (dated-commit! worktree fixed [head] "2026-01-10T00:00:00")
+          env     (release/local-git-env)]
+      (try
+        (git! worktree "push" "-q" "-f" "origin" (str head ":refs/heads/" branch))
+        (is (dag/ok? (fix/push-fix worktree env fix head branch (:objects (fix-head/commit-files worktree env head fix)))))
+        (is (= fix (git! remote "rev-parse" branch)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-shallow-clone-pushes-a-fix-test
+  (testing "a worktree cloned at depth 1 holds no parent of base, and the push needs none, so it succeeds"
+    (let [{:keys [base remote head]} (base-with-dir! "fix-push-")
+          clone (str (fs/path base "clone"))
+          env   (release/local-git-env)]
+      (try
+        (git! base "clone" "-q" "--depth" "1" "--branch" branch (str "file://" remote) clone)
+        (doseq [[k v] {"user.email" "t@example.com" "user.name" "t" "commit.gpgsign" "false"}]
+          (git! clone "config" k v))
+        (let [fix (commit-text! clone "fixed\n")]
+          (is (fs/exists? (fs/path clone ".git" "shallow")))
+          (is (dag/ok? (fix/push-fix clone env fix head branch (:objects (fix-head/commit-files clone env head fix)))))
+          (is (= fix (git! remote "rev-parse" branch))))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
