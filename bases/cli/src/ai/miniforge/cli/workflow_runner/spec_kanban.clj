@@ -129,32 +129,30 @@
     new-path))
 
 (defn ^{:stratum 2} finish-spec-on-throw!
-  "Move the spec to :failed and repoint the manifest when a workflow run throws
-   an unexpected exception. Called from the base's inner catch block so the
-   original exception propagates unchanged — this function never re-throws.
+  "`finish-spec!` for a run that threw, so it has no result: moves the spec
+   to work/failed/ and points the run's checkpoint manifest there. Returns
+   nil and never throws, so the caller can rethrow the run's own exception.
 
-   - `provenance`       — the run's spec provenance (from start-spec!'s return).
-   - `workflow-id`      — the run's :execution/id as a string, or nil when the
-                          pipeline never started (no manifest to repoint).
-   - `checkpoint-root`  — the checkpoint root string the run resolved to, or nil
-                          to use the default.
+   - `provenance`  — the run's spec provenance, as `start-spec!` returned it.
+   - `workflow-id` — the id the pipeline adopted as its `:execution/id`, or
+                     nil when no manifest can exist.
+   - `run-opts`    — the options the pipeline ran with. `record-spec-path!`
+                     resolves the checkpoint root from them as the pipeline
+                     did, so a root given through the run's execution options
+                     is the one searched.
 
-   Moves the spec from work/in-progress/ to work/failed/ via move-spec!.
-   When workflow-id is non-nil, calls workflow/record-spec-path! to repoint the
-   manifest at the new location, checking its return for an anomaly (the lock was
-   busy, the manifest is unreadable) and warning on stderr in that case.
-   record-spec-path! returns nil when the run has no manifest, which is not an error.
-   The entire body is wrapped in try+: interrupts re-interrupt the thread; any other
-   exception is printed to stderr via messages/t and returns nil, so the caller's
-   original exception propagates unchanged."
-  [provenance workflow-id checkpoint-root]
+   A spec not under work/ is not moved. A run with no manifest only moves the
+   file (`record-spec-path!` returns nil); a manifest that could not be
+   updated is warned about on stderr, as `finish-spec!` does. A failure to
+   move the spec is also warned about on stderr; an interrupt during it is
+   kept on the thread."
+  [provenance workflow-id run-opts]
   (try+
     (when-let [new-path (move-spec! provenance :failed)]
       (when workflow-id
-        (let [recorded (workflow/record-spec-path!
-                        workflow-id
-                        (str (fs/absolutize new-path))
-                        (cond-> {} checkpoint-root (assoc :checkpoint/root checkpoint-root)))]
+        (let [recorded (workflow/record-spec-path! workflow-id
+                                                   (str (fs/absolutize new-path))
+                                                   (or run-opts {}))]
           (when (anomaly/anomaly? recorded)
             (binding [*out* *err*]
               (println (messages/t :workflow-runner/spec-path-not-recorded

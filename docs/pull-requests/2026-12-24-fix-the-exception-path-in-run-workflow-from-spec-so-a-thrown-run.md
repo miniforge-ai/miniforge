@@ -4,35 +4,92 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# Fix the exception path in run-workflow-from-spec! so a thrown run...
+# fix(cli): a work spec whose run throws moves to work/failed
 
 **PR:** [#3293](https://github.com/miniforge-ai/miniforge/pull/3293)
 **Branch:** `mf/fix-the-exception-path-in-run-workflow-f-8936942f`
 
-## Summary
+## Overview
 
-Fix the exception path in run-workflow-from-spec! so a thrown run moves its
+`run-workflow-from-spec!` moves a spec under `work/` to
+`work/in-progress/` when a run starts (`spec-kanban/start-spec!`) and to
+`work/done/` or `work/failed/` when the run returns (`finish-spec!`). A run
+that threw skipped `finish-spec!`: the spec stayed in `work/in-progress/`,
+the launching checkout was left with a tracked file deleted, and the next
+`bb dogfood` refused the dirty tree.
 
-## Files Changed
+Now the pipeline call's catch files the spec under `work/failed/`
+(`finish-spec-on-throw!`), points the run's checkpoint manifest there, and
+rethrows the run's own exception.
 
-- `bases/cli/resources/config/cli/messages/en-US.edn` (modify)
-- `bases/cli/src/ai/miniforge/cli/workflow_runner.clj` (modify)
-- `bases/cli/src/ai/miniforge/cli/workflow_runner/spec_kanban.clj` (modify)
-- `bases/cli/test/ai/miniforge/cli/workflow_runner/kanban_test.clj` (modify)
+Miniforge wrote this change in dogfood run 8, from
+`work/spec-kanban-thrown-run.spec.edn`. The supervising session then fixed
+the checkpoint root the throw path searched and added runner-level tests.
 
-## Test Results
+## Motivation
 
-_No test artifacts available._
+A dogfood run that throws (for example a namespace that fails to load)
+should leave the checkout clean for the next run. Before this change
+someone had to restore the spec by hand, and stale copies collected in
+`work/in-progress/`.
 
-## Review Decision
+## Changes in Detail
 
-**Decision**: conditionally-approved
+1. `spec-kanban/finish-spec-on-throw!` takes the run's provenance, the id
+   the pipeline adopted as its `:execution/id`, and the options the
+   pipeline ran with. It moves the spec to `work/failed/` and calls
+   `workflow/record-spec-path!`, which resolves the checkpoint root from
+   those options as the pipeline does. A root given through the run's
+   execution options is therefore the one searched. It returns nil and
+   never throws:
+   1. a run with no manifest only moves the file;
+   2. a manifest that could not be updated is warned about on stderr, as
+      `finish-spec!` does;
+   3. a failed move is warned about on stderr
+      (`:workflow-runner/finish-spec-on-throw-failed`), and an interrupt
+      during it is kept on the thread.
+2. `run-workflow-from-spec!` calls it in the pipeline call's catch with
+   `context`, the options it gave the pipeline, then rethrows. As generated,
+   the call passed `(get opts :checkpoint/root)`, which misses a root given
+   through `:execution-opts`; the manifest under that root would have kept
+   pointing at `work/in-progress/`.
+3. `spec-run-harness/run-spec!` takes an optional spec and options, so a
+   test can run a real work spec through `run-workflow-from-spec!`.
 
-No blocking issues. finish-spec-on-throw! correctly implements the exception-path cleanup contract: spec moves to work/failed/ via move-spec!, manifest is repointed when workflow-id is non-nil, the function strictly returns nil on every exit path so the original exception propagates unchanged, InterruptedException re-interrupts the thread before returning, and the non-work-spec case is a silent no-op. All five spec-required test scenarios are covered. The one warning is a possible checkpoint-root mismatch between the exception path (opts) and the happy path (result) when the pipeline normalises that value — worth verifying against paths/resolve-checkpoint-root before this ships.
+## Testing Plan
 
-### Known issues (non-blocking)
+1. `thrown_run_spec_test` runs `run-workflow-from-spec!` with the real
+   `start-spec!` on a temp work spec:
+   1. The pipeline writes a manifest under a root given in
+      `:execution-opts`, then throws. The caller gets the identical
+      exception, the spec is in `work/failed/`, and the manifest names it.
+   2. The move to `work/failed/` fails. The caller still gets the identical
+      exception, the spec stays in `work/in-progress/`, and stderr carries
+      the failure.
+2. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
+   `work/` is not moved; the spec moves with or without a manifest; an
+   anomaly from `record-spec-path!` and a failed move are warned about.
+3. On the JVM: `thrown-run-spec-test`, `kanban-test`,
+   `spec-kanban-tracking-test`, `run-identity-test` and
+   `meta-loop-feed-test`, 31 tests, 71 assertions, 0 failures.
+4. Mutations, each failing a test:
+   1. The call site reading `(get opts :checkpoint/root)` again: 1 failure.
+   2. No call in the catch: 4 failures.
+   3. A failed move escaping `finish-spec-on-throw!`: 2 failures.
 
-Merged with 2 unresolved non-blocking issue(s) recorded for follow-up:
+## Deployment Plan
 
-- `bases/cli/src/ai/miniforge/cli/workflow_runner/spec_kanban.clj:148` — finish-spec-on-throw! resolves the checkpoint root with (get opts :checkpoint/root) in workflow_runner.clj, but the happy-path finish-spec! uses (:execution/checkpoint-root result). If the pipeline normalizes or absolutizes the opts value before writing it into the result (e.g. via paths/resolve-checkpoint-root), the manifest repoint on the throw path will pass the wrong root to record-spec-path! — it will look in the wrong directory for the manifest, the lock acquire will fail or find no file, and the anomaly warning will fire. The thrown run's spec still moves to work/failed/ correctly; only the manifest repoint is at risk.
-- `bases/cli/src/ai/miniforge/cli/workflow_runner.clj:318` — The added comment 'finish-spec-on-throw! is a no-op for non-work specs and never re-throws' describes WHAT the function does (rule 009: comment WHY, not WHAT). The last clause ('so the original exception propagates unchanged') is the genuine why.
+None. The change applies to the next spec run.
+
+## Related Issues/PRs
+
+1. Spec: `work/spec-kanban-thrown-run.spec.edn`.
+2. Dogfood run 7 failed on judge findings before reaching release; #3290
+   fixed those, and run 8 produced this PR.
+
+## Checklist
+
+- [x] Apache 2.0 header on the new test file
+- [x] clj-kondo clean on changed files
+- [x] New user-facing text in the cli message catalog
+- [x] Tests pass on the JVM

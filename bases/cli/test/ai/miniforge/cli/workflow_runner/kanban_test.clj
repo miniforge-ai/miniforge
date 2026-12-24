@@ -166,20 +166,20 @@
               "spec file is absent from work/in-progress/"))))))
 
 (deftest ^{:stratum 2} finish-spec-on-throw-repoints-manifest-test
-  (testing "thrown run calls record-spec-path! with workflow-id, absolute path, and checkpoint-root opts"
+  (testing "thrown run calls record-spec-path! with workflow-id, absolute path, and the run's options"
     (let [spec-path (create-work-spec! "manifest-throw.spec.edn")
           provenance {:source-file spec-path}
           recorded (atom nil)]
       (with-test-kanban
         (let [updated (kanban/move-spec-to-in-progress! provenance)]
           (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))]
-            (kanban/finish-spec-on-throw! updated "exec-100" "/tmp/checkpoints"))
+            (kanban/finish-spec-on-throw! updated "exec-100" {:checkpoint/root "/tmp/checkpoints" :quiet true}))
           (is (= "exec-100" (first @recorded))
               "workflow-id passed to record-spec-path!")
           (is (str/ends-with? (second @recorded) "work/failed/manifest-throw.spec.edn")
               "absolute failed path passed to record-spec-path!")
-          (is (= {:checkpoint/root "/tmp/checkpoints"} (nth @recorded 2))
-              "checkpoint-root option passed to record-spec-path!"))))))
+          (is (= {:checkpoint/root "/tmp/checkpoints" :quiet true} (nth @recorded 2))
+              "the run's options passed to record-spec-path!, which resolves the root from them"))))))
 
 (deftest ^{:stratum 2} finish-spec-on-throw-no-manifest-moves-to-failed-test
   (testing "thrown run still moves to failed when record-spec-path! returns nil (no manifest)"
