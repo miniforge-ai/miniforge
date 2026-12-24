@@ -46,9 +46,15 @@ with each bad byte replaced, and the patch, or a restore after a failed commit, 
 back. Now such a PR doc refuses its rule before any write, and such a file to patch is refused and not
 written, as a linked file is.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fix for a Copilot finding from the
-merge-gate review of 2bbf73a41: the files execute writes back were read with a lenient UTF-8 decode.
-The fix changes the restore paths this PR adds and cannot land apart from them.
+The run also opens no path under the repo that is not a regular file. A FIFO at the PR doc path, which
+an ignored path lets past the clean-tree check, made the run wait forever on the rule branch: at
+`doc-before`'s read in this PR, and at the doc write on `main`. Such a path is now refused before any
+open.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two Copilot findings from
+merge-gate reviews: on 2bbf73a41, the files execute writes back were read with a lenient UTF-8 decode;
+on 7c0f241a9, a FIFO at the PR doc path hung the run. Each fix changes the restore paths this PR adds
+and cannot land apart from them.
 
 ## Motivation
 
@@ -92,12 +98,12 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    or deletes the doc when the path held nothing; it writes rather than checks out, so the index does
    not affect it. `restore-doc!` also runs after a failed doc write, which can leave a truncated doc,
    and deletes only when `symlink/create-refusal` finds no link on the path, since a delete follows a
-   linked `docs` or `docs/pull-requests`, and a file is there: `deleteIfExists` raises for a path
-   under a file named `docs`. A file or doc not restored, or `:index-left`, adds the
-   `rollback-refusal` on which `execute!` stops (`halts?`). When git does not check out origin/main
-   or the rule's branch, `checkout-refusal` is the rule's only refusal and nothing is patched;
-   `:reset-failed`, for origin/main, ends the run too. The `dirty-refusal` and `execute!` docstrings
-   name untracked files.
+   linked `docs` or `docs/pull-requests`, and the doc's directory is a directory: `deleteIfExists`
+   raises for a path under a file named `docs`, and any other failed delete gives the anomaly. A file
+   or doc not restored, or `:index-left`, adds the `rollback-refusal` on which `execute!` stops
+   (`halts?`). When git does not check out origin/main or the rule's branch, `checkout-refusal` is the
+   rule's only refusal and nothing is patched; `:reset-failed`, for origin/main, ends the run too. The
+   `dirty-refusal` and `execute!` docstrings name untracked files.
 3. `symlink.clj`: `read-exact-in-repo` is new. It reads as `read-in-repo` does, through no link, but
    with a UTF-8 decoder that reports malformed or unmappable bytes, which give a `:fault` with
    `{:reason :not-utf8}` (`io-anomaly`, `not-utf8-fault`).
@@ -105,10 +111,16 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    back. In `execute.clj`, `doc-before` and the `:original` read in `patch-tasks!` use
    `read-exact-in-repo`. A PR doc that is not UTF-8 refuses the rule before any write; a file to patch
    that is not UTF-8 is refused and not written, and the rule's other files are fixed.
-4. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
+4. `symlink.clj`: `irregular?` is new: the path exists and is neither a regular file nor a link,
+   checked with `NOFOLLOW_LINKS`. `create-refusal`, `read-in-repo`, `read-exact-in-repo` and
+   `write-in-repo!` check it after the link checks and before any open, and give `not-regular-refusal`
+   (`:invalid-input`, `{:reason :not-regular}`). In `fix-and-pr-for-rule!`, `create-refusal` runs
+   before `doc-before`, so a FIFO at the PR doc path refuses the rule before it is opened.
+   `write-nofollow!` returns nil.
+5. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
    `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
-   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed` and
-   `:file/not-utf8` are new.
+   `:execute/rollback-failed` names a failed commit too. `:execute/checkout-failed`, `:file/not-utf8`
+   and `:file/not-regular` are new.
 
 ## Behavior Changes
 
@@ -129,6 +141,10 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 7. A PR doc at the rule's path whose bytes are not UTF-8 is a `:not-utf8` refusal, and no file is
    patched. A file to patch whose bytes are not UTF-8 is a `:not-utf8` refusal and is not written.
    Before, a patched file was written back and committed with each bad byte replaced by U+FFFD.
+8. Something at the rule's PR doc path that is not a regular file, such as a FIFO or a directory, is a
+   `:not-regular` refusal, and no file is patched. Before, a FIFO there made the run wait forever on the
+   rule branch, and a directory was an `:io-error` refusal. Any other read or write of such a path, the
+   scan's included, is a `:not-regular` refusal, and the path is not opened.
 
 ## Known Limits
 
@@ -139,6 +155,9 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    file the scan fixes, and the run writes no PR doc there.
 3. The scan and the semantic judge read a file that is not UTF-8 with each bad byte replaced, so a
    content rule can match or miss text next to one. Neither writes the text back.
+4. The check for a regular file runs before the open, so a FIFO put in place between the two still
+   makes the open wait. That needs local write access to the working tree, since git cannot track a
+   FIFO.
 
 ## Testing Plan
 
@@ -183,7 +202,7 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
    2. `a-pr-doc-head-tracks-is-put-back-after-a-failed-commit-test`: a doc at the path that HEAD tracks
       gets its text back, not deleted. With that write refused, the run ends with `:rollback-failed`.
 8. `pr_doc_refusal_test.clj`, `a-pr-doc-path-that-cannot-be-read-is-refused-before-patching-test`: a
-   directory at the doc path is refused as `:io-error`, and no file is patched or staged.
+   directory at the doc path is refused as `:not-regular`, and no file is patched or staged.
 9. `execute_repo_config_test.clj`, `test-execute-refuses-a-pr-doc-path-head-does-not-track`, on a real
    repository that ignores `docs/pull-requests/`: an existing doc at the path is refused as
    `:doc-exists`, keeps its bytes, and the rule's file is not patched.
@@ -206,30 +225,42 @@ Domain: the `compliance-scanner` component only. It builds on #2943, merged to `
 13. `pr_doc_refusal_test.clj`, `a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test`: with a
     file at `docs`, each rule's doc write is one `:io-error` refusal, its patched file is restored, and
     the run goes on to the next rule.
+14. `symlink_test.clj`, `a-fifo-is-refused-and-never-opened-test`: `read-in-repo`,
+    `read-exact-in-repo`, `write-in-repo!`, `create-in-repo!` and `create-refusal`, each given its own
+    FIFO, are each a `:not-regular` refusal.
+15. `pr_doc_refusal_test.clj`, `a-fifo-at-the-pr-doc-path-is-refused-before-any-open-test`: a FIFO at
+    the doc path is refused as `:not-regular`, and no file is patched or staged. This test and the one
+    before run under `repo-write-fixtures/within-deadline` and are skipped where there is no `mkfifo`.
+    A call that has not returned in 10 seconds fails, and the FIFO is then opened at both ends and
+    deleted, which ends the waiting open.
+16. `pr_doc_refusal_test.clj`, `a-pr-doc-whose-delete-fails-ends-the-run-test`: `git add` fails after
+    search permission is taken off `docs/pull-requests`, so the doc can be neither stat'd nor deleted.
+    The refusals are `:io-error`, `:commit-failed` and `:rollback-failed`. The test is skipped where
+    the permission is not enforced, as for root.
 
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
-and `scan-execute-test`, and the semantic analyzer's `judge-test`: 226 tests, 1001 assertions, 0 failures, 0 errors.
+and `scan-execute-test`, and the semantic analyzer's `judge-test`: 229 tests, 1010 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 24 tests,
-137 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test`, `execute-repo-config-test` and `symlink-test` were run
+(baseline: 32 tests, 186 assertions, all passing). Each was killed:
 
 1. D1, tracked changes filtered with the plan outputs: 6 failures.
 2. D2, untracked files not counted: 7 failures, 1 error.
 3. D3, plan outputs not left out: 5 failures.
 4. D4, the rule's commit takes the whole index: 3 failures.
-5. C1, a failed commit taken as done: 20 failures.
-6. C2, the files not put back after a failed commit: 10 failures.
-7. C3, a doc the run created left after a failed commit: 3 failures.
+5. C1, a failed commit taken as done: 21 failures.
+6. C2, the files not put back after a failed commit: 11 failures.
+7. C3, a doc the run created left after a failed commit: 4 failures.
 8. C4, the index not reset after a failed commit: 2 failures.
 9. E1, an untracked doc at the path overwritten: 1 failure.
 10. E2, a doc HEAD tracks deleted, not written back: 1 failure, 2 errors.
 11. E3, an index git did not reset taken as reset: 1 failure.
-12. E4, a doc not put back does not end the run: 2 failures.
-13. E5, an unreadable doc path not refused: 1 failure, 2 errors.
+12. E4, a doc not put back does not end the run: 3 failures.
+13. E5, an unreadable doc path not refused: 1 failure, 1 error.
 14. P2, a failed push taken as done: 4 failures.
 15. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
 16. L1, the add reads names as patterns: 1 failure.
@@ -247,6 +278,12 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 28. U3, the PR doc read for its restore replaces bytes: 2 failures.
 29. U4, a file read for its restore replaces bytes: 2 failures.
 30. U5, the delete runs where no file is: 1 failure.
+31. F1, nothing is checked for a regular file: 8 failures.
+32. F2, the write's check dropped, the read's kept: 2 failures.
+33. F3, the exact read opens what is not a regular file: 1 failure.
+34. F4, the write-back opens what is not a regular file: 1 failure.
+35. F5, the scan's read opens what is not a regular file: 1 failure.
+36. U6, a doc that cannot be stat'd is taken as gone: 1 failure.
 
 ## Deployment Plan
 
@@ -269,4 +306,5 @@ None.
 - [x] A failed commit puts the PR doc path back as it was, and a failed restore or index reset ends the run
 - [x] A checkout that git refuses, as over an ignored file, patches nothing
 - [x] A file the run writes back that is not UTF-8 is refused, with its bytes kept
+- [x] A path that is not a regular file, such as a FIFO, is refused before any open
 - [x] One mutant per change, each killed
