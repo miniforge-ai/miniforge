@@ -293,6 +293,10 @@
       (is (not (:passed? (check (base-worktree base) {:content content}
                                 {:line 9 :current "(try (f) ...\n(catch Exception e ..."})))
           "the same, cut short at its end")))
+  (testing "cited on an untouched line of the edited form, quoting it with its start left out"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a}
+                              {:line 4 :current "...\n;; tmp\n1)"})))
+        "the start left out may hold the added line 5"))
   (testing "cited on an untouched line of the edited form, quoting the line the change wrote"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 3 :current "  10)"})]
       (is (not (:passed? result)))

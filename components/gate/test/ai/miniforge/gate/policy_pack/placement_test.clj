@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.placement-test
-  (:require [ai.miniforge.gate.policy-pack.placement :as placement]
+  (:require [ai.miniforge.gate.edited-forms :as edited-forms]
+            [ai.miniforge.gate.policy-pack.placement :as placement]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -110,12 +111,22 @@
     (is (= [[2 4]] (placement/quote-spans shared-lines {:file source-file :current "(defn f [x] ... ))"}))
         "on to the latest end of the forms that share the line")
     (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x]\n  (let [y (h (k x))] ..."}))
-        "held as written but cut short at its end: on to the end of the top-level form"))
+        "held as written but cut short at its end: on to the end of the top-level form")
+    (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "...\n    (m y)))"}))
+        "its start left out on a line of its own: back to the start of the top-level form")
+    (is (= [[1 4]] (placement/quote-spans form-lines {:file prose-file :current "...\n    (m y)))"}))
+        "back to the first line of a file not read as forms"))
   (testing "an elision before the last line: also the parts in order, across lines between them"
     (let [file ["(defn x []" "  (try (f)" "    (catch Exception e" "      nil)))" ""
                 "(defn y []" "  (try (f)" "    (g)" "    (catch Exception e" "      nil)))"]]
       (is (= [[2 3] [2 4] [7 10]]
              (placement/quote-spans file {:file source-file :current "(try (f) ...\n(catch Exception e"})))))
+  (testing "the file is read as forms only when a place is widened"
+    (let [reads (atom 0)]
+      (with-redefs [edited-forms/form-spans (fn [& _] (swap! reads inc) [])]
+        (placement/quote-spans lines {:file source-file :current "(def c 3)"})
+        (placement/quote-spans lines {:file source-file :current "(def x 9)"}))
+      (is (zero? @reads))))
   (testing "an ellipsis the file holds is the code's, not the judge's"
     (is (= [[2 2]] (placement/quote-spans print-lines {:file source-file :current "(println \"...\")"}))))
   (testing "nothing held, or nothing quoted"

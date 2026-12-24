@@ -36,6 +36,10 @@
   "The ellipsis that ends a quote line the judge cut short."
   #"(\.\.\.|…)\s*$")
 
+(def ^{:stratum 0} ^:private leading-elision
+  "The ellipsis that starts a quote whose beginning the judge left out."
+  #"^\s*(\.\.\.|…)")
+
 (def ^{:stratum 0} ^:private ellipsis-onward
   "An ellipsis and the rest of its line, whatever follows it. When no line
    near a finding holds its quote's first line, placement matches that line
@@ -124,6 +128,16 @@
   (let [ends (keep #(when (<= (:start %) to (:end %)) (:end %)) forms)]
     [from (if (seq ends) (apply max ends) last-line)]))
 
+(defn- ^{:stratum 0} opened-earlier
+  "SPAN, the [first last] lines of a quote whose beginning the judge left
+   out, run back to the start of the top-level forms of FORMS (from
+   `top-level-forms`) that hold its first line, the earliest start when two
+   forms share that line, or to line 1 when FORMS is nil or none holds that
+   line: the code left out may start anywhere before what the quote holds."
+  [forms [from to]]
+  (let [starts (keep #(when (<= (:start %) from (:end %)) (:start %)) forms)]
+    [(if (seq starts) (apply min starts) 1) to]))
+
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
    covers a line number in LINE-SET."
@@ -170,6 +184,13 @@
   [quote]
   (boolean (some->> (str/split-lines (str quote)) (remove str/blank?) last
                     (re-find trailing-elision))))
+
+(defn- ^{:stratum 1} cut-front?
+  "True when QUOTE's first line that is not blank starts with a
+   `leading-elision`: the judge left out the code before what it holds."
+  [quote]
+  (boolean (some->> (str/split-lines (str quote)) (remove str/blank?) first
+                    (re-find leading-elision))))
 
 (defn- ^{:stratum 1} near-lines
   "The line numbers of LINES within `citation-drift` of LINE, nearest
@@ -253,7 +274,9 @@
    that spans lines on one line. The collapsed quote is its lines as
    `quote-lines` reads them, joined: a trailing elision on a line before the
    last would otherwise stay inside it. A quote `cut-short?` at its end runs
-   on to the end of its top-level form in FILE (`widened`). When nothing
+   on to the end of its top-level form in FILE (`widened`), and one
+   `cut-front?` back to its start (`opened-earlier`); FILE is read as forms
+   only when a place is widened. When nothing
    holds the quote that way, or it is `gapped?`, it is also read as having
    parts left out at each `ellipsis`, as a judge may cut a long form short:
    then each place holds its parts in order, across any lines between them,
@@ -263,13 +286,17 @@
   [lines {:keys [file current]}]
   (let [quoted   (quote-lines current)
         numbered (collapsed-lines lines)
-        widen    (partial widened (top-level-forms file lines) (count lines))
+        forms    (delay (top-level-forms file lines))
+        widen    #(widened @forms (count lines) %)
+        open     #(opened-earlier @forms %)
         held     (concat (some->> quoted (line-runs lines))
                          (some->> quoted (str/join " ") collapsed not-empty vector
                                   (joined-spans numbered)))
         elided   (when (or (empty? held) (gapped? current))
                    (some->> (quote-parts current) (joined-spans numbered)))]
-    (->> (concat (if (cut-short? current) (map widen held) held)
+    (->> (concat (cond->> held
+                   (cut-short? current) (map widen)
+                   (cut-front? current) (map open))
                  (map widen elided))
          distinct
          sort)))
