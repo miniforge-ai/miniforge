@@ -82,5 +82,14 @@ None. Library change; it takes effect on the next run.
 
 ## Related Issues/PRs
 
-1. Issue #3052.
+1. Issue [#3052](https://github.com/miniforge-ai/miniforge/issues/3052).
 2. The second task (release-executor's readers) follows in its own PR.
+
+## Checklist
+
+- [x] `ls-remote-sha` returns only the exact ref's sha, nil otherwise.
+- [x] `git-persist!` reads the remote sha with it, for dirty and clean
+      worktrees.
+- [x] Restoring the old first-token parse fails the new tests.
+- [x] The out-of-scope catalog change is reverted.
+- [x] `workspace-test` and `oci-cli-test` pass.
