@@ -228,24 +228,38 @@
    nothing of `pods/exec`."
   [["get" "nodes" "--subresource=proxy"] ["create" "nodes" "--subresource=proxy"]])
 
-(def ^{:private true :stratum 0} certificate-steps
-  "Two steps to a client certificate from the cluster's own signers, as
-   `kubectl auth can-i` takes each way to them: making the request, and
-   approving for a signer, by its name or its domain's. The API server's
+(def ^{:private true :stratum 0} requesting
+  "The first step to a client certificate from the cluster's own signers,
+   making the request, as `kubectl auth can-i` takes it."
+  {["request"] ["create" "certificatesigningrequests.certificates.k8s.io" "-A"]})
+
+(def ^{:private true :stratum 0} signing
+  "Approving for a signer, by its name or its domain's. The API server's
    client signer signs for any user name, each account's included. The
    kubelet's signs for any node's, and a node may read what the pods bound
    to it hold and make their accounts' tokens."
-  [{["request"] ["create" "certificatesigningrequests.certificates.k8s.io" "-A"]}
-   {["sign" "signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client" "-A"]
+  {["sign" "signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client" "-A"]
     ["sign" "kubelet signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet" "-A"]
-    ["sign" "domain"] ["approve" "signers.certificates.k8s.io/kubernetes.io/*" "-A"]}])
+    ["sign" "domain"] ["approve" "signers.certificates.k8s.io/kubernetes.io/*" "-A"]})
 
 (def ^{:private true :stratum 0} approving
-  "The third step, approving the request, for each verb. Its maker picks
-   its name, so a grant of one name approves it, and the server answers an
-   approval with the whole request, the certificate included once signed."
+  "Approving the request, for each verb. Its maker picks its name, so a
+   grant of one name approves it, and the server answers an approval with
+   the whole request, the certificate included once signed."
   [["update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"]
    ["patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"]])
+
+(def ^{:private true :stratum 0} self-approved
+  "Being let to ask for a node's certificate. The cluster's own approver
+   then approves the request, and the kubelet's signer signs it."
+  {["node client"] ["create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient" "-A"]})
+
+(def ^{:private true :stratum 0} reading-requests
+  "Reading a request back, for each verb, the only way to its certificate
+   where it was approved by another."
+  [["get" "certificatesigningrequests.certificates.k8s.io"]
+   ["list" "certificatesigningrequests.certificates.k8s.io"]
+   ["watch" "certificatesigningrequests.certificates.k8s.io"]])
 
 (defn- ^{:stratum 0} questions
   "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
@@ -339,6 +353,12 @@
    rights at install, so each is asked about by name."
   (into {} (for [[kind account namespace] refusals/installed :when (= "ServiceAccount" kind)]
              (ways-to-act-as namespace account))))
+
+(defn- ^{:stratum 1} along
+  "The answer to taking each step of `route` as the principal that `t`
+   calls as: admitted only where every step is, by one of its ways."
+  [t route]
+  (all-of (map #(any-of (vals (target/permitted t %))) route)))
 
 (defn- ^{:stratum 1} asked-in
   "The questions of each of `asked` in `place`'s `namespace`, of any object
@@ -471,8 +491,9 @@
    users and groups is asked of the cluster, and accounts in both, as is
    making an account's token; each account the provider installs is asked
    about by name. Reaching a node's kubelet through its proxy is asked of
-   the cluster, as is each step to a certificate from its signer, which
-   counts as admitted only where every step is."
+   the cluster, as is each step to a certificate from its signers. One
+   counts as admitted where every step of a route is: approving the request
+   and for the signer, or having the cluster approve it and reading it back."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -498,7 +519,8 @@
                             (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
                           (for [[place namespace] (places placed)]
                             (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
-        certifying (conj certificate-steps (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil))
+        certifying [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
+                    [requesting self-approved (asked-in reading-requests every-grant "certificatesigningrequests" "cluster" nil)]]
         rewriting (conj (vec (for [[place namespace] (places placed)]
                                (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
                         (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
@@ -509,7 +531,7 @@
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-accounts)
            (target/permitted t (asked-in proxied every-grant "nodes/proxy" "cluster" nil))
-           {["certificate" "cluster"] (all-of (map #(any-of (vals (target/permitted t %))) certifying))}
+           {["certificate" "cluster"] (any-of (map (partial along t) certifying))}
            (self-bound t listed)
            (rebound t listed)
            (unlisted-bindings t listed)

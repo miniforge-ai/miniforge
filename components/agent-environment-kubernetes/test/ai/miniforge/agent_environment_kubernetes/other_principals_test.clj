@@ -238,6 +238,14 @@
                  (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
                  (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet"))
             #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and read it back"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "-A")
+                 (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient")
+                 (asked? % "watch" "certificatesigningrequests.certificates.k8s.io"))
+            #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, but not read it back"
+            #(asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+            #{}]
            ["request and sign a certificate, but not approve it"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (asked? % "approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client"))
@@ -330,6 +338,14 @@
           certifier (principal an-account certifies? (cluster/granting rules))]
       (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
              (get-in (result-for {"tenant" certifier} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (testing "given a principal the cluster approves a node's certificate for, that may read one request by name → the check names the certificate"
+    (let [rules [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests" "certificatesigningrequests/nodeclient"]}
+                 {:verbs ["get"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}]
+          bootstraps? #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                           (asked? % "get" "certificatesigningrequests.certificates.k8s.io/mine"))
+          bootstrapper (principal an-account bootstraps? (cluster/granting rules))]
+      (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
+             (get-in (result-for {"tenant" bootstrapper} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
   (testing "given a principal that may escalate and patch one ClusterRole, none the provider installs → the check names that role"
     (let [rules [{:verbs ["escalate" "patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}]
           rewrites? #(some (fn [verb] (asked? % verb "clusterroles.rbac.authorization.k8s.io/team")) ["escalate" "patch"])
