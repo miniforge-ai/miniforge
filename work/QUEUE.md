@@ -35,6 +35,7 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
+| high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
 | high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
@@ -144,8 +145,21 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
+| high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
-| medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
+
+## Theme — Git provider support (`git-providers`, status: planned)
+
+The PR lifecycle (create, CI status, reviews, merge) runs against
+   GitHub only: pr-lifecycle calls the gh CLI directly. N1 and N9 require
+   at least one provider, which GitHub meets, and their data contracts
+   already name more than one (:pr/provider :github, :gitlab). This theme
+   puts the PR lifecycle behind a provider protocol so GitLab-hosted repos
+   can use it.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ● | git-providers | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | scale |
 
 ## Theme — Reliability taxonomy (`reliability-taxonomy`, status: planned)
 
@@ -155,7 +169,10 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| medium | ○ | reliability-taxonomy | `rn-04-sli-slo-engine.spec.edn` — RN-04: Feed SLI inputs from each run's event stream | correctness+observation |
+| medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18 | correctness |
+| medium | ● | reliability-taxonomy | `rn-13-success-predicates.spec.edn` — RN-13: N2 §13.6.5 success predicates for workflow DAG tasks | correctness |
+| high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | correctness |
+| medium | ○ | reliability-taxonomy | `rn-03b-reliability-deployment-id.spec.edn` — RN-03b: Every reliability event carries its deployment's :deployment/id | correctness |
 
 ## Theme — unassigned (`unassigned`, status: planned)
 
@@ -171,8 +188,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `control-plane-completion.spec.edn` — Control Plane Completion — Decision Wiring, Events, and Dashboard | - |
 | medium | ● | unassigned | `external-dependency-health-and-failure-attribution.spec.edn` — External dependency health and failure attribution | - |
 | medium | ● | unassigned | `fleet-supervisory-deferred.spec.edn` —  | - |
-| medium | ● | unassigned | `gitlab-support-tasks.spec.edn` — GitLab Support — Detailed Implementation Tasks | - |
-| medium | ● | unassigned | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | - |
 | medium | ● | unassigned | `knowledge-mcp-query.spec.edn` — Agent-driven rule query via lookup_policy MCP tool | - |
 | medium | ● | unassigned | `meta-agent-repair-loop-intervention.spec.edn` — Meta-agent intervention on repair-loop temporal stagnation | - |
 | medium | ● | unassigned | `migrate-runner-println-to-structured-logging.spec.edn` — Migrate workflow runner println calls to structured logging | - |
@@ -192,8 +207,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `pr-comment-monitoring.spec.edn` — PR Comment Monitoring — Autonomous Fix/Resolve Workflow | - |
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
-| medium | ● | unassigned | `rn-03-reliability-events.spec.edn` — RN-03: Define Reliability Metric Event Schemas | - |
-| medium | ● | unassigned | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
 | medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |
 | medium | ● | unassigned | `rn-08-safe-mode.spec.edn` — RN-08: Safe-Mode Posture with Triggers, Behavior, and Exit Protocol | - |
@@ -201,7 +214,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `rn-10-validation-layers.spec.edn` — RN-10: Implement 5-Layer Validation Taxonomy (L0-L4) | - |
 | medium | ● | unassigned | `rn-11-tool-operational-semantics.spec.edn` — RN-11: Tool Operational Semantics (Timeout/Retry/Circuit-Breaker) | - |
 | medium | ● | unassigned | `rn-12-compensation-protocol.spec.edn` — RN-12: DAG Node Compensation Protocol | - |
-| medium | ● | unassigned | `rn-13-success-predicates.spec.edn` — RN-13: Configurable Success Predicates for DAG Nodes | - |
 | medium | ● | unassigned | `rn-14-tool-response-validation.spec.edn` — RN-14: Tool Response Validation and Injection Sanitization | - |
 | medium | ● | unassigned | `rn-15-evaluation-pipeline.spec.edn` — RN-15: Evaluation Pipeline (Golden Sets, Replay, Shadow, Canary) | - |
 | medium | ● | unassigned | `rn-16-index-quality.spec.edn` — RN-16: Repository Index Quality Metrics and Canary Protocol | - |

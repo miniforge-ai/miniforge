@@ -33,6 +33,7 @@
    [ai.miniforge.workflow.interface.runtime :as runtime]
    [ai.miniforge.workflow.interface.supervision :as supervision]
    [ai.miniforge.workflow.run-owner-lock :as run-owner-lock]
+   [ai.miniforge.workflow.runner-failure-event :as failure-event]
    [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
    [ai.miniforge.workflow.visualize :as visualize]))
 
@@ -249,7 +250,13 @@
    - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is
      held and before anything else runs. A start refused because the run
      is live never calls it, so what a caller publishes there (a resume's
-     event) is published only by the run's owner."
+     event) is published only by the run's owner.
+   - :skip-environment? - true runs a local workflow with no execution
+     environment: no worktree is acquired, so the run needs no git
+     checkout. For workflows whose phases only read and write data. Off by
+     default. A run that also needs an environment (governed mode, an
+     :executor, :environment-id, :worktree-path or :sandbox-workdir, a
+     :resume-workspace or an :expected-start-commit) is refused."
   pipeline/run-pipeline)
 
 (def ^{:stratum 0} build-pipeline
@@ -270,6 +277,12 @@
    :workflow/cancelled event reports it: {:cancel/requested-by
    :cancel/source :cancel/reason? :action/id?}."
   pipeline/cancellation)
+
+(def ^{:stratum 0} failure-class
+  "The canonical failure class (N1 §5.3.3) of a failed run result: the
+   `:failure/class` the workflow runner's own :workflow/failed event gives
+   it. Args: [result]."
+  failure-event/failure-class)
 
 (def ^{:stratum 0} validate-pipeline
   "Validate a workflow's pipeline (phase + execution-machine checks). Args:

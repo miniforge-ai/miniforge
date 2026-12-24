@@ -17,6 +17,10 @@
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
 
+  ;; Review phase — run admission
+  :review/scope-missing
+  "Run refused before it started: its workflow reviews the work, and the spec declares no review scope. Add the paths the work may change as :scope under :spec/intent."
+
   ;; Review phase — repair-loop progress detection
   :review/stagnation
   "Review-repair loop stagnated: actionable-issue fingerprint did not change between iterations. Terminating instead of redirecting back to implement to avoid burning more tokens on a useless loop."

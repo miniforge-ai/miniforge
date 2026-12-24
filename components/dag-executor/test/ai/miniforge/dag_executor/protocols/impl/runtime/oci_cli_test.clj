@@ -602,6 +602,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
@@ -656,6 +657,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
@@ -793,8 +795,8 @@
           cred                 (delay {"GIT_CONFIG_COUNT" "1"
                                        "GIT_CONFIG_KEY_0" "core.hooksPath"
                                        "GIT_CONFIG_VALUE_0" "/dev/null"})
-          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred))
-          plain                (:env (with-git-credentials {:env caller-env} cred))]
+          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred (delay 0)))
+          plain                (:env (with-git-credentials {:env caller-env} cred (delay 0)))]
       (is (= [["core.hooksPath" "/dev/null"] ["http.proxy" "http://proxy.example:3128"]]
              ((private-fn 'git-config-entries) credentialed)))
       (doseq [env [credentialed plain]]
@@ -810,6 +812,7 @@
             keyword-keyed GIT_CONFIG_* entries still reach the command"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (oci-cli/create-docker-executor {:image "test:latest"}) "c1" ["git" "push"]
@@ -949,6 +952,33 @@
                 :resources {:pids-limit caller-pids-limit})]
       (is (= 1 (count (filter #{"--pids-limit"} args))))
       (is (= (str caller-pids-limit) (flag-value args "--pids-limit"))))))
+
+(deftest ^{:stratum 1} a-launch-attempt-labels-its-container-and-removes-only-that-test
+  (testing "given an attempt → its container carries the attempt label; without one → no label"
+    (is (= "ai.miniforge.launch-attempt=a-1"
+           (flag-value (capture-create-container-args (docker-descriptor) :attempt "a-1") "--label")))
+    (is (not-any? #{"--label"} (capture-create-container-args (docker-descriptor)))))
+  (let [calls (atom [])
+        removal (fn [responses]
+                  (reset! calls [])
+                  (with-redefs [oci-run/run-runtime-timed
+                                (fn [_timeout _descriptor & args]
+                                  (swap! calls conj (vec args))
+                                  (get responses (vec args) {:exit 0 :out "" :err ""}))]
+                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1") [:data :released?])))
+        listing ["ps" "-a" "-q" "--filter" "label=ai.miniforge.launch-attempt=a-1"]]
+    (testing "given the attempt's containers listed → each is removed by id, and released"
+      (is (true? (removal {listing {:exit 0 :out "id1\nid2\n" :err ""}})))
+      (is (= [listing ["rm" "-f" "id1"] ["rm" "-f" "id2"]] @calls)))
+    (testing "given none listed → released, and nothing removed"
+      (is (true? (removal {})))
+      (is (= [listing] @calls)))
+    (testing "given the list fails → not released, and nothing removed"
+      (is (false? (removal {listing {:exit 125 :out "" :err "no runtime"}})))
+      (is (= [listing] @calls)))
+    (testing "given a removal fails → not released"
+      (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
+                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"

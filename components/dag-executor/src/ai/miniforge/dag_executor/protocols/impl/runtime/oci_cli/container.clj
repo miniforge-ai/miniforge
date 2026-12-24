@@ -19,6 +19,7 @@
   "Container operations for the OCI-CLI executor: launch arguments, create,
    exec, copy, stop, remove and inspect."
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -116,9 +117,11 @@
   "Build writable tmpfs mounts needed for a read-only container rootfs.
 
    Containers always run with `--read-only`, so common scratch paths must be
-   provided explicitly. We keep `/tmp` writable and also provide a writable
-   workdir scratch mount when the workdir is not already covered by caller
-   mounts.
+   provided explicitly. We keep `/tmp` and `capsule-paths/home` writable,
+   set HOME to the latter (the agent CLIs keep their state there; `-e`
+   wins over the `--env-file` that carries env-config's env), and also
+   provide a writable workdir scratch mount when the workdir is not already
+   covered by caller mounts.
 
    The tmpfs option string is built by `registry/tmpfs-mount-options` from
    the runtime's `:defaults` (`:uid`, `:gid`, `:tmpfs-size`) so a future
@@ -129,15 +132,16 @@
   (let [mounted-paths (into #{}
                             (map :container-path)
                             (get execution-plan :mounts []))
-        scratch-paths (cond-> ["/tmp"]
+        scratch-paths (cond-> ["/tmp" capsule-paths/home]
                         (and workdir
                              (not (contains? mounted-paths workdir))
                              (not= workdir "/tmp"))
                         (conj workdir))
         opts          (registry/tmpfs-mount-options (descriptor/kind descriptor))]
-    (mapcat (fn [path]
-              ["--tmpfs" (str path ":" opts)])
-            scratch-paths)))
+    (concat (mapcat (fn [path]
+                      ["--tmpfs" (str path ":" opts)])
+                    scratch-paths)
+            ["-e" (str "HOME=" capsule-paths/home)])))
 
 ;; ============================================================================
 ;; Container command execution helper
@@ -224,6 +228,11 @@
   (let [result (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" container-id)]
     (result/ok {:released? (zero? (:exit result))})))
 
+(def ^{:stratum 0} attempt-label
+  "The label `create-container` puts on the container of one launch attempt,
+   its value that attempt's id: what `remove-attempt-containers` finds."
+  "ai.miniforge.launch-attempt")
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -252,6 +261,27 @@
       (result/ok {:status :unknown :error (:err result)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} remove-attempt-containers
+  "Remove each container launch `attempt` made, found by its
+   `attempt-label`. A `run -d` that fails can leave the container it created,
+   since the runtime removes one whose start failed only with `--rm`. A
+   container of the same name that another attempt made has another label
+   and is left in place. :released? is true when the runtime lists none or
+   removes each it lists, false when the list or a removal fails."
+  [descriptor attempt]
+  (let [listed (run-runtime-timed default-release-timeout-ms descriptor
+                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt))
+        ids    (remove str/blank? (str/split-lines (get listed :out "")))]
+    (result/ok {:released? (and (zero? (:exit listed))
+                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
+                                                                          descriptor "rm" "-f" %)))
+                                        ids))})))
+
+(defn ^{:stratum 1} container-name-for
+  "The container a task's capsule runs in."
+  [task-id]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
 
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.
@@ -326,9 +356,12 @@
    env file sets. The plan holds them without credentials
    (`filter-env-by-trust`) or empty (`untrusted-env-blanks`).
 
+   With `attempt`, the container carries it as its `attempt-label`, so
+   `remove-attempt-containers` can find a container a failed launch left.
+
    Returns {:container-id string :container-name string} on success."
   [descriptor container-name image workdir env-map resources network
-   & {:keys [execution-plan]}]
+   & {:keys [execution-plan attempt]}]
   (let [effective-env (if (and (some? execution-plan)
                                (contains? execution-plan :env))
                         (:env execution-plan)
@@ -354,6 +387,8 @@
         cmd-args      (concat ["run" "-d"
                                "--name" container-name
                                "-w" workdir]
+                              (when attempt
+                                ["--label" (str attempt-label "=" attempt)])
                               (when stop-timeout
                                 ["--stop-timeout" (str stop-timeout)])
                               network-args

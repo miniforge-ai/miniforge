@@ -22,10 +22,8 @@
    hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
-            [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.written-lines :as written-lines]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,16 +61,6 @@
 (def ^{:stratum 0} ^:private two-forms
   "Form a on line 2, form b on lines 3-5."
   "(ns demo.core)\n(def a 1)\n(defn b\n  []\n  2)\n")
-
-(def ^{:stratum 0} ^:private no-hunks
-  "A change read without its hunks: no form counts as cut."
-  [])
-
-(defn- ^{:stratum 0} hunks-of
-  "The hunks of a diff with these hunk HEADERS, each a header's ranges
-   such as \"-5 +4,0\"."
-  [& headers]
-  (git-change/hunks (str/join "\n" (map #(str "@@ " % " @@") headers))))
 
 (def ^{:stratum 0} ^:private record
   "A record whose head is on line 2, its protocol on line 3 and its methods
@@ -137,6 +125,69 @@
          (map :text (edited-forms/form-spans "(def x 1) (def y 2)\n" false)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} without-stratum-labels-keeps-every-line-test
+  (is (= "(defn b\n  []\n  2)\n(def ^:private c 3)\n"
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 1} b\n  []\n  2)\n(def ^{:stratum 0} ^:private c 3)\n"))
+      "a label alone, with the space after it")
+  (is (= "(defn ^{:private true} b [] 2)"
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 2 :private true} b [] 2)"))
+      "a label first in a map with other keys")
+  (is (= "(def ^{:dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"
+         (edited-forms/without-stratum-labels path "(def ^{:stratum 0 :dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"))
+      "a label first in a map that holds a docstring, and the docstring's text kept")
+  (is (= "{:stratum 2}" (edited-forms/without-stratum-labels path "{:stratum 2}"))
+      "a map that is not metadata keeps its :stratum")
+  (is (= "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"
+         (edited-forms/without-stratum-labels path "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"))
+      "a label in a string, a regex literal or a comment is text, not metadata")
+  (is (= "(def q \\\") (defn z [] 3)"
+         (edited-forms/without-stratum-labels path "(def q \\\") (defn ^{:stratum 1} z [] 3)"))
+      "a quote character literal opens no string")
+  (is (= "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn f [] 1)"
+         (edited-forms/without-stratum-labels path "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn ^{:stratum 1} f [] 1)"))
+      "a quote in a #! comment opens no string")
+  (is (= "(def a#!b 1) (defn g [] 2)"
+         (edited-forms/without-stratum-labels path "(def a#!b 1) (defn ^{:stratum 1} g [] 2)"))
+      "a #! inside a symbol opens no comment")
+  (is (= "(def a'#!b [:k#!b]) (defn g [] 2)"
+         (edited-forms/without-stratum-labels path "(def a'#!b [:k#!b]) (defn ^{:stratum 1} g [] 2)"))
+      "a #! after a quote inside a symbol, or inside a keyword, opens no comment")
+  (doseq [prefix ["'" "1" "#_" "#'"]]
+    (let [source (str "(def m\n  [" prefix "#! a \"\n   \"(defn ^{:stratum 0} f [] 1)\"])\n")]
+      (is (= source (edited-forms/without-stratum-labels path source))
+          (str "a quote in a #! comment after " prefix " opens no string"))))
+  (is (= "(def n (:stratum (meta '^{:stratum 0} x)))"
+         (edited-forms/without-stratum-labels path "(def n (:stratum (meta '^{:stratum 0} x)))"))
+      "a label on a quoted value is data, not a def's label")
+  (let [long-string (str "(def s \"" (str/join (repeat 20000 "a\\\"b")) "\")")]
+    (is (= (str long-string " (defn f [] 1)")
+           (edited-forms/without-stratum-labels path (str long-string " (defn ^{:stratum 1} f [] 1)")))
+        "a long string is read without overflowing the stack"))
+  (is (= "(def a 1)\r\n(defn f [] 1)\r\n(defn g [] 2)"
+         (edited-forms/without-stratum-labels path "(def a 1)\r\n(defn ^{:stratum 1} f [] 1)\r\n(defn ^{:stratum 1} g [] 2)"))
+      "lines that end in a carriage return and line feed")
+  (is (= "(def ^{:tag #?(:clj String)} x 1)"
+         (edited-forms/without-stratum-labels path "(def ^{:stratum 2 :tag #?(:clj String)} x 1)"))
+      "a label first in a map that holds a reader conditional")
+  (doseq [form ["(defn ^{:example #! }\n  ^{:stratum 0} [1]} f [] 1)"
+                "(def ^#_ignored ^{:stratum 0} String x \"value\")"]]
+    (is (= form (edited-forms/without-stratum-labels path form))
+        (str "a label that a comment or discard in the head gives to another form keeps it: " form)))
+  (doseq [form ["(def n (:stratum (meta (second '(def ^{:stratum 0} x 1)))))"
+                "(def n (quote (def ^{:stratum 0} x 1)))"
+                "'(def ^{:stratum 0} x 1)"
+                "#?(:clj (defn ^{:stratum 1} h [] 1))"]]
+    (is (= form (edited-forms/without-stratum-labels path form))
+        (str "a def form that is not a top-level form, which stratum-lint never labels, keeps its label: " form)))
+  (is (= "(defn ^{:stratum 1} f [] 1"
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 1} f [] 1"))
+      "content the reader cannot read is kept as it is")
+  (doseq [other ["resources/demo.edn" "bb/demo.bb" "docs/notes.md"]]
+    (is (= "{:template (def ^{:stratum 0} x 1)}\n(def ^{:stratum 0} y 2)\n"
+           (edited-forms/without-stratum-labels other "{:template (def ^{:stratum 0} x 1)}\n(def ^{:stratum 0} y 2)\n"))
+        (str "a file stratum-lint does not label keeps its labels: " other)))
+  (is (nil? (edited-forms/without-stratum-labels path nil))))
 
 (deftest ^{:stratum 1} form-spans-carries-each-unit's-columns-test
   (is (= [[1 10] [11 20]]
@@ -206,63 +257,6 @@
 (deftest ^{:stratum 1} a-changed-form-is-edited-whole-test
   (is (= #{2} (edited-forms/edited-lines path (str/replace two-forms "(def a 1)" "(def a 2)") two-forms #{2}))
       "b, directly below, is unchanged"))
-
-(deftest ^{:stratum 1} written-lines-are-the-lines-a-change-wrote-test
-  (let [b-edited  (str/replace two-forms "  2)" "  3)")
-        tmp-base  (str/replace two-forms "  2)" "  ;; tmp\n  2)")
-        gone-base (str/replace two-forms "(defn b" "(def gone 0)\n(defn b")
-        meta-base (str/replace two-forms "(defn b" "^:private\n(defn b")]
-    (testing "given a line written inside a form → that line alone, where edited-lines takes the form"
-      (is (= #{5} (written-lines/written-lines path b-edited two-forms #{5} (hunks-of "-5 +5"))))
-      (is (= #{3 4 5} (edited-forms/edited-lines path b-edited two-forms #{5}))))
-    (testing "given a form the change only deleted a line from → the whole form, as edited-lines"
-      (is (= #{3 4 5} (written-lines/written-lines path two-forms tmp-base #{} (hunks-of "-5 +4,0"))))
-      (is (= #{3 4 5} (edited-forms/edited-lines path two-forms tmp-base #{}))))
-    (testing "given one form written in and another only deleted from → the written line and the other form"
-      (is (= #{2 3 4 5} (written-lines/written-lines path (str/replace two-forms "(def a 1)" "(def a 2)")
-                                                     tmp-base #{2} (hunks-of "-2 +2" "-5 +4,0")))))
-    (testing "given a form the change cut a line from and wrote a line in → the whole form"
-      (is (= #{3 4 5} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
-                                                   tmp-base #{3} (hunks-of "-3 +3" "-5 +4,0"))))
-      (is (= #{3} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
-                                               tmp-base #{3} no-hunks))
-          "without the hunks, only the written line"))
-    (testing "given a form removed from between two others → neither of them whole"
-      (is (= #{5} (written-lines/written-lines path b-edited gone-base #{5} (hunks-of "-3 +2,0" "-6 +5"))))
-      (is (= #{3} (written-lines/written-lines path (str/replace two-forms "(defn b" "(defn bb")
-                                               gone-base #{3} (hunks-of "-3,2 +3")))
-          "one hunk removes gone and rewrites b's first line: b loses no line"))
-    (testing "given a form in which the change rewrote two lines as one → the whole form"
-      (is (= #{3 4} (written-lines/written-lines path "(ns demo.core)\n(def a 1)\n(defn b\n  [] 2)\n" two-forms
-                                                 #{4} (hunks-of "-4,2 +4")))))
-    (testing "given a form whose metadata line the change removed and that it wrote in → the whole form"
-      (is (= #{3 4 5} (written-lines/written-lines path b-edited meta-base #{5} (hunks-of "-3 +2,0" "-6 +5"))))
-      (is (= #{2 3 4 5} (written-lines/written-lines path (str/replace b-edited "(def a 1)" "(def a 2)")
-                                                     meta-base #{2 5} (hunks-of "-2,2 +2" "-6 +5")))
-          "one hunk rewrites a and removes b's metadata line: b loses it")
-      (is (= #{4 5 6} (written-lines/written-lines path (str/replace b-edited "(defn b" "\n(defn b")
-                                                   (str/replace meta-base "(defn b" "\n(defn b")
-                                                   #{6} (hunks-of "-3 +2,0" "-7 +6")))
-          "a blank line between the metadata and the form")
-      (is (= #{3 4 5} (written-lines/written-lines path b-edited
-                                                   (str/replace meta-base "(def a 1)" "(def gone\n  0)\n(def a 1)")
-                                                   #{5} (hunks-of "-2,2 +1,0" "-5 +2,0" "-8 +5")))
-          "a form removed above moves b up three lines"))
-    (testing "given a written unit sharing a line with a unit edited without one → the shared line counts"
-      (is (= #{1 2 3 4} (written-lines/written-lines data-path (str/replace catalog ":demo/messages" ":demo/notes")
-                                                     catalog #{1} (hunks-of "-1 +1")))
-          "renaming the key above :a edits every entry under it")
-      (is (= #{2 3 4} (written-lines/written-lines path "(ns demo.core)\n(def aa\n  1) (defn b []\n  2)\n"
-                                                   "(ns demo.core)\n(def a\n  1) (defn b []\n  ;; tmp\n  2)\n"
-                                                   #{2} (hunks-of "-2 +2" "-4 +3,0")))
-          "b, cut from, starts on the last line of a, which the change wrote in"))
-    (testing "given EDN data, or a file not read as forms → the written lines"
-      (is (= #{3} (written-lines/written-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3}
-                                               (hunks-of "-3 +3"))))
-      (is (= #{2} (written-lines/written-lines "README.md" "a\nb\n" "a\n" #{2} (hunks-of "-1,0 +2")))))
-    (testing "given content that cannot be read → an anomaly"
-      (is (anomaly/anomaly? (written-lines/written-lines path (str two-forms "(defn c\n") two-forms #{6}
-                                                         (hunks-of "-5,0 +6")))))))
 
 (deftest ^{:stratum 1} a-form-whose-prefix-was-removed-is-edited-test
   (is (= #{3 4 5} (edited-forms/edited-lines path two-forms

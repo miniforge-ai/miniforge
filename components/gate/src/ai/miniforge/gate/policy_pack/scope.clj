@@ -17,10 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.scope
   "Scopes LLM-judge findings to the change: a finding on a line the change
-   edits keeps its rule's enforcement; one elsewhere in a touched file
-   predates the change and becomes a non-blocking warning. How far the
-   change reaches is the finding scope its caller passes, the entry
-   `finding-scope/configured` picks from the governance setting.
+   edits (see `edited-forms`) keeps its rule's enforcement; one elsewhere in
+   a touched file predates the change and becomes a non-blocking warning.
+   So does one inside an edited form whose quoted code is, everywhere the
+   file holds it, on lines the change leaves alone: the base had it there
+   already, and the change did not make it worse. A form whose only change
+   is its stratum label, as a lint autofix rewrites it, is not edited,
+   wherever the change moved it: its code is the base's.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
@@ -30,6 +33,7 @@
    base resolves, git fails, or the content or its base cannot be read."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.gate.edited-forms :as edited-forms]
    [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.policy-pack.artifact :as artifact]
    [ai.miniforge.gate.policy-pack.demotion :as demotion]
@@ -61,6 +65,18 @@
     (boolean (and edited (pos-int? line) (<= line line-count)
                   (not (contains? edited line))))))
 
+(defn- ^{:stratum 0} pre-existing?
+  "True when judge FINDING's line is in a place its file holds the code it
+   quotes, and every such place (`placement/quote-spans`) is on lines its
+   diff in SCOPE leaves alone, with nothing removed beside them. False for
+   a finding with no quote, a quote not held on its line, or a file SCOPE
+   does not cover."
+  [scope {:keys [line] :as finding}]
+  (let [{:keys [line-texts touched]} (get scope (:file finding))
+        spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
+    (boolean (and (some (partial placement/span-covers? #{line}) spans)
+                  (not-any? (partial placement/span-covers? touched) spans)))))
+
 (defn- ^{:stratum 0} placed
   "Judge FINDING moved to the line its quote is on (see
    `placement/placed-line`); as cited when SCOPE does not cover its file."
@@ -70,23 +86,27 @@
     finding))
 
 (defn- ^{:stratum 0} file-scope
-  "{:edited lines :line-count n :line-texts texts} for changed FILE ({:path
-   :content}): the lines the change edits by EDITED-FN (see
-   `finding-scope/configured`) from the lines it adds and its hunks, diffed
+  "{:edited lines :touched lines :line-count n :line-texts texts} for
+   changed FILE ({:path :content}): the lines of the forms the change edits
+   and the lines its diff touches (`git-change/touched-lines`), diffed
    against BASE under DIR as NAME, how many lines the file has, trailing
-   blank lines included, and the text of each line. Nil when the edits
-   cannot be placed."
-  [ctx base dir name edited-fn {:keys [path content]}]
+   blank lines included, and the text of each line. The edited forms are
+   found with stratum labels removed from the heads of the top-level def
+   forms of the file and its base (`edited-forms/without-stratum-labels`),
+   so a form that only gained, lost or changed its label is not edited. Nil when the edits cannot be
+   placed."
+  [ctx base dir name {:keys [path content]}]
   (when (and (string? path) (string? content))
     (when-let [diff (git-change/version-diff ctx base path content dir name)]
-      (let [lines      (edited-fn path content
-                                  (git-change/base-text ctx base path)
-                                  (set (map first (git-change/added-lines diff)))
-                                  (git-change/hunks diff))
+      (let [lines      (edited-forms/edited-lines path (edited-forms/without-stratum-labels path content)
+                                                  (edited-forms/without-stratum-labels
+                                                   path (git-change/base-text ctx base path))
+                                                  (set (map first (git-change/added-lines diff))))
             line-texts (vec (str/split-lines content))]
         (when-not (anomaly/anomaly? lines)
           {:line-texts line-texts
            :edited     lines
+           :touched    (git-change/touched-lines diff)
            :line-count (+ (count (re-seq #"\n" content))
                           (if (or (= "" content) (str/ends-with? content "\n")) 0 1))})))))
 
@@ -94,10 +114,10 @@
 
 (defn- ^{:stratum 1} change-scope
   "{path file-scope} (see `file-scope`) for each of ARTIFACT's changed
-   files whose edits by EDITED-FN can be placed against the task base. A
-   file left out is judged whole: so is every file when there is no
-   checkout or no base resolves."
-  [artifact ctx edited-fn]
+   files whose edits can be placed against the task base. A file left out
+   is judged whole: so is every file when there is no checkout or no base
+   resolves."
+  [artifact ctx]
   (let [base (when (git-change/checkout? ctx)
                (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))]
     (if-not base
@@ -106,31 +126,33 @@
         (try
           (into {}
                 (keep-indexed (fn [i file]
-                                (when-let [placed (file-scope ctx base dir (str i) edited-fn file)]
+                                (when-let [placed (file-scope ctx base dir (str i) file)]
                                   [(:path file) placed])))
                 (artifact/artifact-changed-files artifact))
           (finally (fs/delete-tree dir)))))))
 
 (defn- ^{:stratum 1} scope-entry
   "Judge violation ENTRY split by SCOPE, each finding first placed on the
-   line it quotes (`placed`): findings outside the change are demoted to a
-   :warn copy whose message, MESSAGE-KEY, says so (`demotion/demote`)."
-  [scope message-key {:keys [violation] :as entry}]
-  (demotion/demote (assoc-in entry [:violation :violations]
-                             (mapv (partial placed scope) (:violations violation)))
-                   (partial outside-change? scope)
-                   message-key))
+   line it quotes (`placed`): findings outside the change, then findings
+   the change left as the base had them (`pre-existing?`), are demoted to
+   :warn copies whose messages say so (`demotion/demote`)."
+  [scope {:keys [violation] :as entry}]
+  (let [placed-entry (assoc-in entry [:violation :violations]
+                               (mapv (partial placed scope) (:violations violation)))
+        outside      (partial outside-change? scope)
+        pre-existing (partial pre-existing? scope)]
+    (mapcat #(if (demotion/acting-judge-entry? %) (demotion/demote % pre-existing :policy-pack/pre-existing) [%])
+            (demotion/demote placed-entry outside :policy-pack/outside-change))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} scope-violations
   "VIOLATIONS, compiled-rule entries for ARTIFACT, with each judge finding
-   outside the lines EDITED-FN counts as edited moved to a non-blocking
-   :warn entry with MESSAGE, both from the finding scope
-   `finding-scope/configured` returns. Diffs the change only when the judge
-   found something."
-  [artifact ctx {:keys [edited-fn message]} violations]
+   outside the change's edited lines, or left by the change as the base had
+   it, moved to a non-blocking :warn entry. Diffs the change only when the
+   judge found something."
+  [artifact ctx violations]
   (if (some judge-entry? violations)
-    (let [scope (change-scope artifact ctx edited-fn)]
-      (vec (mapcat #(if (judge-entry? %) (scope-entry scope message %) [%]) violations)))
+    (let [scope (change-scope artifact ctx)]
+      (vec (mapcat #(if (judge-entry? %) (scope-entry scope %) [%]) violations)))
     violations))

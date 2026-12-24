@@ -61,7 +61,7 @@
         record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
     (cond
       (anomaly/anomaly? stored) stored
-      (not= k (get stored :ledger/key k)) (disk/misplaced k)
+      (not= k (get stored :ledger/key k)) (disk/misplaced k target)
       (not= revision (:ledger/revision stored)) (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict
                                                                         {:ledger/key k})
       :else (anomaly/let-ok [_ (disk/round-trip-failure target record)
@@ -91,7 +91,9 @@
   (read-entry [_ k]
     (anomaly/let-ok [_ (disk/key-refusal k)
                      stored (stored-record unsettled-keys dir k)]
-      (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
+      (if (= k (get stored :ledger/key k))
+        (select-keys stored [:ledger/entry :ledger/revision])
+        (disk/misplaced k (disk/record-file dir k)))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k)
         (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written dir k revision entry)))))

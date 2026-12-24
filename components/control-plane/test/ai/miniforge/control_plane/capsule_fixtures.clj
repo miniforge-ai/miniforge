@@ -18,6 +18,11 @@
 (defn ^{:stratum 0} controller []
   {:issuer "workflow" :custody (signing/memory-custody)})
 
+(defn ^{:stratum 0} exited-pod [pod container-id]
+  (let [exit {"name" "task" "state" {"terminated" {"exitCode" 137 "containerID" container-id}}}]
+    (assoc pod "spec" {"restartPolicy" "Never" "containers" [{"name" "task"}]}
+               "status" {"phase" "Failed" "containerStatuses" [exit]})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} acquired [signer {:keys [subject] :as run}]

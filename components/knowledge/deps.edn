@@ -13,4 +13,4 @@
         metosin/malli             {:mvn/version "0.16.4"}
         clj-commons/clj-yaml      {:mvn/version "1.0.29"}}
  :aliases {:test {:extra-paths ["test"]
-                  :extra-deps {}}}}
+                  :extra-deps {babashka/fs {:mvn/version "0.5.34"}}}}}
