@@ -243,6 +243,14 @@
                  (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient")
                  (asked? % "watch" "certificatesigningrequests.certificates.k8s.io"))
             #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and patch it, which answers with it"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "-A"))
+            #{["certificate" "cluster"]}]
+           ["request a node's certificate the cluster approves itself, and read its status"
+            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+                 (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"))
+            #{["certificate" "cluster"]}]
            ["request a node's certificate the cluster approves itself, but not read it back"
             #(asked? % "create" "certificatesigningrequests.certificates.k8s.io")
             #{}]
