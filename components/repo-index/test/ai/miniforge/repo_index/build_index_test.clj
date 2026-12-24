@@ -60,7 +60,8 @@
       (spit (io/file main "a.txt") "one\n")
       (git! main "init" "-q")
       (git! main "add" "a.txt")
-      (git! main "-c" "user.name=t" "-c" "user.email=t@example.invalid" "commit" "-q" "-m" "init")
+      (git! main "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
+            "commit" "-q" "-m" "init")
       (git! main "worktree" "add" "-q" (str worktree))
       (spit (io/file worktree "a.txt") "one\ntwo\nthree\n")
       (let [edited (repo-index/build-index (str worktree))
@@ -72,3 +73,36 @@
       (testing "and nothing is cached under the repository"
         (is (not (.exists (io/file main ".git" "miniforge"))))
         (is (not (.exists (io/file main ".miniforge"))))))))
+
+(deftest ^{:stratum 2} a-committed-symlink-is-not-indexed-test
+  (testing "a link the tree commits, to a file outside it, is left out of the index and the search index"
+    (let [parent  (temp-dir)
+          repo    (doto (io/file parent "repo") .mkdirs)
+          secret  (io/file parent "secret.txt")]
+      (spit secret "hostsecret\n")
+      (spit (io/file repo "a.txt") "one\n")
+      (java.nio.file.Files/createSymbolicLink (.toPath (io/file repo "link.txt")) (.toPath secret)
+                                              (make-array java.nio.file.attribute.FileAttribute 0))
+      (git! repo "init" "-q")
+      (git! repo "add" "a.txt" "link.txt")
+      (git! repo "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
+            "commit" "-q" "-m" "init")
+      (let [index (repo-index/build-index (str repo))]
+        (is (= ["a.txt"] (mapv :path (:files index))))
+        (is (nil? (repo-index/get-file index "link.txt")))
+        (is (empty? (repo-index/search-lex (repo-index/build-search-index index) "hostsecret"))))))
+  (testing "a committed link to a FIFO outside the tree does not stall the scan, which never opens it"
+    (let [parent (temp-dir)
+          repo   (doto (io/file parent "repo") .mkdirs)
+          fifo   (io/file parent "fifo")]
+      (is (zero? (:exit (shell/sh "mkfifo" (str fifo)))))
+      (spit (io/file repo "a.txt") "one\n")
+      (java.nio.file.Files/createSymbolicLink (.toPath (io/file repo "fifo-link")) (.toPath fifo)
+                                              (make-array java.nio.file.attribute.FileAttribute 0))
+      (git! repo "init" "-q")
+      (git! repo "add" "a.txt" "fifo-link")
+      (git! repo "-c" "user.name=t" "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
+            "commit" "-q" "-m" "init")
+      (let [index (deref (future (repo-index/build-index (str repo))) 30000 ::timed-out)]
+        (is (not= ::timed-out index) "the scan returned")
+        (is (= ["a.txt"] (mapv :path (:files index))))))))

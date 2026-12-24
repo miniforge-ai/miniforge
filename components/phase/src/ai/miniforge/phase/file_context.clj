@@ -15,27 +15,45 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.file-context
   "Load existing file contents for agent context.
 
    Layer 0 utility that reads files from disk with safety limits,
    providing agents visibility into existing implementations."
   (:require [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import (java.nio.file LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Defaults
 
-(def defaults
+;; Defaults
+(def ^{:stratum 0} defaults
   "Default limits for file loading. Override via opts map."
   {:max-files 25
    :max-lines-per-file 500})
 
-;------------------------------------------------------------------------------ Layer 0
 ;; File reading
+(defn ^{:stratum 0} file-within-root
+  "The file at relative `path` under `worktree-path`, at its real path, or
+   nil when it is missing, when `path` is absolute, or when its real path,
+   with `..` segments and symlinks resolved, is outside the worktree's real
+   path. A symlink in a checked-out tree can point at any file on this
+   host: `mf pr respond` checks out any PR, a fork's included, and reading
+   through such a link would put that file in an agent's prompt."
+  [worktree-path path]
+  (try
+    (let [follow-links (make-array LinkOption 0)
+          root (.toRealPath (.toPath (io/file worktree-path)) follow-links)
+          real (.toRealPath (.toPath (io/file worktree-path path)) follow-links)]
+      (when (.startsWith real root)
+        (.toFile real)))
+    (catch java.io.IOException _ nil)
+    ;; io/file refuses an absolute second path.
+    (catch IllegalArgumentException _ nil)))
 
-(defn read-file-limited
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read-file-limited
   "Read a single file, truncating to max-lines.
 
    Arguments:
@@ -44,11 +62,12 @@
    - max-lines - Maximum number of lines to include
 
    Returns:
-   - {:path :content :truncated? :lines} or nil for non-existent/directory paths"
+   - {:path :content :truncated? :lines} or nil for non-existent/directory paths,
+     and for a path whose real path is outside the worktree (`file-within-root`)"
   [worktree-path path max-lines]
   (try
-    (let [f (io/file worktree-path path)]
-      (when (and (.exists f) (.isFile f))
+    (when-let [f (file-within-root worktree-path path)]
+      (when (.isFile f)
         (let [all-lines (str/split-lines (slurp f))
               line-count (count all-lines)
               truncated? (> line-count max-lines)
@@ -62,7 +81,9 @@
     (catch Exception _
       nil)))
 
-(defn load-files-in-scope
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} load-files-in-scope
   "Load existing file contents for files in scope.
 
    Arguments:
