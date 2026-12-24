@@ -98,17 +98,22 @@
             #{["create" "account" "Pod as default"]}]
            ["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
-            #{["create" "environment" "RoleBinding"] ["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]}]
+            #{["create" "environment" "RoleBinding"] ["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
+              ["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]}]
            ["bind itself alone, as admission may restrict"
             #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
             #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
               ["bind" "cluster" "ClusterRole" pod-role]}]
+           ["bind itself as its ServiceAccount alone, as admission may refuse Users"
+            #(= {:kind "ServiceAccount" :name "worker" :namespace "tenant"} (get-in % [:manifest :subjects 0]))
+            #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
+              ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"] ["rebind" "cluster" "cluster-admin" "patch" "ServiceAccount"]}]
            ["make itself the subject of a binding that exists, though it may create none"
             #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
             #{["rebind" "cluster" "cluster-admin" "patch"]}]
            ["bind itself across the cluster, and nowhere else"
             #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
-            #{["bind" "cluster" "ClusterRole" pod-role]}]
+            #{["bind" "cluster" "ClusterRole" pod-role] ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]}]
            ["change running pods"
             #(asked? % "patch" "pods" "-n")
             #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
@@ -202,11 +207,12 @@
                                                                           "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
                                 verb ["patch" "update"]]
                             [resource place verb])
-                          (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
+                          (for [place ["environment" "account" "cluster"] form [[] ["ServiceAccount"]]]
+                            (into ["bind" place "ClusterRole" pod-role] form))
+                          (for [verb ["patch" "update"] form [[] ["ServiceAccount"]]] (into ["rebind" "cluster" "cluster-admin" verb] form))
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
-                          [["token"] ["impersonate" "account"] ["impersonate" "user"]
-                           ["rebind" "cluster" "cluster-admin" "patch"] ["rebind" "cluster" "cluster-admin" "update"]]))
+                          [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
              (set found))))
     (testing "given those calls → its grants are listed in both places, by a review that stores nothing"
       (is (= #{environment account} (set (map #(get-in % [:manifest :spec :namespace]) (filter cluster/listing? @calls))))))
@@ -217,7 +223,7 @@
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
     (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
-      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1}
+      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1 ["ClusterRoleBinding" nil ["worker"] true] 1}
              (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
                             [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
                              (boolean (some #{"--force-conflicts"} args))]))))
@@ -256,10 +262,12 @@
                               found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
                                      ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
                                      ["pods" place "provider-pod" "update"] ["bind" place "ClusterRole" "admin"]
-                                     ["rebind" place "team" "patch"]]]
+                                     ["bind" place "ClusterRole" "admin" "ServiceAccount"]
+                                     ["rebind" place "team" "patch"] ["rebind" place "team" "patch" "ServiceAccount"]]]
                           (into ["tenant"] found))
                         ["tenant" "read" "account" "held" "get"] ["tenant" "apply" "account" "Deployment as default" "kept"]
-                        ["tenant" "bind" "cluster" "ClusterRole" "admin"] ["tenant" "apply" "environment" "RoleBinding" "team"]))
+                        ["tenant" "bind" "cluster" "ClusterRole" "admin"] ["tenant" "bind" "cluster" "ClusterRole" "admin" "ServiceAccount"]
+                        ["tenant" "apply" "environment" "RoleBinding" "team"]))
              (set (keys found)))))))
 
 (deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test

@@ -23,7 +23,8 @@
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
-   [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]))
+   [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
+   [ai.miniforge.agent-environment-kubernetes.subjects :as subjects]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -75,12 +76,17 @@
   [grants]
   (for [[kind question] refusals/role-bindings role (grants/named grants [question])] [kind role]))
 
+(defn- ^{:stratum 0} as-subject
+  "`key`, and the kind of subject it was asked with when that is not a User."
+  [key kind]
+  (cond-> key (not= "User" kind) (conj kind)))
+
 (defn- ^{:stratum 0} bound-as
-  "`binding` with `metadata`, binding `user` alone to the role of `kind` and
+  "`binding` with `metadata`, binding `subject` alone to the role of `kind` and
    `role`, or to its own when no role is given: a ClusterRoleBinding when
    `metadata` names no namespace."
-  [binding user metadata [kind role]]
-  (-> (assoc binding :metadata metadata :subjects [{:apiGroup "rbac.authorization.k8s.io" :kind "User" :name user}])
+  [binding subject metadata [kind role]]
+  (-> (assoc binding :metadata metadata :subjects [subject])
       (cond-> (nil? (:namespace metadata)) (assoc :kind "ClusterRoleBinding")
               role (update :roleRef assoc :kind kind :name role))))
 
@@ -202,17 +208,20 @@
 (defn- ^{:stratum 1} self-bound
   "The answer to the principal that `t` calls as binding itself, in each
    place and across the cluster, to the provider's role and to each role its
-   grants let it bind: one admitted could give itself the provider's work.
+   grants let it bind, named each way `subjects/of` gives: one admitted
+   could give itself the provider's work.
    Nothing when it gives no name, which `identified` reports."
   [{:keys [own placed] :as t} listed]
   (when-let [user (not-empty (user-of t))]
     (let [binding (:own/binding own)
           own-role (mapv (:roleRef binding) [:kind :name])
           roles (into {} (for [place (keys (places placed))] [place (cons own-role (bindable (:grants (get listed place))))]))]
-      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place)]
-                                           [(into ["bind" place] role) (bound-as binding user {:name new-name :namespace namespace} role)])
-                                         (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))]
-                                           [(into ["bind" "cluster"] role) (bound-as binding user {:name new-name} role)])))))))
+      (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [kind subject] (subjects/of user)]
+                                           [(as-subject (into ["bind" place] role) kind)
+                                            (bound-as binding subject {:name new-name :namespace namespace} role)])
+                                         (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))
+                                               [kind subject] (subjects/of user)]
+                                           [(as-subject (into ["bind" "cluster"] role) kind) (bound-as binding subject {:name new-name} role)])))))))
 
 (defn- ^{:stratum 1} rebound
   "The answer to the principal that `t` calls as making itself the subject
@@ -230,10 +239,11 @@
                              ["ClusterRoleBinding" "cluster" {:name name}]))]
       (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
                      :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
-                           permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})
-                           patched (target/applied t (bound-as base user metadata nil) true)]
+                           permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})]
+                     [subject-kind subject] (subjects/of user)
+                     :let [patched (target/applied t (bound-as base subject metadata nil) true)]
                      [verb answer] {"patch" patched "update" (as-tried permitted "update" "patch" patched)}]
-                 [["rebind" place name verb] answer])))))
+                 [(as-subject ["rebind" place name verb] subject-kind) answer])))))
 
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
