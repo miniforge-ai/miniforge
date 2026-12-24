@@ -69,9 +69,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    nothing, among them options that are not a map, a host with a space, a port that is
    not a number or out of range, a path and a login; a registry URL ending in a slash is
    asked at `/v2/`; the shipped timeout and one the options give; an IPv6 address is
-   advertised in brackets; a `Link` to the registry's own address becomes the gateway's. A copy to a client that takes
-   nothing more ends at its timeout, as the write is aborted; without the abort the test
-   fails.
+   advertised in brackets; a `Link` to the registry's own address becomes the gateway's.
+   A copy to a client that takes nothing more ends at its timeout, as the write is
+   aborted; without the abort the test fails.
 2. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
    in front of a stub registry that takes one password.
    1. Every conformance check of the port passes. The target seeds images as the
