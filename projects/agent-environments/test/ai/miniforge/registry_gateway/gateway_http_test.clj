@@ -125,15 +125,15 @@
 
 (defn- ^{:stratum 1} copied-into!
   "How a copy of an endless body into `exchange`, as an answer of
-   `unread-bytes`, ends: `:cut-off` at the timeout, or `:whole`. It is
-   stopped as the gateway stops one."
+   `unread-bytes`, ends: `:cut-off` at the timeout, `:whole`, or the
+   test's own error. It is stopped as the gateway stops one."
   [timer ^HttpExchange exchange]
   (.sendResponseHeaders exchange 200 unread-bytes)
   (try+
     (forward/copy-within! timer 200 (endless) (.getResponseBody exchange) (#'forward/abort-of exchange unread-bytes))
     :whole
     (catch IOException _ :cut-off)
-    ;; Any other error is the test's own, and is shown rather than hung.
+    ;; Returned, so the assertion shows it, where a throw would read as hung.
     (catch Throwable e e)))
 
 ;------------------------------------------------------------------------------ Layer 2
