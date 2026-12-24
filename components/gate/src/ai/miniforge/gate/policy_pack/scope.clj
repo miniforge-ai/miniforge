@@ -21,16 +21,12 @@
    a touched file predates the change and becomes a non-blocking warning.
    So does one inside an edited form whose quoted code is, everywhere the
    file holds it, on lines the change leaves alone: the base had it there
-   already, and the change did not make it worse. Its cited line must be
-   one the change leaves alone too, since a judge can cite a line far from
-   what it quotes: whichever of the two it is about, the base had it. A
-   quote with an elision may have left the change out, so its code must
-   lie outside the edited forms, and one with an elision before its last
-   line never counts as the base's, since the change may be in the gap. The
-   governance setting [:policy-judge :policy-judge/finding-scope] turns
-   that off (see `finding-scope`). A form whose only change is its stratum
-   label, as a lint autofix rewrites it, is not edited, wherever the change
-   moved it: its code is the base's.
+   already, and the change did not make it worse (`pre-existing?` has the
+   conditions); the governance setting
+   [:policy-judge :policy-judge/finding-scope] turns that off (see
+   `finding-scope`). A form whose only change is its stratum label, as a
+   lint autofix rewrites it, is not edited, wherever the change moved it:
+   its code is the base's.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
