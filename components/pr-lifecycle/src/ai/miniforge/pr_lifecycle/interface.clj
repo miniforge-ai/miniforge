@@ -590,9 +590,11 @@
   policy-fs/safe-worktree-entry-path)
 
 (def ^{:stratum 0} hooks-disabled-git-args
-  "Global git options that stop every hook from running. The fix loop
-   puts them before each git command it issues after writing generated
-   files; other writers of agent output can do the same."
+  "Global git options that stop the hooks directory's hooks and the
+   fsmonitor hook from running and refuse the ext:: transport; a hook the
+   config defines (hook.<name>.command) still runs. The fix loop puts them
+   before each git command it issues after writing generated files; other
+   writers of agent output can do the same."
   git-dir/hooks-disabled-args)
 
 ;; Fix loop

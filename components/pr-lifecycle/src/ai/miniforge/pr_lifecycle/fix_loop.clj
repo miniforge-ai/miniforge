@@ -361,8 +361,8 @@
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
    directory turned off: the remote gets that commit and the history its objects
-   name, whatever a local ref or a replace ref says by then
-   (`release/push-commit!`). It is a
+   name, whatever a local ref, a replace ref, a graft, the commit-graph
+   file or a pack bitmap says by then (`release/push-commit!`). It is a
    plain push: git refuses it unless it fast-forwards the remote branch.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
@@ -468,9 +468,10 @@
    Each refusal leaves what it found in place for the operator. The
    gates, these checks and the push run git with
    `release/local-git-env`, and the commit (`fix-stage`) with the same
-   repository variables removed; the checks and the push read objects
-   without replace refs. The parent is read from the commit object
-   itself, which grafts do not change.
+   repository variables removed; the checks, staging, the commit and the
+   push read objects as `release/pinned-object-args` pins them, so no
+   replace ref, graft, commit-graph file or pack bitmap changes what an
+   id names or reaches. The parent is read from the commit object itself.
 
    Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
   [task pr-info failure-info generate-fn context
