@@ -203,6 +203,12 @@
    ["lists nothing when it cannot reach its records"
     #(target {:ids tg/ids-or-none})
     #{:check/cut-off-storage-is-an-anomaly}]
+   ["answers the record it last read when it cannot reach it"
+    #(target {:read (partial tg/read-cached (atom {}))})
+    #{:check/cut-off-storage-is-an-anomaly}]
+   ["answers the listing it last gave when it cannot reach its records"
+    #(target {:ids (partial tg/ids-cached (atom nil))})
+    #{:check/cut-off-storage-is-an-anomaly}]
    ["lists its ids as a set"
     #(target {:ids tg/ids-as-set})
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused

@@ -84,16 +84,21 @@
 (defn ^{:stratum 0} cut-off-unavailable
   "A storage that cannot reach its records gives an anomaly for each call,
    one opened since included. A stored record never reads as absent, nor a
-   listing as empty. Nil when the target has no `disconnect!`."
+   listing as empty. The record is read and listed first, so a storage
+   that answers from what it read before is found too; what those answered
+   is evidence only, as other checks judge it. Nil when the target has no
+   `disconnect!`."
   [{:keys [storage reopen disconnect!]}]
   (when disconnect!
     (let [id (random-uuid)
           created (t/outcome (storage/create-record! storage id (t/record 1)))
+          read? (t/same? (t/record 1) (storage/read-record storage id))
+          listed (t/times-listed storage [id])
           _ (disconnect!)
           storages (cond-> [storage] reopen (conj (reopen)))
           answers (mapv #(t/cut-off-answers % id) storages)]
       [(and (= :created created) (every? #{[:anomaly :anomaly :anomaly :anomaly]} answers))
-       {:created created :answers answers}])))
+       {:created created :read? read? :listed listed :answers answers}])))
 
 (defn ^{:stratum 0} others-refused
   "Another identity can neither replace a record nor store one. Nil when

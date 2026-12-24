@@ -108,6 +108,15 @@
   (let [read (storage/read-record s id)]
     (when (bytes? read) read)))
 
+(defn ^{:stratum 0} read-cached
+  "A `read` that answers the record it last read under `id`, kept in
+   `cache`, where the storage answers an anomaly."
+  [cache s id]
+  (let [read (storage/read-record s id)]
+    (if (bytes? read)
+      (do (swap! cache assoc id read) read)
+      (get @cache id read))))
+
 (defn ^{:stratum 0} read-noting
   "A `read` that adds each id it is asked for to `asked`."
   [asked s id]
@@ -125,6 +134,13 @@
   [s]
   (let [ids (storage/record-ids s)]
     (if (vector? ids) ids [])))
+
+(defn ^{:stratum 0} ids-cached
+  "A listing that answers the one it last gave, kept in `cache`, where the
+   storage answers an anomaly."
+  [cache s]
+  (let [ids (storage/record-ids s)]
+    (if (vector? ids) (reset! cache ids) (or @cache ids))))
 
 (defn ^{:stratum 0} ids-as-set
   "A listing given as a set."

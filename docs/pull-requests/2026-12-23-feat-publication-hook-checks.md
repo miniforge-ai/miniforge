@@ -37,7 +37,9 @@ integration test.
    2. `:check/cut-off-storage-is-an-anomaly`, with `:disconnect!`: a
       storage that cannot reach its records answers an anomaly to each
       read, listing and store, and so does one opened since. A stored
-      record never reads as absent, nor a listing as empty.
+      record never reads as absent, nor a listing as empty. The record is
+      read and listed before the cut-off, so a storage that answers from
+      what it read before is found.
    3. `:check/write-refused-to-others`, with `:write-as-other!`: another
       identity can neither replace a record nor store a new one.
 2. `interface.cljc`: the three hooks, and `publication-write-refused`, what
@@ -62,15 +64,16 @@ integration test.
 1. In `publication_conformance_test.clj`:
    1. The in-memory fake passes the four checks it can run, and the three
       that need hooks are unrun.
-   2. 38 broken storages each fail the checks that cover their fault, and
-      no others. The 15 new ones replace what was stored before they were
+   2. 40 broken storages each fail the checks that cover their fault, and
+      no others. The 17 new ones replace what was stored before they were
       opened, miss it, or keep a miss. Others read or list nothing when cut
-      off, guess what is there, or let another identity write.
-2. Eight deliberate changes to the three checks were each caught by a test.
+      off, answer what they read or listed before, guess what is there, or
+      let another identity write.
+2. Nine deliberate changes to the three checks were each caught by a test.
    Each dropped one condition: the storage opened early, the reopened one
    when cut off, the kept record, the refused creation, the unused id's
-   read, the holding's kept record, the store under a new id, and the read
-   before the store.
+   read, the holding's kept record, the store under a new id, the read
+   before the store, and the read and listing before the cut-off.
 3. The directory test runs in the project's integration suite.
 
 ## Deployment Plan
