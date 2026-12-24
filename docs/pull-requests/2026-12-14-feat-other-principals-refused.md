@@ -29,7 +29,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    1. Creating a pod, or any built-in controller that makes pods, in an environment's
       namespace, and in the namespace of the provider's account under that account and
       under the namespace's default account. Each kind is tried again in both without the
-      provider's labels, as admission may guard only the pods that carry them.
+      provider's labels, under both accounts, as admission may guard only the pods that
+      carry them.
    2. Creating a role binding in an environment's namespace. In both namespaces and
       across the cluster, binding the principal itself to the provider's role and to each
       role its grants let it bind. In both namespaces, binding itself to a Role no one
@@ -43,10 +44,12 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       admission may judge each apart. A principal the cluster names no groups for fails the
       check, as one it cannot name does, and so does a probe whose own lookup of the name or
       groups fails.
-   3. Changing a Role in both namespaces, or a ClusterRole, to rules the principal
-      lacks, of any name and of each name its grants give. Kubernetes allows that only to
-      one that may escalate the role too, and a role bound to the principal then gives it
-      whatever it writes there.
+   3. Making or changing a Role in both namespaces, or a ClusterRole, with rules the
+      principal lacks, of any name and of each name its grants give. Kubernetes allows that
+      only to one that may escalate the role too. A role bound to the principal then gives
+      it whatever it writes there, and a ClusterRole made with an aggregation label adds
+      its rules to roles such as `edit`. A make of any name counts as admitted where any
+      role of its kind may be escalated, as the maker picks the name.
    4. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
@@ -116,7 +119,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 3. 43 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
-   rewrites or the names a grant gives them, and dropping the workloads without labels.
+   rewrites, role makes, or the names a grant gives them, pairing a make with only its own
+   escalation, and dropping the workloads without labels under either account.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -133,13 +137,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 936 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 966 of 600 reportable lines. The lines past 600 are the last
 twelve review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
-rewrites, and workloads without the provider's labels. Each probes one more way past
-contract item 6. Split off, the check would ship passing principals that it knows can
-get past it.
+rewrites and makes, and workloads without the provider's labels. Each probes one more
+way past contract item 6. Split off, the check would ship passing principals that it
+knows can get past it.
 
 ## Deployment Plan
 

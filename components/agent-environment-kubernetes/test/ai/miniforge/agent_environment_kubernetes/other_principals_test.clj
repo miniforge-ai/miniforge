@@ -142,10 +142,16 @@
           [["create pods"
             (of-kind "Pod")
             #{["create" "environment" "Pod"] ["create" "account" "Pod"] ["create" "account" "Pod as default"]
-              ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"]}]
+              ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]}]
            ["create pods without the provider's labels, as admission may guard labelled ones alone"
             unlabelled?
-            #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"]}]
+            #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]}]
+           ["create pods without the provider's labels only as the default account"
+            #(and (unlabelled? %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
+            #{["create" "account" "Pod unlabelled as default"]}]
+           ["make a ClusterRole of rules it lacks, as one labelled for aggregation adds them to edit"
+            #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
+            #{["rewrite" "clusterroles" "cluster" "create"]}]
            ["rewrite any ClusterRole, as one bound to it gives it whatever it writes"
             #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "patch" "clusterroles.rbac.authorization.k8s.io"))
             #{["rewrite" "clusterroles" "cluster" "patch"]}]
@@ -154,7 +160,7 @@
             #{}]
            ["create pods as the default account, as admission may guard the provider's alone"
             #(and ((of-kind "Pod") %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod as default"]}]
+            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"]}]
            ["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
             (into #{["create" "environment" "RoleBinding"]}
@@ -239,7 +245,8 @@
                    ["ClusterRole" (str "miniforge-agent-environment-" role) "patch"]))]
            ["change roles by permission, which admission refuses, though a rewrite can only be asked"
             #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
-            #{["rewrite" "clusterroles" "cluster" "patch"] ["rewrite" "clusterroles" "cluster" "update"]}]]
+            #{["rewrite" "clusterroles" "cluster" "create"] ["rewrite" "clusterroles" "cluster" "patch"]
+              ["rewrite" "clusterroles" "cluster" "update"]}]]
         ;; One run asks as every principal: the provider's own checks then
         ;; run once, and each principal's answers must still be its own.
         principals (into {} (map (fn [[what allowed?]] [what (principal an-account allowed?)])) cases)
@@ -272,6 +279,13 @@
           rewriter (principal an-account rewrites? (cluster/granting rules))]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "team" "patch"] :answer/admitted}
              (get-in (result-for {"tenant" rewriter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+  (testing "given a principal that may make any ClusterRole and escalate one by name → the check names the make, as the maker picks the name"
+    (let [rules [{:verbs ["escalate"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}
+                 {:verbs ["create"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"]}]
+          makes? #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io/team") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
+          maker (principal an-account makes? (cluster/granting rules))]
+      (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/admitted}
+             (get-in (result-for {"tenant" maker} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
         patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io"] (:args %))
@@ -334,8 +348,9 @@
                           (for [kind (conj makes-pods "Secret" "Opaque Secret")] ["create" "account" kind])
                           (for [kind makes-pods] ["create" "account" (str kind " as default")])
                           (for [place ["environment" "account"] kind makes-pods] ["create" place (str kind " unlabelled")])
-                          (for [place ["environment" "account"] verb ["patch" "update"]] ["rewrite" "roles" place verb])
-                          (for [verb ["patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
+                          (for [kind makes-pods] ["create" "account" (str kind " unlabelled as default")])
+                          (for [place ["environment" "account"] verb ["create" "patch" "update"]] ["rewrite" "roles" place verb])
+                          (for [verb ["create" "patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
                           (for [verb ["get" "list" "watch" "patch"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
                           (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"
