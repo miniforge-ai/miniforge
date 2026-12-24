@@ -34,6 +34,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} recording-capsule-ctx
+  "`capsule-ctx` over `dir`, its execute function recording each call's
+   executor and environment in `calls`."
+  [dir calls]
+  (let [ctx   (capsule-ctx dir)
+        exec! (:execution/execute-fn ctx)]
+    (assoc ctx :execution/execute-fn (fn [executor env-id command opts]
+                                       (swap! calls conj [executor env-id])
+                                       (exec! executor env-id command opts)))))
+
 (def ^{:stratum 0} prose-keyword-src
   "A producer whose comment names two keywords as `:completed/:failed`,
    as workflow_runner.clj's does: prose, not keyword literals."
@@ -290,32 +300,6 @@
       (is (true? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
-(deftest ^{:stratum 0} test-a-governed-check-reads-the-capsule-checkout
-  (testing "given the rename only in the capsule's checkout, the host path absent → judged there"
-    (let [producer "src/producer.clj"
-          consumer "tasks/report.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
-                consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
-          _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
-          result (check/check-stale-references {:code/files []} (capsule-ctx dir))]
-      (is (true? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:warnings result))))
-      (testing "and a host run of the same context reads the host path"
-        (is (= [:stale-references-skipped]
-               (mapv :type (:warnings (check/check-stale-references
-                                       {:code/file-paths [producer]}
-                                       (dissoc (capsule-ctx dir) :execution/execute-fn)))))))))
-  (testing "given a path the capsule holds → its content read there; a link out of it, `..` or an absolute path → nil"
-    (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
-          dir     (temp-git-repo {"README.md" "x\n"})
-          read    #(repo/after-content (repo/checkout (capsule-ctx dir)) %)]
-      (Files/createSymbolicLink (.toPath (java.io.File. (str dir "/out.clj")))
-                                (.toPath (java.io.File. (str outside "/x.clj")))
-                                (make-array FileAttribute 0))
-      (is (= "x\n" (read "README.md")))
-      (is (= [nil nil nil] (mapv read ["out.clj" "../x.clj" (str outside "/x.clj")]))))))
-
 (deftest ^{:stratum 0} changed-paths-are-listed-as-named-on-disk
   (testing "NUL-delimited and untrimmed: names git would quote or trim come back intact"
     (let [dir (temp-git-repo {"README.md" "x\n"})]
@@ -379,6 +363,42 @@
       (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-governed-check-reads-the-capsule-checkout
+  (testing "given the rename only in the capsule's checkout, the host path absent → judged there"
+    (let [producer "src/producer.clj"
+          consumer "tasks/report.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
+          _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
+          calls (atom [])
+          ctx (recording-capsule-ctx dir calls)
+          result (check/check-stale-references {:code/files []} ctx)]
+      (is (true? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:warnings result))))
+      (is (= #{[(:execution/executor ctx) (:execution/environment-id ctx)]} (set @calls))
+          "each command named the run's executor and environment")
+      (testing "and without a host worktree path, the same"
+        (is (= [":skipped"] (mapv :token (:warnings (check/check-stale-references
+                                                     {:code/files []}
+                                                     (dissoc ctx :execution/worktree-path)))))))
+      (testing "and a host run of the same context reads the host path"
+        (is (= [:stale-references-skipped]
+               (mapv :type (:warnings (check/check-stale-references
+                                       {:code/file-paths [producer]}
+                                       (dissoc (capsule-ctx dir) :execution/execute-fn)))))))))
+  (testing "given a path the capsule holds → its content read there; a link out of it, `..` or an absolute path → nil"
+    (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
+          dir     (temp-git-repo {"README.md" "x\n"})
+          read    #(repo/after-content (repo/checkout (capsule-ctx dir)) %)]
+      (Files/createSymbolicLink (.toPath (java.io.File. (str dir "/out.clj")))
+                                (.toPath (java.io.File. (str outside "/x.clj")))
+                                (make-array FileAttribute 0))
+      (is (= "x\n" (read "README.md")))
+      (is (= [nil nil nil] (mapv read ["out.clj"
+                                       (str "../" (.getName (java.io.File. outside)) "/x.clj")
+                                       (str outside "/x.clj")]))))))
 
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"

@@ -21,7 +21,8 @@
    change still references it -- one importing the producer's family, neither
    a test nor in its component. A removed produced keyword found the same way
    (any file for a namespaced one) only warns."
-  (:require [ai.miniforge.gate.messages :as messages]
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.repo :as repo]
@@ -63,13 +64,14 @@
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
    and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree, git cannot read it, or no changed
+   warning when there is no checkout (`git-change/checkout?`: a governed
+   run's capsule, else a worktree path), git cannot read it, or no changed
    file has content."
   [artifact ctx]
-  (let [worktree (get ctx :execution/worktree-path)
+  (let [has-checkout? (git-change/checkout? ctx)
         checkout (repo/checkout ctx)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git checkout "rev-parse" "--git-dir")))
+        git-ok? (and has-checkout? (some? (repo/git checkout "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base checkout artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
@@ -132,7 +134,7 @@
       (empty? paths)
       {:passed? true}
 
-      (nil? worktree)
+      (not has-checkout?)
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}

@@ -39,8 +39,9 @@
                     :execution/environment-id :execution/capsule-workdir]))
 
 (defn ^{:stratum 0} git
-  "Stdout of a git command in `checkout`, untrimmed, or nil on any failure:
-   a missing git binary degrades to the gate's fail-open warning."
+  "Stdout of a git command in `checkout`, untrimmed, or nil when it exits
+   nonzero or cannot start (`git-change/run`): a missing git binary
+   degrades to the gate's fail-open warning."
   [checkout & args]
   (git-change/run checkout (into ["git"] args)))
 
