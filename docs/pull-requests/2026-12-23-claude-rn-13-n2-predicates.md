@@ -53,8 +53,10 @@ Version 1.0.0 did not match N2:
   `lightweight-curated-artifact` in `implement_result.clj` replaces
   `:code/files` with `:code/file-paths` and sets no `:artifact/type`; and
   verify's stored result holds `:verify/tests-passed?` and test counts, while
-  the exit code stays in `enter-verify`'s local test-results map. The spec
-  names the producer change for each.
+  the exit code is read by the two test runners (`run-tests!` and
+  `run-tests-in-capsule!`) and kept by `parse-test-output` only for a run it
+  could not count or read, never for one that passed. The spec names the
+  producer change for each, and requires both runners to keep the exit code.
 - `run-scheduler` has no caller outside dag-executor's interface and tests.
 
 ## Deployment Plan

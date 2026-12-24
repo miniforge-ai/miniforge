@@ -64,15 +64,20 @@
      lightweight-curated-artifact, under the phase result's :artifact)
      has :code/file-paths but no :artifact/type. Verify's stored result
      has [:result :output :verify/tests-passed?] and test counts in
-     [:result :metrics], but not the test process's exit code, which
-     exists only in enter-verify's local test-results map. So:
+     [:result :metrics], but not the test process's exit code: the two
+     test runners in verify.clj, run-tests! on the host and
+     run-tests-in-capsule! through an executor, each read it, and
+     parse-test-output (verify/output.clj) keeps it in its results only
+     for a run it could not count or read, never for one that passed.
+     So:
      implement's stored artifact gets :artifact/type :code;
      record-phase-artifacts also keeps the :artifact/type and
      :code/file-paths of the phase result's :artifact, so the paths of
      every implement round stay in :execution/artifacts
-     (:execution/phase-results keeps only each phase's latest round); and
-     verify puts the exit code of a test process that exited in its
-     result's :metrics under :exit-code.
+     (:execution/phase-results keeps only each phase's latest round);
+     both test runners keep the exit code of a test process that exited
+     in their results, whatever parse-test-output reads; and verify puts
+     it in its result's :metrics under :exit-code.
 
   4. Wiring, in the workflow component. A plan task's :task/capabilities
      map is carried into its DAG task; dag_plan.clj plan-task->dag-task
@@ -139,7 +144,7 @@
   "A workflow DAG task whose predicate passes ends as dag/ok with the evaluation record under :task/success-predicate-result"
   "A plan task's :task/capabilities reaches the DAG task that plan-task->dag-task builds"
   "A workflow DAG task with no :cap/success-predicate gets the same result it gets on main"
-  "Verify's stored result holds :exit-code in its :metrics: 0 after a test run that passed, and the process's exit code after one that failed"
+  "Verify's stored result holds :exit-code in its :metrics: 0 after a test run that passed, and the process's exit code after one that failed, for a run through run-tests! and for one through run-tests-in-capsule!"
   "A :custom-fn predicate passes when its function is supplied in the runner options under :dag/predicate-fns and the context is built by create-context"
   "A wiring test builds the sub-workflow result with process-phase-result from implement and verify phase results of the shapes those phases store, and :artifact-exists {:artifact-type :code}, :file-changed on a path implement wrote, :exit-code {:expected 0} and :test-passed {:suite :verify} each pass on it"]
 
