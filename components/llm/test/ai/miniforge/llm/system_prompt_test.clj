@@ -124,4 +124,12 @@
                           {:prompt "p" :system "You are terse."})
           cmd (first @calls)]
       (is (= "You are terse." (second (drop-while #(not= "--system-prompt" %) cmd))))
-      (is (not-any? #{"--system-prompt-file"} cmd)))))
+      (is (not-any? #{"--system-prompt-file"} cmd))))
+  (testing "given a session to resume → a capsule call starts a new one, a host call resumes it"
+    (let [calls (atom [])
+          _ (llm/complete (llm/create-client {:backend :claude :exec-fn (recording-capsule-exec-fn calls)})
+                          {:prompt "p" :resume "session-1"})
+          host (atom [])
+          _ (llm/complete (recording-claude-client host) {:prompt "p" :resume "session-1"})]
+      (is (not-any? #{"--resume" "session-1"} (first @calls)))
+      (is (= "session-1" (second (drop-while #(not= "--resume" %) (:cmd (first @host)))))))))

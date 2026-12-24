@@ -97,8 +97,18 @@
     (testing "given a workdir that does not exist → the HOME it made is removed too"
       (doseq [p [nil (str prompt)]]
         (is (= 1 (:exit (run (str dir "/missing") p))))))
+    (testing "given a prompt file that cannot be opened → the argv does not run, and the HOME it made is removed"
+      (let [result (apply shell/sh (concat (sut/capsule-command (str dir) (str dir "/missing.txt") ["sh" "-c" "echo ran"])
+                                           [:env env]))]
+        (is (not= 0 (:exit result)))
+        (is (not (str/includes? (:out result) "ran")))))
+    (testing "given errexit set (bash -e) and an argv that fails → the argv's status, and its HOME removed"
+      (doseq [p [nil (str prompt)]]
+        (when p (spit prompt "p"))
+        (let [script-and-args (drop 2 (sut/capsule-command (str dir) p ["sh" "-c" "exit 7"]))]
+          (is (= 7 (:exit (apply shell/sh (concat ["bash" "-e" "-c"] script-and-args [:env env]))))))))
     (testing "→ every HOME was asked for under /tmp, and none is left"
-      (is (= (repeat 5 "-d /tmp/miniforge-home.XXXXXX") (str/split-lines (slurp args))))
+      (is (= (repeat 8 "-d /tmp/miniforge-home.XXXXXX") (str/split-lines (slurp args))))
       (is (empty? (.list homes))))
     (run! io/delete-file (reverse (file-seq dir)))))
 

@@ -175,12 +175,16 @@
 
 (defn ^{:stratum 1} dag-skip-reason
   "Return the reason DAG execution should be skipped, or nil if it should proceed.
-   Reasons are keywords — :not-plan-phase, :disabled, :no-plan-id, :no-tasks,
-   :plan-failed. A failed plan phase (including one its gates denied) keeps its
-   plan output, but its tasks are never executed."
+   Reasons are keywords — :not-plan-phase, :governed, :disabled, :no-plan-id,
+   :no-tasks, :plan-failed. A failed plan phase (including one its gates denied)
+   keeps its plan output, but its tasks are never executed. A governed run's
+   plan runs in its own task capsule, in the phases after plan: a DAG task is
+   a run on a host worktree, and would get the run's LLM client, whose calls
+   run in this run's capsule (N11 §6.1)."
   [phase-name phase-result ctx]
   (cond
     (not= :plan phase-name) :not-plan-phase
+    (= :governed (:execution/mode ctx)) :governed
     (:disable-dag-execution ctx) :disabled
     :else (let [plan (extract-plan-from-phase-result phase-result)]
             (cond

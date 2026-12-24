@@ -980,11 +980,10 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:network-profile`, these capsules run on the runtime's default network with unrestricted egress.
 - **Destination guard.** `rg '169\.254|ssrf' components bases` finds nothing. No code blocks loopback, private,
   CGNAT, or link-local destinations.
-- **Agent placement.** `assemble-initial-context`
-  (`components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`) sets `:execution/exec-fn` to
-  `capsule-exec-fn` in governed mode, but no production code reads that key. The governed agent CLI therefore
-  runs on the host, as the `refuse-network-access-when-governed!` docstring in `runner_environment.clj` states.
-  Today the capsule's network carries tool commands (verify, git, `gh`), not the agent.
+- **Agent placement.** A governed run's LLM client runs the agent CLI in the task capsule
+  (`with-governed-client` in `components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`, which uses
+  `llm/capsule-client`), through the executor's `execute!` and exec argv. The capsule's network therefore carries
+  the agent's provider traffic as well as tool commands (verify, git, `gh`).
 - **Agent credentials.** `agent-credential-names` (`oci_cli/env.clj`) names `ANTHROPIC_API_KEY`, which
   `filter-env-by-trust` keeps at every trust level. `build-launch-plan` (`oci_cli/launch.clj`) adds the
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to

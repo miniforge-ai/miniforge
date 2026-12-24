@@ -24,6 +24,9 @@ This PR connects them:
    `execute!` the agent CLI would run on this host.
 4. Each CLI call in the capsule gets a new, empty HOME, so config one call's agent writes to HOME is not read by
    the next call's CLI.
+5. A governed run's plan is not run as a DAG. A DAG task is a run on a host worktree; given this run's client,
+   its agent's calls would run in this run's capsule and checkout. The plan's tasks run in the run's own
+   capsule, in the phases after plan.
 
 ## Motivation
 
@@ -31,8 +34,9 @@ N11 §6.1 requires the agent CLI to run in the task capsule. Until now a governe
 governed run could do any work.
 
 The fresh HOME closes the gap #3210 disclosed (its Known Limits 5): the capsule's HOME is writable, and the CLIs
-read user config from it. An agent could write `~/.codex/config.toml`, `~/.claude.json` or
-`~/.cursor/cli-config.json` in one call and change how the next call's CLI runs.
+read user config from it. An agent could write `~/.claude.json` or `~/.cursor/cli-config.json` in one call and
+change how the next call's CLI runs. Codex already runs with `--ignore-user-config`, so its `~/.codex/config.toml`
+was not read; other files Codex reads from HOME now start empty too.
 
 ## Changes in Detail
 
@@ -49,20 +53,39 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
 5. `capsule-exec/run-in-workdir` and `run-in-workdir-reading` make HOME with
    `mktemp -d /tmp/miniforge-home.XXXXXX`, run the CLI with it, then remove it and exit with the CLI's status.
    The shell now waits for the CLI instead of `exec`-ing it, so it can remove the directory. If the workdir is
-   missing, the directory and the prompt file are removed and the CLI does not run.
+   missing, the directory and the prompt file are removed and the CLI does not run. The CLI's status is taken
+   in an `if`, so an exported errexit does not skip the removal. The prompt file's redirection is in a
+   subshell, which `exec`s the CLI: a redirection that fails ends only the subshell, so HOME is still removed.
 6. `runner-environment/refuse-network-access-when-governed!`: the docstring said the agent CLI runs on the host.
    It now says why the refusal stays: the setting lifts the Codex sandbox's own network block inside the
    capsule. The refusal itself is unchanged.
+7. `execution-dag/dag-skip-reason` returns `:governed` for a governed run's plan (`:execution/mode`), before
+   the other reasons, so the run does not enter `execute-plan-as-dag`. Its DAG tasks, merge resolution and PR
+   conflict resolution, which all take the run's client, are not reached.
+8. `llm-client/call-with-system-prompt`: a capsule client's request loses `:resume`. Each capsule call has a new
+   HOME, so the transcript an earlier call's Claude CLI wrote under `~/.claude` is gone, and `--resume` with its
+   id would fail the call. The implementer still records the session id; a governed retry starts a new session.
+9. `N11-delta-2-egress-control.md` ("Agent placement") and `docs/design/task-snapshot-history.md` said the
+   governed agent CLI runs on the host; they now say it runs in the capsule.
+10. `implementer.collect`: a capsule session's files are collected from the capsule's checkout
+    (`artifact-session/capsule-workdir`, the directory its session and pre-session snapshot use), not from the
+    implementer's working dir. In a governed run that working dir is the host worktree, a path the capsule does
+    not have, so the governed implementer's written files were not collected. `governed-session-args` uses the
+    same function.
 
 ## Behavior Changes
 
 1. A governed run's agent CLI calls run in its task capsule. They were refused.
-2. A governed run's artifact sessions write their session files through the executor. They were refused for
-   want of a writer.
+2. A governed run's artifact sessions write their session files through the executor, on the OCI capsule. They
+   were refused for want of a writer. On Kubernetes, `write-session-files!` returns `:unsupported` on main
+   until the Kubernetes capsule PR (open) lands, so a Kubernetes governed run's sessions are still refused.
 3. A governed run handed a worktree executor fails at context build with `:invalid-input`. Before, it reached
    its agents, whose calls were refused.
 4. In the capsule, each CLI call's HOME is a new directory under `/tmp`, removed when the CLI exits. A call the
    supervisor stops (its process group is killed) leaves its directory until the capsule is released.
+5. A governed run whose plan could run as a DAG runs it in its own capsule, one task after another, in the
+   phases after plan. Before, its DAG tasks ran on host worktrees and every agent call there was refused.
+6. A governed implementer retry starts a new Claude session instead of resuming the last one.
 
 ## Known Limits
 
@@ -79,6 +102,15 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
 4. The capsule image needs `mktemp`. The image contract PR states this.
 5. No governed run was made end to end for this PR: with Known Limits 1 its Claude tool calls would be
    blocked. The tests stub the executor's functions.
+6. In an image without `setsid`, the in-capsule supervisor tracks only the command it starts, here the wrapper
+   shell, which no longer `exec`s the CLI: a stop reaches the wrapper, and the CLI runs on until the capsule is
+   released. The shipped images and `alpine` have `setsid`; the image contract PR states it as required.
+7. A process the agent starts in its own session (`setsid`, a daemon) outlives the call. It can find the next
+   call's HOME under `/tmp` and write config there before that CLI reads it. Only the capsule's end stops it.
+8. `docs/design/task-snapshot-history.md` turns governed host-worktree snapshots off in the change that routes
+   the agent into the capsule. This PR leaves them on. Whether the capsule's checkout gets snapshots is that
+   design's decision 3 ("Governed capsules: not now"), which this PR does not change.
+9. Parallel DAG execution is not available to a governed run until each DAG task gets its own capsule.
 
 ## Testing Plan
 
@@ -93,7 +125,13 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
    and without a prompt file: each HOME is new and empty (a file one call writes is not in the next one's), the
    CLI's exit status is kept, and a missing workdir exits 1. Every HOME was asked for as
    `-d /tmp/miniforge-home.XXXXXX`, and none is left.
-3. `workflow.runner-preparation-test`:
+3. `agent.implementer.collect-test/capsule-files-are-collected-from-the-capsule-checkout-test`: given the host
+   worktree as the working dir, a capsule session's promoted tree is read from the capsule's checkout, after a
+   call that succeeded and after one that failed.
+4. `workflow.dag-activation-diagnostics-test/skip-reason-governed`: a governed plan is not run as a DAG
+   (`:governed`); a local one is not skipped for that reason.
+5. `llm.system-prompt-test`: a capsule client's call drops `--resume`; a host client's keeps it.
+6. `workflow.runner-preparation-test`:
    1. `a-governed-run-context-carries-a-capsule-client`: the context's client is governed; a buffered call goes to
       `dag-exec/execute!` with the run's executor and environment, in `/workspace` (not the host worktree path),
       with `claude` in the command; a streaming call goes to `dag-exec/exec-argv` and never to `execute!`; the
@@ -107,7 +145,13 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
 
 1. `workflow.runner-preparation-test`: the old capsule-checkout test, which called `:execution/exec-fn`, is
    replaced by the first test above; the governed-context test, which expected every call refused, is too. The
-   helper `context-for` stubs `dag-exec/executor-type`, since the test executors are keywords.
+   helper `context-for` stubs `dag-exec/executor-type`, since the test executors are keywords. The capsule
+   checkout differs from the host worktree path (`/capsule/checkout`), so a call in the wrong one fails. The
+   restored-run test makes a call and checks it reaches the capsule.
+2. `llm.capsule-exec-test/test-each-call-gets-a-new-empty-home`: a missing prompt file exits non-zero without
+   running the CLI, and under `bash -e` a CLI's exit 7 is returned by both wrappers with HOME removed.
+3. `agent.implementer.collect-test/session-checkpoint-is-not-collected-test`: the capsule case's context
+   carries `:execution/capsule-workdir`, as a governed context does.
 
 ### Counts
 
@@ -121,7 +165,7 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
    namespaces load, 1227 tests, 5095 assertions passed, 1 failure and 8 errors. The base commit gives the same 9
    failing tests (1226 tests, 5082 passed), from classes and libraries babashka lacks. CI runs the brick on the
    JVM.
-4. 13 mutants, each run against the covering namespaces, all killed:
+4. 20 mutants, each run against the covering namespaces; all but one killed:
    1. HOME not set for the CLI, in either wrapper.
    2. HOME not removed after the CLI exits.
    3. HOME not removed when the workdir is missing, in either wrapper.
@@ -131,6 +175,15 @@ read user config from it. An agent could write `~/.codex/config.toml`, `~/.claud
    7. A worktree executor allowed.
    8. Either session-file function left out of the context.
    9. The host worktree path preferred to the capsule's checkout.
+   10. A governed plan run as a DAG (the `:governed` skip removed).
+   11. `:resume` kept on a capsule call.
+   12. The CLI's status taken without `if`, in either wrapper (errexit skips the removal).
+   13. The implementer's promoted or written files read from its working dir, not the capsule's checkout.
+   14. The prompt file's redirection on the group, not in a subshell: survives. Every shell tried (macOS
+       `sh` and `bash --posix`, `dash`, busybox `sh` in `task-runner`, `alpine`'s `sh`, each also with `-e`)
+       carries on after the failed redirection in an `if` condition, so HOME is removed either way. The
+       subshell stays because POSIX (2.8.1) lets a non-interactive shell exit on a redirection error of a
+       compound command, which would skip the removal.
 
 ## Deployment Plan
 

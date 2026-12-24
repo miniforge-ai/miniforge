@@ -129,6 +129,13 @@
                                           (phase-result-with-plan valid-plan)
                                           {:disable-dag-execution true})))))
 
+(deftest ^{:stratum 1} skip-reason-governed
+  (testing "given a governed run's plan with tasks → skipped with :governed, so its tasks run in the run's capsule, not as host-worktree DAG tasks"
+    (is (= :governed
+           (execution-dag/dag-skip-reason :plan (phase-result-with-plan valid-plan) {:execution/mode :governed}))))
+  (testing "given the same plan in a local run → not skipped"
+    (is (nil? (execution-dag/dag-skip-reason :plan (phase-result-with-plan valid-plan) {:execution/mode :local})))))
+
 (deftest ^{:stratum 1} skip-reason-no-tasks
   (testing "Plan with :plan/id but empty :plan/tasks skips with :no-tasks"
     (let [empty-plan {:plan/id (random-uuid) :plan/tasks []}]

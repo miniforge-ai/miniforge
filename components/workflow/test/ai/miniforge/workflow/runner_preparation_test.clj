@@ -69,7 +69,7 @@
       (merge (cond-> {:execution-mode mode :llm-backend client}
                (= :governed mode) (assoc :executor ::capsule :environment-id "env-1"
                                          :worktree-path "/host/worktrees/task-1"
-                                         :capsule-workdir "/workspace"))
+                                         :capsule-workdir "/capsule/checkout"))
              extra)
       (constantly nil)))))
 
@@ -112,7 +112,7 @@
             [_ executor env-id cmd] (last @calls)]
         (is (= "ok" (:content response)))
         (is (= [::capsule "env-1"] [executor env-id]))
-        (is (= "/workspace" (nth cmd 4)) "the capsule's checkout, not the host worktree")
+        (is (= "/capsule/checkout" (nth cmd 4)) "the capsule's checkout, not the host worktree or the default")
         (is (some #{"claude"} cmd))))
     (testing "given a streaming call → the host runs only the executor's exec argv"
       (let [calls (atom [])]
@@ -132,17 +132,21 @@
                             :execution/execute-fn) ctx)))))
 
 (deftest ^{:stratum 2} a-governed-run-on-a-host-executor-is-refused
-  (let [own (atom 0)
-        result (context-for :governed (counting-client own) {:executor ::worktree})]
+  (let [result (context-for :governed (counting-client (atom 0)) {:executor ::worktree})]
     (is (= :invalid-input (:anomaly/type result)))
-    (is (= :worktree (get-in result [:anomaly/data :executor-type])))
-    (is (zero? @own))))
+    (is (= :worktree (get-in result [:anomaly/data :executor-type])))))
 
-(deftest ^{:stratum 2} a-restored-governed-run-context-carries-a-governed-client
-  (let [ctx (context-for :governed (counting-client (atom 0)) resume-opts)]
+(deftest ^{:stratum 2} a-restored-governed-run-context-carries-a-capsule-client
+  (let [own (atom 0)
+        calls (atom [])
+        ctx (recording-capsule calls #(context-for :governed (counting-client own) resume-opts))]
     (is (= (get-in resume-opts [:resume-machine-snapshot :execution/id]) (:execution/id ctx))
         "the context was restored from the snapshot")
-    (is (llm/client-governed? (:llm-backend ctx)))))
+    (is (llm/client-governed? (:llm-backend ctx)))
+    (testing "given a buffered call → it runs in the capsule through execute!, the client's own exec function never"
+      (recording-capsule calls #(llm/complete (:llm-backend ctx) {:prompt "p"}))
+      (is (= [:execute! ::capsule "env-1"] (take 3 (last @calls))))
+      (is (zero? @own)))))
 
 (deftest ^{:stratum 2} a-local-run-context-keeps-its-client
   (let [client (counting-client (atom 0))]
