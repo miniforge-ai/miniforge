@@ -45,7 +45,7 @@ reliability engine's `compute-cycle!` publishes three of the reliability events
 and the degradation manager's `publish-transition!` the fourth, the agent's
 meta loop creates both, the CLI creates the meta loop once per process, and
 nothing on main produces a deployment id. So that work is its own spec,
-rn-03b. It decides three things N3 leaves open:
+rn-03b. It decides two things N3 leaves open, and one about tests:
 
 - Where the id comes from: `deployment.edn` in the miniforge home that the
   config component's `miniforge-home` names, the home the event stream's
@@ -66,9 +66,15 @@ rn-03b. It decides three things N3 leaves open:
     exits 1;
   - OPSV run control returns the anomaly, as it does for an unavailable
     supervisor;
-  - the two meta-loop feed steps do nothing.
+  - the step that feeds the meta loop and the cycle run after a workflow
+    do nothing.
 
-  Every caller that passes no id on main is listed, tests included.
+  A run fails rather than emit reliability events without the id; that is
+  deliberate. Every caller that passes no id on main is listed, tests
+  included. The work may land in more than one PR, so the spec orders it
+  for main to keep working after each: the id file, then the id passed
+  through to the constructors, then the schemas and constructors that
+  require it.
 - Tests and the developer's home: tests in three files run the real meta-loop
   context creation. `operator_wiring_test.clj` and `operator_serve_test.clj`
   must point `miniforge-home` at a temporary directory; the projects
@@ -77,7 +83,8 @@ rn-03b. It decides three things N3 leaves open:
 `repo-index/coverage-changed` has no emitter and no N3 contract, so rn-03
 removes it rather than leaving an unrecorded event once its Annex A.1 row goes.
 The two §3.18 events still have no emitter until rn-16, so rn-03 lists them in
-Annex A.2.
+Annex A.2, in a bullet dated on its own. Annex A's header date stays, because
+some other A.2 rows are stale (main emits `workflow/cancelled`).
 
 The rewritten acceptance criteria name the N3 fields, types and value sets, so
 the next already-done check has to find them.
@@ -89,7 +96,7 @@ the next already-done check has to find them.
 | `work/rn-03-reliability-events.spec.edn` | Rewritten to the value sets, double types, `quality-computed` and `canary-failed`, the `coverage-changed` removal, the Annex A.1 cleanup and the Annex A.2 entries; scope is event-stream and N3 only; adds `:spec/priority` (medium, `reliability-taxonomy`) in place of the legacy `:priority :critical`, which the queue does not read; `:dag/blocks` drops the finished rn-04 and adds rn-03b and rn-16; `:workflow/type` becomes `:spec/workflow-type`, the key `work-spec-authoring` requires |
 | `work/rn-03b-reliability-deployment-id.spec.edn` | New: `:deployment/id` on the four reliability events, the engine and degradation manager that put it on them (with reliability catalog messages for their anomalies), the meta-loop context that passes it, the CLI file it comes from and its failure cases (with CLI catalog messages), each caller's result when the context cannot be built, and the tests that must keep that file out of the developer's home |
 | `work/QUEUE.md` | Regenerated with `bb work:queue`; rn-03 and rn-03b are listed under the reliability-taxonomy theme |
-| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown, tier-1 count and new and extended component counts recounted from the nodes; the tier-1 summary notes that rn-03b starts after rn-03 and no longer marks the tier parallel |
+| `work/rn-00-reliability-nines-dag.edn` | rn-03b node after rn-03; rn-04 `:spec` path points into `work/done/`; header comment notes that finished specs live there; spec count, effort breakdown, tier-1 count and new and extended component counts recounted from the nodes; the tier-1 summary notes that rn-03b starts after rn-03 and no longer marks the tier parallel; rn-05 depends on rn-03b, since it emits `degradation-mode-changed` |
 | `docs/pull-requests/2026-12-22-claude-rn-03-done.md` | This doc |
 
 ## Testing Plan
@@ -102,11 +109,12 @@ the next already-done check has to find them.
   the two repo-index events.
 - Searched components, bases, development and projects on main for callers of
   `create-engine`, `create-degradation-manager`, `create-meta-loop-context`
-  and `opsv-control/context`; rn-03b lists each one that passes no id.
+  and `opsv-control/context`; rn-03b lists each production caller and test
+  that passes no id.
 - Traced every test on main that reaches `run-workflow-from-spec!`,
   `serve-cmd`, `start-process-control!` or `meta-loop-context!`. Most replace
-  the runner or the context, or throw before the context is created. The three
-  that create it are the ones rn-03b names.
+  the runner or the context, or throw before the context is created. The tests
+  that create it are in the three files rn-03b names.
 - Checked that every path in both specs' `:spec/intent :scope` and every name
   they cite exists on main, apart from the new `deployment_id.clj` rn-03b adds.
 - Every `:spec` path in `work/rn-00-reliability-nines-dag.edn` resolves to a

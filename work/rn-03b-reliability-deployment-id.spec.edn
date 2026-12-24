@@ -13,7 +13,10 @@
   1. Schemas and constructors. The sli-computed, slo-breach,
      error-budget-update and degradation-mode-changed schemas require a
      non-blank string :deployment/id, and their constructors in core.clj,
-     exposed through interface.clj and interface/events.clj, take it.
+     exposed through interface.clj and interface/events.clj, take it as
+     :deployment/id in a trailing opts map, as sli-computed already takes
+     :tier, so a call that passes no id still compiles and its event fails
+     schema validation.
 
   2. Emitters. reliability engine.clj compute-cycle! publishes sli-computed,
      slo-breach and error-budget-update, and degradation.clj
@@ -46,18 +49,23 @@
      meta-loop-context! returns an anomaly from create-meta-loop-ctx!
      without caching it, so the next call tries again. When the context is
      an anomaly, its callers register nothing, and:
-     - register-workflow-control! throws an ex-info carrying the anomaly,
-       as it throws when the consumer cannot start, so the run that called
-       it fails with the anomaly's message;
+     - register-workflow-control! throws an ex-info whose message is the
+       anomaly's :anomaly/message and whose data is the anomaly, as it
+       throws when the consumer cannot start, so the run that called it
+       fails with that message; it checks the context before it records
+       the run's origin;
      - start-process-control! returns the anomaly, and
        main/commands/operator_serve.clj serve-cmd checks that result before
-       its ready step: on an anomaly it prints the anomaly's message, prints
-       no ready line and returns 1, and its existing cleanup removes the
-       discovery file and releases the lock;
+       its ready step: on an anomaly it prints the anomaly's message to
+       stderr, prints no ready line and returns 1, and its existing cleanup
+       removes the discovery file and releases the lock; its docstring
+       names this exit;
      - register-opsv-run-control! returns the anomaly, as it returns an
        unavailable supervisor's;
      - workflow_runner.clj attach-meta-loop-feed! and
        trigger-meta-loop-after-workflow! do nothing.
+     A run fails, rather than emit reliability events without the id N3
+     requires; this is deliberate.
 
   4. Where the id comes from. A new CLI namespace,
      ai.miniforge.cli.deployment-id, keeps the id in deployment.edn in the
@@ -69,12 +77,15 @@
      - Absent file: it creates the file's directory when that does not
        exist, writes the id to a temporary file in it, forces that file to
        disk, and links it into place with java.nio.file.Files/createLink,
-       which fails when deployment.edn already exists. It removes the
-       temporary file whether or not the link succeeds. It returns the id
-       it wrote, or, when another process created the file first, the id in
-       that file. A reader never sees a partly written file. Writing the
-       temporary file is a function of its own, so a test can create
-       deployment.edn between the existence check and the link.
+       which fails with FileAlreadyExistsException when deployment.edn
+       already exists. Only that exception, from the link, means another
+       process won; Files/createDirectories throws the same class when the
+       parent is a regular file, which is an :unavailable failure. It
+       removes the temporary file whether or not the link succeeds. It
+       returns the id it wrote, or, when another process created the file
+       first, the id in that file. A reader never sees a partly written
+       file. Writing the temporary file is a function of its own, so a test
+       can create deployment.edn between the existence check and the link.
      - Existing file: it returns the id in it and leaves the file unchanged.
      - A file that does not parse, or whose :deployment/id is not a
        non-blank string: an :invalid-input anomaly; the file is left
@@ -114,9 +125,24 @@
      - operator application_test.clj, and development opsv_safe_mode_test.clj,
        which calls opsv_control.clj context directly.
 
-  6. Order. Each part builds on the one before it: schemas and
-     constructors, then emitters, then the meta-loop context, then the id
-     file and its callers."
+  6. Order. The work may land in more than one PR, and main must work
+     after each, so it lands in this order:
+     - The id file (part 4): ai.miniforge.cli.deployment-id and its tests.
+       Nothing calls it yet.
+     - The id passed through (part 3): create-meta-loop-ctx! resolves the
+       id and its callers handle an anomaly; create-meta-loop-context
+       passes :deployment/id to both constructors, which accept it in
+       their config but do not yet require it; and the CLI tests in part 5
+       that run the real create-meta-loop-ctx! point the miniforge home at
+       a temporary directory.
+     - The id required (parts 1 and 2): the schemas and event
+       constructors, the emitters, the constructors' :invalid-input
+       anomaly, the removal of create-meta-loop-context's bare-stream
+       branch, and the other callers in part 5.
+     A later step may land in the same PR as an earlier one, never before
+     it: before the id is passed through, a constructor that requires it
+     returns an anomaly that create-meta-loop-context would hold in place
+     of an engine or manager."
 
  :spec/intent
  {:type :feature
@@ -149,7 +175,7 @@
  :gap-analysis-ref "gap-analysis-reliability-nines.md #11"
  :dag/id :rn-03b
  :dag/depends-on [:rn-03]
- :dag/blocks []
+ :dag/blocks [:rn-05]
 
  :spec/constraints
  ["No reliability event is emitted without a non-blank string :deployment/id (N3 §2.3)"
@@ -178,9 +204,10 @@
   "opsv_control.clj context passes the id to create-meta-loop-context when the OPSV supervisor is unavailable"
   "create-meta-loop-ctx! creates no event stream when the id resolves to an anomaly"
   "When create-meta-loop-ctx! returns an anomaly, meta-loop-context! returns it and a later call creates the context again"
-  "When the context is an anomaly, register-workflow-control! throws an ex-info carrying it and registers no runner"
+  "When the context is an anomaly, register-workflow-control! throws an ex-info whose ex-message is the anomaly's :anomaly/message and whose ex-data is the anomaly, and registers no runner"
   "When the context is an anomaly, register-opsv-run-control! returns it"
-  "When deployment.edn does not parse, serve-cmd prints no ready line, removes its discovery file, releases the lock and returns 1"
+  "When deployment.edn does not parse, serve-cmd prints the anomaly's message to stderr, prints no ready line and returns 1"
+  "When deployment.edn does not parse, serve-cmd removes its discovery file and releases the lock"
   "The CLI meta-loop context emits reliability events that carry the id in deployment.edn"
   "operator_wiring_test.clj and operator_serve_test.clj point the config component's miniforge-home at a temporary directory in each test that runs the real create-meta-loop-ctx!"]
 

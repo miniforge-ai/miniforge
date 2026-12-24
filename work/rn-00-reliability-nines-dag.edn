@@ -96,7 +96,7 @@
    :spec "work/rn-05-degradation-modes.spec.edn"
    :title "Degradation Mode State Machine"
    :tier 2
-   :depends-on [:rn-01 :rn-02 :rn-03 :rn-04]
+   :depends-on [:rn-01 :rn-02 :rn-03 :rn-03b :rn-04]
    :effort :M
    :components {:extend [:workflow :reliability-metrics]}}
 

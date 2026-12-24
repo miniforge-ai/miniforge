@@ -28,7 +28,7 @@
 
  :gap-analysis-ref "gap-analysis-reliability-nines.md #4"
  :dag/id :rn-05
- :dag/depends-on [:rn-01 :rn-02 :rn-03 :rn-04]
+ :dag/depends-on [:rn-01 :rn-02 :rn-03 :rn-03b :rn-04]
  :dag/blocks [:rn-07 :rn-08]
 
  :current-state

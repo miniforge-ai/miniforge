@@ -52,8 +52,11 @@
   6. N3 Annex A.1 has two repo-index rows for the quality-measured and
      coverage-changed divergences. Remove both. Nothing emits
      quality-computed or canary-failed until RN-16, so add both to Annex
-     A.2, which lists the event types with no emission site, and set
-     Annex A's as-of date to the date of the change.
+     A.2, which lists the event types with no emission site, in one
+     bullet that opens with its own date (\"As of <date of the change>,\"),
+     as A.3 dates its later notes. Annex A's header date stays: the other
+     A.2 rows were not re-checked, and some are stale (main emits
+     workflow/cancelled).
 
   scope_catalog.clj already maps quality-computed and canary-failed to the
   :repo scope. Emitting the repo-index events is RN-16's work."
