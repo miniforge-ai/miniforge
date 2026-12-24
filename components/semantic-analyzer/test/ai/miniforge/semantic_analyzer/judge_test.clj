@@ -80,6 +80,18 @@
       (let [failed [{:rule/id :std/test :semantic/judge-failure :call-failed}]]
         (is (= {} (kept-in failed)))
         (is (= failed (sut/keep-verdicts! (atom {}) [rule-t] "f.clj" "code" failed)))))
+    (testing "given a judge failure on a rule another answer kept a verdict for → that verdict, and the other failures"
+      (let [verdicts (atom {})
+            failed   [{:rule/id :std/test :semantic/judge-failure :call-failed}
+                      {:rule/id :std/b :semantic/judge-failure :call-failed}]]
+        (sut/keep-verdicts! verdicts [rule-t] "f.clj" "code" found)
+        (is (= (into found (rest failed))
+               (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" failed)))))
+    (testing "given a violation tagged with no rule → it stays, whatever is kept"
+      (let [verdicts (atom {})
+            untagged {:semantic/judge-failure :call-failed}]
+        (sut/keep-verdicts! verdicts [rule-t] "f.clj" "code" [])
+        (is (= [untagged] (sut/kept-or verdicts [rule-t] "f.clj" "code" [untagged])))))
     (testing "given nowhere to keep verdicts → it returns the answer"
       (is (= found (sut/keep-verdicts! nil [rule-t] "f.clj" "code" found))))))
 

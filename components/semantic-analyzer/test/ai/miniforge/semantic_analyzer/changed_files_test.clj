@@ -184,7 +184,33 @@
                        clean)
             result   (sut/analyze-rules-on-files :mock racing [rule-a] [{:path "src/a.clj" :content "(def a 1)"}]
                                                  {:verdicts verdicts :deadline-ms no-deadline-ms})]
-        (is (= {:std/a ["a bad"]} (update-vals (:by-rule result) (partial mapv :rationale))))))))
+        (is (= {:std/a ["a bad"]} (update-vals (:by-rule result) (partial mapv :rationale))))))
+    (testing "given another call that keeps a pass while this one's judge fails → the pass, and the other rule fails"
+      (let [verdicts (atom {})
+            racing   (fn [_client _request]
+                       (judge verdicts clean)
+                       {:success false :error {:message "down"}})
+            result   (sut/analyze-rules-on-files :mock racing [rule-a rule-b]
+                                                 [{:path "src/a.clj" :content "(def a 1)"}]
+                                                 {:verdicts verdicts :deadline-ms no-deadline-ms})]
+        (is (= [:std/b] (keys (:by-rule result))))
+        (is (every? :semantic/judge-failure (get-in result [:by-rule :std/b])))))
+    (testing "given another call that keeps a pass while this one outlasts the deadline → the pass, and the other rule fails"
+      (let [verdicts (atom {})
+            release  (promise)
+            ;; Far longer than keeping a verdict takes, on a loaded machine too.
+            keep-margin-ms 1000
+            racing   (fn [_client _request]
+                       (judge verdicts clean)
+                       ;; Held until the deadline cancels the call.
+                       @release)
+            result   (sut/analyze-rules-on-files :mock racing [rule-a rule-b]
+                                                 [{:path "src/a.clj" :content "(def a 1)"}]
+                                                 {:verdicts verdicts :deadline-ms keep-margin-ms})]
+        (deliver release clean)
+        (is (= :deadline-exceeded (:status result)))
+        (is (= {:std/b [:deadline-exceeded]}
+               (update-vals (:by-rule result) (partial mapv :semantic/judge-failure))))))))
 
 (deftest ^{:stratum 0} a-call-cut-off-at-the-deadline-keeps-no-verdict-test
   (testing "given a judge call that ignores its cancellation and answers after the deadline →

@@ -114,7 +114,8 @@
    and `:calls` counts only the calls made. An answer is kept only once this
    loop has it: a call cancelled at the deadline keeps nothing, even if it
    answers later. A call answering after another call sharing the atom kept
-   a verdict on the same file and rule reports the kept verdict.
+   a verdict on the same file and rule reports the kept verdict, and so does
+   a call that fails or is cut off at the deadline.
 
    Every rule's globs must compile: an exclusion that does not compile
    excludes nothing. The gate's judge, the production caller, holds only
@@ -149,10 +150,12 @@
                                            #(judge/analyze-file-batched
                                              llm-client complete-fn unjudged path content))]
                (if (= ::deadline judged)
-                 ;; the call outlasted the deadline — fail closed on this file
+                 ;; the call outlasted the deadline — fail closed on this file,
+                 ;; but for a rule another call kept a verdict on meanwhile
                  (recur (next fs)
                         (parsing/index-by-rule
-                         by-rule (deadline-violations unjudged path deadline-ms))
+                         by-rule (judge/kept-or verdicts unjudged path content
+                                                (deadline-violations unjudged path deadline-ms)))
                         analyzed (inc calls) true)
                  ;; judged — one call made; keep it and fold what is kept (possibly none)
                  (recur (next fs)
