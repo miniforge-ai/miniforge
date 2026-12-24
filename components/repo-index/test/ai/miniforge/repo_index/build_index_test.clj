@@ -130,6 +130,19 @@
         (is (= ["a.txt" "x "] (mapv :path (:files index))))
         (is (= [{:path "x" :reason :symlink}] (:files-skipped index)))
         (is (no-secret? index)))))
+  (testing "an entry's leading space is kept, so ` link.txt` is not read as the link `link.txt`"
+    (let [parent (temp-dir)
+          repo   (doto (io/file parent "repo") .mkdirs)
+          secret (io/file parent "secret.txt")]
+      (spit secret "hostsecret\n")
+      (spit (io/file repo "a.txt") "one\n")
+      (spit (io/file repo " link.txt") "plain\n")
+      (link! (io/file repo "link.txt") secret)
+      (commit-all! repo)
+      (let [index (repo-index/build-index (str repo))]
+        (is (= [" link.txt" "a.txt"] (mapv :path (:files index))))
+        (is (= [{:path "link.txt" :reason :symlink}] (:files-skipped index)))
+        (is (no-secret? index)))))
   (testing "a committed directory that a link replaced on disk is left out"
     (let [parent  (temp-dir)
           repo    (doto (io/file parent "repo") .mkdirs)
