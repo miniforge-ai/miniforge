@@ -263,7 +263,19 @@
       (let [doc "docs/pull-requests/2026-01-01-fix-210-nil-safe-map-access.md"]
         (.mkdirs (io/file repo doc))
         (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")])]
-          (is (= [[doc :io-error]] (refused-as result)))
+          (is (= [[doc :not-regular]] (refused-as result)))
+          (is (= [] calls) "no file patched, nothing staged")
+          (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
+
+(deftest ^{:stratum 1} a-fifo-at-the-pr-doc-path-is-refused-before-any-open-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (io/make-parents (io/file repo doc-path))
+      (if-not (fx/fifo! repo doc-path)
+        (println "a-fifo-at-the-pr-doc-path-is-refused-before-any-open-test: skipped, no mkfifo")
+        (let [run #(run-execute repo [(task "210" "Nil-safe map access")])
+              {:keys [result calls]} (fx/within-deadline (str (io/file repo doc-path)) run)]
+          (is (= [[doc-path :not-regular]] (refused-as result)) "refused, not waited on")
           (is (= [] calls) "no file patched, nothing staged")
           (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
 

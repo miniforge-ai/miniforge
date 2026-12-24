@@ -84,7 +84,8 @@
 (defn- ^{:stratum 0} doc-before
   "The text of the file at `pr-doc-path` before the run writes its PR doc
    there, for `restore-doc!`: nil when there is none, or the anomaly when
-   it cannot be read exactly, as for a directory or bytes not UTF-8."
+   it cannot be read exactly, as for a path that is not a regular file or
+   bytes not UTF-8."
   [repo-path pr-doc-path]
   (when (.exists (io/file (str repo-path) pr-doc-path))
     (symlink/read-exact-in-repo repo-path pr-doc-path)))
@@ -244,9 +245,10 @@
    file, or one none of whose fixes applied, is not staged or counted, and
    when no file is patched no commit, push or PR is made. The PR doc's path
    is checked before any file is patched: when it may not be written
-   (`symlink/create-refusal`), holds a file that cannot be read, or holds
-   one HEAD does not track (`doc-exists-refusal`), its anomaly joins
-   :files-refused and no file is patched. When the write itself fails after
+   (`symlink/create-refusal`), as through a link or where something that
+   is not a regular file, such as a FIFO, is there, or when it holds a file
+   that cannot be read or one HEAD does not track (`doc-exists-refusal`),
+   its anomaly joins :files-refused and no file is patched. When the write itself fails after
    patching, or git does not commit the fix (`commit-rule!`), as for a
    patched file git ignores, its anomaly joins :files-refused and each
    patched file is restored (`restore-patched!`), and after a failed write

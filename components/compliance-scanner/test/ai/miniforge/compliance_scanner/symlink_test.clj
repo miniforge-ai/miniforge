@@ -22,7 +22,8 @@
    whose directory the working tree then replaces with a link to a
    directory outside the repo. Each of the three files holds a violation.
    The last test puts a link in place of a file, or of a directory above
-   it, after the check, as a race would."
+   it, after the check, as a race would. The first puts a FIFO, in the
+   repo-write fixture, at the path each read and write is given."
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -31,6 +32,7 @@
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.execute-patch :as execute-patch]
+            [ai.miniforge.compliance-scanner.repo-write-fixtures :as fx]
             [ai.miniforge.compliance-scanner.scan :as scan]
             [ai.miniforge.compliance-scanner.symlink :as symlink])
   (:import [java.nio.file FileVisitOption Files Path]
@@ -54,6 +56,19 @@
    :task/violations [{:rule/id :std/clojure :rule/category "210" :rule/title "Nil-safe map access"
                       :file file :line 2 :current "(or (:timeout m) 5000)"
                       :suggested "(get m :timeout 5000)" :auto-fixable? true}]})
+
+(deftest ^{:stratum 0} a-fifo-is-refused-and-never-opened-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (if-not (fx/fifo! repo "probe")
+        (println "a-fifo-is-refused-and-never-opened-test: skipped, no mkfifo")
+        (doseq [[f & more] [[#'symlink/read-in-repo] [#'symlink/read-exact-in-repo] [#'symlink/write-in-repo! "text"]
+                            [#'symlink/create-in-repo! "text"] [#'symlink/create-refusal]]]
+          (let [rel (str "pipe-" (:name (meta f)))]
+            (fx/fifo! repo rel)
+            (is (= :not-regular (get-in (fx/within-deadline (str (io/file repo rel)) #(apply f repo rel more))
+                                        [:anomaly/data :reason]))
+                (str f))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
