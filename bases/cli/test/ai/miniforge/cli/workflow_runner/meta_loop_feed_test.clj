@@ -155,6 +155,10 @@
              (map :failure/class (:failure-events (store run)))))
       (is (contains? (computed-slis run) :SLI-6)))))
 
+(deftest ^{:stratum 2} a-cancelled-run-starts-no-cycle-test
+  (testing "given a pipeline that returns a cancelled result → no cycle starts after it"
+    (is (empty? (cycles (run-returning {:execution/status :cancelled}))))))
+
 (deftest ^{:stratum 2} events-after-the-run-reach-no-store-test
   (testing "given a run that has ended → a later event on its stream adds nothing"
     (let [run (run-returning completed-result)
