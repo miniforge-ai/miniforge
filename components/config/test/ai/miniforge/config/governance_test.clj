@@ -90,7 +90,7 @@
       (is (= :medium (get-in cfg [:tier-2 :constraints :max-risk-level]))))))
 
 (deftest ^{:stratum 0} load-governance-config-policy-judge-test
-  (testing "the shipped policy judge scope is the lines a change wrote, whatever the host's config says"
+  (testing "the shipped policy judge scope is :edited-lines, whatever the host's config says"
     (is (= :edited-lines
            (:policy-judge/finding-scope (edn/read-string (slurp (io/resource "config/governance/policy-judge.edn"))))))
     (with-redefs [gov/load-user-overrides (constantly nil)]
