@@ -33,9 +33,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} pinned-git!
-  "`git!` with objects pinned as push-commit! pins them
+  "Run git in `dir` with objects pinned as push-commit! pins them
    (`git/pinned-object-args` and `git/pinned-object-env`), as the fix
-   loop's object reads run."
+   loop's object reads run, and without the repository-binding
+   variables; returns trimmed stdout."
   [dir & args]
   (str/trim (str (:out (apply process/sh
                               {:dir (str dir)

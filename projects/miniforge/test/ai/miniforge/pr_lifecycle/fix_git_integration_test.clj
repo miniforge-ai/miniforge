@@ -23,7 +23,7 @@
    repository, which takes longer than a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [branch git! pushed-repo! repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.release-executor.interface :as release]
@@ -47,14 +47,15 @@
           script (str (fs/path base "ext.sh"))
           marker (str (fs/path base "ext-ran"))]
       (try
-        (spit script (str "#!/bin/sh\ntouch '" marker "'\n"))
-        (fs/set-posix-file-permissions script "rwx------")
+        (marker-script! script marker)
         (git! worktree "config" "protocol.ext.allow" "always")
         (git! worktree "remote" "set-url" "origin" (str "ext::" script))
         (is (nil? (fix-head/git-out worktree (release/local-git-env) "ls-remote" "origin")))
         (is (not (fs/exists? marker)) "fix-head's git")
+        (fs/delete-if-exists marker)
         (is (:error (fix-head/remote-tip worktree branch)))
         (is (not (fs/exists? marker)) "the tip the fix loop pins first")
+        (fs/delete-if-exists marker)
         (is (dag/err? (fix/push-fix worktree (git! worktree "rev-parse" "HEAD") branch)))
         (is (not (fs/exists? marker)) "the fix's push")
         (finally (fs/delete-tree base))))))
@@ -68,8 +69,7 @@
           program (fs/path tmp "fsmonitor")
           marker (fs/path tmp "fsmonitor-ran")]
       (try
-        (spit (str program) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
-        (fs/set-posix-file-permissions program "rwx------")
+        (marker-script! program marker)
         (git! dir "config" "core.fsmonitor" (str program))
         (spit (str (fs/path dir "a.txt")) "a2\n")
         (let [result (fix/commit-fix dir {:fix/type :review-changes} branch nil

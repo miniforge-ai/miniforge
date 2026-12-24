@@ -94,7 +94,9 @@ reads, and tests them as a set.
    second parent, then checks that git's history walk sees it, that a walk with the definition does not, and that the
    push does not send it. The walk assertion carries the replace ref, a graft and the commit-graph file, and the push
    assertion a graft, the commit-graph file and the bitmap: a plain walk reads no bitmap, and `pack-objects` ignores
-   replace refs.
+   replace refs. `push-objects-integration-test/push-commit-sends-the-commit-s-own-tree-test`: the fix commit's real
+   tree is one the remote holds, and its commit-graph record names a tree with a credential blob: the push succeeds and
+   the remote has no such blob, while git's own push of the same commit to a second remote sends it.
 2. `release-executor.git-env-test/push-commit-sends-the-named-commit-test`: a rejected non-fast-forward push's error
    has no graft hint. In `release-executor.push-config-integration-test`:
    1. `push-commit-runs-no-pre-push-hook-or-signer-test`: a pre-push hook in the hooks directory, which exits 1, does
@@ -105,7 +107,9 @@ reads, and tests them as a set.
       hook's marker file is never written and the remote is unchanged. A hook key given with `-c` (`hook.cl.command`),
       outside the repository's config, does not stop the push. A hook in the worktree's own config
       (`extensions.worktreeConfig`), in a file the config includes, a hook with no name (`hook.command` and
-      `hook.event`), an enabled key alone or an event key alone is refused, naming the key.
+      `hook.event`), an enabled key alone or an event key alone is refused, naming the key. Git itself refuses a push
+      when an event key has no command, naming the key, so for that case the test also checks the push's own
+      message.
    3. `push-commit-refuses-a-config-it-cannot-list-test`: a config listing that fails, or cannot start (its
       `run-bounded` redefined), stops the push with the listing's error text, and no push starts after a start
       failure. An interrupt during the listing refuses the push with no `:interrupted?`, starts no push, and sets the
@@ -114,10 +118,6 @@ reads, and tests them as a set.
       a 1-second deadline, the push is refused with the deadline's message and no `:timed-out?`, and the remote branch
       never moves. If the push has not returned after 30 seconds the test opens the FIFO itself, so a listing with no
       deadline fails the test instead of hanging it.
-
-   `release-executor.push-objects-integration-test/push-commit-sends-the-commit-s-own-tree-test`: the fix commit's real
-   tree is one the remote holds, and its commit-graph record names a tree with a credential blob: the push succeeds and
-   the remote has no such blob, while git's own push of the same commit to a second remote sends it.
 3. `fix-loop-head-test/a-graft-does-not-hide-commits-test`: commits before the fix commit, hidden by a
    `.git/info/grafts` line naming the recorded head as its parent: the refusal names the hidden commits.
 4. `pr-lifecycle.fix-git-integration-test/commit-fix-reads-head-without-replace-refs-test`: a replace ref gives HEAD
@@ -128,8 +128,9 @@ reads, and tests them as a set.
    in the same repository runs the program, so the marker was absent because the fix path ran none, not because the
    program could not run. On PR 4b the fix path runs it.
 5. `pr-lifecycle.fix-git-integration-test/an-ext-remote-never-runs-test`: with `protocol.ext.allow=always` in the
-   checkout and an `ext::` origin, the fix loop's `ls-remote`, through `fix-head/remote-tip` as the fix loop pins the
-   tip, and the fix's push (`fix-loop/push-fix`) fail, and the command has not run after each call. `git-change-test`
+   checkout and an `ext::` origin, an `ls-remote` through `fix-head/git-out`, the fix loop's `ls-remote` through
+   `fix-head/remote-tip` as the fix loop pins the tip, and the fix's push (`fix-loop/push-fix`) fail, and the command
+   has not run after each call. `git-change-test`
    and `worktree-persist-commit-test` check that the gate's and the persist commit's git calls carry the option.
 6. Every test this PR adds is a project test under `projects/miniforge/test`, which `bb test:integration` runs, since
    the standards' polylith rule puts a test of 100 ms or more in a project and each of these builds real repositories:
@@ -151,7 +152,7 @@ reads, and tests them as a set.
    assertions, no failures or errors. The three project test namespaces, through the miniforge project's test aliases
    as `bb test:integration` runs them: 9 tests, 66 assertions, no failures or errors. They pass under babashka too.
 8. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run, the project
-   tests from `projects/miniforge/test`), under babashka, 31 of 32 killed: the definition without
+   tests from `projects/miniforge/test`), under babashka, 32 of 33 killed: the definition without
    `--no-replace-objects` (RO2), `core.commitGraph=false` (CG1) or `pack.useBitmaps=false` (BM1), or printing git's
    graft hint (AD1); the push reading root trees from the commit-graph file (CG2); the push without
    `pinned-object-env` (GR1); `fix-head` without the definition's args (N5) or its environment (GF1); staging and the
@@ -163,11 +164,12 @@ reads, and tests them as a set.
    a hook with no name (CH6) or an enabled key (CH7) not counted, the push running a pre-push hook (NV1) or a
    push-signing program (NS1); the config listing run through `exec!`, with no deadline (CH8), an interrupted listing
    not setting the interrupt flag again (CH9) or reported as an unreadable config (CH10), a listing stopped at its
-   deadline reported as an unreadable config (CH11), a listing that cannot start taken as hook-free (CH14), or a
-   refused listing marked as a push of unknown outcome after a deadline (CH12) or an interrupt (CH13); `fix-head`'s
-   git without the fix path's args (EX1); the fix path's git without `core.fsmonitor=false` (R9a). Mutant FE1, the
-   commit step without `pinned-object-env`, survives: grafts change a commit's parents in a history walk, and the
-   commit step walks no history, so no test can tell. It stays so that every fix-path git call reads objects one way.
+   deadline reported as an unreadable config (CH11), a listing that cannot start (CH14) or an interrupted one (CH15)
+   taken as hook-free, or a refused listing marked as a push of unknown outcome after a deadline (CH12) or an
+   interrupt (CH13); `fix-head`'s git without the fix path's args (EX1); the fix path's git without
+   `core.fsmonitor=false` (R9a). Mutant FE1, the commit step without `pinned-object-env`, survives: grafts change a
+   commit's parents in a history walk, and the commit step walks no history, so no test can tell. It stays so that
+   every fix-path git call reads objects one way.
 
 ## Deployment Plan
 
@@ -304,15 +306,16 @@ PR #2263, with review fixes added. This is PR 4c; PR 4b (#3286) is merged, so it
   `push-commit-sends-only-the-commit-s-own-parents-test`, the walk assertion for the bitmap and the push assertion for
   the replace ref (Testing Plan 1), its setup checks that git's own walk sees the second parent and that the push
   succeeds, the check that a hook key given with `-c` does not stop the push, since PR 4b checks no config, the
-  fsmonitor test's checks that the fix is committed and its check that `git status` runs the program, and the ext
-  test's checks that each call fails, which an `ext::` command that speaks no protocol also fails on PR 4b.
+  event-key case's check that the error names `hook.ev.event`, since git's own refusal names it too, the fsmonitor
+  test's checks that the fix is committed and its check that `git status` runs the program, and the ext test's checks
+  that each call fails, which an `ext::` command that speaks no protocol also fails on PR 4b.
   `push-config-integration-test` and `push-objects-integration-test` do not load on PR 4b, which lacks the definition
-  and the listing's deadline; mutants CH1 to CH14, CG1, CG2, BM1, RO2, GR1, NV1 and NS1 stand in for the assertions
+  and the listing's deadline; mutants CH1 to CH15, CG1, CG2, BM1, RO2, GR1, NV1 and NS1 stand in for the assertions
   they fail. The interrupt test's check of the interrupt flag also passes with the listing removed, since the push
   sets the flag again; only CH9 and CH10 fail it
 - [x] Stratum lint, clj-kondo and the commit budget pass; the PR budget passes through the override below
 - [ ] Copilot review comments answered
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 719/600 lines; the fixes for three review comments (a deadline on the push's config
+MINIFORGE_PR_BUDGET_OVERRIDE: 724/600 lines; the fixes for three review comments (a deadline on the push's config
 listing, a test that the fix path runs no fsmonitor, and this PR's slow tests moved to project tests, with one shared
-repository setup) took the PR 119 lines over, and 464 of the lines are tests and test fixtures.
+repository setup) took the PR 124 lines over, and 469 of the lines are tests and test fixtures.

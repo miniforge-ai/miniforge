@@ -28,22 +28,32 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} branch
-  "The PR branch: `pushed-repo!` pushes it, and the tests' pushes name it."
+  "The PR branch: `pushed-repo!` pushes it, and the tests pass it as the
+   branch the code under test pushes to or commits for."
   "fix/x")
 
 (defn ^{:stratum 0} git!
-  "Run git in `dir` with the environment the fix path's git starts from
+  "Run git in `dir` with the hooks directory off (`core.hooksPath=/dev/null`)
+   and the environment the fix path's git starts from
    (`release/local-git-env`, without the variables a git hook exports);
    returns trimmed stdout."
   [dir & args]
   (let [opts {:dir (str dir) :env (release/local-git-env)}]
-    (str/trim (str (:out (apply process/sh opts "git" args))))))
+    (str/trim (str (:out (apply process/sh opts "git" "-c" "core.hooksPath=/dev/null" args))))))
+
+(defn ^{:stratum 0} marker-script!
+  "Write an executable script at `path` that creates `marker` and exits 1:
+   a hook, signer, fsmonitor or `ext::` command whose run the marker shows."
+  [path marker]
+  (spit (str path) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+  (fs/set-posix-file-permissions path "rwx------"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} repo!
-  "A repository at `dir` with `files` (name to content) in one commit,
-   init, and signing off. Returns `dir` as a string."
+  "A repository at `dir` with `files` (name to content) in one commit
+   whose message is init, and commit and tag signing off. Returns `dir`
+   as a string."
   [dir files]
   (fs/create-dirs dir)
   (git! dir "init" "-q")

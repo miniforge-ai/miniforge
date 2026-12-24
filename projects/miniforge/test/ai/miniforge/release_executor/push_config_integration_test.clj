@@ -23,7 +23,7 @@
    pre-push hook nor a push signer. Project tests: each builds real
    repositories and pushes, which takes longer than a brick test may."
   (:require
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo!]]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.shell :as shell]
@@ -58,12 +58,6 @@
 (def ^{:stratum 0} fifo-settle-ms
   "How long `release-fifo!` waits for the push after each release."
   1000)
-
-(defn- ^{:stratum 0} marker-script!
-  "Write an executable script at `path` that creates `marker` and fails."
-  [path marker]
-  (spit (str path) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
-  (fs/set-posix-file-permissions path "rwx------"))
 
 (deftest ^{:stratum 0} push-commit-refuses-a-config-that-defines-hooks-test
   (testing "a hook the repository's config defines, on reference-transaction: the push is refused, naming it, and the hook never runs"
@@ -109,7 +103,7 @@
           (git! worktree "config" "hook.ev.event" "reference-transaction")
           (let [error (refusal)]
             (is (str/includes? error "hook.ev.event"))
-            (is (str/includes? error "config sets hook keys")))
+            (is (str/includes? error (msg/t :push/config-hooks {:keys "hook.ev.event"}))))
           (git! worktree "config" "--remove-section" "hook.ev"))
         (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
@@ -137,7 +131,7 @@
             (let [refused      (git/push-commit! worktree held branch nil nil)
                   interrupted? (Thread/interrupted)]
               (is interrupted? "the flag was set again")
-              (is (str/includes? (str (:error refused)) "was interrupted"))
+              (is (str/includes? (str (:error refused)) (msg/t :push/config-interrupted)))
               (is (not (:interrupted? refused)) "no push ran, so its outcome is known")
               (is (not-any? #(some #{"push"} %) @ran) "the push never started")))))
       (testing "a listing that cannot start stops the push"
@@ -155,23 +149,7 @@
         (is (= pushed (git! remote "rev-parse" branch))))
       (finally (fs/delete-tree base)))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} release-fifo!
-  "Open `fifo` for reading and writing, then close it, until `pending` (a
-   future) is done or `fifo-release-tries` pass. A git call blocked
-   opening the FIFO then reads end of file. Opening it this way does not
-   block, so a test of code that never stops waiting on the FIFO fails
-   instead of hanging. Returns at once when `pending` is done."
-  [fifo pending]
-  (loop [tries fifo-release-tries]
-    (when (and (pos? tries) (not (future-done? pending)))
-      (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
-        (deref pending fifo-hold-ms nil))
-      (deref pending fifo-settle-ms nil)
-      (recur (dec tries)))))
-
-(deftest ^{:stratum 1} push-commit-runs-no-pre-push-hook-or-signer-test
+(deftest ^{:stratum 0} push-commit-runs-no-pre-push-hook-or-signer-test
   (let [{:keys [base worktree remote]} (pushed-repo! "release-push-programs-")]
     (try
       (testing "a pre-push hook in the hooks directory does not run, as the push passes --no-verify"
@@ -195,6 +173,22 @@
           (is (= signed (git! remote "rev-parse" branch)))
           (is (not (fs/exists? marker)))))
       (finally (fs/delete-tree base)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} release-fifo!
+  "Open `fifo` for reading and writing, then close it, until `pending` (a
+   future) is done or `fifo-release-tries` pass. A git call blocked
+   opening the FIFO then reads end of file. Opening it this way does not
+   block, so a test of code that never stops waiting on the FIFO fails
+   instead of hanging. Returns at once when `pending` is done."
+  [fifo pending]
+  (loop [tries fifo-release-tries]
+    (when (and (pos? tries) (not (future-done? pending)))
+      (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
+        (deref pending fifo-hold-ms nil))
+      (deref pending fifo-settle-ms nil)
+      (recur (dec tries)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
