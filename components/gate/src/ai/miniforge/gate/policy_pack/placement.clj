@@ -31,10 +31,12 @@
   [0 -1 1 -2 2])
 
 (def ^{:stratum 0} ^:private elision
-  "An ellipsis where the judge cut a quote short, and the rest of its line:
-   a judge may elide a form's body and keep its closing brackets, as in
-   `(catch Exception e ...))`."
-  #"\s*(\.\.\.|…).*")
+  "An ellipsis where the judge cut a quote short, with nothing but closing
+   brackets after it on its line: a judge may elide a form's body and keep
+   its closing brackets, as in `(catch Exception e ...))`. Code after an
+   ellipsis is not part of it, so a quote holding such a line matches only
+   where the file holds the ellipsis too."
+  #"\s*(\.\.\.|…)[\s)\]}]*$")
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -81,10 +83,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} quote-text
-  "The text of QUOTE's first line before any `elision`, trimmed; nil when
+  "The text of QUOTE's first line without its `elision`, trimmed; nil when
    there is none."
   [quote]
   (some-> quote str str/split-lines first (str/replace elision "") str/trim not-empty))
+
+(defn ^{:stratum 1} elided?
+  "True when judge FINDING's quote (:current) has an `elision`: code it
+   left out, which may be anywhere in the form it quotes."
+  [{:keys [current]}]
+  (boolean (some (partial re-find elision) (str/split-lines (str current)))))
 
 (defn- ^{:stratum 1} near-lines
   "The line numbers of LINES within `citation-drift` of LINE, nearest
@@ -94,16 +102,16 @@
     (filter #(<= 1 % (count lines)) (map (partial + line) citation-drift))))
 
 (defn- ^{:stratum 1} quote-lines
-  "QUOTE's lines, each cut at an `elision` and trimmed, less blank lines at
-   either end; nil when none are left."
+  "QUOTE's lines, each without its `elision` and trimmed, less blank lines
+   at either end; nil when none are left."
   [quote]
   (->> (str/split-lines (str quote))
        (map #(str/trim (str/replace % elision "")))
        (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
 
 (defn- ^{:stratum 1} collapsed-quote
-  "QUOTE on one line: its whitespace collapsed (`collapsed`) and cut at its
-   first `elision`; nil when nothing is left."
+  "QUOTE on one line: its whitespace collapsed (`collapsed`) and its
+   `elision` dropped; nil when nothing is left."
   [quote]
   (-> (collapsed quote) (str/replace elision "") collapsed not-empty))
 

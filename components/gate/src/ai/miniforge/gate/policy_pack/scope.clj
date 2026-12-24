@@ -23,11 +23,13 @@
    file holds it, on lines the change leaves alone: the base had it there
    already, and the change did not make it worse. Its cited line must be
    one the change leaves alone too, since a judge can cite a line far from
-   what it quotes: whichever of the two it is about, the base had it. The
+   what it quotes: whichever of the two it is about, the base had it. A
+   quote with an elision may have left the change out, so its code must
+   lie outside the edited forms. The
    governance setting [:policy-judge :policy-judge/finding-scope] turns
-   that off (see `finding-scope`). A form whose only change is its stratum label, as a
-   lint autofix rewrites it, is not edited, wherever the change moved it:
-   its code is the base's.
+   that off (see `finding-scope`). A form whose only change is its stratum
+   label, as a lint autofix rewrites it, is not edited, wherever the change
+   moved it: its code is the base's.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
@@ -70,17 +72,23 @@
                   (not (contains? edited line))))))
 
 (defn- ^{:stratum 0} pre-existing?
-  "True when judge FINDING's file holds the code it quotes, and its line and
-   every place the file holds that code (`placement/quote-spans`) are on
-   lines its diff in SCOPE leaves alone, with nothing removed beside them.
-   False for a finding with no quote, a quote the file does not hold, or a
-   file SCOPE does not cover."
+  "True when judge FINDING is on a line of its file, the file holds the code
+   it quotes, and its line and every place the file holds that code
+   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
+   with nothing removed beside them. A quote with an elision
+   (`placement/elided?`) may have left the change out, so each place must
+   also lie outside the forms the change edits. False for a finding on no
+   line of its file, with no quote, or with a quote the file does not hold,
+   and for a file SCOPE does not cover."
   [scope {:keys [line] :as finding}]
-  (let [{:keys [line-texts touched]} (get scope (:file finding))
+  (let [{:keys [line-texts touched edited line-count]} (get scope (:file finding))
         spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
     (boolean (and (seq spans)
+                  (pos-int? line) (<= line line-count)
                   (not (contains? touched line))
-                  (not-any? (partial placement/span-covers? touched) spans)))))
+                  (not-any? (partial placement/span-covers? touched) spans)
+                  (or (not (placement/elided? finding))
+                      (not-any? (partial placement/span-covers? edited) spans))))))
 
 (defn- ^{:stratum 0} placed
   "Judge FINDING moved to the line its quote is on (see

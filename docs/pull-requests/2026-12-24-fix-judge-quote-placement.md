@@ -18,14 +18,16 @@ brackets:
    the file holds the quote. A judge counts lines itself and can be off by
    more than a form; then no place covers the cited line, and the finding
    blocked.
-2. Placement dropped an elision only at the end of a quote line. A quote
-   that elides a form's body and keeps its closing brackets, as in
+2. Placement dropped an elision only at the very end of a quote line. A
+   quote that elides a form's body and keeps its closing brackets, as in
    `(catch Exception e ...))`, matched no line.
 
-Now an elision cuts its quote line wherever it is. A finding is the base's
-when the file holds its quote, its cited line is untouched, and every place
-the file holds the quote is untouched: whichever of the two the finding is
-about, the base had it.
+Now an elision is dropped with the closing brackets after it. A finding is
+the base's when it is on a line of its file, the file holds its quote, its
+cited line is untouched, and every place the file holds the quote is
+untouched: whichever of the two the finding is about, the base had it. A
+quote with an elision may have left the change out, so for one every place
+must also lie outside the forms the change edits.
 
 ## Motivation
 
@@ -48,10 +50,10 @@ are untouched, and it is a warning.
 
 | File | Change |
 |------|--------|
-| `gate/policy_pack/placement.clj` | `elision` (was `trailing-elision`) matches an ellipsis and the rest of its line. `quote-text`, `quote-lines` and `collapsed-quote` cut there. |
-| `gate/policy_pack/scope.clj` | `pre-existing?` requires the quote to be held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. The ns doc says why. |
-| `gate/policy_pack/placement_test.clj` | Quotes cut at an elision before closing brackets, line for line and on one line. |
-| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting untouched code elsewhere with its body elided: warns, naming the cited line. Cited on an untouched line, quoting the line the change wrote: blocks. |
+| `gate/policy_pack/placement.clj` | `elision` (was `trailing-elision`) matches an ellipsis followed by nothing but closing brackets, which `quote-text`, `quote-lines` and `collapsed-quote` drop. Code after an ellipsis stays in the quote. New public `elided?`: the quote has an elision. |
+| `gate/policy_pack/scope.clj` | `pre-existing?` requires a cited line of the file, the quote held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. For an elided quote, every place must also lie outside the edited forms. The ns doc says why. |
+| `gate/policy_pack/placement_test.clj` | `elided?`; quotes with an elision before closing brackets, line for line and on one line; code after an elision kept. |
+| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting form b elsewhere with its body elided: warns, naming the cited line. Quoting the edited form's own head with its body elided: blocks. Quoting the line the change wrote: blocks. No line, line 0 or past the end, quoting untouched code: blocks. |
 
 What still blocks is unchanged:
 
@@ -60,7 +62,12 @@ What still blocks is unchanged:
    "quoting untouched code far from the line it cites").
 2. A finding whose quote the file does not hold, or that has no quote.
 3. A finding whose quote is held at any touched place.
-4. Every finding inside an edited form under
+4. A finding on no line of its file, whatever it quotes.
+5. A finding whose quote has an elision and is held inside an edited form,
+   since the elided code may be the change. On main, a quote ending in a
+   bare `...` that matched an edited form's untouched head was demoted;
+   it now blocks.
+6. Every finding inside an edited form under
    `[:policy-judge :policy-judge/finding-scope] :edited-forms`.
 
 Placement (`placed-line`) does not change: a finding still moves only to a
@@ -68,17 +75,26 @@ line within two of its cited line. Moving it to a far quote would demote a
 finding cited on a written line that quotes base code, which (1) keeps
 blocking.
 
+Dropping everything after an elision was the first version of this change.
+A quote such as `(let [x ...] (catch E e))` would then shrink to `(let [x`,
+match an untouched line, and demote a finding about a new catch. So only
+closing brackets go with the elision.
+
 ## Testing Plan
 
 1. `placement_test`, `policy_pack_scope_test` and `policy_pack_test` under
-   babashka: 57 tests, 194 assertions, 0 failures.
+   babashka: 58 tests, 206 assertions, 0 failures.
 2. Mutations, each failing a test:
-   1. Elision only at the end of a line: 4 failures, 2 errors.
-   2. No cited-line check: 1 failure.
-   3. No check that the quote is held: 15 failures.
-   4. The old rule (cited line inside a place): 1 failure, 2 errors.
+   1. Elision only at the end of a line: 5 failures, 2 errors.
+   2. Drop everything after any elision: 2 failures.
+   3. No cited-line check: 1 failure.
+   4. No check that the quote is held: 9 failures, 8 errors.
+   5. The old rule (cited line inside a place): 1 failure, 2 errors.
+   6. No elided-quote guard: 2 failures.
+   7. No check that the cited line is a line of the file: 6 failures.
 3. Run 7's round-2 file and diff, with the judge's quote: places
-   `[[366 368]]`, touched lines `#{319 320 321 322}`, pre-existing.
+   `[[366 368]]`, touched lines `#{319 320 321 322}`, all outside the one
+   edited form (lines 208-357): pre-existing.
 4. All 30 gate test namespaces under babashka: 370 tests, 1527 assertions.
    The 3 failures and 2 errors are in `format_test`, which fails the same
    way on main under babashka.

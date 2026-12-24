@@ -32,6 +32,13 @@
   (is (false? (placement/span-covers? #{2 6} [3 5])) "lines on either side")
   (is (false? (placement/span-covers? #{nil} [3 5])) "no line"))
 
+(deftest ^{:stratum 0} a-quote-with-an-elision-is-elided-test
+  (is (true? (placement/elided? {:current "(defn a\n  []\n  ...)"})))
+  (is (true? (placement/elided? {:current "(def a …"})))
+  (is (false? (placement/elided? {:current "(def a 1)"})))
+  (is (false? (placement/elided? {:current "(def c ... (def d 4)"})) "code after the ellipsis")
+  (is (false? (placement/elided? {})) "no quote"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} placed
@@ -51,12 +58,14 @@
     (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
     (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
         "across a blank line"))
-  (testing "an elision inside a line ends it, as before a form's closing brackets"
+  (testing "an elision followed only by closing brackets is dropped with them"
     (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3)\n(def d ...)"})))
     (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3) (def d …)"}))))
   (testing "nothing held, or nothing quoted"
     (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))
+    (is (empty? (placement/quote-spans lines {:current "(def c ... (def d 4)"}))
+        "code after an elision is kept")
     (is (empty? (placement/quote-spans lines {})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "\n"})))
@@ -88,7 +97,8 @@
   (is (= 1 (placed 2 "  (def a 1)  ")) "trimmed")
   (is (= 1 (placed 2 "(def a...")) "a trailing elision dropped")
   (is (= 1 (placed 2 "(def a …")) "a trailing ellipsis character dropped")
-  (is (= 1 (placed 2 "(def a ...)")) "cut at an elision before closing brackets")
+  (is (= 1 (placed 2 "(def a ...)")) "an elision dropped with the closing brackets after it")
+  (is (= 2 (placed 2 "(def a ... 1)")) "code after an elision kept")
   (is (= 1 (placed 2 "(def a 1)\n(def x 9)")) "later lines ignored"))
 
 (deftest ^{:stratum 2} a-finding-with-nothing-to-place-stays-test

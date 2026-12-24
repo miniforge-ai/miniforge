@@ -235,6 +235,9 @@
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base"))
       (is (str/includes? (-> result :warnings first :message) (str path ":4")))))
+  (testing "cited on the edited form's untouched head, quoting it with its body elided"
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 3 :current "(defn a\n  []\n  ...)"}))))
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 3 :current "(defn a\n  []\n  ..."})))))
   (testing "cited on an untouched line of the edited form, quoting the line the change wrote"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 3 :current "  10)"})]
       (is (not (:passed? result)))
@@ -363,6 +366,10 @@
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} nil))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} 0))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} 11)))))
+  (testing "the same, quoting code the change leaves alone"
+    (doseq [line [nil 0 11]]
+      (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line line :current "(defn b"})))
+          (str "line " (pr-str line)))))
   (testing "no worktree to diff against"
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a :worktree? false} 9)))))
   (testing "content that does not parse"
