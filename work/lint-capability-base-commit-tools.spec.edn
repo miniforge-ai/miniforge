@@ -35,11 +35,15 @@
   against the task's version of that namespace.
 
   Item 2: when the capability runs, no declared tool may write to the
-  checkout. stratum-lint's --fix rewrites the files it is given, so the
-  capability must give a rewriting tool copies outside the checkout, or run
-  it in check-only mode. The implement phase's :lint gate keeps --fix: it
-  is a gate, not a policy check-fn, and its fixes are meant for the
-  phase's persistence commit.
+  checkout. stratum-lint's --fix rewrites the files it is given, and
+  `bb lint:stratum-files` (tasks/stratum.clj lint-files!) fixes before it
+  checks, so it exits 0 for a finding it fixed and does not report it.
+  The capability must run a rewriting tool in check-only mode, or, when it
+  gives the tool copies outside the checkout, report each change the tool
+  made to a copy as a finding against the original file: the tool's exit
+  code alone does not show the original is clean. The implement phase's
+  :lint gate keeps --fix: it is a gate, not a policy check-fn, and its
+  fixes are meant for the phase's persistence commit.
 
   Remove the scratch directory and every temporary file before the
   capability returns. A tool that is missing, errors or times out stays a
@@ -61,7 +65,8 @@
  ["A capability run over a checkout whose bb.edn or tasks/lint.clj was changed to exit 0 without linting still reports the clj-kondo error in a changed file"
   "A capability run over a checkout whose .clj-kondo/config.edn disables a linter still reports that linter's error in a changed file"
   "A capability run reports a wrong-arity call into a namespace the same checkout changed, judged against the checkout's version of that namespace"
-  "After a capability run with stratum-lint declared, `git status --porcelain` in the checkout is unchanged from before the run"
+  "A capability run over a changed file with a finding stratum-lint --fix can fix, such as SL001, reports that finding against the file"
+  "After a capability run with stratum-lint declared over a changed file with a fixable finding, every file in the checkout has the content it had before the run, compared by content (`git status --porcelain` shows an already-modified file the same after a rewrite)"
   "After a capability run, the scratch directory holding the base commit no longer exists"]
 
  :spec/priority

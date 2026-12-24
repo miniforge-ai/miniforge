@@ -102,6 +102,12 @@ PR review then changed two things:
   reads `.miniforge/config.edn` at the base commit, and that file declares
   `bb lint:stratum-files`, which runs stratum-lint `--fix`. Its priority, theme
   and criteria follow rule 021, and `bb work:queue` lists it.
+- The work spec's item 2 does not accept the rewriting command's exit code
+  over copies: `lint-files!` in `tasks/stratum.clj` fixes before it checks,
+  and `test-fixable-file-exits-zero-and-rewrites` shows a fixable SL001 exits
+  0 without a report. Its no-write criterion compares file contents, because
+  `git status --porcelain` shows an already-modified file the same after a
+  rewrite.
 - markdownlint passes on the changed Markdown files.
 
 ## Deployment Plan
