@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 
-;; Simple Workflow v2.0.0 (Interceptor-based)
+;; Simple Workflow v2.1.0 (Interceptor-based)
 ;; ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ;;
 ;; Minimal workflow using the new interceptor-based pipeline.
@@ -25,9 +25,9 @@
 ;; Compare to simple-test-v1.0.0.edn (76 lines) - this is ~20 lines.
 
 {:workflow/id :simple
- :workflow/version "2.0.0"
+ :workflow/version "2.1.0"
  :workflow/name "Simple Workflow"
- :workflow/description "Minimal plan -> implement -> verify -> done workflow using interceptors."
+ :workflow/description "Minimal plan -> implement -> verify -> review -> done workflow using interceptors."
  :workflow/created-at #inst "2026-01-22T00:00:00.000-00:00"
  :workflow/task-types [:feature :bugfix :refactor]
 
@@ -45,6 +45,9 @@
   ;; lint, tests-pass and policy-verify gates. A failure returns to
   ;; implement with the failures in its prompt.
   {:phase :verify
+   :on-fail :implement}
+  ;; Requested changes go back to implement with the review in its prompt.
+  {:phase :review
    :on-fail :implement}
   {:phase :done}]      ; Terminal phase
 

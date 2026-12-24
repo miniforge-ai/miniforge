@@ -123,15 +123,16 @@
 
   ;; DAG run failure, with each failed task's message
   :dag/tasks-failed           "Parallel task execution failed: {reasons}"
+  :dag/delivered-phase-failed "Phase {phase} failed after the plan's tasks opened their own pull requests, which the run cannot change, so the run ends here: {reason}"
+  :dag/delivered-phase-ended  "Phase {phase} failed after the plan's tasks opened their own pull requests. The run cannot change those pull requests, so it ends here."
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
-
-  ;; DAG sub-worktree sync into the parent worktree
-  :dag.sync/git-failed
-  "Could not list a DAG sub-worktree's changes: git {args} exited {exit}"
-  :dag.sync/apply-failed
-  "Could not apply a DAG sub-worktree's changes to the parent worktree"
+  :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
+  :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
+  :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-submodule-change "The tasks' combined changes move the submodule revision of {paths}, which cannot land uncommitted; the run's checkout is left as it was."
+  :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 
   ;; Configurable workflow execution
   :configurable/missing-phase-handler
@@ -160,6 +161,8 @@
   "Guard function rejected supervision transition"
   :supervision/invalid-transition
   "No supervision transition defined for [{state} {event}]"
+
+  :resume/controller-required "The host cannot establish a local run from this history. Use the workflow controller."
 
   ;; Execution mode
   :governed/no-capsule      "No capsule executor available for governed workflow"
@@ -190,6 +193,7 @@
   :env/acquisition-failed   "Environment acquisition failed: {error}"
   :env/governed-required    "Refused: the config requires governed execution ([:execution :require-governed?]), and workflow {workflow-id} would run locally. DAG child tasks, resumed runs and other runs that do not carry the governed mode are refused too."
   :env/network-access-local-only "Refused: workflow {workflow-id} runs governed, and its LLM client gives the Codex agent network access ([:llm :codex :network-access?] is true). That setting applies to local runs only."
+  :env/skip-conflict        "Refused: workflow {workflow-id} was asked to run without an execution environment (:skip-environment?), but {option} needs one."
   :env/release-failed       "Environment release failed: {error}"
   :env/persist-message      "{phase} phase completed"
   :env/persist-failed       "Workspace persist failed: {error}"

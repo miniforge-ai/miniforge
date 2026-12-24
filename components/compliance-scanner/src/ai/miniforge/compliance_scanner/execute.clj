@@ -42,32 +42,38 @@
 
 (defn- ^{:stratum 0} patch-tasks!
   "Patch each task's file with its auto-fixable violations. Returns
-   `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]}`; a
-   refused file was not patched. :violations holds only the violations that
-   changed the file, and a file none of them changed is left out, so a
-   skipped violation is not counted as fixed. A file HEAD does not track,
-   after a clean tree one git ignores, is refused before it is read, with
-   a `:conflict` of reason :not-in-head: its fix could be committed only
-   with the file, as when the same rule's patch to `.gitignore` stops
-   ignoring it, which pushes the file and deletes it from the tree when
-   the run goes back to its start. :original is the file's text before the
-   patch, for `restore-patched!`, read exactly: a file whose bytes are not
-   UTF-8 is refused, not patched."
+   `{:patched [{:file f :violations [...] :original s}] :refused [<anomaly> ...]
+   :unrestored [<anomaly> ...]}`; a refused file was not patched.
+   :violations holds only the violations that changed the file, and a file
+   none of them changed is left out, so a skipped violation is not counted
+   as fixed. A file HEAD does not track, after a clean tree one git
+   ignores, is refused before it is read, with a `:conflict` of reason
+   :not-in-head: its fix could be committed only with the file, as when the
+   same rule's patch to `.gitignore` stops ignoring it, which pushes the
+   file and deletes it from the tree when the run goes back to its start.
+   :original is the file's text before the patch, for `restore-patched!`,
+   read exactly: a file whose bytes are not UTF-8 is refused, not patched.
+   A file whose patch fails with an `:io-error`, which can leave it cut
+   short, gets that text written back; :unrestored holds the anomaly of
+   each file not written back."
   [repo-path tasks]
   (reduce (fn [acc task]
-            (let [file   (get task :task/file)
-                  viols  (filterv :auto-fixable? (get task :task/violations))
-                  before (if (git/in-head? repo-path file)
-                           (symlink/read-exact-in-repo repo-path file)
-                           (anomaly/anomaly :conflict (msg/t :execute/untracked-refused {:file file})
-                                            {:file file :reason :not-in-head}))
-                  result (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))]
+            (let [file         (get task :task/file)
+                  viols        (filterv :auto-fixable? (get task :task/violations))
+                  before       (if (git/in-head? repo-path file)
+                                 (symlink/read-exact-in-repo repo-path file)
+                                 (anomaly/anomaly :conflict (msg/t :execute/untracked-refused {:file file})
+                                                  {:file file :reason :not-in-head}))
+                  result       (if (anomaly/anomaly? before) before (patch/patch-file! repo-path file viols))
+                  io-failed?   (= :io-error (get-in result [:anomaly/data :reason]))
+                  not-restored (when (and (string? before) io-failed?) (symlink/write-in-repo! repo-path file before))]
               (cond
+                not-restored              (-> acc (update :refused conj result) (update :unrestored conj not-restored))
                 (anomaly/anomaly? result) (update acc :refused conj result)
                 (seq result)              (update acc :patched conj
                                                   {:file file :violations result :original before})
                 :else                     acc)))
-          {:patched [] :refused []}
+          {:patched [] :refused [] :unrestored []}
           tasks))
 
 (defn- ^{:stratum 0} write-rule-pr-doc!
@@ -271,8 +277,10 @@
    `rollback-refusal` on which `execute!` stops. Either way no push or PR
    is made, so nothing is counted as fixed. A branch git did not push, or
    whose PR `gh pr create` did not open, adds its refusal and counts
-   nothing. When git does not check out origin/main or the rule's branch,
-   its `checkout-refusal` is the only refusal and nothing is patched."
+   nothing. A file whose patch write fails is written back (`patch-tasks!`),
+   and one not written back adds the `rollback-refusal` too. When git does
+   not check out origin/main or the rule's branch, its `checkout-refusal`
+   is the only refusal and nothing is patched."
   [repo-path rule-id category title tasks]
   (let [branch  (git/branch-slug category title)
         unmoved (cond
@@ -291,7 +299,7 @@
                             (when (and before (not (git/in-head? repo-path pr-doc-path)))
                               (doc-exists-refusal pr-doc-path)))
             auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
-            {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
+            {:keys [patched refused] left :unrestored} (patch-tasks! repo-path auto-tasks)
             written     (when (seq patched)
                           (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
             doc-refused (or unwritable (when (anomaly/anomaly? written) written))
@@ -299,9 +307,9 @@
             committed?  (= :committed commit)
             failed      (or doc-refused (when (and commit (not committed?)) (commit-refusal rule-id pr-doc-path)))
             attempted?  (or commit (anomaly/anomaly? written))
-            unrestored  (when failed
-                          (cond-> (restore-patched! repo-path patched)
-                            attempted? (into (keep identity) [(restore-doc! repo-path pr-doc-path before)])))
+            unrestored  (into left (when failed
+                                     (cond-> (restore-patched! repo-path patched)
+                                       attempted? (into (keep identity) [(restore-doc! repo-path pr-doc-path before)]))))
             halted?     (or (seq unrestored) (= :index-left commit))
             opened      (when committed?
                           (push-and-open-pr! repo-path rule-id branch category title patched pr-doc-path))

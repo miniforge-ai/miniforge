@@ -153,6 +153,38 @@
         (is (= [:completed :skipped] (map (statuses finished) ["Notes #2" "Late"])))
         (is (= late (get-in finished [:run/stages (:stage/id late) :stage/definition])))))))
 
+(deftest ^{:stratum 1} test-a-failed-stage-that-is-tried-again
+  (let [extract   (stage-id "Extract")
+        end       (fn [state outcome]
+                    (run-store/end-attempt state (run-store/running-attempt state extract)
+                                           {:outcome outcome :at later :retry-at later}))
+        waiting   (-> (new-run) (start extract) (end :transient-failure))
+        retry-at  #(get-in % [:run/stages extract :stage/retry-at])
+        restarted (start (run-store/take-over waiting {:pid 200 :at later}) extract)]
+    (is (m/validate run-store/RunState waiting))
+    (testing "it waits, the ones after it are not skipped, and a later owner knows until when"
+      (is (= {"Extract" :pending "Check" :pending "Publish" :pending} (statuses waiting)))
+      (is (= [] (:run/ended-stages waiting)))
+      (is (= later (retry-at waiting) (retry-at (run-store/take-over waiting {:pid 200 :at later})))))
+    (testing "once it has started, which its owner may do before that time, it waits for nothing"
+      (is (.isBefore at later))
+      (is (nil? (retry-at restarted)))
+      (is (= [:transient-failure nil]
+             (map :attempt/outcome (get-in restarted [:run/stages extract :stage/attempts])))))
+    (testing "only a transient failure is tried again"
+      (doseq [outcome [:succeeded :permanent-failure :cancelled]]
+        (is (= [:conflict :state/not-retryable] (reason (end (start (new-run) extract) outcome))))))
+    (testing "a stage that waits is skipped when another one fails, before or after it"
+      (let [children    [(child-of-extract "Notes #1") (child-of-extract "Notes #2")]
+            [one other] (map :stage/id children)
+            both        (-> (new-run) (start extract) (finish extract :succeeded children) (start one) (start other))
+            retry       #(run-store/end-attempt % (run-store/running-attempt % one)
+                                                {:outcome :transient-failure :at later :retry-at later})
+            fail        #(finish % other :permanent-failure)]
+        (doseq [stopped [(fail (retry both)) (retry (fail both))]]
+          (is (= [:skipped :failed] (map (statuses stopped) ["Notes #1" "Notes #2"])))
+          (is (nil? (get-in stopped [:run/stages one :stage/retry-at]))))))))
+
 (deftest ^{:stratum 1} test-a-stage-that-is-not-running-cannot-end
   (let [extract (stage-id "Extract")]
     (doseq [state [(new-run) (-> (new-run) (start extract) (finish extract :succeeded))]]

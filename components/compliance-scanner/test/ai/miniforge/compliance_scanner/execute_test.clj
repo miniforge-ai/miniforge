@@ -106,7 +106,7 @@
     (try
       (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that
                 applied, and its text from before the patch"
-        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused []}
+        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused [] :unrestored []}
                (with-redefs [git/in-head? (constantly true)]
                  (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
                                                {:task/file "b.txt" :task/violations [stale fresh]}]))))

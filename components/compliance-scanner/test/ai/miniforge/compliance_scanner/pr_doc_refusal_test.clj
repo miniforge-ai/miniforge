@@ -26,7 +26,7 @@
             [clojure.string :as str]
             [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.execute-git :as git]
-            [ai.miniforge.compliance-scanner.execute-patch :as execute-patch]
+            [ai.miniforge.compliance-scanner.execute-patch :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.repo-write-fixtures :as fx]
@@ -61,6 +61,14 @@
   (let [add? (boolean (some #{"add"} (take 2 args)))]
     (when add? (.setExecutable dir false))
     {:exit (if add? 1 0) :out ""}))
+
+(defn- ^{:stratum 0} cut-short!
+  "Empty `file` under `root`, as a write that fails part way on a full disk
+   (ENOSPC) can leave it, and return the `:io-error` `symlink/io-fault`
+   gives for that failure."
+  [root file]
+  (spit (io/file root file) "")
+  (#'symlink/io-fault file (java.io.IOException. "No space left on device")))
 
 (deftest ^{:stratum 0} pr-doc-filename-is-one-segment-test
   (with-redefs [pr-doc/today-str (constantly "2026-01-01")]
@@ -117,6 +125,15 @@
     (is (false? (git/clean-tree? "/r")) "git fails")))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} write-cut-short!
+  "A `symlink/write-in-repo!` stub for `run-execute`: while the atom `left`
+   is above 0, a write of `file` counts it down and is cut short
+   (`cut-short!`). Every other write goes to `write`."
+  [write file left root f text]
+  (if (and (= file f) (<= 0 (swap! left dec)))
+    (cut-short! root f)
+    (write root f text)))
 
 (deftest ^{:stratum 1} a-linked-pr-doc-path-opens-no-pr-test
   (doseq [[label rel kind] [["docs/pull-requests is a link" "docs/pull-requests" :dir]
@@ -336,7 +353,7 @@
           (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj"))))
         (testing "the patch's own read, as of a file changed after the run read it → refused, its bytes kept"
           (let [violations (:task/violations (task "210" "Nil-safe map access"))]
-            (is (= :not-utf8 (get-in (execute-patch/patch-file! repo "regular.clj" violations)
+            (is (= :not-utf8 (get-in (patch/patch-file! repo "regular.clj" violations)
                                      [:anomaly/data :reason])))
             (is (= (vec (latin1 (str fx/source ";; caf\u00e9\n"))) (bytes "regular.clj")))))))))
 
@@ -382,3 +399,37 @@
         (is (= before (fx/tree outside)) "nothing is written outside the repo")
         (is (= [expected] (mapv :pr-doc (:prs result))))
         (is (.isFile (io/file repo expected)))))))
+
+(deftest ^{:stratum 1} a-patch-that-wrote-nothing-is-not-written-back-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (testing "a patch refused as a link"
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")]
+                                                  {#'patch/patch-file! (fn [_ file _] (symlink/refusal file))})]
+          (is (= [["regular.clj" :symlink]] (refused-as result)))
+          (is (not-any? #{[:write "regular.clj"]} calls))))
+      (testing "a file that could not be read"
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access" "gone.clj" :std/clojure)])]
+          (is (= [["gone.clj" :io-error]] (refused-as result)))
+          (is (not-any? #{[:write "gone.clj"]} calls)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-patch-write-that-fails-part-way-is-undone-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [tasks     [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
+            write     symlink/write-in-repo!
+            cut-once  {#'symlink/write-in-repo! (partial write-cut-short! write "regular.clj" (atom 1))}
+            cut-twice {#'symlink/write-in-repo! (partial write-cut-short! write "regular.clj" (atom 2))}]
+        (testing "the file gets its text back, and the run goes on"
+          (is (= [["regular.clj" :io-error]]
+                 (refused-as (:result (run-execute repo tasks cut-once)))))
+          (is (= fx/source (slurp (io/file repo "regular.clj"))))
+          (is (not= fx/source (slurp (io/file repo "later.clj"))) "the later rule is fixed"))
+        (spit (io/file repo "later.clj") fx/source)
+        (testing "a file not written back ends the run"
+          (is (= [["regular.clj" :io-error] ["regular.clj" :io-error] ["." :rollback-failed]]
+                 (refused-as (:result (run-execute repo tasks cut-twice)))))
+          (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run"))))))

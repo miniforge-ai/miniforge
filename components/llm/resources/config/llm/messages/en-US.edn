@@ -80,6 +80,22 @@
   :client.system/host-cli-config-refused
   "The user config requires governed execution ([:execution :require-governed?] is true), so the {backend} agent CLI does not start on this host outside a task capsule: nothing was started. HTTP backends (anthropic-api, openai-api) are not refused."
 
+  ;; A capsule exec function's call that did not reach the agent CLI.
+  :capsule/env-refused
+  "A task capsule call cannot carry its environment entries {names} into the capsule: nothing was started"
+
+  :capsule/prompt-copy-failed
+  "Could not copy the prompt into the task capsule: {reason}"
+
+  :capsule/exec-failed
+  "The task capsule did not run the agent CLI: {reason}"
+
+  :capsule/exec-result-malformed
+  "The task capsule's executor reported success with no integer exit code, so the call counts as failed: {result}"
+
+  :capsule/exec-argv-failed
+  "The task capsule's executor gave no exec command for the agent CLI: {reason}"
+
   :client/network-access-invalid
   ":network-access? takes true or false, and true only on the codex backend; got {value} on {backend}"
 

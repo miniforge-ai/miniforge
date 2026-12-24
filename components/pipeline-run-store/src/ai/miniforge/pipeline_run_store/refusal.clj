@@ -29,5 +29,22 @@
   [type message-key params]
   (anomaly/anomaly type (msg/t message-key params) (assoc params :refusal/reason message-key)))
 
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} explained
+  "`answer`, what the ledger gave for a file. When that is an anomaly, the
+   refusal that `message-key` names instead, about `params`, the :file and
+   what is wrong with it under :detail. The :file is the path, or the
+   ledger's key when no file is to blame. A refused :revision is kept, and
+   so is what the ledger says of a write that it could not undo, under
+   :undo: a read may then return that write."
+  [message-key params {:anomaly/keys [type message data] :as answer}]
+  (if (anomaly/anomaly? answer)
+    (let [{:ledger/keys [path key detail revision undo]} data]
+      (refusal type message-key (cond-> (assoc params :file (or path key) :detail (or detail message))
+                                  revision (assoc :revision revision)
+                                  undo     (assoc :undo undo))))
+    answer))
+
 (comment
   (refusal :not-found :store/run-unknown {:run (random-uuid)}))

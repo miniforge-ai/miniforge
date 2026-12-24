@@ -102,6 +102,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} located
+  "`answer` about `k`'s chain. A refusal in it that has only the revision
+   of the record it is about also gets that record's path."
+  [dir k answer]
+  (let [{:ledger/keys [revision path]} (when (anomaly/anomaly? answer) (:anomaly/data answer))]
+    (cond-> answer
+      (and revision (nil? path)) (assoc-in [:anomaly/data :ledger/path] (.getPath (chain-file dir k revision))))))
+
 (defn ^{:stratum 2} listing
   "`k`'s chain as a store verified to revision `after` reads it: the
    revisions listed up to `after`, the record at `after` again (nil at 0),

@@ -85,6 +85,9 @@ so when it starts. With `--execution-mode governed`, each task runs
 inside an isolated OCI container (a capsule) instead. Any OCI-compatible
 local runtime works; Podman is the recommended default.
 
+Governed mode cannot complete a run with an agent CLI yet. Miniforge refuses to
+start the CLI outside the capsule, and cannot start it inside one yet.
+
 ```bash
 # Verify the resolved runtime
 mf doctor                # full system check, includes runtime block

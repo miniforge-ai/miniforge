@@ -53,29 +53,27 @@
 
 (defn ^{:stratum 1} sign
   "`envelope` carrying the runtime signature. It is returned unsigned when
-   the runtime key cannot load, and when a field holds a value the signer
+   the runtime's custody cannot sign, and when a field holds a value it
    cannot encode losslessly, such as a lone surrogate in a reason or
    obligation detail. Commit refuses an unsigned envelope, and `propose!`
    refuses one it cannot encode as `:invalid-input`."
   [envelope]
-  (let [key-bytes (signing/load-or-create-key!)]
-    (if (or (anomaly/anomaly? key-bytes) (not (map? envelope)) (anomaly/anomaly? envelope))
-      envelope
-      ;; Plain try: effect-transaction has no slingshot dependency (rule 211,
-      ;; case 1). signing/sign throws only for a value it cannot encode.
-      (try
-        (assoc envelope :envelope/signature
-               (signing/sign key-bytes (normalize-at (dissoc envelope :envelope/signature))))
-        (catch Exception _ envelope)))))
+  (if (or (not (map? envelope)) (anomaly/anomaly? envelope))
+    envelope
+    (let [signature (signing/sign (signing/runtime-custody)
+                                  (normalize-at (dissoc envelope :envelope/signature)))]
+      (cond-> envelope
+        (not (anomaly/anomaly? signature)) (assoc :envelope/signature signature)))))
 
 (defn ^{:stratum 1} bind
   "`t` with every instant as the store reads it back (`wire-text`) and its
    envelope's `:envelope/at` as the envelope signature covers it, carrying
    the runtime signature over its binding fields; `t` so normalized but
-   unsigned when the key cannot load (commit then refuses it). The store
-   reads every java.util.Date back as an Instant, so binding a Date, such
-   as the one in the OPSV proposal's copy of its envelope, would not verify
-   at commit. A binding that cannot be normalized (a Date and an Instant of
+   unsigned when the runtime's custody cannot sign (commit then refuses it),
+   or with `require-signature?` that custody's anomaly. The store reads
+   every java.util.Date back as an Instant, so binding a Date, such as the
+   one in the OPSV proposal's copy of its envelope, would not verify at
+   commit. A binding that cannot be normalized (a Date and an Instant of
    one moment as two keys) or encoded losslessly (a char, a path, a lone
    surrogate) is an `:invalid-input` anomaly. A record past the store's
    bounds (`wire-text/past-bound`) is refused first, as the store refuses
@@ -83,41 +81,47 @@
    cannot hang while it is normalized or signed."
   ([t] (bind t false))
   ([t require-signature?]
-   (let [key-bytes (signing/load-or-create-key!)
-         unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
+   (let [unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
                                        {:effect/id (:effect/id t) :error %})]
      ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
      (try
        (if-let [bound (wire-text/past-bound t)]
          (wire-text/bound-refusal t bound)
          (let [t (cond-> (wire-text/normalize-instants t)
-                   (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
-           (if (anomaly/anomaly? key-bytes)
-             (if require-signature? key-bytes t)
-             (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys))))))
+                   (contains? t :effect/envelope) (update :effect/envelope normalize-at))
+               signature (signing/sign (signing/runtime-custody) (select-keys t binding-keys))]
+           (cond
+             (not (anomaly/anomaly? signature)) (assoc t :effect/signature signature)
+             (= :invalid-input (:anomaly/type signature)) (unencodable (get-in signature [:anomaly/data :error]))
+             require-signature? signature
+             :else t)))
        (catch Exception e
          (unencodable (ex-message e)))))))
 
 (defn ^{:stratum 1} check-signature
-  "Verify the envelope, propagating runtime key outages."
+  "Whether `envelope` carries the runtime's signature, or the anomaly that
+   kept the runtime's custody from telling."
   [envelope]
-  (anomaly/let-ok [key-bytes (signing/load-or-create-key!)]
-    (and (map? envelope)
-         (signing/signed? key-bytes (normalize-at (dissoc envelope :envelope/signature))
-                          (:envelope/signature envelope)))))
+  (and (map? envelope)
+       (signing/check (signing/runtime-custody)
+                      (normalize-at (dissoc envelope :envelope/signature))
+                      (:envelope/signature envelope))))
 
 (defn ^{:stratum 1} check-binding
-  "Verify the allowing envelope and its exact record binding, or return the
-   key access anomaly. Use one read so both signatures use the same key."
+  "Whether `t` carries an allowing envelope under the id it names, signed
+   by the runtime, and the runtime's signature over its binding; or the
+   anomaly that kept the runtime's custody from telling. A key that changes
+   between the two checks fails the second."
   [t]
-  (anomaly/let-ok [key (signing/load-or-create-key!)]
-    (let [envelope (:effect/envelope t)]
-      (and (map? envelope)
-           (= (:envelope/id envelope) (:effect/envelope-id t))
-           (contains? allowing-decisions (:envelope/decision envelope))
-           (signing/signed? key (normalize-at (dissoc envelope :envelope/signature))
-                            (:envelope/signature envelope))
-           (signing/signed? key (select-keys t binding-keys) (:effect/signature t))))))
+  (let [custody (signing/runtime-custody)
+        envelope (:effect/envelope t)]
+    (anomaly/let-ok [envelope-signed? (and (map? envelope)
+                                           (= (:envelope/id envelope) (:effect/envelope-id t))
+                                           (contains? allowing-decisions (:envelope/decision envelope))
+                                           (signing/check custody (normalize-at (dissoc envelope :envelope/signature))
+                                                          (:envelope/signature envelope)))]
+      (and envelope-signed?
+           (signing/check custody (select-keys t binding-keys) (:effect/signature t))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
