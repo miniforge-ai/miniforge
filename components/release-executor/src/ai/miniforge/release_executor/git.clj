@@ -27,7 +27,9 @@
    Calls that reach a remote (git fetch, git push, gh) go through
    `shell/run-bounded`: a deadline, empty stdin, and prompts disabled, so a
    stalled connection or a credential prompt fails the call instead of
-   blocking the release phase. Local git calls use process/shell directly."
+   blocking the release phase. So does the push's config listing
+   (`config-hooks-failure`), which a FIFO in the config can block. Other
+   local git calls use process/shell directly."
   (:require
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.messages :as msg]
@@ -146,6 +148,14 @@
   (some (fn [line] (let [[sha ref] (str/split line #"\t")]
                      (when (= ref (str "refs/heads/" branch)) (not-empty sha))))
         (str/split-lines out)))
+
+(def ^{:stratum 0} config-list-timeout-ms
+  "Deadline for `config-hooks-failure`'s listing of the repository's
+   config. The listing is local, but the config, or a file it includes,
+   can be a FIFO no process writes, and git waits on it with no end. A
+   listing takes milliseconds; 30 seconds leaves room for a loaded
+   machine and still ends a blocked read."
+  (* 30 1000))
 
 (defn- ^{:stratum 0} timeout-data
   "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
@@ -682,21 +692,35 @@
 
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys; a
-   failure too when `git <git-args> config --list` fails, so a hook
-   cannot be ruled out. A hook the config defines can run whatever
-   core.hooksPath says, during a push as well (reference-transaction,
-   when the push updates the remote-tracking ref)."
+   (`repository-hook-keys`), else a shell-failure naming the keys. A
+   failure too when `git <git-args> config --list` fails, cannot start,
+   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
+   or is interrupted, so a hook cannot be ruled out. An interrupt sets the
+   thread's interrupt flag again and leaves the listing's git running, as
+   run-bounded does. No failure carries :timed-out? or :interrupted?: on a
+   push result those keys say the push may have reached origin, and this
+   refusal comes before any push. A hook the config defines can run
+   whatever core.hooksPath says, during a push as well
+   (reference-transaction, when the push updates the remote-tracking ref)."
   [worktree-path git-args]
-  (let [listed (exec! worktree-path (into ["git"] (concat git-args ["config" "--list" "--show-scope"
-                                                                    "--name-only" "-z"])))
-        found  (repository-hook-keys (:output listed))]
-    (cond
-      (not (result/succeeded? listed))
-      (result/shell-failure (msg/t :push/config-unreadable {:error (:error listed)}))
+  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
+    (try
+      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
+            found  (repository-hook-keys (:out listed))]
+        (cond
+          (:timed-out? listed)
+          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
 
-      (seq found)
-      (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})))))
+          (not= 0 (:exit listed))
+          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+
+          (seq found)
+          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        (result/shell-failure (msg/t :push/config-interrupted)))
+      (catch Exception e
+        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -742,8 +766,10 @@
    with push.followTags set: a tag the gates did not read, its annotation
    included. Submodule recursion is off, so push.recurseSubmodules=only
    cannot skip this push and still succeed. Refused while the
-   repository's own config sets a hook key (`config-hooks-failure`): a
-   hook the config defines can run whatever core.hooksPath says.
+   repository's own config sets a hook key, or when git cannot list that
+   config: the listing fails, takes over `config-list-timeout-ms` or is
+   interrupted (`config-hooks-failure`). A hook the config defines can
+   run whatever core.hooksPath says.
    `--no-verify` keeps a pre-push hook from running even when `git-args`
    leave the hooks directory on; it also skips a pre-push hook the user's
    global or system config defines.

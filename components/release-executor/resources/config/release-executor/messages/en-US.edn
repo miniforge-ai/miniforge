@@ -31,6 +31,8 @@
   :push/invalid-commit "Not pushed: {sha} is not a full commit id"
   :push/config-hooks "Not pushed: the repository's config sets hook keys, and a hook it defines can run during the push whatever core.hooksPath says: {keys}"
   :push/config-unreadable "Not pushed: git cannot list the repository's config, so a hook it defines cannot be ruled out: {error}"
+  :push/config-interrupted "Not pushed: listing the repository's config was interrupted, so a hook it defines cannot be ruled out"
+  :push/config-timed-out "Not pushed: git did not list the repository's config within {timeout-ms} ms, so a hook it defines cannot be ruled out. The config, or a file it includes, may be a FIFO no process writes."
   :push/probe-destination-differs "origin pushes somewhere other than its single fetch URL, so git ls-remote cannot confirm the push"
   :pr/unresolved "Whether a PR was opened for branch {branch} is unknown and GitHub could not confirm it: {detail}"
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"

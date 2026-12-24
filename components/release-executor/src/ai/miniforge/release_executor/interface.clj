@@ -125,7 +125,9 @@
   "Push a commit, by its full id, to a remote branch as a fast-forward,
    with what an id names pinned (`pinned-object-args`), no pre-push hook,
    push signing, tags or submodules. Refused while the repository's own
-   config sets a hook key.
+   config sets a hook key, or when git cannot list that config: the
+   listing fails, is interrupted, or runs past
+   `ai.miniforge.release-executor.git/config-list-timeout-ms`.
    Args: [worktree-path sha branch github-token git-args].
    Returns {:success? bool :error string}"
   git/push-commit!)

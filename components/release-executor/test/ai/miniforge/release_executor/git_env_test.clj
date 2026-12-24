@@ -37,6 +37,31 @@
                               {:dir (str dir) :env (shell/without-repository-env (System/getenv))}
                               "git" args)))))
 
+(def ^{:stratum 0} test-listing-timeout-ms
+  "The config listing's deadline in the FIFO test: room for a real
+   listing, and short enough to keep the test quick."
+  1000)
+
+(def ^{:stratum 0} fifo-wait-ms
+  "How long the FIFO test waits for the push before it opens the FIFO
+   itself: far past `test-listing-timeout-ms`, so only a listing with no
+   deadline, or one longer than this wait, is still waiting then."
+  30000)
+
+(def ^{:stratum 0} fifo-release-tries
+  "How many times `release-fifo!` opens the FIFO: a push opens the config
+   more than once, and each open waits for a writer."
+  50)
+
+(def ^{:stratum 0} fifo-hold-ms
+  "How long, at most, `release-fifo!` holds the FIFO open, so a git call
+   blocked opening it wakes before the writer closes."
+  200)
+
+(def ^{:stratum 0} fifo-settle-ms
+  "How long `release-fifo!` waits for the push after each release."
+  1000)
+
 (defn- ^{:stratum 0} pinned-git!
   "`git!` with objects pinned as push-commit! pins them
    (`git/pinned-object-args` and `git/pinned-object-env`), as the fix
@@ -65,6 +90,20 @@
   8)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} release-fifo!
+  "Open `fifo` for reading and writing, then close it, until `pending` (a
+   future) is done or `fifo-release-tries` pass. A git call blocked
+   opening the FIFO then reads end of file. Opening it this way does not
+   block, so a test of code that never stops waiting on the FIFO fails
+   instead of hanging. Returns at once when `pending` is done."
+  [fifo pending]
+  (loop [tries fifo-release-tries]
+    (when (and (pos? tries) (not (future-done? pending)))
+      (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
+        (deref pending fifo-hold-ms nil))
+      (deref pending fifo-settle-ms nil)
+      (recur (dec tries)))))
 
 (defn- ^{:stratum 1} repo!
   "A repository at `dir` with one commit whose message is `message`."
@@ -281,15 +320,6 @@
                 (is (str/includes? error "hook.ev.event"))
                 (is (str/includes? error "config sets hook keys")))
               (git! worktree "config" "--remove-section" "hook.ev"))
-            (testing "a config git cannot list stops the push"
-              (let [run git/exec!
-                    refusal "fake config error"
-                    failing (fn [dir args]
-                              (if (some #{"config"} args)
-                                {:success? false :error refusal}
-                                (run dir args)))]
-                (with-redefs [git/exec! failing]
-                  (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) refusal)))))
             (is (not (fs/exists? marker)))))
         (testing "with push.gpgSign set and a remote that offers signed pushes, the push runs no signing program"
           (let [marker (str (fs/path base "push-signer-ran"))
@@ -317,6 +347,70 @@
           (let [again (commit! "again\n")]
             (is (:success? (git/push-commit! worktree again "fix/x" nil nil)))
             (is (= again (git! remote "rev-parse" "fix/x"))))))
+      (finally (fs/delete-tree base)))))
+
+(deftest ^{:stratum 2} push-commit-refuses-a-config-it-cannot-list-test
+  (let [base     (fs/create-temp-dir {:prefix "release-config-listing-"})
+        worktree (repo! (fs/path base "worktree") "init")
+        remote   (str (fs/path base "remote.git"))]
+    (try
+      (git! base "init" "-q" "--bare" remote)
+      (git! worktree "remote" "add" "origin" remote)
+      (git! worktree "checkout" "-q" "-b" "fix/x")
+      (git! worktree "push" "-q" "origin" "fix/x")
+      (let [pushed (git! remote "rev-parse" "fix/x")
+            held   (commit-text! worktree "held\n")]
+        (testing "a config git cannot list, any non-zero exit, stops the push"
+          (let [run shell/run-bounded
+                refusal "fake config error"
+                failing (fn [args opts]
+                          (if (some #{"config"} args)
+                            {:exit 1 :out "" :err refusal}
+                            (run args opts)))]
+            (with-redefs [shell/run-bounded failing]
+              (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil))) refusal)))))
+        (testing "a config that includes a FIFO no process writes: the listing stops at its deadline and the push is refused"
+          (let [fifo (str (fs/path base "config.fifo"))]
+            (is (zero? (:exit (process/sh "mkfifo" fifo))))
+            (git! worktree "config" "include.path" fifo)
+            (with-redefs [git/config-list-timeout-ms test-listing-timeout-ms]
+              (let [push    (future (git/push-commit! worktree held "fix/x" nil nil))
+                    refused (deref push fifo-wait-ms nil)]
+                ;; A listing with no deadline still waits on the FIFO: free it so the test ends.
+                (release-fifo! fifo push)
+                (is (some? refused) "the push did not return in time: git waited on the FIFO")
+                (is (str/includes? (str (:error refused))
+                                   (str "did not list the repository's config within " test-listing-timeout-ms " ms")))
+                (is (not (:timed-out? refused)) "no push ran, so its outcome is known")))
+            ;; Delete the FIFO first: `git!` has no deadline, and git reads
+            ;; the include before it unsets anything.
+            (fs/delete-if-exists fifo)
+            (git! worktree "config" "--unset" "include.path")))
+        (testing "an interrupt during the listing stops the push and sets the interrupt flag again"
+          (let [ran (atom [])]
+            (with-redefs [shell/run-bounded (fn [args _]
+                                              (swap! ran conj args)
+                                              (throw (InterruptedException.)))]
+              ;; Read the flag before any assertion: `is` clears a pending interrupt.
+              (let [refused      (git/push-commit! worktree held "fix/x" nil nil)
+                    interrupted? (Thread/interrupted)]
+                (is interrupted? "the flag was set again")
+                (is (str/includes? (str (:error refused)) "was interrupted"))
+                (is (not (:interrupted? refused)) "no push ran, so its outcome is known")
+                (is (not-any? #(some #{"push"} %) @ran) "the push never started")))))
+        (testing "a listing that cannot start stops the push"
+          (let [ran (atom [])
+                run shell/run-bounded]
+            (with-redefs [shell/run-bounded (fn [args opts]
+                                              (swap! ran conj args)
+                                              (if (some #{"config"} args)
+                                                (throw (java.io.IOException. "fake start failure"))
+                                                (run args opts)))]
+              (is (str/includes? (str (:error (git/push-commit! worktree held "fix/x" nil nil)))
+                                 "fake start failure"))
+              (is (not-any? #(some #{"push"} %) @ran) "the push never started"))))
+        (testing "the remote branch never moved"
+          (is (= pushed (git! remote "rev-parse" "fix/x")))))
       (finally (fs/delete-tree base)))))
 
 (deftest ^{:stratum 2} push-commit-sends-only-the-commit-s-own-parents-test
