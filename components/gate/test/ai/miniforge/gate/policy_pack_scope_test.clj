@@ -238,6 +238,8 @@
   (testing "cited on the edited form's untouched head, quoting it with its body elided"
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 3 :current "(defn a\n  []\n  ...)"}))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 3 :current "(defn a\n  []\n  ..."})))))
+  (testing "cited beside the edited form, quoting it with code kept after an elision"
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 2 :current "(defn a ... 10)"})))))
   (testing "cited on an untouched line of the edited form, quoting the line the change wrote"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 3 :current "  10)"})]
       (is (not (:passed? result)))

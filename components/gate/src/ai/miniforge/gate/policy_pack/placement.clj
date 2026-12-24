@@ -38,6 +38,12 @@
    where the file holds the ellipsis too."
   #"\s*(\.\.\.|…)[\s)\]}]*$")
 
+(def ^{:stratum 0} ^:private ellipsis-onward
+  "An ellipsis and the rest of its line, whatever follows it. Placement
+   matches a quote's first line only up to here, so a finding moves to the
+   code it starts with even when the judge kept code after the ellipsis."
+  #"\s*(\.\.\.|…).*")
+
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
   [lines text n]
@@ -83,10 +89,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} quote-text
-  "The text of QUOTE's first line without its `elision`, trimmed; nil when
-   there is none."
+  "The text of QUOTE's first line up to any ellipsis (`ellipsis-onward`),
+   trimmed; nil when there is none."
   [quote]
-  (some-> quote str str/split-lines first (str/replace elision "") str/trim not-empty))
+  (some-> quote str str/split-lines first (str/replace ellipsis-onward "") str/trim not-empty))
 
 (defn ^{:stratum 1} elided?
   "True when judge FINDING's quote (:current) has an `elision`: code it

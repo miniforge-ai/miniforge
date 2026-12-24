@@ -98,7 +98,7 @@
   (is (= 1 (placed 2 "(def a...")) "a trailing elision dropped")
   (is (= 1 (placed 2 "(def a …")) "a trailing ellipsis character dropped")
   (is (= 1 (placed 2 "(def a ...)")) "an elision dropped with the closing brackets after it")
-  (is (= 2 (placed 2 "(def a ... 1)")) "code after an elision kept")
+  (is (= 1 (placed 2 "(def a ... 1)")) "cut at an ellipsis with code after it")
   (is (= 1 (placed 2 "(def a 1)\n(def x 9)")) "later lines ignored"))
 
 (deftest ^{:stratum 2} a-finding-with-nothing-to-place-stays-test
