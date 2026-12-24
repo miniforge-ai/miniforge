@@ -52,3 +52,19 @@ with #3243's rule on main, which covers the same cases from the quoted code. Mer
    stores the setting as a keyword.
 5. Making the setting always demote, never demote, accept any value, or not fail the gate on an unknown value
    each fails at least one test.
+
+## Deployment Plan
+
+Ships with the next release. The default keeps main's behaviour, so nothing changes unless an operator sets
+`:edited-forms`. A value the gate does not know fails every policy gate run until it is fixed.
+
+## Related Issues/PRs
+
+1. #3243, #3248 and #3256 (merged): the rule this setting switches.
+2. #3057: the judge keeps its verdicts for a run. Dogfood run 7 waits for both.
+
+## Checklist
+
+1. [x] The default keeps main's behaviour.
+2. [x] An unknown value fails the gate and names the setting.
+3. [x] The shipped config's digest matches it.
