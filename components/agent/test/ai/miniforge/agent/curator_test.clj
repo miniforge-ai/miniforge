@@ -79,6 +79,23 @@
     (finally (remove-method sut/curate ::extension-probe)))
   (is (not (contains? (methods sut/curate) ::extension-probe))))
 
+(defn- ^{:stratum 0} failing-execute-fn
+  "An executor's execute function whose every command fails, as
+   `dag-executor` reports a failure, counting its calls in `calls`."
+  [calls]
+  (fn [_executor _env-id _command _opts]
+    (swap! calls inc)
+    {:ok? false :error {:code :execution-failed :message "capsule unreachable"}}))
+
+(defn- ^{:stratum 0} capsule-input
+  "Curator input for a capsule turn whose result carries no files."
+  [worktree execute-fn]
+  {:implementer-result {:status :failed :success false}
+   :executor           :executor
+   :execute-fn         execute-fn
+   :env-id             "env-1"
+   :worktree-path      worktree})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; NOTE: The LLM-enrichment path is intentionally not exercised end-to-end here;
@@ -333,6 +350,24 @@
             (is (contains? paths "src/added.clj"))
             (is (contains? paths "README.md")
                 "modified-but-tracked file must also be picked up")))
+        (finally
+          (try (fs/delete-tree worktree) (catch Throwable _ nil)))))))
+
+(deftest ^{:stratum 2} test-curate-reads-a-capsule-only-through-its-executor
+  (testing "given capsule collection that finds nothing → no-files-written,
+            even when the host holds a dirty git worktree at the capsule's path"
+    (let [worktree (str (fs/create-temp-dir {:prefix "curator-capsule-"}))
+          calls    (atom 0)]
+      (try
+        (init-clean-worktree! worktree)
+        (spit (fs/file worktree "README.md") "modified on the host\n")
+        (let [result (sut/curate-implement-output (capsule-input worktree (failing-execute-fn calls)))
+              diag   (get-in result [:error :data :diagnostic])]
+          (is (pos? @calls) "the executor was asked")
+          (is (= :curator/no-files-written (get-in result [:error :data :code])))
+          (is (= :capsule (:collection-mode diag)))
+          (is (= {:raw 0 :substantive 0} (get-in diag [:source-file-counts :via-local]))
+              "the host worktree was not read"))
         (finally
           (try (fs/delete-tree worktree) (catch Throwable _ nil)))))))
 

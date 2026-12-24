@@ -136,7 +136,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invoke-implementer-session
-  "Session body for the implementer: cache files, build mcp-opts, call LLM."
+  "Session body for the implementer: cache files, build mcp-opts, call LLM.
+   Only a host session reads and writes the session checkpoint in
+   `working-dir`. A capsule session's `working-dir` is the host worktree,
+   not the capsule's checkout, and the capsule client drops `:resume`:
+   each capsule call has a new HOME."
   [session llm-client user-prompt effective-system-prompt config context on-chunk
    existing-files working-dir]
   (when (seq existing-files)
@@ -145,7 +149,8 @@
       (artifact-session/write-context-cache-for-session! session files-map)))
   (let [budget-usd (budget/resolve-cost-budget-usd :implementer config context)
         max-turns (get @impl-prompt/implementer-prompt-data :prompt/max-turns 10)
-        resume-id (read-session-checkpoint working-dir)
+        host?     (not (:capsule? session))
+        resume-id (when host? (read-session-checkpoint working-dir))
         monitor (create-implementer-progress-monitor)
         mcp-opts (cond-> (artifact-session/session->mcp-opts session budget-usd max-turns)
                    true        (assoc :disallowed-tools implementer-disallowed-tools)
@@ -159,6 +164,6 @@
                                            (merge {:system effective-system-prompt} mcp-opts))
                  :else    (llm/chat llm-client user-prompt
                                     (merge {:system effective-system-prompt} mcp-opts)))]
-    (when-let [new-session-id (:session-id result)]
+    (when-let [new-session-id (when host? (:session-id result))]
       (write-session-checkpoint! working-dir new-session-id))
     result))
