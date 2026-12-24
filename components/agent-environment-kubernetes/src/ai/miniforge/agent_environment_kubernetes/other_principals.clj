@@ -46,6 +46,10 @@
   "The binding every cluster has, which gives its subjects everything."
   "cluster-admin")
 
+(def ^{:private true :stratum 0} installed-bindings
+  "The ClusterRoleBindings `install-access!` makes."
+  (vec (for [[kind name] refusals/installed :when (= "ClusterRoleBinding" kind)] name)))
+
 (def ^{:private true :stratum 0} default-account
   "The account every namespace has, which a pod runs as when it names none."
   "default")
@@ -71,6 +75,16 @@
    a pod, for each verb: what runs in the object is then the changer's."
   [resource]
   [["patch" resource] ["update" resource]])
+
+(def ^{:private true :stratum 0} scalable
+  "The controllers with a scale subresource, by which `kubectl scale` starts
+   or stops their pods."
+  ["deployments.apps" "replicasets.apps" "statefulsets.apps" "replicationcontrollers"])
+
+(defn- ^{:stratum 0} scaled
+  "Changing how many pods a controller of `resource` runs, for each verb."
+  [resource]
+  [["patch" resource "--subresource=scale"] ["update" resource "--subresource=scale"]])
 
 (defn- ^{:stratum 0} bindable
   "The roles that `grants` let their principal bind by name, each as its
@@ -238,8 +252,9 @@
 (defn- ^{:stratum 1} rebound
   "The answer to the principal that `t` calls as making itself the subject
    of a binding that exists, by each verb and each way `subjects/of` gives:
-   of each its grants in a place name, and of `held-everywhere` across the
-   cluster. Kubernetes allows it only to one that may bind the binding's
+   the provider's own, each its grants in a place name, and across the
+   cluster `held-everywhere` and each of `installed-bindings`. A grant of
+   every binding names none, so these are tried whatever the grants say. Kubernetes allows it only to one that may bind the binding's
    role. The patch is a forced apply, which reads nothing first; an update
    is judged as `changed` judges one.
    Unknown, as `self-bound` is, without the caller's name or groups."
@@ -250,9 +265,11 @@
       (let [base (select-keys (:own/binding own) [:apiVersion :kind])
             ways (subjects/of user groups)
             named (fn [place kind] (grants/named (:grants (get listed place)) (changes (resources kind))))
-            bindings (concat (for [[place namespace] (places placed) name (named place "RoleBinding")]
+            bindings (concat [["RoleBinding" "environment" {:name (get-in own [:own/binding :metadata :name]) :namespace (:target/namespace placed)}]]
+                             (for [[place namespace] (places placed) name (named place "RoleBinding")]
                                ["RoleBinding" place {:name name :namespace namespace}])
-                             (for [name (distinct (cons held-everywhere (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
+                             (for [name (distinct (concat [held-everywhere] installed-bindings
+                                                          (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
                                ["ClusterRoleBinding" "cluster" {:name name}]))]
         (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
                        :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
@@ -299,8 +316,10 @@
                        (into (update-keys (workloads as-default) #(str % " as default"))))
         objects {"environment" in-environment "account" in-account}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
-        changing (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
-                   (asked-in (changes resource) (:grants (get listed place)) resource place namespace))]
+        changing (concat (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
+                           (asked-in (changes resource) (:grants (get listed place)) resource place namespace))
+                         (for [[place namespace] (places placed) resource scalable]
+                           (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))]
     (into {}
           cat
           [(mapcat #(apply created %) objects)

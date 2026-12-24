@@ -32,14 +32,16 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    2. Creating a role binding in an environment's namespace. In both namespaces and
       across the cluster, binding the principal itself to the provider's role and to each
       role its grants let it bind. Making itself the subject of a binding that exists:
-      each one its grants name, and `cluster-admin`'s, by a forced apply that reads nothing
-      first. Each is tried with the principal named as a User, as its ServiceAccount when it
+      the provider's own, `cluster-admin`'s and the provider's across the cluster whatever its
+      grants say, and each one its grants name, by a forced apply that reads nothing first. Each is tried with the
+      principal named as a User, as its ServiceAccount when it
       is one, and as each group the cluster says holds it, as admission may judge each apart.
       A principal the cluster names no groups for fails the check, as one it cannot name does,
       and so does a probe whose own lookup of the name or groups fails.
    3. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
-      `kubectl set image` does.
+      `kubectl set image` does, and the scale of each controller that has one, as `kubectl
+      scale` does.
    4. Taking the account's token, impersonating it, or creating a Secret that Kubernetes
       fills with its token. Reading Secrets in the account's namespace, and patching them,
       which the server answers with the whole Secret. Each is asked, not tried.
@@ -111,11 +113,11 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 749 of 600 reportable lines. The lines past 600 are the last
-seven review fixes: emptied roles, bindings across the cluster, pods under the default
-account, bindings that exist, ServiceAccount and Group subjects, and patched Secrets.
-Each probes one more way past contract item 6. Split off, the check would ship passing
-principals that it knows can get past it.
+MINIFORGE_PR_BUDGET_OVERRIDE: 788 of 600 reportable lines. The lines past 600 are the last
+eight review fixes: emptied roles, bindings across the cluster, pods under the default
+account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, and
+scaled controllers. Each probes one more way past contract item 6. Split off, the check
+would ship passing principals that it knows can get past it.
 
 ## Deployment Plan
 

@@ -85,6 +85,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:private true :stratum 1} existing-bindings
+  "Each binding that exists that a principal is tried as the subject of,
+   whatever its grants: the provider's own, `cluster-admin`'s, and the
+   provider's across the cluster."
+  [["environment" pod-role] ["cluster" "cluster-admin"]
+   ["cluster" "miniforge-agent-environment-provider"] ["cluster" "miniforge-agent-environment-provider-probe"]])
+
 (defn- ^{:stratum 1} principal
   "A runner that calls as `user`, granted nothing it can list, or what
    `listing` answers, and held by `groups`. `allowed?` is true for each call
@@ -132,14 +139,21 @@
               ["bind" "cluster" "ClusterRole" pod-role]}]
            ["bind itself as its ServiceAccount alone, as admission may refuse Users"
             #(= {:kind "ServiceAccount" :name "worker" :namespace "tenant"} (get-in % [:manifest :subjects 0]))
-            #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
-              ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"] ["rebind" "cluster" "cluster-admin" "patch" "ServiceAccount"]}]
+            (into #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
+                    ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]}
+                  (for [[place name] existing-bindings] ["rebind" place name "patch" "ServiceAccount"]))]
            ["make itself the subject of a binding that exists, though it may create none"
             #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
-            #{["rebind" "cluster" "cluster-admin" "patch"]}]
+            (set (for [[place name] existing-bindings] ["rebind" place name "patch"]))]
+           ["make itself the subject of the provider's own binding, which a grant of every binding names not"
+            #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (= "RoleBinding" (get-in % [:manifest :kind])))
+            #{["rebind" "environment" pod-role "patch"]}]
            ["bind itself across the cluster, and nowhere else"
             #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
             (set (for [way named-ways] (into ["bind" "cluster" "ClusterRole" pod-role] way)))]
+           ["scale controllers, which starts or stops their pods"
+            #(asked? % "patch" "deployments.apps" "--subresource=scale")
+            #{["deployments.apps/scale" "environment" "patch"] ["deployments.apps/scale" "account" "patch"]}]
            ["change running pods"
             #(asked? % "patch" "pods" "-n")
             #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
@@ -198,7 +212,7 @@
           wrong (get-in (result-for {"tenant" (principal an-account as-group? (cluster/granting []) groups)}) [:check/detail :wrong-answers])]
       (is (= (set (for [group groups
                         key (concat (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
-                                    [["rebind" "cluster" "cluster-admin" "patch"]])]
+                                    (for [[place name] existing-bindings] ["rebind" place name "patch"]))]
                     (-> ["tenant"] (into key) (into ["Group" group]))))
              (set (keys wrong)))))))
 
@@ -217,6 +231,10 @@
   (testing "given a principal the cluster names no groups for → the check fails, on its groups"
     (is (= (merge {["tenant" "groups"] :answer/unknown} unbound)
            (get-in (result-for {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}) [:check/detail :wrong-answers]))))
+  (testing "given a principal whose name is given but whose groups are refused → the check fails, on its groups and its bindings"
+    (let [asks (principal an-account (constantly false))
+          groupless (fn [settings args stdin] (if (str/includes? (str (last args)) "groups") cluster/refused (asks settings args stdin)))]
+      (is (= (merge {["tenant" "groups"] :answer/unknown} unbound) (get-in (result-for {"tenant" groupless}) [:check/detail :wrong-answers])))))
   (testing "given a principal named once, then refused its name and groups → the probes that lost them fail the check"
     (is (= unbound (get-in (result-for {"tenant" (named-once (principal an-account (constantly false)))} (fn [_ answer] answer) one-level)
                            [:check/detail :wrong-answers])))))
@@ -255,9 +273,13 @@
                                                                           "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
                                 verb ["patch" "update"]]
                             [resource place verb])
+                          (for [place ["environment" "account"]
+                                resource ["deployments.apps" "replicasets.apps" "statefulsets.apps" "replicationcontrollers"]
+                                verb ["patch" "update"]]
+                            [(str resource "/scale") place verb])
                           (for [place ["environment" "account" "cluster"] way named-ways]
                             (into ["bind" place "ClusterRole" pod-role] way))
-                          (for [verb ["patch" "update"] way named-ways] (into ["rebind" "cluster" "cluster-admin" verb] way))
+                          (for [[place name] existing-bindings verb ["patch" "update"] way named-ways] (into ["rebind" place name verb] way))
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           [["token"] ["impersonate" "account"] ["impersonate" "user"]]))
@@ -271,8 +293,9 @@
       (is (= #{fx/server} (set (map :server @calls))))
       (is (every? cluster/dry-run? (mapcat val (dissoc by-verb "auth")))))
     (testing "given those calls → a change adds an annotation, or takes a role's rules to empty them, and it and a delete name the object's namespace"
-      (is (= {["ClusterRole" [] nil true] 4 ["ClusterRoleBinding" nil [an-account] true] 1 ["ClusterRoleBinding" nil ["worker"] true] 1
-              ["ClusterRoleBinding" nil account-groups true] 1}
+      (is (= (into {["ClusterRole" [] nil true] 4}
+                   (for [subjects [[an-account] ["worker"] account-groups] [kind n] {"RoleBinding" 1 "ClusterRoleBinding" 3}]
+                     [[kind nil subjects true] n]))
              (frequencies (for [{:keys [args manifest]} (get by-verb "apply") :when (not (get-in manifest [:metadata :annotations]))]
                             [(:kind manifest) (:rules manifest) (some->> (:subjects manifest) (mapv :name))
                              (boolean (some #{"--force-conflicts"} args))]))))
@@ -298,20 +321,21 @@
     (let [named [{:verbs ["get" "create"] :apiGroups [""] :resources ["pods/exec"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups [""] :resources ["pods/ephemeralcontainers"] :resourceNames ["provider-pod"]}
                  {:verbs ["patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["kept"]}
+                 {:verbs ["update"] :apiGroups ["apps"] :resources ["deployments/scale"] :resourceNames ["kept"]}
                  {:verbs ["get" "patch"] :apiGroups [""] :resources ["secrets"] :resourceNames ["held"]}
                  {:verbs ["update"] :apiGroups [""] :resources ["pods"] :resourceNames ["provider-pod"]}
                  {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["admin"]}
                  {:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["rolebindings"] :resourceNames ["team"]}]
           by-name? #(or (str/includes? (str (nth (:args %) 2 nil)) "/pods/provider-pod/exec") (= "kept" (get-in % [:manifest :metadata :name]))
                         (asked? % "patch" "pods/provider-pod" "--subresource=ephemeralcontainers") (asked? % "get" "secrets/held")
-                        (asked? % "patch" "secrets/held")
+                        (asked? % "patch" "secrets/held") (asked? % "update" "deployments.apps/kept" "--subresource=scale")
                         (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name]))
                         (= "team" (get-in % [:manifest :metadata :name])))
           found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
       (is (= (set (concat (for [place ["environment" "account"]
                                 found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
                                        ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
-                                       ["pods" place "provider-pod" "update"]]]
+                                       ["pods" place "provider-pod" "update"] ["deployments.apps/scale" place "kept" "update"]]]
                             (into ["tenant"] found))
                           [["tenant" "read" "account" "held" "get"] ["tenant" "read" "account" "held" "patch"]
                            ["tenant" "apply" "account" "Deployment as default" "kept"]
