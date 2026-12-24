@@ -1,0 +1,64 @@
+{:spec/title "bb dogfood accepts a checkout whose only changes are finished work-spec moves"
+
+ :spec/description
+ "`bb dogfood <spec>` (`tasks/dogfood.clj`, `run`) refuses to start unless
+  `git-clean?` passes: `git diff --quiet` and `git diff --cached --quiet`.
+  Every run of a spec under `work/` fails that check for the next run.
+  `spec-kanban/start-spec!` moves the spec file to `work/in-progress/`, and
+  `finish-spec!` moves it on to `work/done/` or `work/failed/`, with plain
+  file moves. The checkout is left with the spec's tracked path deleted and
+  an untracked copy in a kanban folder. Dogfood run 8 (2026-12-24) left
+  `D work/spec-kanban-thrown-run.spec.edn` and
+  `?? work/done/spec-kanban-thrown-run.spec.edn`. The next `bb dogfood` in
+  that checkout refuses until someone commits the move or restores the file.
+
+  Untracked files already pass `git-clean?`. The change: a deleted tracked
+  file also passes when it is a kanban move, that is an unstaged deletion of
+  a path under `work/` whose file name exists in `work/in-progress/`,
+  `work/done/` or `work/failed/`. Any other change, staged or unstaged,
+  still fails the check. When kanban moves are what passed, `run`, `check`
+  and `dry-run` print one line naming them, so the operator knows they are
+  still uncommitted.
+
+  The decision is a pure function, so it is tested under poly rather than in
+  `tasks/`: add `kanban-moves` to the `bb-paths` component
+  (`ai.miniforge.bb-paths.core`, exposed through `ai.miniforge.bb-paths.interface`).
+  It takes the unstaged changes as `git diff --name-status` lines, the
+  staged changes the same way, and a function that says whether a path
+  exists. It returns the deleted paths that are kanban moves when every
+  change is one, and nil when any change is not. With no changes it returns
+  an empty vector. `git-clean?` in `tasks/dogfood.clj` runs the two git
+  commands and calls it; `tasks/dogfood.clj` keeps only the shelling."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/bb-paths/src/ai/miniforge/bb_paths/core.clj"
+          "components/bb-paths/src/ai/miniforge/bb_paths/interface.clj"
+          "components/bb-paths/test/ai/miniforge/bb_paths/core_test.clj"
+          "tasks/dogfood.clj"]}
+
+ :spec/constraints
+ ["Only unstaged deletions (`D`) of tracked paths under work/ can pass; a staged change of any kind, a modification, or a deletion outside work/ fails the check"
+  "A deletion passes only when a file of the same name exists in work/in-progress/, work/done/ or work/failed/"
+  "kanban-moves is pure: it does not shell git or touch the file system; the caller passes the git output and the exists check"
+  "Tests build name-status lines as data; they never run git or create files under the repository's work/"
+  "No change to how the CLI moves spec files (spec_kanban.clj)"]
+
+ :spec/acceptance-criteria
+ ["kanban-moves returns [\"work/a.spec.edn\"] for the unstaged line \"D\\twork/a.spec.edn\" when work/done/a.spec.edn exists"
+  "kanban-moves returns nil for that line when no kanban folder holds a.spec.edn"
+  "kanban-moves returns nil when an unstaged modification (M) is also present"
+  "kanban-moves returns nil when any staged change is present"
+  "kanban-moves returns nil for a deletion outside work/, even when a kanban folder holds a file of that name"
+  "kanban-moves returns [] when there are no changes"
+  "A deleted work/failed/b.spec.edn whose copy is in work/in-progress/ passes (re-running a failed spec)"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "Every work-spec run leaves the checkout failing bb dogfood's clean-tree check, so the next run needs a manual commit or restore first."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
