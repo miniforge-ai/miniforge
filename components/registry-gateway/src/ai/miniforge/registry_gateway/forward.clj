@@ -76,8 +76,8 @@
 
 (defn ^{:stratum 0} within!
   "Run `send!`. If it has not returned `ms` from now, `stop!` runs on a
-   daemon platform thread of its own, as the timer does, so a stop that
-   blocks holds neither."
+   daemon platform thread of its own, so a stop that blocks holds neither
+   the timer nor the thread that sends."
   [^ScheduledExecutorService timer ms send! stop!]
   (let [expire #(.start (.daemon (Thread/ofPlatform) true) ^Runnable stop!)
         closing (.schedule timer ^Runnable expire (long ms) TimeUnit/MILLISECONDS)]
@@ -97,8 +97,6 @@
   (try+ (.close (.getResponseBody exchange)) (catch IOException _ nil)))
 
 (defn- ^{:stratum 0} sent!
-  "Send `status` with a body of `length`, as `sendResponseHeaders` takes
-   it, then `body` when there is one, and end the exchange."
   [^HttpExchange exchange status length ^InputStream body]
   (.sendResponseHeaders exchange status length)
   (when-not (= -1 length)

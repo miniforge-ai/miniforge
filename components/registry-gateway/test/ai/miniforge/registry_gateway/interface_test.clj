@@ -10,6 +10,7 @@
    [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.interface :as sut]
    [ai.miniforge.registry-gateway.options :as options]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
   (:import
@@ -69,7 +70,7 @@
     (let [timer (forward/timer)
           released (CountDownLatch. 1)
           body (ByteArrayInputStream. (byte-array 65536))
-          copied (future (try+ (forward/copy-within! timer 20 body (not-taking released) #(.countDown released))
+          copied (future (try+ (forward/within! timer 20 #(io/copy body (not-taking released)) #(.countDown released))
                                :whole
                                (catch IOException _ :cut-off)))]
       (try
