@@ -169,6 +169,7 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18 | correctness |
+| medium | ● | reliability-taxonomy | `rn-13-success-predicates.spec.edn` — RN-13: N2 §13.6.5 success predicates for workflow DAG tasks | correctness |
 | high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | correctness |
 | medium | ○ | reliability-taxonomy | `rn-03b-reliability-deployment-id.spec.edn` — RN-03b: Every reliability event carries its deployment's :deployment/id | correctness |
 
@@ -212,7 +213,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `rn-10-validation-layers.spec.edn` — RN-10: Implement 5-Layer Validation Taxonomy (L0-L4) | - |
 | medium | ● | unassigned | `rn-11-tool-operational-semantics.spec.edn` — RN-11: Tool Operational Semantics (Timeout/Retry/Circuit-Breaker) | - |
 | medium | ● | unassigned | `rn-12-compensation-protocol.spec.edn` — RN-12: DAG Node Compensation Protocol | - |
-| medium | ● | unassigned | `rn-13-success-predicates.spec.edn` — RN-13: Configurable Success Predicates for DAG Nodes | - |
 | medium | ● | unassigned | `rn-14-tool-response-validation.spec.edn` — RN-14: Tool Response Validation and Injection Sanitization | - |
 | medium | ● | unassigned | `rn-15-evaluation-pipeline.spec.edn` — RN-15: Evaluation Pipeline (Golden Sets, Replay, Shadow, Canary) | - |
 | medium | ● | unassigned | `rn-16-index-quality.spec.edn` — RN-16: Repository Index Quality Metrics and Canary Protocol | - |
