@@ -227,6 +227,6 @@ the split.
   `staging-builds-on-the-head-it-read-test` also calls `commit-tree!`, and pins the single HEAD read (HS1 to HS4).
   `a-commit-step-that-throws-returns-an-error-test`'s staging checks for an exception pass on main, which releases
   the lock on one; those for an `ex-info` fail on main. Its checks of `commit-tree!` and `move-head!`, which main
-  lacks, stand on mutants TH3 and TH4.
+  lacks, stand on mutants TH3, TH4 and TH5.
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
 - [ ] Copilot review comments answered
