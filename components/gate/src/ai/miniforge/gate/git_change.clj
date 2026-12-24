@@ -193,10 +193,15 @@
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
-   cannot read it."
+   cannot read it. A CTX holding :execution/base-texts (path -> text),
+   the base contents its caller read and checked itself, is answered
+   from that map alone, nil for a path it does not hold: git shows
+   whatever is stored under an id, which need not be what the id names."
   [ctx base path]
   (when (and base path)
-    (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))
+    (if (contains? ctx :execution/base-texts)
+      (get-in ctx [:execution/base-texts path])
+      (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
