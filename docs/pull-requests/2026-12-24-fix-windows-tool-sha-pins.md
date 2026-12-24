@@ -29,7 +29,8 @@ the downloaded tools (`bb build:cli`) to build the release's Windows zip.
 
 ## Behavior Changes
 
-1. A version bump in `tool-versions.json` without a new pin fails the Windows build at this step.
+1. A version bump in `tool-versions.json` without a new pin fails the Windows build at this step, so
+   that release ships without the Windows zip (see Deployment Plan).
 
 ## Known Limits
 
@@ -52,8 +53,11 @@ the downloaded tools (`bb build:cli`) to build the release's Windows zip.
 
 ## Deployment Plan
 
-The next release run uses it. The `release` job needs `build-windows`, so if this step fails, no release is
-published from that run, as with any other failure of the Windows build today.
+The next release run uses it. The Windows build is optional: `build-windows` has `continue-on-error: true`,
+and `release` runs when the macOS and Linux builds pass (`if: always() && needs.build.result == 'success'`). A
+missing pin or a checksum mismatch therefore leaves the Windows zip out of that release, and the Scoop update,
+which runs only when the Windows build reports `built`, is skipped. The other platforms' artifacts are still
+published.
 
 ## Related Issues/PRs
 
