@@ -10,10 +10,13 @@
    [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.interface :as sut]
    [ai.miniforge.registry-gateway.options :as options]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]])
   (:import
+   [java.io ByteArrayInputStream IOException OutputStream]
    [java.net.http HttpRequest HttpRequest$BodyPublishers]
-   [java.time Duration]))
+   [java.time Duration]
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -22,8 +25,18 @@
   ^HttpRequest [options target]
   (forward/request-to (options/resolved options) "GET" target (HttpRequest$BodyPublishers/noBody) []))
 
+(defn- ^{:stratum 0} not-taking
+  "A client's stream that takes no more: each write waits until `released`
+   counts down, then fails, as a write to a closed connection does."
+  ^OutputStream [^CountDownLatch released]
+  (proxy [OutputStream] []
+    (write
+      ([_] (.await released) (throw (IOException. "closed")))
+      ([_ _ _] (.await released) (throw (IOException. "closed"))))))
+
 (deftest ^{:stratum 0} options-that-are-not-valid-start-nothing-test
-  (doseq [[given options] [["no registry" {}]
+  (doseq [[given options] [["options that are not a map" :bad]
+                           ["no registry" {}]
                            ["a registry with no scheme" {:registry/url "127.0.0.1:5000"}]
                            ["a timeout that is not a count" {:registry/url "http://127.0.0.1:5000" :registry/answer-timeout-ms 0}]
                            ["a port no host has" {:registry/url "http://127.0.0.1:5000" :gateway/port 70000}]
@@ -48,6 +61,18 @@
            (forward/links-on-gateway "</v2/app/referrers/sha256:ab?n=1>; rel=\"next\"")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-client-that-stops-taking-a-body-is-cut-off-test
+  (testing "given a client that takes nothing more → the copy ends at its timeout, as the write is aborted"
+    (let [timer (forward/timer)
+          released (CountDownLatch. 1)
+          body (ByteArrayInputStream. (byte-array 65536))
+          copied (future (try+ (forward/copy-within! timer 20 body (not-taking released) #(.countDown released))
+                               :whole
+                               (catch IOException _ :cut-off)))]
+      (try
+        (is (= :cut-off (deref copied 1000 :hung)))
+        (finally (.countDown released) (.shutdownNow timer) (.awaitTermination timer 1 TimeUnit/SECONDS))))))
 
 (deftest ^{:stratum 1} a-registry-is-asked-at-its-own-root-test
   (testing "given a registry URL ending in a slash → the request names /v2/, not //v2/"

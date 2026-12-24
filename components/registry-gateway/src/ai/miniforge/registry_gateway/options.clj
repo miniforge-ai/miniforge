@@ -54,9 +54,10 @@
 
 (defn ^{:stratum 2} resolved
   "`options` over the defaults, the registry's URL without a slash at its
-   end, or an `:invalid-input` anomaly that says what is wrong."
+   end, or an `:invalid-input` anomaly that says what is wrong. Options
+   that are not a map are left for the schema to refuse."
   [options]
-  (let [merged (merge @defaults options)]
+  (let [merged (if (map? options) (merge @defaults options) options)]
     (if-let [problems (some-> (m/explain Options merged) me/humanize)]
       (anomaly/anomaly :invalid-input (msg/t :gateway/invalid-options {:problems (pr-str problems)}) {:problems problems})
       (update merged :registry/url str/replace #"/+$" ""))))

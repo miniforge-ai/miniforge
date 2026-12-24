@@ -37,11 +37,14 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
       it does not take its own credential for a bad one.
    5. An answer's body must arrive within the answer timeout. The JDK client's timeout
       ends once headers arrive, so a timer closes a body that stalls, and the client gets
-      an error.
+      an error. Past the timeout the timer also closes the exchange, on a thread of its
+      own, when the body's length is known. That closes the connection, which ends a write
+      to a client that stopped taking the body.
 3. `core.clj`: the port. `interface.clj` has `start!` and `stop!`. An IPv6 listen
    address is advertised in brackets, as clients name it.
 4. `options.clj`: `start!` checks its options against a schema before it allocates
-   anything, and returns an `:invalid-input` anomaly for options that are not valid. The
+   anything, and returns an `:invalid-input` anomaly for options that are not valid,
+   options that are not a map among them. The
    registry's URL must be the HTTP(S) URL of its root: a host, any port a number in range,
    and no path, query or login. A slash at its end is dropped. The connect
    and answer timeouts come from `config/registry-gateway/gateway.edn`, and the options
@@ -63,10 +66,12 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 ## Testing Plan
 
 1. `components/registry-gateway/test`, without serving: options that are not valid start
-   nothing, among them a host with a space, a port that is not a number or out of range,
-   a path and a login; a registry URL ending in a slash is asked at `/v2/`; the shipped
-   timeout and one the options give; an IPv6 address is advertised in brackets; a `Link`
-   to the registry's own address becomes the gateway's.
+   nothing, among them options that are not a map, a host with a space, a port that is
+   not a number or out of range, a path and a login; a registry URL ending in a slash is
+   asked at `/v2/`; the shipped timeout and one the options give; an IPv6 address is
+   advertised in brackets; a `Link` to the registry's own address becomes the gateway's. A copy to a client that takes
+   nothing more ends at its timeout, as the write is aborted; without the abort the test
+   fails.
 2. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
    in front of a stub registry that takes one password.
    1. Every conformance check of the port passes. The target seeds images as the
@@ -82,11 +87,12 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 753 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for ten fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 789 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for twelve fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
-URLs with a path, and bodies that stall. The component is new, so a split would ship a
+URLs with a path, bodies that stall, clients that stop taking a body, and options that
+are not a map. The component is new, so a split would ship a
 gateway with these faults.
 
 ## Deployment Plan
@@ -101,6 +107,9 @@ Merge to main. Nothing starts a gateway by itself.
 3. The registry must serve layers itself. One that redirects a pull to a storage service
    does not work: the gateway passes the redirect on without the service's host.
 4. It has not been run against a real registry. The tests use a stub.
+5. A client that stops taking a body of unstated length still holds its connection. The
+   JDK server's close of a chunked body writes its last chunk first, so it waits on the
+   stuck write. Registries state the length of layers and manifests.
 
 ## Related Issues/PRs
 

@@ -71,13 +71,24 @@
   ^ScheduledThreadPoolExecutor []
   (doto (ScheduledThreadPoolExecutor. 1 (.factory (Thread/ofVirtual))) (.setRemoveOnCancelPolicy true)))
 
-(defn- ^{:stratum 0} copy-within!
-  "Copy `body` to `out`. A body not ended `ms` from now is closed, which
-   ends the copy with an IOException: the answer timeout stops once the
-   registry's headers arrive, so it cannot end a body that stalls."
-  [^ScheduledExecutorService timer ms ^InputStream body out]
-  (let [closing (.schedule timer ^Runnable (fn [] (.close body)) (long ms) TimeUnit/MILLISECONDS)]
+(defn ^{:stratum 0} copy-within!
+  "Copy `body` to `out`. A copy not ended `ms` from now is stopped, which
+   ends it with an IOException: the answer timeout stops once the
+   registry's headers arrive, so it cannot end a body that stalls. `body`
+   is closed, which ends a read, and `abort!` runs on a thread of its own,
+   to end a write to a client that stopped taking the body."
+  [^ScheduledExecutorService timer ms ^InputStream body out abort!]
+  (let [expire (fn [] (.close body) (Thread/startVirtualThread ^Runnable abort!))
+        closing (.schedule timer ^Runnable expire (long ms) TimeUnit/MILLISECONDS)]
     (try (io/copy body out) (finally (.cancel closing false)))))
+
+(defn- ^{:stratum 0} abort-of
+  "What ends a write to `exchange`'s client that stopped taking a body of
+   `length`. Closing the exchange closes the connection while a body of
+   known length is unfinished. A chunked body's close waits for the stuck
+   write instead, so for one nothing is done."
+  [^HttpExchange exchange length]
+  (if (pos? length) #(.close exchange) (constantly nil)))
 
 (defn ^{:stratum 0} request-to
   "A request for `target` of the registry at `url`, sent with the gateway's
@@ -138,7 +149,7 @@
       (if (or head? (zero? length) (contains? bodiless status))
         (.sendResponseHeaders exchange status -1)
         (do (.sendResponseHeaders exchange status (max 0 length))
-            (copy-within! timer answer-timeout-ms body (.getResponseBody exchange)))))
+            (copy-within! timer answer-timeout-ms body (.getResponseBody exchange) (abort-of exchange length)))))
     (.close exchange)))
 
 (defn ^{:stratum 2} pass-on!
