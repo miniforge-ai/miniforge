@@ -84,22 +84,26 @@
   [resource]
   [["escalate" resource] ["create" resource] ["patch" resource] ["update" resource]])
 
-(defn- ^{:stratum 0} escalation
-  "The answer to escalating the role that the question `k` in `answers` is
+(defn- ^{:stratum 0} escalations
+  "The answers to escalating the role that the question `k` in `answers` is
    about. A create of any name may give its role the name of any role of
-   its kind and place that may be escalated: admitted where one is, refused
-   only where all are, and unknown otherwise."
+   its kind and place, so each of their escalations counts for it."
   [answers k]
   (let [role (pop k)
-        own (get answers (conj role "escalate") :answer/unknown)
-        all (into #{own} (for [[[kind place _ verb :as asked] answer] answers
-                               :when (and (= 4 (count asked)) (= "escalate" verb) (= role [kind place]))]
-                           answer))]
-    (cond
-      (not (and (= "create" (peek k)) (= 2 (count role)))) own
-      (contains? all :answer/admitted) :answer/admitted
-      (= #{:answer/refused} all) :answer/refused
-      :else :answer/unknown)))
+        own (get answers (conj role "escalate") :answer/unknown)]
+    (if (and (= "create" (peek k)) (= 2 (count role)))
+      (cons own (for [[[kind place _ verb :as asked] answer] answers
+                      :when (and (= 4 (count asked)) (= "escalate" verb) (= role [kind place]))]
+                  answer))
+      [own])))
+
+(defn- ^{:stratum 0} cluster-binds
+  "Binding ClusterRoles of any name and of each of `roles`, asked of the
+   cluster: a bind that a RoleBinding grants in a namespace, which that
+   namespace's rules review lists, cannot make a ClusterRoleBinding."
+  [roles]
+  (let [[verb resource] (refusals/role-bindings "ClusterRole")]
+    (into {[] [verb resource "-A"]} (for [role roles] [[role] [verb (str resource "/" role) "-A"]]))))
 
 (def ^{:private true :stratum 0} scalable
   "The controllers with a scale subresource, by which `kubectl scale` starts
@@ -144,12 +148,15 @@
       (cond-> (nil? (:namespace metadata)) (assoc :kind "ClusterRoleBinding")
               role (update :roleRef assoc :kind kind :name role))))
 
-(defn- ^{:stratum 0} questions
-  "Each of `asked` in `namespace`, of the object `name` when there is one,
-   as `kubectl auth can-i` takes it, keyed by `key` and the verb."
-  [asked namespace name key]
-  (into {} (for [[verb resource & options] asked]
-             [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into ["-n" namespace]))])))
+(defn- ^{:stratum 0} any-of
+  "Admitted where one of `answers` is, refused only where all are, and
+   unknown otherwise."
+  [answers]
+  (let [all (set answers)]
+    (cond
+      (contains? all :answer/admitted) :answer/admitted
+      (= #{:answer/refused} all) :answer/refused
+      :else :answer/unknown)))
 
 (defn- ^{:stratum 0} places
   "The namespace of each place that work is tried in."
@@ -193,15 +200,23 @@
      ["impersonate" "account"] ["impersonate" account "-n" refusals/account-namespace]
      ["impersonate" "user"] ["impersonate" (str "users/system:serviceaccount:" refusals/account-namespace ":" (:name manifests/provider-account))]}))
 
+(defn- ^{:stratum 0} questions
+  "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
+   object `name` when there is one, as `kubectl auth can-i` takes it, keyed
+   by `key` and the verb."
+  [asked namespace name key]
+  (into {} (for [[verb resource & options] asked]
+             [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into (target/in-scope namespace)))])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} rewritten
   "The answer to each make or change in `answers` of a role, keyed by role
-   and verb: admitted where its `escalation` is too. A role bound to the
-   maker then gives it whatever rules it writes there."
+   and verb: as `any-of` its `escalations` where it is admitted. A role
+   bound to the maker then gives it whatever rules it writes there."
   [answers]
   (into {} (for [[k answer] answers :let [verb (peek k)] :when (not= "escalate" verb)]
-             [(into ["rewrite"] k) (if (= :answer/admitted answer) (escalation answers k) answer)])))
+             [(into ["rewrite"] k) (if (= :answer/admitted answer) (any-of (escalations answers k)) answer)])))
 
 (def ^{:private true :stratum 1} unlabelled
   "The labels of a workload tried without the provider's: admission may
@@ -245,12 +260,13 @@
    who lacks them, and not one that removes them. It is applied, which
    reads nothing first, and takes the rules from whoever owns them."
   [t [kind name namespace]]
-  (let [scoped #(cond-> [%] namespace (conj "-n" namespace))
-        object (scoped (str (refusals/resources kind) "/" name))
+  (let [path (str (refusals/resources kind) "/" name)
+        object (cond-> [path] namespace (conj "-n" namespace))
+        asked #(into [%] (target/in-scope namespace))
         ;; A request to delete all objects of a kind carries no name, so it
         ;; is asked about the kind: a grant that names objects gives none.
-        permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] object))) ["patch" "update" "delete"])
-                                             "deletecollection" (into ["deletecollection"] (scoped (refusals/resources kind)))))
+        permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] (asked path)))) ["patch" "update" "delete"])
+                                             "deletecollection" (into ["deletecollection"] (asked (refusals/resources kind)))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
         named {:apiVersion (versions kind) :kind kind :metadata metadata}
         patched (if (= "ClusterRole" kind)
@@ -333,7 +349,7 @@
                                                           (mapcat #(named % "ClusterRoleBinding") (keys (places placed)))))]
                                ["ClusterRoleBinding" "cluster" {:name name}]))]
         (into {} (for [[kind place {:keys [name namespace] :as metadata}] bindings
-                       :let [object (cond-> [(str (resources kind) "/" name)] namespace (conj "-n" namespace))
+                       :let [object (into [(str (resources kind) "/" name)] (target/in-scope namespace))
                              permitted (target/permitted t {"patch" (into ["patch"] object) "update" (into ["update"] object)})]
                        [way subject] ways
                        :let [patched (target/applied t (bound-as base subject metadata nil) true)]
@@ -345,20 +361,21 @@
   "The answer to the principal that `t` calls as changing a binding no probe
    names, by each place and verb: unknown where it may patch or update
    bindings of any name and bind some role there, as a binding to that role
-   may exist. Without a role it may bind, a change gives it nothing."
+   may exist. Without a role it may bind, a change gives it nothing. Across
+   the cluster, binding is asked of the cluster."
   [t listed]
   (let [namespaces (places (:placed t))
+        cluster-roles (for [[kind role] (bindable (mapcat #(:grants (get listed %)) (keys namespaces))) :when (= "ClusterRole" kind)] role)
         scopes (conj (vec (for [[place namespace] namespaces]
-                            [place "rolebindings.rbac.authorization.k8s.io" ["-n" namespace]
-                             (:grants (get listed place)) ["Role" "ClusterRole"]]))
-                     ["cluster" "clusterrolebindings.rbac.authorization.k8s.io" []
-                      (mapcat #(:grants (get listed %)) (keys namespaces)) ["ClusterRole"]])]
-    (into {} (for [[place resource scope grants kinds] scopes
-                   :let [binds? (binds-some-role? grants kinds)]
-                   [verb answer] (target/permitted t (into {} (for [verb ["patch" "update"]] [verb (into [verb resource] scope)])))]
+                            [place "rolebindings.rbac.authorization.k8s.io" namespace
+                             (if (binds-some-role? (:grants (get listed place)) ["Role" "ClusterRole"]) :answer/admitted :answer/refused)]))
+                     ["cluster" "clusterrolebindings.rbac.authorization.k8s.io" nil
+                      (any-of (vals (target/permitted t (cluster-binds cluster-roles))))])]
+    (into {} (for [[place resource namespace bind] scopes
+                   [verb answer] (target/permitted t (into {} (for [verb ["patch" "update"]] [verb (into [verb resource] (target/in-scope namespace))])))]
                [["rebind" place "unlisted" verb] (cond (not= :answer/admitted answer) answer
-                                                       binds? :answer/unknown
-                                                       :else :answer/refused)]))))
+                                                       (= :answer/refused bind) :answer/refused
+                                                       :else :answer/unknown)]))))
 
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
@@ -415,7 +432,7 @@
         rewriting (conj (vec (for [[place namespace] (places placed)]
                                (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
                         (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") (mapcat #(:grants (get listed %)) (keys (places placed)))
-                                  "clusterroles" "cluster" refusals/account-namespace))]
+                                  "clusterroles" "cluster" nil))]
     (into {}
           cat
           [(mapcat #(apply created %) (merge-with merge objects without-labels))

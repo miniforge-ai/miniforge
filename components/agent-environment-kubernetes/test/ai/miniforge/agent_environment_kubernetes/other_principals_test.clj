@@ -155,6 +155,9 @@
            ["rewrite any ClusterRole, as one bound to it gives it whatever it writes"
             #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "patch" "clusterroles.rbac.authorization.k8s.io"))
             #{["rewrite" "clusterroles" "cluster" "patch"]}]
+           ["change or make ClusterRoles in a namespace alone, which changes none across the cluster"
+            #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles.") (some #{"-n"} (:args %)))
+            #{}]
            ["patch any Role, though it may not escalate one"
             #(asked? % "patch" "roles.rbac.authorization.k8s.io")
             #{}]
@@ -296,13 +299,16 @@
                  (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))))
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
-        patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io"] (:args %))
-        result #(result-for {"tenant" (principal an-account patches? (cluster/granting %))} (fn [_ answer] answer) one-level)]
+        patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io" "-A"] (:args %))
+        binds? #(= ["auth" "can-i" "bind" "clusterroles.rbac.authorization.k8s.io/edit" "-A"] (:args %))
+        result (fn [rules allowed?] (result-for {"tenant" (principal an-account allowed? (cluster/granting rules))} (fn [_ answer] answer) one-level))]
     (testing "given a principal that may patch every binding and bind edit, though no tried binding takes it → the check fails, on bindings it cannot list"
       (is (= {["tenant" "rebind" "cluster" "unlisted" "patch"] :answer/unknown}
-             (get-in (result (into patch-any bind-edit)) [:check/detail :wrong-answers]))))
+             (get-in (result (into patch-any bind-edit) #(or (patches? %) (binds? %))) [:check/detail :wrong-answers]))))
+    (testing "given one that may bind edit only in a namespace, which makes no ClusterRoleBinding → the check passes"
+      (is (= :check/passed (:check/outcome (result (into patch-any bind-edit) patches?)))))
     (testing "given one that may patch every binding but bind no role → the check passes, as no change gives it a role"
-      (is (= :check/passed (:check/outcome (result patch-any)))))))
+      (is (= :check/passed (:check/outcome (result patch-any patches?)))))))
 
 (deftest ^{:stratum 2} a-principal-that-is-no-one-else-shows-nothing-test
   (doseq [[who user also] [["without credentials" "system:anonymous" {}] ["that is the provider" cluster/provider-user {}]
@@ -359,6 +365,7 @@
                           (for [kind makes-pods] ["create" "account" (str kind " unlabelled as default")])
                           (for [place ["environment" "account"] verb ["create" "patch" "update"]] ["rewrite" "roles" place verb])
                           (for [verb ["create" "patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
+                          (for [verb ["patch" "update"]] ["rebind" "cluster" "unlisted" verb])
                           (for [verb ["get" "list" "watch" "patch"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
                           (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"

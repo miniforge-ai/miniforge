@@ -74,6 +74,13 @@
 
 (defn ^{:stratum 0} no-pod "A name that no pod has." [] (str "none-" (random-uuid)))
 
+(defn ^{:stratum 0} in-scope
+  "`kubectl auth can-i`'s words for `namespace`, or for an object of none.
+   Without -A, kubectl asks in the kubeconfig's namespace, whose grants
+   would then answer for a change across the cluster."
+  [namespace]
+  (if namespace ["-n" namespace] ["-A"]))
+
 (defn ^{:stratum 0} own?
   "Whether `namespace` is marked as one the provider made. False when that
    cannot be read."
