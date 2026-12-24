@@ -289,14 +289,15 @@
   "Call `(f request)` with the request's system prompt delivered the way
    the client's backend declares (`system-prompt/call-with-system-prompt`).
    A client whose exec-fn runs the CLI in a task capsule
-   (`completion/capsule-exec?`) keeps the prompt in argv: a file this
-   process writes need not exist in the capsule's filesystem. Its request
-   also loses `:resume`: each capsule call has a new HOME, so the session
-   transcript an earlier call's CLI wrote there is gone, and resuming it
-   would fail the call."
+   (`completion/capsule-exec?`) gets the prompt file in the capsule
+   (`system-prompt/capsule-request`): a file this process writes need not
+   exist in the capsule's filesystem. Its request also loses `:resume`:
+   each capsule call has a new HOME, so the session transcript an earlier
+   call's CLI wrote there is gone, and resuming it would fail the call."
   [client request f]
   (if (completion/capsule-exec? (:exec-fn client))
-    (f (dissoc request :resume))
+    (f (system-prompt/capsule-request (get backends (get-in client [:config :backend]))
+                                      (dissoc request :resume)))
     (system-prompt/call-with-system-prompt
      (get backends (get-in client [:config :backend])) request f)))
 
@@ -440,7 +441,8 @@
     ;; :backend-key starts the network-drop monitor in stream-exec-fn.
     (let [base-opts (cond-> {:progress-monitor progress-monitor
                              :workdir (:workdir request)}
-                      (settings/network-monitor-enabled?) (assoc :backend-key backend))
+                      (settings/network-monitor-enabled?) (assoc :backend-key backend)
+                      (:capsule-files request) (assoc :capsule-files (:capsule-files request)))
           stream-opts (merge base-opts
                              (prompts/exec-opts-for-prompt-via prompt-via prompt))
           ;; Each backend invocation goes to the usage ledger as soon as

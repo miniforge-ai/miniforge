@@ -521,10 +521,10 @@
    executor's own functions, passed in): marked governed, its buffered
    calls run through `:execute!` and its streaming ones by running only
    the executor's exec argv (`podman exec`, `kubectl exec`) on the host,
-   with the CLI in the capsule's checkout and a new HOME for each call. It
-   keeps the system prompt in argv, not in a host file the capsule cannot
-   see. A role's client derived from it keeps both. A value that is not a
-   map is returned unchanged."
+   with the CLI in the capsule's checkout and a new HOME for each call. A
+   backend that reads its system prompt from a file gets one written in
+   the capsule, not on the host. A role's client derived from it keeps
+   both. A value that is not a map is returned unchanged."
   governed/capsule-client)
 
 ;; Cost estimation — single source of truth for token → USD pricing.

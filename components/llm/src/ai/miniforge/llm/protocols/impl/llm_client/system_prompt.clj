@@ -36,6 +36,11 @@
   "Plain text: the CLI reads the file as the system prompt verbatim."
   ".txt")
 
+(def ^{:stratum 0} ^:private capsule-temp-dir
+  "Where a capsule call's system prompt file goes: the capsule's /tmp,
+   where the user prompt file and each call's HOME already go."
+  "/tmp/")
+
 (defn ^{:stratum 0} file-delivery?
   "True when `backend-config` takes the system prompt from a file and
    `request` has one that no file carries yet."
@@ -60,6 +65,19 @@
       (catch Throwable t
         (.delete file)
         (throw t)))))
+
+(defn ^{:stratum 1} capsule-request
+  "`request` for a call that runs in a task capsule. When `file-delivery?`,
+   its `:system-prompt-file` is a new path under the capsule's /tmp and
+   `:capsule-files` maps that path to the prompt, for the capsule exec
+   function to write there and remove (`capsule-exec`): a host file need
+   not exist in the capsule, and in argv a prompt past 128 KiB stops the
+   CLI from starting."
+  [backend-config request]
+  (if (file-delivery? backend-config request)
+    (let [path (str capsule-temp-dir file-prefix (random-uuid) file-suffix)]
+      (assoc request :system-prompt-file path :capsule-files {path (:system request)}))
+    request))
 
 ;------------------------------------------------------------------------------ Layer 2
 
