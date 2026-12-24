@@ -6,6 +6,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.registry-gateway.core :as core]
+   [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.http-fixture :as http]
    [ai.miniforge.registry-gateway.image-fixture :as image]
    [ai.miniforge.registry-gateway.registry-stub :as stub]
@@ -15,10 +16,12 @@
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.io ByteArrayInputStream IOException]
-   [java.net InetSocketAddress Socket SocketTimeoutException URI]
+   [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+   [java.io ByteArrayInputStream InputStream IOException]
+   [java.net InetSocketAddress Socket]
    [java.time Instant]
-   [java.util Arrays Base64]))
+   [java.util Arrays]
+   [java.util.concurrent Executors]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,23 +51,24 @@
   (let [[host path] (str/split repository #"/" 2)]
     (image/push! stub/owner (str (behind host) "/" path))))
 
-(defn- ^{:stratum 0} read-after-pause
-  "What a client gets that asks for `uri` as `credential` and reads nothing
-   for `ms`: `:whole` for the whole answer, `:cut-off` for less, and
-   `:hung` when nothing ends it. Its socket takes almost nothing in flight."
-  [uri {:credential/keys [username secret]} ms]
-  (let [at (URI/create uri)
-        login (.encodeToString (Base64/getEncoder) (.getBytes (str username ":" secret) "UTF-8"))
-        request (str "GET " (.getPath at) " HTTP/1.1\r\nHost: " (.getHost at) ":" (.getPort at)
-                     "\r\nAuthorization: Basic " login "\r\nConnection: close\r\n\r\n")]
-    (with-open [socket (doto (Socket.) (.setReceiveBufferSize 1024) (.setSoTimeout 10000)
-                         (.connect (InetSocketAddress. (.getHost at) (.getPort at))))]
-      (doto (.getOutputStream socket) (.write (.getBytes request "UTF-8")) (.flush))
-      (Thread/sleep (long ms))
-      (try+
-        (if (< (count (.readAllBytes (.getInputStream socket))) stub/large-bytes) :cut-off :whole)
-        (catch SocketTimeoutException _ :hung)
-        (catch IOException _ :cut-off)))))
+(def ^{:private true :stratum 0} unread-bytes
+  "The stated length of an answer that its client reads none of: past what
+   any connection holds in flight."
+  (* 1024 1024 1024))
+
+(defn- ^{:stratum 0} endless
+  "A body that never ends."
+  ^InputStream []
+  (proxy [InputStream] []
+    (read ([] 0) ([_ _ length] length))))
+
+(defn- ^{:stratum 0} never-reading!
+  "A client of `server` that asks for its root over a socket that holds
+   almost nothing, and reads none of the answer."
+  ^Socket [^HttpServer server]
+  (let [socket (doto (Socket.) (.setReceiveBufferSize 1024) (.connect (.getAddress server)))]
+    (doto (.getOutputStream socket) (.write (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8")) (.flush))
+    socket))
 
 (defn- ^{:stratum 0} token-refused
   [host scope]
@@ -118,16 +122,32 @@
           (is (= :broken (deref pulled 10000 :hung))))
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
-(deftest ^{:stratum 1} a-client-that-stops-reading-is-cut-off-test
-  (testing "given a client that stops reading a large answer → the gateway closes its connection once the answer timeout passes"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
-      (try
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))]
-          (is (= :cut-off (read-after-pause (str (http/uri-of (str prefix "app")) "/manifests/" stub/large) credential 2000))))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
+(defn- ^{:stratum 1} copied-into!
+  "How a copy of an endless body into `exchange`, as an answer of
+   `unread-bytes`, ends: `:cut-off` at the timeout, or `:whole`. It is
+   stopped as the gateway stops one."
+  [timer ^HttpExchange exchange]
+  (.sendResponseHeaders exchange 200 unread-bytes)
+  (try+
+    (forward/copy-within! timer 200 (endless) (.getResponseBody exchange) (#'forward/abort-of exchange unread-bytes))
+    :whole
+    (catch IOException _ :cut-off)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-write-to-a-client-that-reads-nothing-ends-at-the-timeout-test
+  (testing "given an answer of stated length and a client that reads none of it, over a real socket → the copy ends at the timeout, as the exchange is closed"
+    (let [timer (forward/timer)
+          executor (Executors/newVirtualThreadPerTaskExecutor)
+          copied (promise)
+          server (doto (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+                   (.createContext "/" (reify HttpHandler (handle [_ exchange] (deliver copied (copied-into! timer exchange)))))
+                   (.setExecutor executor)
+                   (.start))]
+      (try
+        (with-open [_ (never-reading! server)]
+          (is (= :cut-off (deref copied 5000 :hung))))
+        (finally (.stop server 0) (.shutdownNow executor) (.shutdownNow timer))))))
 
 (deftest ^{:stratum 2} a-registry-that-does-not-answer-is-reported-test
   (doseq [[situation break!] {"stopped" stopped "taking another password" taking-another-password}]
