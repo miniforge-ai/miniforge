@@ -27,6 +27,7 @@
    [ai.miniforge.artifact.publication :as publication]
    [ai.miniforge.artifact.publication-boundary :as publication-boundary]
    [ai.miniforge.artifact.publication-conformance :as publication-conformance]
+   [ai.miniforge.artifact.publication-conformance.trial :as publication-trial]
    [ai.miniforge.artifact.publication-directory :as publication-directory]
    [ai.miniforge.artifact.publication-identity :as publication-identity]
    [ai.miniforge.artifact.publication-inventory :as publication-inventory]
@@ -89,12 +90,20 @@
   "Publication storage held in memory, for tests and fake-backed runs."
   publication-memory/create)
 
+(def ^{:stratum 0} publication-write-refused
+  "What a `run-publication-conformance` hook returns when the target refused
+   the write."
+  publication-trial/refused)
+
 (defn ^{:stratum 0} run-publication-conformance
   "Run the checks every publication storage must pass. `:make-target` makes
-   a target for each check, a map. `:storage` is the adapter. Two optional
+   a target for each check, a map. `:storage` is the adapter. Three optional
    hooks: `:reopen` opens another storage over the same records, as after a
    restart; racing callers then use both. `:disconnect!` makes the records
-   unreachable for every storage of the target.
+   unreachable for every storage of the target. `:write-as-other!` takes an
+   id and a byte array and tries to store it, over a record that exists
+   too, as an identity that is not miniforge's. It returns
+   `publication-write-refused` when the target refused.
    Returns one `{:check/id :check/outcome :check/detail}` per check. Only
    `:check/passed` counts. A check whose hook the target lacks is
    `:check/unrun`. No detail holds a record."

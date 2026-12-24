@@ -16,7 +16,7 @@
   "Every check the fixture runs."
   #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
     :check/one-creator-wins :check/records-survive-a-restart
-    :check/cut-off-storage-is-an-anomaly})
+    :check/cut-off-storage-is-an-anomaly :check/write-refused-to-others})
 
 (def ^{:stratum 0} down
   "What a storage that cannot reach its records answers."
@@ -159,6 +159,12 @@
   (when-not (@missed id)
     (or (storage/read-record s id) (do (swap! missed conj id) nil))))
 
+(defn ^{:stratum 0} answer-by-use
+  "Another identity's write, answered `used` when `s` reads a record under
+   the id and `unused` when it reads none."
+  [s used unused id _]
+  (if (storage/read-record s id) used unused))
+
 (defn ^{:stratum 0} hold-until!
   "Take `lock` and keep it until `release` is counted down, deaf to
    interrupts, as a call blocked on I/O is."
@@ -192,7 +198,8 @@
         changed (answering reachable via)]
     {:storage changed
      :reopen (constantly changed)
-     :disconnect! (partial reset! down? true)}))
+     :disconnect! (partial reset! down? true)
+     :write-as-other! (constantly sut/publication-write-refused)}))
 
 (defn ^{:stratum 1} small-only
   "A `create` that cannot store a record over `small-record-bytes`."
@@ -237,6 +244,14 @@
   (if (past id)
     (do (replace-in records id record) :exists)
     (create-in records id record)))
+
+(defn ^{:stratum 1} write-as-other
+  "Another identity's write to `records`: stored and answered `(says
+   answer)` when `makes?` accepts whether the id is used, else refused."
+  [makes? says records id record]
+  (if (makes? (contains? @records id))
+    (says (replace-in records id record))
+    sut/publication-write-refused))
 
 ;------------------------------------------------------------------------------ Layer 2
 

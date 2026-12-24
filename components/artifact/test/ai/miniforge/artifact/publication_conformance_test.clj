@@ -19,7 +19,8 @@
 (deftest ^{:stratum 0} a-check-without-its-hook-is-unrun-test
   (is (= {:check/passed #{:check/unstored-record-absent :check/records-read-back
                           :check/rewrite-refused :check/one-creator-wins}
-          :check/unrun #{:check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly}}
+          :check/unrun #{:check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly
+                         :check/write-refused-to-others}}
          (outcomes #(hash-map :storage (sut/memory-publication-storage))))))
 
 (defn- ^{:stratum 0} map-target [create read]
@@ -106,6 +107,21 @@
   (let [{:keys [storage] :as t} (target {})]
     (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage))))
 
+(defn- ^{:stratum 0} others-write
+  "A target where another identity stores a record when `makes?` accepts
+   whether the id is used, and is answered `(says answer)`."
+  [makes? says]
+  (let [records (atom {})]
+    (assoc (over (over-map records (copying create-in) copied) {})
+           :write-as-other! (partial tg/write-as-other makes? says records))))
+
+(defn- ^{:stratum 0} vague-to-others
+  "A target that answers another identity's write `used` when a record is
+   stored under the id, and `unused` when none is."
+  [used unused]
+  (let [{:keys [storage] :as t} (target {})]
+    (assoc t :write-as-other! (partial tg/answer-by-use storage used unused))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-race-that-does-not-end-fails-in-time-test
@@ -154,7 +170,7 @@
    ["finds a record the second time it is asked"
     second-look
     #{:check/records-read-back :check/rewrite-refused :check/one-creator-wins
-      :check/records-survive-a-restart}]
+      :check/records-survive-a-restart :check/write-refused-to-others}]
    ["knows only what it stored itself"
     #(opening only-own)
     #{:check/one-creator-wins :check/records-survive-a-restart}]
@@ -172,7 +188,7 @@
     (disj checks :check/unstored-record-absent :check/cut-off-storage-is-an-anomaly)]
    ["reads what it cannot find as empty"
     #(target {:read tg/read-or-empty})
-    #{:check/unstored-record-absent :check/records-survive-a-restart}]
+    #{:check/unstored-record-absent :check/records-survive-a-restart :check/write-refused-to-others}]
    ["lists an id it was asked about"
     listing-what-it-was-asked
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused
@@ -203,6 +219,20 @@
    ["says it stored what it could not"
     #(target {:create tg/claims-stored})
     #{:check/cut-off-storage-is-an-anomaly}]
+   ["lets another identity replace a record" #(others-write true? identity) #{:check/write-refused-to-others}]
+   ["lets another identity store a record" #(others-write false? identity) #{:check/write-refused-to-others}]
+   ["says it refused a record it replaced"
+    #(others-write true? (constantly sut/publication-write-refused))
+    #{:check/write-refused-to-others}]
+   ["says it refused a record it stored"
+    #(others-write false? (constantly sut/publication-write-refused))
+    #{:check/write-refused-to-others}]
+   ["does not say what became of another identity's rewrite"
+    #(vague-to-others :timeout sut/publication-write-refused)
+    #{:check/write-refused-to-others}]
+   ["does not say what became of another identity's new record"
+    #(vague-to-others sut/publication-write-refused :timeout)
+    #{:check/write-refused-to-others}]
    ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
    ["throws" #(throw (ex-info "down" {})) checks]])
 
