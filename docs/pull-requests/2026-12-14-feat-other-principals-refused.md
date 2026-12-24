@@ -40,11 +40,11 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       by a forced apply that reads nothing first. Where it may patch or update bindings of
       any name and bind some role, a binding to that role may exist that none of these is,
       so the check fails. Across the cluster, binding is asked of the cluster itself: a
-      grant to bind in a namespace makes no ClusterRoleBinding. Each is tried with the principal named as a User, as its
-      ServiceAccount when it is one, and as each group the cluster says holds it, as
-      admission may judge each apart. A principal the cluster names no groups for fails the
-      check, as one it cannot name does, and so does a probe whose own lookup of the name or
-      groups fails.
+      grant to bind in a namespace makes no ClusterRoleBinding. Each is tried with the
+      principal named as a User, as its ServiceAccount when it is one, and as each group
+      the cluster says holds it, as admission may judge each apart. A principal the
+      cluster names no groups for fails the check, as one it cannot name does, and so does
+      a probe whose own lookup of the name or groups fails.
    3. Making or changing a Role in both namespaces, or a ClusterRole, with rules the
       principal lacks, of any name and of each name its grants give. Kubernetes allows that
       only to one that may escalate the role too. A role bound to the principal then gives
@@ -66,7 +66,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       namespace, and the role binding in it. A change to a role empties its rules: a change
       that keeps them is refused to a principal without them, and one that empties them is
       not. It is a forced apply, which reads nothing first, so a principal that may patch
-      roles but not read them is still found.
+      roles but not read them is still found. Writing each Namespace's status, or
+      finalizing it, is asked about too, as Kubernetes keeps a change to its labels made
+      through either.
    7. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
       in each named pod. A named Secret is not applied, since the answer to a patch holds
@@ -103,11 +105,13 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    to the principal cannot be read as it.
 6. **A question about an object of no namespace is asked of the cluster.** `kubectl auth
    can-i` otherwise asks in the kubeconfig's namespace, where a RoleBinding's grant would
-   answer for a change across the cluster that it does not allow.
+   answer for a change across the cluster that it does not allow. A Namespace is the
+   exception: Kubernetes makes a request about one in that namespace, so it is asked
+   there, where a RoleBinding may grant a change to it.
 
 ## Testing Plan
 
-1. Eleven unit tests run the check against scripted API servers. A principal that may do
+1. Twelve unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
    1. Grants that name the provider's pod, a Deployment, a Secret and a role to bind are
       tried by those names.
@@ -126,7 +130,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
    escalation, dropping the workloads without labels under either account, asking about
-   objects of no namespace in one, and taking a namespace's bind grants for the cluster's.
+   objects of no namespace in one, taking a namespace's bind grants for the cluster's,
+   asking about a Namespace across the cluster, and dropping its status or finalize.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -143,7 +148,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1007 of 600 reportable lines. The lines past 600 are the last
+MINIFORGE_PR_BUDGET_OVERRIDE: 1024 of 600 reportable lines. The lines past 600 are the last
 twelve review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role

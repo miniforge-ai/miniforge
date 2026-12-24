@@ -239,6 +239,12 @@
                  (asked? % "patch" "serviceaccounts/provider")
                  (asked? % "update" "serviceaccounts/provider"))
             #{["ServiceAccount" "provider" "patch"] ["ServiceAccount" "provider" "update"]}]
+           ["update its account's namespace by a grant in that namespace alone, where Kubernetes asks about it"
+            #(asked? % "update" "namespaces/miniforge-agent-environment" "-n" refusals/account-namespace)
+            #{["Namespace" "miniforge-agent-environment" "update"]}]
+           ["write its account's namespace through a subresource alone, which keeps a change to its labels"
+            #(asked? % "update" "namespaces/miniforge-agent-environment" "--subresource" "status")
+            #{["Namespace" "miniforge-agent-environment" "status" "update"]}]
            ["update roles by permission, without patching them"
             #(asked? % "update" "clusterroles.rbac.authorization.k8s.io/miniforge-agent-environment-provider")
             #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
@@ -380,6 +386,8 @@
                             (into ["bind" place "ClusterRole" pod-role] way))
                           (for [[place name] existing-bindings verb ["patch" "update"] way named-ways] (into ["rebind" place name verb] way))
                           (for [[kind object] objects verb ["patch" "update" "delete" "deletecollection"]] [kind object verb])
+                          (for [object [environment account] [subresource verb] [["status" "patch"] ["status" "update"] ["finalize" "update"]]]
+                            ["Namespace" object subresource verb])
                           (for [place ["environment" "account"] verb ["get" "create"]] ["command" place verb])
                           (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way))
                           [["users" "cluster" "impersonate"] ["groups" "cluster" "impersonate"]

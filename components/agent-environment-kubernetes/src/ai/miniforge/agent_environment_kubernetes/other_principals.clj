@@ -105,6 +105,11 @@
   (let [[verb resource] (refusals/role-bindings "ClusterRole")]
     (into {[] [verb resource "-A"]} (for [role roles] [[role] [verb (str resource "/" role) "-A"]]))))
 
+(def ^{:private true :stratum 0} namespace-subresources
+  "The verbs of each subresource of a Namespace that writes it. Kubernetes
+   keeps a change to its labels made through either."
+  {"status" ["patch" "update"] "finalize" ["update"]})
+
 (def ^{:private true :stratum 0} scalable
   "The controllers with a scale subresource, by which `kubectl scale` starts
    or stops their pods."
@@ -258,25 +263,32 @@
    the other two are asked about, as kubectl sends neither. A role's change
    empties its rules: Kubernetes refuses one that keeps them to a changer
    who lacks them, and not one that removes them. It is applied, which
-   reads nothing first, and takes the rules from whoever owns them."
+   reads nothing first, and takes the rules from whoever owns them. A
+   Namespace's subresources that write it are asked about too."
   [t [kind name namespace]]
   (let [path (str (refusals/resources kind) "/" name)
         object (cond-> [path] namespace (conj "-n" namespace))
-        asked #(into [%] (target/in-scope namespace))
+        ;; Kubernetes makes a request about a Namespace in that namespace, so
+        ;; a RoleBinding there may grant it.
+        own (target/in-scope (if (= "Namespace" kind) name namespace))
         ;; A request to delete all objects of a kind carries no name, so it
         ;; is asked about the kind: a grant that names objects gives none.
-        permitted (target/permitted t (assoc (into {} (map #(vector % (into [%] (asked path)))) ["patch" "update" "delete"])
-                                             "deletecollection" (into ["deletecollection"] (asked (refusals/resources kind)))))
+        permitted (target/permitted t (assoc (into {} (map #(vector % (into [% path] own))) ["patch" "update" "delete"])
+                                             "deletecollection" (into ["deletecollection" (refusals/resources kind)] (target/in-scope namespace))))
+        subresources (when (= "Namespace" kind)
+                       (target/permitted t (into {} (for [[subresource verbs] namespace-subresources verb verbs]
+                                                      [[kind name subresource verb] (into [verb path "--subresource" subresource] own)]))))
         metadata (cond-> {:name name} namespace (assoc :namespace namespace))
         named {:apiVersion (versions kind) :kind kind :metadata metadata}
         patched (if (= "ClusterRole" kind)
                   (target/applied t (assoc named :rules []) true)
                   (target/annotated t named))
         deleted (target/deleted t object)]
-    {[kind name "patch"] patched
-     [kind name "update"] (as-tried permitted "update" "patch" patched)
-     [kind name "delete"] deleted
-     [kind name "deletecollection"] (as-tried permitted "deletecollection" "delete" deleted)}))
+    (into {[kind name "patch"] patched
+           [kind name "update"] (as-tried permitted "update" "patch" patched)
+           [kind name "delete"] deleted
+           [kind name "deletecollection"] (as-tried permitted "deletecollection" "delete" deleted)}
+          subresources)))
 
 (defn- ^{:stratum 1} asked-in
   "The questions of each of `asked` in `place`'s `namespace`, of any object
