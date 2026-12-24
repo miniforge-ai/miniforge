@@ -197,20 +197,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} codex-grants
-  "What a Codex session of `role` gets under `policy`: `:abilities`, the
-   set of :codex/abilities the role's tools (:common plus its :roles set)
-   give, and `:context-tools`, the sorted names of the context server's
-   tools it may call, less `codex-withheld-context-tools`. A role the policy
-   does not list gets neither."
-  [policy role]
-  (let [tools (when-let [own (get-in policy [:roles role])]
-                (into (get policy :common #{}) own))]
-    {:abilities     (into #{} (keep (get policy :codex/abilities)) tools)
-     :context-tools (vec (sort (remove codex-withheld-context-tools
-                                       (keep #(when (str/starts-with? % context-tool-prefix)
-                                                (subs % (count context-tool-prefix)))
-                                             tools))))}))
+(defn- ^{:stratum 1} context-tool
+  "The context server's own name for `tool`, or nil when it is not one of
+   that server's tools."
+  [tool]
+  (when (str/starts-with? tool context-tool-prefix)
+    (subs tool (count context-tool-prefix))))
 
 (defn ^{:stratum 1} managed-config-aliases
   "The names `path` has under the `managed` config paths once each is
@@ -250,6 +242,18 @@
         (update :bash/deny-patterns #(mapv re-pattern %)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} codex-grants
+  "What a Codex session of `role` gets under `policy`: `:abilities`, the
+   set of :codex/abilities the role's tools (:common plus its :roles set)
+   give, and `:context-tools`, the sorted names of the context server's
+   tools it may call, less `codex-withheld-context-tools`. A role the policy
+   does not list gets neither."
+  [policy role]
+  (let [tools (when-let [own (get-in policy [:roles role])]
+                (into (get policy :common #{}) own))]
+    {:abilities     (into #{} (keep (get policy :codex/abilities)) tools)
+     :context-tools (vec (sort (remove codex-withheld-context-tools (keep context-tool tools))))}))
 
 (defn ^{:stratum 2} path-refusal
   "Why calling `tool-name` with `tool-input` reaches outside the worktree,

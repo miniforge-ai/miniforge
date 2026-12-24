@@ -27,6 +27,7 @@ such as a hook script the host's git later runs, or into a path the policy prote
 1. `tool_policy.clj`: `codex-withheld-context-tools` names `context_write`, and
    `codex-grants` leaves it out of `:context-tools`. Every role keeps its read tools and
    its `:write` ability, which gives Codex its patch tool in a `workspace-write` sandbox.
+   The context server's name for a tool is now `context-tool`, a named function.
 2. The tool policy test and the Codex session test expect no `context_write` for any role.
 3. `prompts/implementer.edn` no longer says `context_write` works on Codex. Its delivery
    steps, turn budget and submission steps tell a Codex implementer to write with its
