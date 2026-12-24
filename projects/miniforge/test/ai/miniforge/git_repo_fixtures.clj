@@ -18,7 +18,7 @@
 (ns ai.miniforge.git-repo-fixtures
   "Real git repositories for the project tests of the release executor's
    push and the fix loop's git: a worktree on the PR branch, pushed to a
-   bare remote."
+   bare remote, and a script that leaves a marker when it runs."
   (:require
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -29,7 +29,8 @@
 
 (def ^{:stratum 0} branch
   "The PR branch: `pushed-repo!` pushes it, and the tests pass it as the
-   branch the code under test pushes to or commits for."
+   branch the code under test pushes to, commits for or reads the remote
+   tip of."
   "fix/x")
 
 (defn ^{:stratum 0} git!

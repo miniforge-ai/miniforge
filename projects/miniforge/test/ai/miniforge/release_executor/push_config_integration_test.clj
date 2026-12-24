@@ -157,6 +157,8 @@
               hook    (fs/path worktree ".git" "hooks" "pre-push")
               checked (commit-text! worktree "no-verify\n")]
           (fs/create-dirs (fs/parent hook))
+          ;; The repository's own value, so a global core.hooksPath cannot send git elsewhere.
+          (git! worktree "config" "core.hooksPath" (str (fs/parent hook)))
           (marker-script! hook marker)
           (is (:success? (git/push-commit! worktree checked branch nil nil)))
           (is (not (fs/exists? marker)))
