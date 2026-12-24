@@ -184,9 +184,12 @@ credentials or the remote.
    inherits the same environment; no test here covers that transport. Checked by hand over smart HTTP, with `git
    http-backend` behind a local CGI server: a store without the fix's blob fails the push ("unable to read") though
    the repository's own store holds the blob, a store without the shallow file fails it ("could not parse commit"),
-   and the full store with the shallow file pushes. Not checked over ssh. No test pushes from the store in a SHA-256
-   repository or onto a deleted remote branch, and `git-env-test`'s case of a branch deleted meanwhile pushes from the
-   repository's own object directory with no shallow file, which is not what `push-fix` does.
+   and the full store with the shallow file pushes. The same three results over ssh, through a stand-in ssh command
+   that runs the remote's `git-receive-pack` locally with no git variables set, as a login would, and in a SHA-256
+   repository over a local remote. These hand checks copied the objects with `git hash-object`, not
+   `fix-objects/copy-object!`. No test pushes from the store in a SHA-256 repository or onto a deleted remote branch,
+   and `git-env-test`'s case of a branch deleted meanwhile pushes from the repository's own object directory with no
+   shallow file, which is not what `push-fix` does.
 6. The copies read each object through `git cat-file --batch` with no deadline, as PR 4d's reads do, so a loose object
    replaced with a FIFO holds the fix loop at the copy. A refused copy is reported as `:fix/objects-uncopied`, which
    names neither the object nor whether it failed its check or could not be read or written.
