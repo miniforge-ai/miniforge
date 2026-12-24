@@ -18,14 +18,17 @@
 (ns ai.miniforge.pr-lifecycle.git-object
   "Git object bytes, as `git cat-file --batch` writes them, read with no
    git: an object's id, computed from its type and content; a batch
-   record; a tree's entries; a commit's tree and parents. A 40-digit id
-   is SHA-1's, a 64-digit one SHA-256's (`digest-algorithms`)."
+   record; a tree's entries; a commit's tree and parents; an object as a
+   loose object file holds it. A 40-digit id is SHA-1's, a 64-digit one
+   SHA-256's (`digest-algorithms`)."
   (:require
    [clojure.string :as str])
   (:import
+   (java.io ByteArrayOutputStream)
    (java.nio.charset StandardCharsets)
    (java.security MessageDigest)
-   (java.util Arrays)))
+   (java.util Arrays)
+   (java.util.zip DeflaterOutputStream)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -143,6 +146,15 @@
     (when (Arrays/equals bs (.getBytes text StandardCharsets/UTF_8))
       text)))
 
+(defn ^{:stratum 0} object-bytes
+  "A git object of `type` holding `content`, as git hashes and stores it:
+   `<type> <size>\\0` and the content."
+  [type ^bytes content]
+  (let [out (ByteArrayOutputStream.)]
+    (.write out (.getBytes (str type " " (alength content) "\u0000") StandardCharsets/UTF_8))
+    (.write out content)
+    (.toByteArray out)))
+
 (defn ^{:stratum 0} byte-index
   "The index of the first byte `b` in `bs` at or after `from`, or nil."
   [^bytes bs b from]
@@ -185,11 +197,18 @@
 
 (defn ^{:stratum 1} object-id
   "The id of a git object of `type` holding `content`: `algorithm` over
-   `<type> <size>\\0` and the content."
+   its `object-bytes`."
   [algorithm type ^bytes content]
-  (let [digest (MessageDigest/getInstance algorithm)]
-    (.update digest (.getBytes (str type " " (alength content) "\u0000") StandardCharsets/UTF_8))
-    (hex-text (.digest digest content))))
+  (hex-text (.digest (MessageDigest/getInstance algorithm) (object-bytes type content))))
+
+(defn ^{:stratum 1} loose-object
+  "The bytes of a loose object file holding a git object of `type` with
+   `content`: its `object-bytes`, zlib-compressed."
+  [type ^bytes content]
+  (let [out (ByteArrayOutputStream.)]
+    (with-open [deflate (DeflaterOutputStream. out)]
+      (.write deflate ^bytes (object-bytes type content)))
+    (.toByteArray out)))
 
 (defn ^{:stratum 1} batch-record
   "{:type :content} of `out`, the bytes `git cat-file --batch` writes for
@@ -278,5 +297,8 @@
 
   ;; A mode old git wrote, as git reads it
   (canonical-mode "100664")
+
+  ;; A blob as `git hash-object -w` stores it under objects/<2>/<38>
+  (loose-object blob-type-name (.getBytes "ab" StandardCharsets/UTF_8))
 
   :leave-this-here)

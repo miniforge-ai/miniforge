@@ -18,12 +18,14 @@
 (ns ai.miniforge.pr-lifecycle.fix-objects
   "Git objects read only when their bytes hash to the id asked for, since
    `git cat-file` shows whatever bytes are stored under an id. The fix
-   loop's check of its commit reads every commit, tree and blob here, and
-   parses and compares them here (`git-object`), not through git."
+   loop's check of its commit reads every commit, tree and blob here and
+   compares them here (`git-object`), not through git; `copy-object!`
+   copies them, checked, into the store the fix's push reads."
   (:require
    [ai.miniforge.pr-lifecycle.git-object :as git-object]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -55,6 +57,19 @@
         args (concat release/pinned-object-args git-dir/hooks-disabled-args ["cat-file" "--batch"])]
     (try+ (apply process/sh opts "git" args)
           (catch Exception _ nil))))
+
+(defn ^{:stratum 0} write-object!
+  "Store `content`, the bytes of object `oid` of `type`, in the object
+   directory `dir`, as git stores a loose object: compressed
+   (`git-object/loose-object`) at <dir>/<the id's first two hex
+   digits>/<the rest>. True when written; nil when it cannot be."
+  [dir oid type content]
+  (try+
+   (let [file (fs/path dir (subs oid 0 2) (subs oid 2))]
+     (fs/create-dirs (fs/parent file))
+     (fs/write-bytes file (git-object/loose-object type content))
+     true)
+   (catch Exception _ nil)))
 
 (defn ^{:stratum 0} unique-names?
   "True when no two of tree `entries` (`git-object/tree-records`) have
@@ -128,6 +143,12 @@
   (when-let [content (read-object worktree-path git-env oid git-object/blob-type-name)]
     (String. ^bytes content StandardCharsets/UTF_8)))
 
+(defn ^{:stratum 2} copy-object!
+  "Read object `oid` of `type` and check it (`read-object`), then store it
+   in the object directory `dir` (`write-object!`). True when both do."
+  [worktree-path git-env dir [type oid]]
+  (boolean (some->> (read-object worktree-path git-env oid type) (write-object! dir oid type))))
+
 (defn ^{:stratum 2} tree-changes
   "The files tree `fix-tree` adds or changes against tree `base-tree`
    (nil for none), under the path `prefix`, as [{:path :oid :base}]: :oid
@@ -162,5 +183,8 @@
 
   ;; The files a fix commit's tree changes against base's tree
   (tree-changes "/path/to/worktree" (release/local-git-env) "<base tree id>" "<fix tree id>" "")
+
+  ;; A checked copy of a blob in an object directory a push can read
+  (copy-object! "/path/to/worktree" (release/local-git-env) "/path/to/objects" ["blob" "<blob id>"])
 
   :leave-this-here)
