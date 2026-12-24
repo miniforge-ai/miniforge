@@ -501,7 +501,9 @@
                     :workflow/pipeline [{:phase test-done-phase}]}
           result (runner/run-pipeline workflow {:task "Test"} {})]
       (is (= :completed (:execution/status result)))
-      (is (= :completed (:_state (:execution/fsm-state result))))))
+      (is (= :completed (:_state (:execution/fsm-state result))))
+      (is (response/succeeded? (:execution/response-chain result)))
+      (is (vector? (:execution/artifacts result)))))
 
   (testing "FSM state transitions on failure"
     (let [workflow {:workflow/pipeline []}
