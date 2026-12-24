@@ -97,6 +97,12 @@
    base already had, read where the checkout is. Nil when there is none."
   git-change/base-diff)
 
+(def ^{:stratum 0} capsule-file-text
+  "(capsule-file-text ctx path): PATH's content in a governed CTX's capsule
+   checkout, or nil when it is not a regular file that resolves inside the
+   checkout or cannot be read there (`git-change/capsule-file-text`)."
+  git-change/capsule-file-text)
+
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
 (def ^{:stratum 0 :malli/schema [:=> [:cat [:maybe :map]] :boolean]} passed?

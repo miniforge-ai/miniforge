@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.messages :as messages]
@@ -57,17 +58,23 @@
    reported 'no files were created in the worktree' even though the
    committed branch had everything (observed: codex/event-log-tool-
    visibility dogfood, 2026-05-04). Reading the recorded paths off disk
-   is cheap, deterministic, and avoids re-running git plumbing."
-  [outer-artifact worktree-path]
+   is cheap, deterministic, and avoids re-running git plumbing. A governed
+   run (`capsule`) reads them from the capsule's checkout, which the agent
+   edited; the host worktree still holds the base. There, a file it cannot
+   read returns `capsule-checkout/rehydrate-files`'s anomaly."
+  [outer-artifact worktree-path capsule]
   (when-let [paths (and outer-artifact
-                        worktree-path
+                        (or capsule worktree-path)
                         (seq (:code/file-paths outer-artifact)))]
-    (let [files (try
-                  (agent/rehydrate-files worktree-path paths
-                                         (:code/file-actions outer-artifact))
-                  (catch Exception _ nil))]
-      (when (seq files)
-        (assoc outer-artifact :code/files files)))))
+    (let [actions (:code/file-actions outer-artifact)
+          files   (if capsule
+                    (capsule-checkout/rehydrate-files capsule paths actions)
+                    (try
+                      (agent/rehydrate-files worktree-path paths actions)
+                      (catch Exception _ nil)))]
+      (cond
+        (anomaly/anomaly? files) files
+        (seq files) (assoc outer-artifact :code/files files)))))
 
 (defn- ^{:stratum 0} changed-file-paths
   "The distinct paths of the files implement changed: those `:code/files`
@@ -88,6 +95,15 @@
      :metrics (get verify-phase-result :metrics
                    (get-in verify-phase-result [:result :metrics]))}))
 
+(defn- ^{:stratum 0} carries-files?
+  "True when M carries implement's files: any :code/files for a host run,
+   a non-empty one for a governed run (`capsule`), where an empty one would
+   send the reviewer a change it has not seen."
+  [capsule m]
+  (if capsule
+    (boolean (seq (:code/files m)))
+    (boolean (:code/files m))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} resolve-implement-artifact
@@ -104,25 +120,34 @@
    5. Inner result's `:output` includes `:code/files`.
    6. Metadata-only outer artifact merged over a worktree
       git-status snapshot (legacy fallback).
-   7. Worktree git-status snapshot alone (env-promotion model)."
+   7. Worktree git-status snapshot alone (env-promotion model).
+
+   A governed run reads 1 from the capsule's checkout, and returns its
+   anomaly when a recorded file cannot be read there. It skips 6 and 7:
+   they read the host worktree, which holds the base. With none of 1-5,
+   it returns a :not-found anomaly: a reviewer handed no files would judge
+   a change it has not seen."
   [implement-phase-result ctx]
   (let [outer-artifact     (:artifact implement-phase-result)
         inner-artifact     (get-in implement-phase-result [:result :artifact])
         inner-output       (get-in implement-phase-result [:result :output])
         worktree-path      (task-base/worktree-path ctx)
-        worktree-artifact  (when worktree-path
+        capsule            (capsule-checkout/capsule-target ctx worktree-path)
+        worktree-artifact  (when (and worktree-path (not capsule))
                              (or (agent/collect-worktree-files worktree-path (task-base/base-refs ctx))
                                  (agent/collect-written-files (agent/empty-snapshot)
                                                               worktree-path)))]
     (or
-     (rehydrate-from-paths outer-artifact worktree-path)
-     (when (:code/files outer-artifact)        outer-artifact)
-     (when (:code/files inner-artifact)        inner-artifact)
-     (when (:code/files implement-phase-result) implement-phase-result)
-     (when (:code/files inner-output)          inner-output)
+     (rehydrate-from-paths outer-artifact worktree-path capsule)
+     (when (carries-files? capsule outer-artifact)         outer-artifact)
+     (when (carries-files? capsule inner-artifact)         inner-artifact)
+     (when (carries-files? capsule implement-phase-result) implement-phase-result)
+     (when (carries-files? capsule inner-output)           inner-output)
      (when (and outer-artifact worktree-artifact)
        (merge worktree-artifact outer-artifact))
-     worktree-artifact)))
+     worktree-artifact
+     (when capsule
+       (anomaly/anomaly :not-found (messages/t :capsule/no-recorded-files) {})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -139,7 +164,10 @@
    judgment instead of checking against the rules the standards pack
    surfaces for review-phase consumers.
 
-   Returns {:task task-map :rules-manifest manifest-or-nil}."
+   Returns {:task task-map :rules-manifest manifest-or-nil}, plus
+   :refusal, the anomaly, when a governed run's recorded files cannot be
+   read from its capsule (`resolve-implement-artifact`): the reviewer is
+   not to judge part of the change."
   [ctx]
   (let [input (get-in ctx [:execution/input])
         implement-phase-result (get-in ctx [:execution/phase-results :implement])
@@ -186,6 +214,7 @@
                ;; denies, so review is where one is judged against the code.
                (seq (:phase/gate-warnings implement-phase-result))
                (assoc :task/gate-warnings (vec (:phase/gate-warnings implement-phase-result))))]
-    {:task task
-     :rules-manifest manifest
-     :codex-outcome codex-outcome}))
+    (cond-> {:task task
+             :rules-manifest manifest
+             :codex-outcome codex-outcome}
+      (anomaly/anomaly? artifact) (assoc :refusal artifact))))

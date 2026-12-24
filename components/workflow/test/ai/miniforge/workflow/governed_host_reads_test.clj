@@ -45,14 +45,14 @@
     (doseq [phase sut/capsule-safe-phases]
       (is (nil? (sut/refusal {:config {:phase phase :gates (vec sut/capsule-safe-gates)}} governed)) (str phase))))
   (testing "a phase off the list is refused, an unknown or unnamed one too, and runs when local"
-    (doseq [phase [:explore :implement :verify :review :release :compliance-execute :made-up nil]]
+    (doseq [phase [:explore :implement :release :compliance-execute :made-up nil]]
       (let [refused (sut/refusal {:config {:phase phase}} governed)]
         (is (= [phase (messages/t :governed/host-read-phase-refused {:phase (str (some-> phase name))})]
                [(:phase refused) (:message refused)])
             (str phase)))
       (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local"))))
   (testing "a gate off the list refuses its phase, an unknown one too, and runs when local"
-    (doseq [gate [:format :stale-references :policy-verify :tests-pass :precommit-discipline :made-up-gate]]
+    (doseq [gate [:format :stale-references :behavioral :precommit-discipline :made-up-gate]]
       (is (= [gate] (:gates (sut/refusal {:config {:phase :plan :gates [:plan-complete gate]}} governed)))
           (str gate))
       (is (nil? (sut/refusal {:config {:phase :plan :gates [gate]}} {:execution/mode :local}))
@@ -116,7 +116,7 @@
       (is (= :completed (:execution/status ctx))))))
 
 (deftest ^{:stratum 2} a-refused-phase-ends-the-run-without-a-redirect-test
-  (let [[ctx ran] (run [{:phase :plan} {:phase :verify :on-fail :plan} {:phase :done}] :governed)]
+  (let [[ctx ran] (run [{:phase :plan} {:phase :implement :on-fail :plan} {:phase :done}] :governed)]
     (is (= [:plan] ran) "plan does not run again")
     (is (= :failed (:execution/status ctx)))))
 

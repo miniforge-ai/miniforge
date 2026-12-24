@@ -19,6 +19,7 @@
   "Tests for the phase-scoped policy-pack gate (:policy-verify / :policy-review)."
   (:require
    [ai.miniforge.event-stream.interface :as event-stream]
+   [ai.miniforge.gate.git-fixtures :refer [capsule-ctx]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.policy-pack :as sut]
    [ai.miniforge.gate.policy-pack.checks :as checks]
@@ -440,6 +441,35 @@
                        (assoc :execution/worktree-path (.getPath worktree)))
           result   (sut/check-policy-verify {:status :success} ctx)]
       (is (:passed? result)))))
+
+(deftest ^{:stratum 2} governed-path-only-artifact-is-read-from-the-capsule-test
+  (let [capsule (temp-dir)
+        host    (temp-dir)
+        ctx-for (fn [paths]
+                  (merge (ctx-with-implement-artifact [(pack (content-scan-rule :phases #{:verify}))]
+                                                      {:code/file-paths paths})
+                         (assoc (capsule-ctx (.getPath capsule)) :execution/worktree-path (.getPath host))))
+        check   (fn [paths] (sut/check-policy-verify {:status :success} (ctx-for paths)))]
+    (write-worktree-file! host "src/core.clj" "(def x \"FORBIDDEN\")")
+    (write-worktree-file! host "secret.clj" "(def x \"FORBIDDEN\")")
+    (testing "given the capsule's file clean and the host's base not → the capsule's is judged"
+      (write-worktree-file! capsule "src/core.clj" "(def x :clean)")
+      (is (:passed? (check ["src/core.clj"]))))
+    (testing "given the agent's forbidden edit only in the capsule → found there"
+      (write-worktree-file! capsule "src/core.clj" "(def x \"FORBIDDEN\")")
+      (is (= :test/forbidden (-> (check ["src/core.clj"]) :errors first :code)))
+      (testing "and a governed run with no host worktree at all"
+        (is (= :test/forbidden (-> (sut/check-policy-verify {:status :success}
+                                                            (dissoc (ctx-for ["src/core.clj"]) :execution/worktree-path))
+                                   :errors first :code)))))
+    (testing "given a path that is absolute or names `..`, a link out of the checkout, or a file the capsule lacks → not read, and the gate fails"
+      (java.nio.file.Files/createSymbolicLink (.toPath (io/file capsule "out.clj")) (.toPath (io/file host "secret.clj"))
+                                              (make-array java.nio.file.attribute.FileAttribute 0))
+      (doseq [path [(str "../" (.getName host) "/secret.clj") (str (.getPath host) "/secret.clj") "missing.clj"
+                    "out.clj" "/src/core.clj" "src/../src/core.clj"]]
+        (is (= [false [:capsule-read-failed]]
+               ((juxt :passed? #(mapv :type (:errors %))) (check ["src/core.clj" path])))
+            path)))))
 
 (deftest ^{:stratum 2} path-only-delete-action-rehydrates-empty-content-test
   (testing "deleted files do not rehydrate old worktree content"

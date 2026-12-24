@@ -72,6 +72,7 @@
   (:require
    ;; Registers mechanical capability checks before compiled pack evaluation.
    [ai.miniforge.gate.capabilities]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.decision-envelope.interface]
    [ai.miniforge.gate.messages :as msg]
    [ai.miniforge.gate.policy-pack.artifact :as artifact]
@@ -108,12 +109,21 @@
      :passed?  — (decide/allowed? envelope)
 
    When no pack is available, passes with a no-packs warning (no regression on
-   repos without a standards pack)."
+   repos without a standards pack). Fails when a governed run's changed
+   files cannot be read from its capsule (`artifact/policy-artifact`)."
   [phase artifact ctx]
-  (let [packs (evaluation/packs-for-gate ctx)]
-    (if (empty? packs)
+  (let [packs    (evaluation/packs-for-gate ctx)
+        resolved (when (seq packs) (artifact/policy-artifact artifact ctx))]
+    (cond
+      (empty? packs)
       {:passed? true :warnings [(evaluation/no-policy-packs-warning)]}
-      (let [artifact (artifact/policy-artifact artifact ctx)
+
+      (anomaly/anomaly? resolved)
+      {:passed? false
+       :errors  [{:type :capsule-read-failed :message (:anomaly/message resolved)}]}
+
+      :else
+      (let [artifact resolved
             acting   (rules/acting-semantic-rules packs phase artifact ctx)
             context  (-> (judge/with-semantic-wiring ctx artifact acting) (assoc :phase phase))
             result   (evaluation/compiled-check-result packs phase artifact context)]

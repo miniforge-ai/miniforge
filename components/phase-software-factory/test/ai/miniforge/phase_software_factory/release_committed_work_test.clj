@@ -106,10 +106,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} failing-diff
-  "Capsule executor stub: every commit resolves, every `git diff` fails."
-  [_executor _env-id command _opts]
-  (if (str/includes? command "rev-parse")
+  "Capsule executor stub: every commit resolves, every other git command fails, a file read runs in the workdir."
+  [_executor _env-id command {:keys [workdir]}]
+  (cond
+    (str/includes? command "rev-parse")
     {:ok? true :data {:exit-code 0 :stdout some-sha}}
+    (not (str/includes? command "git"))
+    (let [{:keys [exit out err]} (shell/sh "sh" "-c" command :dir workdir)]
+      {:ok? true :data {:exit-code exit :stdout out :stderr err}})
+    :else
     {:ok? true :data {:exit-code 128 :stdout "" :stderr "fatal: bad object"}}))
 
 (defn ^{:stratum 1} capsule-ctx

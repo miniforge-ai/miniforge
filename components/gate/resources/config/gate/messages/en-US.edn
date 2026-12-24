@@ -170,6 +170,10 @@
   :policy-pack/no-policy-packs-blocked
   "No policy packs loaded — policy gate fails closed (a policy pack was expected)"
 
+  ;; Policy-pack gate — a governed run's changed files not readable in its capsule.
+  :policy-pack/capsule-unreadable
+  "Could not read {paths} from the capsule's checkout, so the policy rules cannot judge the whole change"
+
   ;; Policy-pack gate — repair-required result message.
   :policy-pack/repair-required
   "Policy violations require redirect to :implement phase — no in-place repair"
