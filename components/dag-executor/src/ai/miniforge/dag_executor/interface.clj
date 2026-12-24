@@ -531,6 +531,11 @@
   "Where session files are mounted, read-only, in every task capsule."
   capsule-paths/session-mount)
 
+(def ^{:stratum 0} capsule-session-dir
+  "The capsule path of a session id's directory, where
+   `write-session-files!` puts its files."
+  capsule-paths/session-dir)
+
 (def ^{:stratum 0} capsule-home
   "HOME in every task capsule: writable scratch space."
   capsule-paths/home)

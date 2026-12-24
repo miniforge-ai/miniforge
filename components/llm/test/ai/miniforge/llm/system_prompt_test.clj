@@ -50,12 +50,31 @@
       :stream-exec-fn (fn [cmd _on-line _opts] (record! cmd))
       :exec-fn (fn ([cmd] (record! cmd)) ([cmd _opts] (record! cmd)))})))
 
+(defn- ^{:stratum 0} flag-value
+  "The argument after `flag` in `cmd`, or nil."
+  [cmd flag]
+  (second (drop-while #(not= flag %) cmd)))
+
+(deftest ^{:stratum 0} claude-backend-declares-system-prompt-via-file-test
+  (testing "given the claude backend → it takes the system prompt from a file"
+    (is (= :file (:system-prompt-via (get impl/backends :claude))))))
+
 (defn- ^{:stratum 0} recording-capsule
   "A capsule map whose executor records each command it is given (to
-   `execute!` or for an exec argv) in `calls`, and each file copied in as
-   [capsule-path text] in `copies`. Its exec argv runs `true` on the host."
-  [calls copies]
-  {:execute!  (fn [_executor _env-id cmd _opts]
+   `execute!` or for an exec argv) in `calls`, each file copied in as
+   [capsule-path text] in `copies`, and each session written ([:write id
+   files]) or removed ([:remove id]) in `sessions`. Its exec argv runs
+   `true` on the host. Its :session-dir gives a session's directory under a
+   made-up root, so a client that names the real mount without asking fails."
+  [calls copies sessions]
+  {:write-session-files!  (fn [_executor _env-id id files]
+                            (swap! sessions conj [:write id files])
+                            {:ok? true :data {:dir (str "/session-root/" id)}})
+   :remove-session-files! (fn [_executor _env-id id]
+                            (swap! sessions conj [:remove id])
+                            {:ok? true :data {:removed? true}})
+   :session-dir (fn [id] (str "/session-root/" id))
+   :execute!  (fn [_executor _env-id cmd _opts]
                 (swap! calls conj cmd)
                 {:ok? true :data {:stdout "ok" :exit-code 0}})
    :exec-argv (fn [_executor _env-id cmd _opts]
@@ -66,22 +85,13 @@
                 {:ok? true :data {}})
    :executor :executor :env-id "env-1" :workdir "/workspace"})
 
-(defn- ^{:stratum 0} flag-value
-  "The argument after `flag` in `cmd`, or nil."
-  [cmd flag]
-  (second (drop-while #(not= flag %) cmd)))
-
-(deftest ^{:stratum 0} claude-backend-declares-system-prompt-via-file-test
-  (testing "given the claude backend → it takes the system prompt from a file"
-    (is (= :file (:system-prompt-via (get impl/backends :claude))))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recording-capsule-exec-fn
   "A `capsule-exec-fn` over `recording-capsule`."
-  ([calls] (recording-capsule-exec-fn calls (atom [])))
-  ([calls copies]
-   (capsule-exec/capsule-exec-fn (recording-capsule calls copies))))
+  ([calls] (recording-capsule-exec-fn calls (atom []) (atom [])))
+  ([calls copies sessions]
+   (capsule-exec/capsule-exec-fn (recording-capsule calls copies sessions))))
 
 (deftest ^{:stratum 1} file-delivery?-test
   (testing "given a file backend and a system prompt → file delivery"
@@ -139,31 +149,43 @@
 
 (deftest ^{:stratum 2} capsule-client-writes-the-system-prompt-in-the-capsule-test
   (doseq [[label call!] [["complete" #(llm/complete % {:prompt "p" :system long-system-prompt})]
-                         ["complete-stream" #(llm/complete-stream % {:prompt "p" :system long-system-prompt}
+                         ["complete-stream" #(llm/complete-stream % {:prompt "p" :system long-system-prompt
+                                                                  :empty-stream-fallback? false}
                                                                  (constantly nil))]]]
     (testing (str "given " label " on a claude client whose CLI runs in a task capsule, and a system prompt past"
-                  " 128 KiB → the CLI reads it from a file copied into the capsule, removed after the call")
+                  " 128 KiB → the CLI reads it from the call's read-only session file, removed after the call")
       (let [calls (atom [])
             copies (atom [])
-            capsule (recording-capsule calls copies)
+            sessions (atom [])
+            capsule (recording-capsule calls copies sessions)
             _ (call! (llm/create-client {:backend :claude
                                          :exec-fn (capsule-exec/capsule-exec-fn capsule)
                                          :stream-exec-fn (capsule-exec/capsule-stream-exec-fn capsule)}))
-            [cli removal] @calls
-            path (flag-value cli "--system-prompt-file")]
-        (is (str/starts-with? (str path) "/tmp/miniforge-system-"))
-        (is (some #{[path long-system-prompt]} @copies))
+            [[_ id files] removal :as all] @sessions
+            cli (first @calls)]
+        (is (= 2 (count all)))
+        (is (str/starts-with? id "system-"))
+        (is (= {"system-prompt.txt" long-system-prompt} files))
+        (is (= (str "/session-root/" id "/system-prompt.txt") (flag-value cli "--system-prompt-file")))
         (is (not-any? #{"--system-prompt" long-system-prompt} cli))
-        (is (= ["rm" "-f" "--" path] removal)))))
-  (testing "given a backend that takes the system prompt in argv (codex) → it stays there, and nothing is removed"
+        (is (not-any? (comp #{long-system-prompt} second) @copies) "not copied to a writable path")
+        (is (= [:remove id] removal)))))
+  (testing "given a capsule client with no session directory → the call is refused before the CLI runs"
     (let [calls (atom [])
-          copies (atom [])
+          capsule (dissoc (recording-capsule calls (atom []) (atom [])) :session-dir)
+          response (llm/complete (llm/create-client {:backend :claude :exec-fn (capsule-exec/capsule-exec-fn capsule)})
+                                 {:prompt "p" :system "You are terse."})]
+      (is (empty? @calls))
+      (is (false? (:success response)))))
+  (testing "given a backend that takes the system prompt in argv (codex) → it stays there, and no session is written"
+    (let [calls (atom [])
+          sessions (atom [])
           _ (llm/complete (llm/create-client {:backend :codex
-                                              :exec-fn (recording-capsule-exec-fn calls copies)})
+                                              :exec-fn (recording-capsule-exec-fn calls (atom []) sessions)})
                           {:prompt "p" :system "You are terse."})]
       (is (= 1 (count @calls)))
       (is (some #(str/includes? % "You are terse.") (first @calls)))
-      (is (not-any? #(str/starts-with? (first %) "/tmp/miniforge-system-") @copies))))
+      (is (empty? @sessions))))
   (testing "given a session to resume → a capsule call starts a new one, a host call resumes it"
     (let [calls (atom [])
           _ (llm/complete (llm/create-client {:backend :claude :exec-fn (recording-capsule-exec-fn calls)})

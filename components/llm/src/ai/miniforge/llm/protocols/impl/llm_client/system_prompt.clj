@@ -36,10 +36,14 @@
   "Plain text: the CLI reads the file as the system prompt verbatim."
   ".txt")
 
-(def ^{:stratum 0} ^:private capsule-temp-dir
-  "Where a capsule call's system prompt file goes: the capsule's /tmp,
-   where the user prompt file and each call's HOME already go."
-  "/tmp/")
+(def ^{:stratum 0} ^:private session-prefix
+  "Start of a capsule call's session id: its session holds only the call's
+   system prompt file."
+  "system-")
+
+(def ^{:stratum 0} ^:private session-file-name
+  "The system prompt's file name in a capsule call's session directory."
+  "system-prompt.txt")
 
 (defn ^{:stratum 0} file-delivery?
   "True when `backend-config` takes the system prompt from a file and
@@ -68,15 +72,19 @@
 
 (defn ^{:stratum 1} capsule-request
   "`request` for a call that runs in a task capsule. When `file-delivery?`,
-   its `:system-prompt-file` is a new path under the capsule's /tmp and
-   `:capsule-files` maps that path to the prompt, for the capsule exec
-   function to write there and remove (`capsule-exec`): a host file need
-   not exist in the capsule, and in argv a prompt past 128 KiB stops the
-   CLI from starting."
-  [backend-config request]
+   it gets `:capsule-session`, a new session ({:id :files}) holding the
+   prompt, which the capsule exec function writes as the capsule's session
+   files, read-only to the agent, and removes (`capsule-exec`), and
+   `:system-prompt-file`, the prompt's path in that session's directory
+   (`session-dir` of the id). A host file need not exist in the capsule,
+   and in argv a prompt past 128 KiB stops the CLI from starting. Without
+   a `session-dir` the request has no file path, and the capsule exec
+   function refuses it before anything runs (`capsule-exec/session-refusal`)."
+  [backend-config session-dir request]
   (if (file-delivery? backend-config request)
-    (let [path (str capsule-temp-dir file-prefix (random-uuid) file-suffix)]
-      (assoc request :system-prompt-file path :capsule-files {path (:system request)}))
+    (let [id (str session-prefix (random-uuid))]
+      (cond-> (assoc request :capsule-session {:id id :files {session-file-name (:system request)}})
+        session-dir (assoc :system-prompt-file (str (session-dir id) "/" session-file-name))))
     request))
 
 ;------------------------------------------------------------------------------ Layer 2

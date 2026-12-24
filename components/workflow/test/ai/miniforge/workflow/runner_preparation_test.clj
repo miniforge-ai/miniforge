@@ -87,7 +87,13 @@
                                      {:ok? true :data {:argv ["sh" "-c" "true"]}})
                 dag-exec/copy-to! (fn [executor env-id _local remote]
                                     (swap! calls conj [:copy-to! executor env-id remote])
-                                    {:ok? true :data {}})]
+                                    {:ok? true :data {}})
+                dag-exec/write-session-files! (fn [executor env-id session-id files]
+                                                (swap! calls conj [:write-session-files! executor env-id session-id files])
+                                                {:ok? true :data {:dir (dag-exec/capsule-session-dir session-id)}})
+                dag-exec/remove-session-files! (fn [executor env-id session-id]
+                                                 (swap! calls conj [:remove-session-files! executor env-id session-id])
+                                                 {:ok? true :data {:removed? true}})]
     (f)))
 
 (deftest ^{:stratum 1} a-fresh-run-drops-lifecycle-owned-input
@@ -113,6 +119,17 @@
         (is (= [::capsule "env-1"] [executor env-id]))
         (is (= "/capsule/checkout" (nth cmd 4)) "the capsule's checkout, not the host worktree or the default")
         (is (some #{"claude"} cmd))))
+    (testing "given a system prompt → it goes in as the call's read-only session file, removed after"
+      (let [calls (atom [])
+            _ (recording-capsule calls #(llm/complete (client-of) {:prompt "p" :system "the system"}))
+            [[_ executor env-id session-id files] & _ :as writes] (filter (comp #{:write-session-files!} first) @calls)
+            [_ _ _ cmd] (first (filter (comp #{:execute!} first) @calls))
+            flag (some (fn [[k v]] (when (= "--system-prompt-file" k) v)) (partition 2 1 cmd))]
+        (is (= 1 (count writes)))
+        (is (= [::capsule "env-1" {"system-prompt.txt" "the system"}] [executor env-id files]))
+        (is (= (str (dag-exec/capsule-session-dir session-id) "/system-prompt.txt") flag))
+        (is (not-any? #{"the system"} cmd) "not in argv")
+        (is (= [:remove-session-files! ::capsule "env-1" session-id] (last @calls)))))
     (testing "given a streaming call → the host runs only the executor's exec argv"
       (let [calls (atom [])]
         (recording-capsule calls #(llm/complete-stream (client-of) {:prompt "p" :empty-stream-fallback? false} identity))

@@ -100,9 +100,10 @@
 
 (defn- ^{:stratum 0} capsule
   "The task capsule of a governed run's `opts`, as `llm/capsule-client`
-   takes it: the executor, environment and the executor's own functions.
-   The workdir is the capsule's own checkout: the host worktree path a
-   runner-acquired capsule records does not exist in it."
+   takes it: the executor, environment and the executor's own functions,
+   its session-file ones included, which hold each call's system prompt
+   read-only to the agent. The workdir is the capsule's own checkout: the
+   host worktree path a runner-acquired capsule records does not exist in it."
   [opts]
   {:executor  (get opts :executor)
    :env-id    (get opts :environment-id)
@@ -111,7 +112,10 @@
                   (defaults/default-workdir))
    :execute!  dag-exec/execute!
    :copy-to!  dag-exec/copy-to!
-   :exec-argv dag-exec/exec-argv})
+   :exec-argv dag-exec/exec-argv
+   :write-session-files!  dag-exec/write-session-files!
+   :remove-session-files! dag-exec/remove-session-files!
+   :session-dir           dag-exec/capsule-session-dir})
 
 (defn- ^{:stratum 0} unowned-run-anomaly
   "With `:require-operator?` set, an anomaly when a fresh run has no valid
