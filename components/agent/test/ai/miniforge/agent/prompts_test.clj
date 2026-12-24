@@ -90,12 +90,22 @@
   #"multiple warning")
 
 (def ^{:stratum 0} layer-placement-left-to-lint
-  "Reviewer text leaving a def's layer to the :lint gate."
-  #"Do not\s+raise a `:blocking` issue about which layer a def sits in")
+  "Reviewer text leaving a def's layer to the :lint gate in a file its
+   declared stratum-lint covers."
+  #"In such a file, do not\s+raise a `:blocking` issue about which layer a def sits in")
+
+(def ^{:stratum 0} lint-coverage-condition
+  "Reviewer text making the exemption depend on a declared stratum-lint
+   linter whose extensions cover the file."
+  #"`:lint/linters` entry that runs it[\s\S]*whose `:extensions` include the file's extension")
+
+(def ^{:stratum 0} uncovered-file-reviewed
+  "Reviewer text keeping placement review in a file no such linter covers."
+  #"In a Clojure file no such linter covers,\s+review layer placement against the repository's rules")
 
 (def ^{:stratum 0} upward-call-still-blocks
   "Reviewer text keeping upward calls and the layer budget blocking."
-  #"Still block on a def that calls a def in\s+a higher layer of the same file, and on a file with more than three\s+layers")
+  #"In any Clojure\s+file, still block on a def that calls a def in a higher layer of the\s+same file, and on a file with more than three layers")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
@@ -193,7 +203,9 @@
       (is (nil? (re-find warnings-block-rule system))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-leaves-layer-placement-to-lint
-  (testing "given the reviewer prompt → layer placement does not block, upward calls and the layer budget do"
+  (testing "given the reviewer prompt → layer placement does not block in a file a declared stratum-lint covers, is reviewed elsewhere, and upward calls and the layer budget block everywhere"
     (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
       (is (re-find layer-placement-left-to-lint system))
+      (is (re-find lint-coverage-condition system))
+      (is (re-find uncovered-file-reviewed system))
       (is (re-find upward-call-still-blocks system)))))

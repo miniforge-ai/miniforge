@@ -10,9 +10,14 @@
 
 The reviewer prompt now tells the reviewer not to block on which layer a
 Clojure def sits in, or on whether a heading label or docstring describes that
-layer. The `:lint` gate runs stratum-lint with `--fix`, which decides layers
-from same-file call depth. The reviewer still blocks on a def that calls one
-in a higher layer of its file, and on a file with more than three layers.
+layer, in a file the `:lint` gate runs stratum-lint with `--fix` on. That
+linter decides layers from same-file call depth. The `:lint` gate runs only
+the linters a repository declares in `.miniforge/config.edn`, so the exemption
+holds only where a declared linter runs stratum-lint and its `:extensions`
+cover the file; elsewhere the reviewer reviews placement against the
+repository's rules. In every Clojure file the reviewer still blocks on a def
+that calls one in a higher layer of its file, and on a file with more than
+three layers.
 
 ## Motivation
 
@@ -34,8 +39,8 @@ separately in the standards repository.
 
 | File | Change |
 |------|--------|
-| `components/agent/resources/prompts/reviewer.edn` | Standards-enforcement section: layer placement, purity-by-layer and heading or docstring labels are not blocking; a docstring that misdescribes its def's layer is a `:nit`; upward calls and the three-layer budget still block |
-| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | The reviewer prompt carries both halves of that rule |
+| `components/agent/resources/prompts/reviewer.edn` | Standards-enforcement section: in a file a declared stratum-lint linter covers, layer placement, purity-by-layer and heading or docstring labels are not blocking, and a docstring that misdescribes its def's layer is a `:nit`; in a file no such linter covers, placement is reviewed against the repository's rules; upward calls and the three-layer budget still block in every Clojure file |
+| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | The reviewer prompt carries the exemption, its coverage condition, the review of uncovered files, and the blockers that remain |
 | `docs/pull-requests/2026-12-23-claude-review-layer-placement.md` | This doc |
 
 ## Testing Plan
@@ -55,5 +60,6 @@ None. The change takes effect on the next review.
 ## Checklist
 
 - [x] Placement the lint gate rewrites is not a review blocker
+- [x] The exemption applies only to files a declared stratum-lint linter covers
 - [x] Upward calls and the layer budget still block
-- [x] Prompt test covers both
+- [x] Prompt test covers each part
