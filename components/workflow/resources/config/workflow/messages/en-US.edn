@@ -169,6 +169,10 @@
   :tenancy/operator-required "This run requires an operator identity and has no valid acting context"
   :governed/no-capsule-hint "Start Docker or configure a Kubernetes cluster"
   :governed/host-executor   "A governed workflow cannot run on a worktree executor: its agent CLI would run on this host"
+  :governed/host-read-phase-refused
+  "Refused: a governed run cannot run its {phase} phase yet. The phase reads the changed files from the host worktree, which holds the base, not the capsule's checkout the agent edited."
+  :governed/host-read-gates-refused
+  "Refused: a governed run cannot run its {phase} phase yet. Its gates {gates} read the changed files from the host worktree, which holds the base, not the capsule's checkout the agent edited."
   :governed/runtime-selection-failed
   "No capsule executor available for governed workflow: container runtime selection failed. {detail}"
   :governed/runtime-selection-hint
