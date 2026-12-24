@@ -14,8 +14,10 @@ run.
 The only supervisor the code could create is the progress monitor, and that
 check has never been able to halt. This change removes the poll, the
 supervision runtime the context carried for it, and the project tests that
-read that runtime. Nothing requires `workflow.monitoring` afterwards; a
-follow-up deletes it with its tests.
+read that runtime. Nothing requires `workflow.monitoring` afterwards. The
+next change deletes it with its tests; the removal is split in two so each PR
+stays under the 600-line PR budget, as the maintainer directed, and the second
+PR opens as soon as this one merges.
 
 ## Motivation
 
@@ -91,9 +93,9 @@ The next change deletes `workflow.monitoring`, its tests and its
 `:supervision/unsupported-supervisor` message; the other `:supervision/*`
 messages belong to the workflow supervision FSM, which stays. It also deletes
 the rest of `meta_agent_test`, whose four remaining tests assert a completed
-run's response chain, FSM state, metrics and artifacts that `runner_test` and
-`configurable_test` already cover, and points the integration README at
-`bb test:integration`. Later changes
+run's response chain, FSM state, metrics and artifacts. `runner_test` already
+asserts the FSM state and metrics; the next change adds the other two to its
+completion test, and points the integration README at `bb test:integration`. Later changes
 remove the pieces outside the workflow component that only the poll used: the
 `:workflow/meta-agents` schema entry, the `meta-loop-halt-requested` event
 constructor, and the agent component's coordinator, progress-monitor agent and
