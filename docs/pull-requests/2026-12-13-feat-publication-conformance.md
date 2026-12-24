@@ -65,7 +65,7 @@ Application: a test fixture in the `artifact` component.
    2. No result quotes a record.
    3. Racing callers that never answer, and keep what a read waits for,
       fail the race check within its deadline. The other checks still run.
-   4. 24 broken storages each fail the checks that cover their fault, and
+   4. 23 broken storages each fail the checks that cover their fault, and
       no others. The one that replaces a record quietly does so only when
       a record was there. A caller that lost the race then writes last, so
       the race check fails on every run.

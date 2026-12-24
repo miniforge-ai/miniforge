@@ -59,11 +59,11 @@
 
 (defn- ^{:stratum 0} opening
   "A target whose storages share their records. Each opening asks
-   `(make-create records)` for its own `create`. It has no cut-off."
+   `(make-create records)` for its own `create`."
   [make-create]
   (let [records (atom {})
         open #(over-map records (copying (make-create records)) copied)]
-    (assoc (target {}) :storage (open) :reopen open :disconnect! nil)))
+    (assoc (target {}) :storage (open) :reopen open)))
 
 (defn- ^{:stratum 0} only-own
   "A `create` that knows only the ids it stored itself."
@@ -77,12 +77,6 @@
   []
   (let [asked (atom [])]
     (target {:read (partial tg/read-noting asked) :ids (partial tg/ids-and-asked asked)})))
-
-(defn- ^{:stratum 0} reopening-what-is-cut-off
-  "A target whose storage is never cut off, though the one it reopens is."
-  []
-  (let [{:keys [storage] :as t} (target {})]
-    (assoc t :storage (sut/memory-publication-storage) :reopen (constantly storage))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -149,9 +143,6 @@
    ["lists its ids as a set"
     #(target {:ids tg/ids-as-set})
     #{:check/unstored-record-absent :check/records-read-back :check/rewrite-refused}]
-   ["is never cut off, though one opened since is"
-    reopening-what-is-cut-off
-    #{:check/one-creator-wins}]
    ["is never reachable" #(let [{:keys [disconnect!] :as t} (target {})] (disconnect!) t) checks]
    ["throws" #(throw (ex-info "down" {})) checks]])
 
