@@ -21,8 +21,9 @@ This PR stops all three in a governed run:
 3. The curator collects a capsule's files only through its executor. When that finds nothing, it no longer runs
    git on the host at the capsule's path.
 
-The guard still refuses implement: its default gates `:format` and `:stale-references` read the host worktree.
-The next PR moves them and lifts implement. A local run is unchanged.
+The guard still refuses implement: `capsule-safe-phases` does not list it, and its default gates `:format` and
+`:stale-references` read the host worktree. The next PR moves those gates and lifts implement. A local run is
+unchanged.
 
 ## Layer
 
@@ -55,9 +56,10 @@ Each applies to a governed run only. In a local run nothing sets `:execution/exe
    context gets no `:execution/pack-context`.
 2. Nothing in the host worktree is read or written for the session checkpoint.
 3. A capsule turn whose executor collection finds no files fails with `:curator/no-files-written`. Before, the
-   curator fell back to `git status` on the host at the capsule's path. That path is a directory in the
-   capsule, such as `/workspace`. If the host had a git worktree at that path, the curator would have
-   collected its files as the agent's.
+   curator fell back to collecting on the host (`git status` and a diff against the base refs) at the path it
+   was given. That path is the capsule's workdir, such as `/workspace`, or, when the context has no
+   `:execution/capsule-workdir`, the host worktree itself. Either way, files the host held there were collected
+   as the agent's.
 
 ## Known Limits
 
@@ -77,10 +79,10 @@ Each applies to a governed run only. In a local run nothing sets `:execution/exe
 1. `phase-software-factory.capsule-checkout-test`: `build-implement-task` in a governed run, whose context holds
    a pack with a repo map, gives a task with no repo map and builds no pack. The same context as a host run
    takes the context's pack, and without one builds a pack from the host worktree.
-2. `agent.implementer-test`, `only-a-host-session-uses-the-session-checkpoint`: with a checkpoint in the working
+2. `agent.implementer-test`, `test-only-a-host-session-uses-the-session-checkpoint`: with a checkpoint in the working
    directory, a capsule session calls the LLM without `:resume` and leaves the checkpoint as it was; a host
    session resumes it and records the new id.
-3. `agent.curator-test`, `curate-reads-a-capsule-only-through-its-executor`: a dirty git worktree on the host at
+3. `agent.curator-test`, `test-curate-reads-a-capsule-only-through-its-executor`: a dirty git worktree on the host at
    the capsule's path, and an executor that fails, give `:curator/no-files-written` with collection mode
    `:capsule`. The executor was called.
 
@@ -98,7 +100,7 @@ Each applies to a governed run only. In a local run nothing sets `:execution/exe
 
 ## Size
 
-`bb pr-budget`: 101/600, against #3276's head.
+`bb pr-budget`: 133/600, against #3276's head.
 
 ## Deployment Plan
 
