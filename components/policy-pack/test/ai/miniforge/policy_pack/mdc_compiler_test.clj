@@ -394,6 +394,26 @@
       (is (not (re-find #"\d+\.\s*$" (str/trim result)))
           "compiled output must not end with a bare numbered prefix (mid-sentence truncation)")))
 
+  (testing "a list item wrapped across lines keeps its continuation lines"
+    (let [body (str "## Agent behavior\n\n"
+                    "When writing code:\n"
+                    "1. **Decide first** which kind it is? Component\n"
+                    "   functions return anomalies.\n"
+                    "   Pipeline steps return envelopes.\n"
+                    "2. Second step.\n"
+                    "Unindented paragraph after the list.\n"
+                    "  indented text after the paragraph.\n"
+                    "3. Third step.\n"
+                    "4. Fourth step, " (str/join " " (repeat 90 "long")) ".")
+          result (agent-behavior/extract-agent-behavior body)]
+      (is (> (count body) 500) "fixture must overflow, else nothing is condensed")
+      (is (= (str "1. **Decide first** which kind it is? Component functions return"
+                  " anomalies. Pipeline steps return envelopes.\n"
+                  "2. Second step.\n"
+                  "3. Third step.")
+             result)
+          "the first item is whole; text outside the items is dropped")))
+
   (testing "overflowing numbered list ends on a sentence boundary, never mid-word — regression for named-constants #1302"
     ;; Each step is long enough that the first three together exceed the
     ;; ~500-char condensation target, so the bullets path must trim to a
@@ -412,7 +432,25 @@
       (is (re-find #"[.!?]$" result)
           "must end on sentence-terminating punctuation, not a mid-word cut")
       (is (str/includes? result "long numbered step")
-          "the surviving prefix must contain whole sentences"))))
+          "the surviving prefix must contain whole sentences")
+      (is (= (str/join "\n" (map step (range 1 3))) result)
+          "keeps the leading whole items that fit, not a dangling \"3.\"")
+
+    (testing "and fills what is left with whole sentences of the next item"
+      (let [body   (str "## Agent behavior\n\n"
+                        (step 1) "\n" (step 2) "\n"
+                        "3. Third starts short. " (subs (step 3) 3) "\n"
+                        (step 4))
+            result (agent-behavior/extract-agent-behavior body)]
+        (is (= (str (step 1) "\n" (step 2) "\n3. Third starts short.") result))))
+
+    (testing "and a first item whose first sentence overflows is cut, not left as its number"
+      (let [body   (str "## Agent behavior\n\n"
+                        "1. " (str/join " " (repeat 120 "word")) ".\n"
+                        (step 2) "\n" (step 3))
+            result (agent-behavior/extract-agent-behavior body)]
+        (is (str/starts-with? result "1. word word"))
+        (is (<= (count result) 500)))))))
 
 (deftest ^{:stratum 0} mdc->rule-field-mapping-completeness-test
   (testing "all four frontmatter fields are mapped: dewey, description, alwaysApply, globs"

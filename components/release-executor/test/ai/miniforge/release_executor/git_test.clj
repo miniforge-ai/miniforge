@@ -337,6 +337,11 @@
                                             args))]
       (f))))
 
+(deftest ^{:stratum 0} full-commit-ids-are-sha-1-or-sha-256-test
+  (is (re-matches git/full-commit-id (apply str (repeat 40 "a"))))
+  (is (re-matches git/full-commit-id (apply str (repeat 64 "a"))))
+  (is (not (re-matches git/full-commit-id (apply str (repeat 12 "a"))))))
+
 (deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
@@ -360,7 +365,19 @@
               flag    (Thread/interrupted)]
           (is (:interrupted? created))
           (is (zero? @gh-calls) "gh never starts")
-          (is flag))))))
+          (is flag)))))
+  (testing "an interrupt with no message still gives the push an error text"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (InterruptedException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)
+            flag   (Thread/interrupted)]
+        (is (:interrupted? pushed))
+        (is flag)
+        (is (not (str/blank? (:error pushed)))))))
+  (testing "another exception with no message gives the push an error text too"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
+        (is (not (:success? pushed)))
+        (is (not (str/blank? (:error pushed))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
