@@ -45,12 +45,6 @@
     (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"}))
         "the file holds a literal ellipsis on the line before the cited one")))
 
-(deftest ^{:stratum 0} a-line-outside-the-file-is-not-moved-test
-  (let [file ["(def a 1)" "(def b 2)" "(catch Exception e (g e))))"]]
-    (is (= 4 (placement/placed-line file {:line 4 :current "(catch Exception e ...))"})) "past the last line")
-    (is (= 0 (placement/placed-line file {:line 0 :current "(def a 1)"})))
-    (is (= 3 (placement/placed-line file {:line 2 :current "(catch Exception e ...))"})) "onto the last line")))
-
 (deftest ^{:stratum 0} a-quote-with-an-elision-before-its-last-line-is-gapped-test
   (is (placement/gapped? {:current "(try (f) ...\n(catch Exception e ...))"}))
   (is (placement/gapped? {:current "(defn b\n  ...\n  2)"}))

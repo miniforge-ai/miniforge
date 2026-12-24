@@ -50,10 +50,10 @@ are untouched, and it is a warning.
 
 | File | Change |
 |------|--------|
-| `gate/policy_pack/placement.clj` | `elision` (was `trailing-elision`) matches an ellipsis followed by nothing but closing brackets, which `quote-text` and `quote-lines` drop. Code after an ellipsis stays in the quote. `quote-spans` collapses the quote from its lines, each without its elision, so an elision that is not the last does not stay inside it; `collapsed-quote` is removed. New public `abridged?`: the quote has an ellipsis anywhere, the judge's or the code's. `placed-line` matches the quote's first line without its elision near the cited line and, when no near line holds it, that line up to any ellipsis (`ellipsis-onward`); a cited line outside the file stays where it is. New public `gapped?`: the quote has an elision before its last line. New helpers `near-hits` and `nearest`. |
-| `gate/policy_pack/scope.clj` | `pre-existing?` requires a cited line of the file, the quote held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. For a quote with an ellipsis (`placement/abridged?`), every place must also lie outside the edited forms. `placed` keeps a move off the lines the change edits or touches onto a line outside them only when the whole quote, with no ellipsis, starts there and stays clear of the lines it leaves; otherwise the finding keeps its cited line. A quote with an elision before its last line (`placement/gapped?`) is never the base's, since the change may sit in the gap. The ns doc points to `pre-existing?`, whose docstring has each condition and why. |
-| `gate/policy_pack/placement_test.clj` | `abridged?`, including code after an ellipsis and an ellipsis in the code; quotes with an elision before closing brackets, line for line and on one line; code after an elision kept; an elision that is not the last, held both line for line and on one line; the whole first line matched before its prefix; a line past the file not moved; `gapped?`. |
-| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting form b elsewhere with its body elided: warns, naming the cited line. Quoting the edited form's own head with its body elided: blocks. Quoting the line the change wrote: blocks. No line, line 0 or past the end, quoting untouched code: blocks. Cited on the line the change wrote, with a prefix that matches only an untouched form below: blocks. The same quoting `(defn ...` or `(defn ...)`: blocks. Quoting with elisions code held unchanged in another form and on one line in the edited form: blocks. Quoting with an elision before its last line an edited form whose gap holds the added line, while an unchanged form holds the quoted lines together: blocks. Cited on add-to-a's added line, quoting form b's `[]` and `2)`, with or without an ellipsis, while form a holds `[]` on the line above: blocks. Cited on that line, quoting the untouched `;; tmp` below it in full: warns, naming line 6. Cited on an added form, quoting from the untouched form above into it: blocks. Cited one line past the file, quoting its untouched last line with an ellipsis: blocks. |
+| `gate/policy_pack/placement.clj` | `elision` (was `trailing-elision`) matches an ellipsis followed by nothing but closing brackets, which `quote-text` and `quote-lines` drop. Code after an ellipsis stays in the quote. `quote-spans` collapses the quote from its lines, each without its elision, so an elision that is not the last does not stay inside it; `collapsed-quote` is removed. New public `abridged?`: the quote has an ellipsis anywhere, the judge's or the code's. `placed-line` matches the quote's first line without its elision near the cited line and, when no near line holds it, that line up to any ellipsis (`ellipsis-onward`). New public `gapped?`: the quote has an elision before its last line. New helpers `near-hits` and `nearest`. |
+| `gate/policy_pack/scope.clj` | `pre-existing?` requires a cited line of the file, the quote held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. For a quote with an ellipsis (`placement/abridged?`), every place must also lie outside the edited forms. `placed` leaves a finding whose line is not one of the file's (by `:line-count`, trailing blank lines included) where it is, and keeps a move off the lines the change edits or touches onto a line outside them only when the whole quote, with no ellipsis, starts there; otherwise the finding keeps its cited line. `outside-change?` also requires that no place the file holds the quote is on an edited line: a finding that quotes the change is about it, wherever it is cited. A quote with an elision before its last line (`placement/gapped?`) is never the base's, since the change may sit in the gap. The ns doc points to `pre-existing?`, whose docstring has each condition and why. |
+| `gate/policy_pack/placement_test.clj` | `abridged?`, including code after an ellipsis and an ellipsis in the code; quotes with an elision before closing brackets, line for line and on one line; code after an elision kept; an elision that is not the last, held both line for line and on one line; the whole first line matched before its prefix; `gapped?`. |
+| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting form b elsewhere with its body elided: warns, naming the cited line. Quoting the edited form's own head with its body elided: blocks. Quoting the line the change wrote: blocks. No line, line 0 or past the end, quoting untouched code: blocks. Cited on the line the change wrote, with a prefix that matches only an untouched form below: blocks. The same quoting `(defn ...` or `(defn ...)`: blocks. Quoting with elisions code held unchanged in another form and on one line in the edited form: blocks. Quoting with an elision before its last line an edited form whose gap holds the added line, while an unchanged form holds the quoted lines together: blocks. Cited on add-to-a's added line, quoting form b's `[]` and `2)`, with or without an ellipsis, while form a holds `[]` on the line above: blocks. Cited on that line, quoting the untouched `;; tmp` below it in full: warns, naming line 6. Cited on an added form, quoting from the untouched form above into it: blocks. Cited on the changed line, quoting form b's head with an elision: blocks. Cited one line past the file, quoting its untouched last line with an ellipsis: blocks. Cited on a trailing blank line, quoting the edited last form: blocks. Cited on untouched form b, quoting the line the change wrote: blocks. Cited in the edited form beside an untouched copy of its quote, with an added copy inside the form: blocks. |
 
 What still blocks is unchanged:
 
@@ -88,10 +88,13 @@ What still blocks is unchanged:
    so an edited form with the change in the gap is not found, and an
    unchanged copy elsewhere could make the finding look like the base's.
    Run 7's quote elides only its last line, so it is still demoted.
-10. A finding cited past the file's last line. Placement no longer moves
+10. A finding cited past the file's last line. `placed` no longer moves
     it onto a near line, so it stays unplaceable; on main it moved onto the
     last line and could be demoted.
-11. Every finding inside an edited form under
+11. A finding cited outside the edited forms whose quote the file holds on
+    an edited line, such as `10)` cited on untouched form b. On main it
+    was demoted by its line alone.
+12. Every finding inside an edited form under
     `[:policy-judge :policy-judge/finding-scope] :edited-forms`.
 
 Placement (`placed-line`) still moves a finding only to a line within two
@@ -112,7 +115,7 @@ match.
 ## Testing Plan
 
 1. `placement_test`, `policy_pack_scope_test` and `policy_pack_test` under
-   babashka: 63 tests, 230 assertions, 0 failures.
+   babashka: 64 tests, 231 assertions, 0 failures.
 2. Mutations, each failing a test. Counts for 1–9, 11 and 13 are from the
    commit that added each check:
    1. Elision only at the end of a line: 5 failures, 2 errors.
@@ -124,24 +127,30 @@ match.
    7. No check that the cited line is a line of the file: 6 failures.
    8. Placement with the strict elision only: 2 failures.
    9. Placement with the ellipsis-cut prefix only: 1 failure.
-   10. No guard on placement moves: 5 failures.
+   10. No guard on placement moves: 3 failures.
    11. Collapsing the quote before dropping its elision: 2 failures.
-   12. An ellipsis in the quote not weakening a move: 2 failures.
+   12. An ellipsis in the quote not weakening a move: 1 failure.
    13. A quote with an elision before its last line counting as the base's:
        1 failure.
    14. `abridged?` only for a trailing elision: 2 failures.
    15. A move off a touched line onto an untouched one kept: 1 failure.
    16. A move kept without the whole quote starting there: 1 failure.
-   17. Placement moving a line past the file: 2 failures.
+   17. No check that the cited line is one of the file's before placing:
+       1 failure.
    18. No move at all: 5 failures, 2 errors.
-   19. A moved quote allowed to run into the change: 1 failure.
-3. Run 7's round-2 file and diff, with the judge's quote: places
+   19. `outside-change?` ignoring the quote: 3 failures.
+3. Bounding the move by the split lines instead of `:line-count` changes no
+   verdict: a finding on a trailing blank line that quotes an edited line
+   now blocks through `outside-change?` whether or not it moves. The bound
+   follows `:line-count` so all three checks read one definition of the
+   file's lines.
+4. Run 7's round-2 file and diff, with the judge's quote: places
    `[[366 368]]`, touched lines `#{319 320 321 322}`, all outside the one
    edited form (lines 208-357): pre-existing.
-4. All 30 gate test namespaces under babashka: 370 tests, 1527 assertions.
+5. All 30 gate test namespaces under babashka: 377 tests, 1564 assertions.
    The 3 failures and 2 errors are in `format_test`, which fails the same
    way on main under babashka.
-5. The commit hook's brick tests.
+6. The commit hook's brick tests.
 
 ## Deployment Plan
 

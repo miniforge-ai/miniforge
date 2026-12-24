@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.scope
   "Scopes LLM-judge findings to the change: a finding on a line the change
-   edits (see `edited-forms`) keeps its rule's enforcement; one elsewhere in
+   edits (see `edited-forms`), or quoting code on one, keeps its rule's
+   enforcement; one elsewhere in
    a touched file predates the change and becomes a non-blocking warning.
    So does one inside an edited form whose quoted code is, everywhere the
    file holds it, on lines the change leaves alone: the base had it there
@@ -59,14 +60,18 @@
 
 (defn- ^{:stratum 0} outside-change?
   "True when judge FINDING has a line of its file that the file's edited
-   lines in SCOPE leave out. A finding in a file SCOPE does not cover, or on
-   no line of the file (none, 0, or past the last), cannot be placed and is
-   not outside."
+   lines in SCOPE leave out, and no place the file holds its quote
+   (`placement/quote-spans`) is on one of them: a finding that quotes the
+   change is about it, wherever it is cited. A finding in a file SCOPE does
+   not cover, or on no line of the file (none, 0, or past the last), cannot
+   be placed and is not outside."
   [scope finding]
-  (let [{:keys [edited line-count]} (get scope (:file finding))
+  (let [{:keys [edited line-count line-texts]} (get scope (:file finding))
         line (:line finding)]
     (boolean (and edited (pos-int? line) (<= line line-count)
-                  (not (contains? edited line))))))
+                  (not (contains? edited line))
+                  (not-any? (partial placement/span-covers? edited)
+                            (some-> line-texts (placement/quote-spans finding)))))))
 
 (defn- ^{:stratum 0} pre-existing?
   "True when judge FINDING is on a line of its file, the file holds the code
@@ -91,24 +96,24 @@
 
 (defn- ^{:stratum 0} placed
   "Judge FINDING moved to the line its quote is on (see
-   `placement/placed-line`); as cited when SCOPE does not cover its file.
-   A move off the lines the change edits or touches onto a line outside
-   them is kept only when the whole quote, with no ellipsis
-   (`placement/abridged?`), starts there and stays clear of the lines it
-   leaves: on a weaker match the finding may be about the change, so it
-   keeps the line the judge cited."
+   `placement/placed-line`); as cited when SCOPE does not cover its file
+   or its line is not one of the file's, so it stays unplaceable. A move
+   off the lines the change edits or touches onto a line outside them is
+   kept only when the whole quote, with no ellipsis (`placement/abridged?`),
+   starts there: on a weaker match the finding may be about the change, so
+   it keeps the line the judge cited."
   [scope {:keys [line] :as finding}]
-  (let [{:keys [line-texts edited touched]} (get scope (:file finding))
-        moved (if line-texts (placement/placed-line line-texts finding) line)
-        left  (set (for [lines [edited touched]
-                         :when (and (contains? lines line) (not (contains? lines moved)))
-                         n lines]
-                     n))
-        clear (for [span (when (seq left) (placement/quote-spans line-texts finding))
-                    :when (and (= moved (first span)) (not (placement/span-covers? left span)))]
-                span)]
+  (let [{:keys [line-texts edited touched line-count]} (get scope (:file finding))
+        moved   (if (and line-texts (pos-int? line) (<= line line-count))
+                  (placement/placed-line line-texts finding)
+                  line)
+        leaves? (or (and (contains? edited line) (not (contains? edited moved)))
+                    (and (contains? touched line) (not (contains? touched moved))))]
     (if (or (= moved line)
-            (and (seq left) (or (placement/abridged? finding) (empty? clear))))
+            (and leaves?
+                 (or (placement/abridged? finding)
+                     (not (contains? (set (map first (placement/quote-spans line-texts finding)))
+                                     moved)))))
       finding
       (assoc finding :line moved))))
 

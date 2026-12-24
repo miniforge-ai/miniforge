@@ -131,9 +131,9 @@
 
 (defn- ^{:stratum 1} near-lines
   "The line numbers of LINES within `citation-drift` of LINE, nearest
-   first; none when LINE is not one of LINES."
+   first; none when LINE is not a positive integer."
   [lines line]
-  (when (and (pos-int? line) (<= line (count lines)))
+  (when (pos-int? line)
     (filter #(<= 1 % (count lines)) (map (partial + line) citation-drift))))
 
 (defn- ^{:stratum 1} quote-lines
@@ -178,8 +178,7 @@
    that holds the first line of its quote (:current) without its `elision`,
    or, when no near line does, holds that line up to any ellipsis
    (`ellipsis-onward`). Its cited :line when that line holds the quote, when
-   no near line or two equally near lines do, when that line is not one of
-   LINES, or when it has no quote."
+   no near line or two equally near lines do, or when it has no quote."
   [lines {:keys [line current]}]
   (let [near  (near-lines lines line)
         whole (near-hits lines near (quote-text elision current))]

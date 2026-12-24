@@ -233,6 +233,8 @@
   (testing "cited on the added line, quoting form b, whose first line form a holds"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "[]\n  2)"}))))
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 5 :current "[] ...\n  2)"})))))
+  (testing "cited on the changed line, quoting untouched form b's head with an elision"
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 6 :current "(defn b ...)"})))))
   (testing "cited on an added form, quoting from the untouched form above it into the added one"
     (let [content (str base-content "\n(defn c\n  []\n  3)\n")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 12 :current "  2)\n\n(defn c"}))))))
@@ -241,10 +243,23 @@
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) (str path ":6"))))))
 
+(deftest ^{:stratum 2} a-finding-quoting-the-change-is-not-outside-it-test
+  (testing "cited on untouched form b, quoting the line the change wrote"
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 10 :current "  10)"})))))
+  (testing "cited in the edited form, nearest an untouched copy of its quote above it, with an added copy inside"
+    (let [base "(ns demo.core)\n\n(def k 1)\n(defn a\n  []\n  1)\n"]
+      (is (not (:passed? (check (base-worktree base) {:content (str/replace base "  []\n" "  []\n  (def k 1)\n")}
+                                {:line 4 :current "(def k 1)"})))))))
+
 (deftest ^{:stratum 2} a-finding-past-the-last-line-is-not-moved-onto-it-test
   (let [form "\n(defn c\n  []\n  (try (f) (catch Exception e (g e))))\n"]
     (is (not (:passed? (check (base-worktree (str base-content form)) {:content (str edit-a form)}
                               {:line 15 :current "(catch Exception e ...))"}))))))
+
+(deftest ^{:stratum 2} a-finding-on-a-trailing-blank-line-moves-onto-the-code-it-quotes-test
+  (let [base "(ns demo.core)\n\n(defn a\n  []\n  1)\n\n\n"]
+    (is (not (:passed? (check (base-worktree base) {:content (str/replace base "  1)" "  10)")}
+                              {:line 7 :current "  10)"}))))))
 
 (deftest ^{:stratum 2} a-finding-cited-away-from-its-quote-is-the-base's-when-both-are-untouched-test
   (testing "cited on an untouched line of the edited form, quoting form b, its body elided"
