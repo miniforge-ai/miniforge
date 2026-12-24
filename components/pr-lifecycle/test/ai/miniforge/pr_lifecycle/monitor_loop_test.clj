@@ -42,8 +42,6 @@
       (is (= :time-budget-exhausted (:stop-reason result))))))
 
 ;; ---------------------------------------------------------------------------
-;; Loop lifecycle event emission tests
-;; ---------------------------------------------------------------------------
 ;; A minimal fake PR info that satisfies run-cycle's expectations.
 (def ^{:stratum 0} ^:private fake-pr
   {:pr/number  99
@@ -154,6 +152,66 @@
           (is (= :untrusted (get categories 1)))
           (is (= 1 (get-in result [:classified-stats :untrusted]))))))))
 
+;; ---------------------------------------------------------------------------
+;; :pr-numbers filtering
+(deftest ^{:stratum 1} pr-numbers-filter-test
+  (testing "when :pr-numbers is set, only PRs in the set receive a cycle"
+    (let [mk-pr    (fn [n] {:pr/number n
+                            :pr/url (str "https://github.com/example/repo/pull/" n)
+                            :pr/title (str "PR " n)
+                            :pr/branch (str "feat/" n)
+                            :pr/sha "abc123"
+                            :pr/updated-at "2026-01-01T00:00:00Z"})
+          pr-10    (mk-pr 10)
+          pr-20    (mk-pr 20)
+          pr-30    (mk-pr 30)
+          cycled   (atom [])
+          poll-fn  (let [calls (atom 0)]
+                     (fn [_ _]
+                       (if (zero? @calls)
+                         (do (swap! calls inc)
+                             (ok {:prs [pr-10 pr-20 pr-30]}))
+                         (ok {:prs []}))))
+          monitor  (make-test-monitor {:pr-numbers #{10 30}})]
+      (with-redefs [poller/poll-open-prs            poll-fn
+                    poller/poll-pr-for-new-comments (fn [_ pr-number _ _]
+                                                      (swap! cycled conj pr-number)
+                                                      (ok {:new-comments []
+                                                           :watermarks {}}))
+                    poller/save-watermarks!         (constantly nil)]
+        (sut/run-monitor-loop monitor "bot"))
+      (is (= [10 30] (sort @cycled))
+          "only PRs #10 and #30 should receive cycles; #20 must be filtered"))))
+
+(deftest ^{:stratum 1} no-pr-numbers-watches-all-test
+  (testing "when :pr-numbers is absent, all polled PRs receive cycles"
+    (let [mk-pr   (fn [n] {:pr/number n
+                            :pr/url (str "https://github.com/example/repo/pull/" n)
+                            :pr/title (str "PR " n)
+                            :pr/branch (str "feat/" n)
+                            :pr/sha "abc123"
+                            :pr/updated-at "2026-01-01T00:00:00Z"})
+          pr-10   (mk-pr 10)
+          pr-20   (mk-pr 20)
+          cycled  (atom [])
+          poll-fn (let [calls (atom 0)]
+                    (fn [_ _]
+                      (if (zero? @calls)
+                        (do (swap! calls inc)
+                            (ok {:prs [pr-10 pr-20]}))
+                        (ok {:prs []}))))
+          ;; make-test-monitor with no :pr-numbers key — backward-compat default
+          monitor (make-test-monitor)]
+      (with-redefs [poller/poll-open-prs            poll-fn
+                    poller/poll-pr-for-new-comments (fn [_ pr-number _ _]
+                                                      (swap! cycled conj pr-number)
+                                                      (ok {:new-comments []
+                                                           :watermarks {}}))
+                    poller/save-watermarks!         (constantly nil)]
+        (sut/run-monitor-loop monitor "bot"))
+      (is (= [10 20] (sort @cycled))
+          "both PRs should receive cycles when :pr-numbers is absent"))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn- ^{:stratum 2} run-with-stubs
@@ -164,6 +222,29 @@
                 poller/poll-pr-for-new-comments  no-new-comments
                 poller/save-watermarks!          (constantly nil)]
     (sut/run-monitor-loop monitor "bot")))
+
+(deftest ^{:stratum 2} pr-numbers-no-match-stops-test
+  (testing "when :pr-numbers set has no match in open PRs, loop stops with :no-open-prs"
+    (let [pr-99   {:pr/number 99
+                   :pr/url "https://github.com/example/repo/pull/99"
+                   :pr/title "PR 99"
+                   :pr/branch "feat/99"
+                   :pr/sha "def456"
+                   :pr/updated-at "2026-01-01T00:00:00Z"}
+          bus     (events/create-event-bus)
+          monitor (make-test-monitor {:event-bus bus :pr-numbers #{42}})]
+      (with-redefs [poller/poll-open-prs            (fn [_ _] (ok {:prs [pr-99]}))
+                    poller/poll-pr-for-new-comments no-new-comments
+                    poller/save-watermarks!         (constantly nil)]
+        (sut/run-monitor-loop monitor "bot"))
+      (is (= :no-open-prs (:stop-reason @monitor))
+          "stop-reason must be :no-open-prs when no polled PR matches :pr-numbers")
+      (let [stopped-events (filter #(= :pr-monitor/loop-stopped (:event/type %))
+                                   (:events @bus))]
+        (is (= 1 (count stopped-events))
+            "exactly one loop-stopped event")
+        (is (= :no-open-prs (:stop/reason (first stopped-events)))
+            "loop-stopped event carries :no-open-prs reason")))))
 
 ;------------------------------------------------------------------------------ Layer 3
 

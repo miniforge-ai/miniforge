@@ -275,7 +275,19 @@
 
 (defn- ^{:stratum 5} step-monitor-loop!
   "Poll open PRs once and run a cycle for each. Returns true when the
-   loop should poll again."
+   loop should poll again.
+
+   When the monitor config carries a :pr-numbers set (positive integers),
+   only PRs whose :pr/number is in the set receive a cycle. The filter is
+   applied after a successful poll — the loop continues to watch only the
+   intersection of open PRs and the requested set.
+
+   When :pr-numbers is present but none of the polled PRs match, the loop
+   treats the result as having no open tracked PRs and stops via
+   stop-when-no-open-prs! with reason :no-open-prs.
+
+   When :pr-numbers is absent (nil), every open PR by the author receives
+   a cycle — the backward-compatible default for the CLI monitor command."
   [monitor author]
   (let [{:keys [poll-interval-ms logger worktree-path]} (:config @monitor)]
     (when (:running? @monitor)
@@ -288,17 +300,23 @@
           (stop-when-no-open-prs! monitor logger)
 
           :else
-          ;; Count PRs actually processed, short-circuiting if the loop is
-          ;; stopped mid-iteration, so :prs-polled reflects work done rather
-          ;; than the open-PR count returned by the poller.
-          (let [prs       (:prs (:data pr-result))
-                processed (reduce (fn [n pr]
-                                    (if (:running? @monitor)
-                                      (do (run-pr-cycle! monitor logger pr) (inc n))
-                                      (reduced n)))
-                                  0 prs)]
-            (finalize-loop-iteration! monitor processed)
-            (continue-loop! monitor poll-interval-ms)))))))
+          (let [all-prs    (:prs (:data pr-result))
+                pr-numbers (get (:config @monitor) :pr-numbers)
+                prs        (if pr-numbers
+                             (filterv #(contains? pr-numbers (:pr/number %)) all-prs)
+                             all-prs)]
+            (if (empty? prs)
+              (stop-when-no-open-prs! monitor logger)
+              ;; Count PRs actually processed, short-circuiting if the loop is
+              ;; stopped mid-iteration, so :prs-polled reflects work done rather
+              ;; than the open-PR count returned by the poller.
+              (let [processed (reduce (fn [n pr]
+                                        (if (:running? @monitor)
+                                          (do (run-pr-cycle! monitor logger pr) (inc n))
+                                          (reduced n)))
+                                      0 prs)]
+                (finalize-loop-iteration! monitor processed)
+                (continue-loop! monitor poll-interval-ms)))))))))
 
 ;------------------------------------------------------------------------------ Layer 6
 
