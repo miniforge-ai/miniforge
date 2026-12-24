@@ -136,6 +136,13 @@
           (forge-loose! dir commit commit-type-name (text-bytes text))
           (is (= text (str (git! dir "cat-file" commit-type-name commit) "\n")))
           (is (nil? (fix-head/commit-files dir env base commit)))
+          (finally (fs/delete-tree dir)))))
+    (testing "the fix blob's object stored under a tree header with its bytes unchanged: they hash to its id as a blob, git reports a tree, and commit-files refuses the commit"
+      (let [{:keys [dir base fix-blob commit]} (fix-on-base! "fixed\n")]
+        (try
+          (forge-loose! dir fix-blob git-object/tree-type-name (text-bytes "fixed\n"))
+          (is (= git-object/tree-type-name (git! dir "cat-file" "-t" fix-blob)))
+          (is (nil? (fix-head/commit-files dir env base commit)))
           (finally (fs/delete-tree dir)))))))
 
 (deftest ^{:stratum 0} an-added-file-s-base-forged-after-commit-files-test

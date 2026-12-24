@@ -78,13 +78,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} read-object
-  "The content of object `oid` when its bytes, as an object of `type`,
-   hash to `oid`, read with `batch-output`. Nil otherwise, or when git
-   fails."
+  "The content of object `oid` when git reports it stored as an object of
+   `type` and its bytes, as one, hash to `oid`, read with `batch-output`.
+   Nil otherwise, or when git fails."
   [worktree-path git-env oid type]
   (when-let [algorithm (git-object/id-algorithm oid)]
     (let [{:keys [exit out]} (batch-output worktree-path git-env oid)
-          content            (when (= 0 exit) (:content (git-object/batch-record out)))]
+          record             (when (= 0 exit) (git-object/batch-record out))
+          content            (when (= type (:type record)) (:content record))]
       (when (and content (= oid (git-object/object-id algorithm type content)))
         content))))
 
