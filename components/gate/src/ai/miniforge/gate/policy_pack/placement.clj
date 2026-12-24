@@ -45,6 +45,14 @@
    judge kept code after the ellipsis."
   #"\s*(\.\.\.|…).*")
 
+(defn- ^{:stratum 0} nearest
+  "The first of HITS, line numbers nearest LINE first, unless the next is
+   as near; nil when there are none."
+  [line hits]
+  (let [gaps (map #(abs (- % line)) hits)]
+    (when (and (seq hits) (not= (first gaps) (second gaps)))
+      (first hits))))
+
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
   [lines text n]
@@ -122,12 +130,6 @@
        (map #(str/trim (str/replace % elision "")))
        (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
 
-(defn- ^{:stratum 1} collapsed-quote
-  "QUOTE on one line: its whitespace collapsed (`collapsed`) and its
-   `elision` dropped; nil when nothing is left."
-  [quote]
-  (-> (collapsed quote) (str/replace elision "") collapsed not-empty))
-
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
    quote's lines as `quote-lines` reads them, line for line."
@@ -146,8 +148,8 @@
 
 (defn- ^{:stratum 1} joined-spans
   "[first last] for each place the `joined` text of NUMBERED (from
-   `collapsed-lines`) holds TEXT, a quote on one line as `collapsed-quote`
-   gives it: the lines the place starts and ends on."
+   `collapsed-lines`) holds TEXT, a quote on one line as `quote-spans`
+   collapses it: the lines the place starts and ends on."
   [numbered text]
   (let [starts      (line-starts numbered)
         last-offset (dec (count text))]
@@ -161,16 +163,20 @@
    is about: the nearest line within `citation-drift` of its cited :line
    that holds the first line of its quote (:current) without its `elision`,
    or, when no near line does, holds that line up to any ellipsis
-   (`ellipsis-onward`). Its cited :line when that line holds the quote, when
-   no near line or two equally near lines do, or when it has no quote."
-  [lines {:keys [line current]}]
-  (let [near (near-lines lines line)
-        hits (some #(not-empty (near-hits lines near (quote-text % current)))
-                   [elision ellipsis-onward])
-        gaps (map #(abs (- % line)) hits)]
-    (if (and (seq hits) (not= (first gaps) (second gaps)))
-      (first hits)
-      line)))
+   (`ellipsis-onward`). A match on that prefix alone is weaker than the
+   cited line, so it does not move a finding off EDITED, the lines of the
+   forms the change edits, onto a line outside them. Its cited :line when
+   that line holds the quote, when no near line or two equally near lines
+   do, or when it has no quote."
+  [lines {:keys [line current]} edited]
+  (let [near   (near-lines lines line)
+        whole  (near-hits lines near (quote-text elision current))
+        prefix (when (empty? whole)
+                 (nearest line (near-hits lines near (quote-text ellipsis-onward current))))]
+    (cond
+      (seq whole) (or (nearest line whole) line)
+      (and prefix (or (contains? edited prefix) (not (contains? edited line)))) prefix
+      :else line)))
 
 (defn ^{:stratum 2} quote-spans
   "[first last] for each place in LINES (a file's content split into lines)
@@ -178,15 +184,19 @@
    file the quote can be about. A place is a run of consecutive lines that
    holds the quote line for line (`line-runs`), or lines that hold it once
    whitespace is collapsed (`joined-spans`), since a judge may quote a form
-   that spans lines on one line. None when it has no quote or nothing holds
-   it."
+   that spans lines on one line. The collapsed quote is its lines, each
+   without its `elision`, joined: an elision that is not the quote's last
+   would otherwise stay inside it. None when it has no quote or nothing
+   holds it."
   [lines {:keys [current]}]
-  (->> (concat (some->> (quote-lines current) (line-runs lines))
-               (some->> (collapsed-quote current) (joined-spans (collapsed-lines lines))))
-       distinct
-       sort))
+  (let [quoted (quote-lines current)]
+    (->> (concat (some->> quoted (line-runs lines))
+                 (some->> quoted (str/join " ") collapsed not-empty
+                          (joined-spans (collapsed-lines lines))))
+         distinct
+         sort)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (placed-line ["(def a 1)" "" "(def b 2)"] {:line 2 :current "(def a 1)"})
+  (placed-line ["(def a 1)" "" "(def b 2)"] {:line 2 :current "(def a 1)"} #{})
   :leave-this-here)

@@ -41,16 +41,25 @@
 
 (deftest ^{:stratum 0} a-quote's-whole-first-line-is-matched-before-its-prefix-test
   (let [file ["(def s (str \"a...\" x))" "(def t (str \"a\" y))"]]
-    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"}))
+    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"} #{}))
         "the file holds a literal ellipsis on the line before the cited one")))
+
+(deftest ^{:stratum 0} a-prefix-match-does-not-move-a-finding-off-the-edited-forms-test
+  (let [file    ["(def a 1)" "  :x" "  :y"]
+        finding {:line 3 :current "(def ... 9)"}]
+    (is (= 1 (placement/placed-line file finding #{})) "no form edited")
+    (is (= 1 (placement/placed-line file finding #{1 2 3})) "within the edited form")
+    (is (= 3 (placement/placed-line file finding #{2 3})) "off the edited lines")
+    (is (= 1 (placement/placed-line file {:line 3 :current "(def a 1)"} #{2 3}))
+        "the whole first line still moves it")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} placed
   "The line `placement/placed-line` places a finding at LINE quoting
-   CURRENT on in `lines`."
+   CURRENT on in `lines`, where the change edits no form."
   [line current]
-  (placement/placed-line lines {:line line :current current}))
+  (placement/placed-line lines {:line line :current current} #{}))
 
 (deftest ^{:stratum 1} quote-spans-are-every-run-holding-the-quote-test
   (testing "one line, held twice"
@@ -66,6 +75,10 @@
   (testing "an elision followed only by closing brackets is dropped with them"
     (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3)\n(def d ...)"})))
     (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3) (def d …)"}))))
+  (testing "an elision that is not the quote's last, held both line for line and on one line"
+    (is (= [[1 2] [4 4]]
+           (placement/quote-spans ["(try (f)" "(catch Exception e" "  nil))" "(try (f) (catch Exception e" "  2))"]
+                                  {:current "(try (f) ...\n(catch Exception e ...))"}))))
   (testing "nothing held, or nothing quoted"
     (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))

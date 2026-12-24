@@ -94,9 +94,10 @@
   "Judge FINDING moved to the line its quote is on (see
    `placement/placed-line`); as cited when SCOPE does not cover its file."
   [scope finding]
-  (if-let [line-texts (get-in scope [(:file finding) :line-texts])]
-    (assoc finding :line (placement/placed-line line-texts finding))
-    finding))
+  (let [{:keys [line-texts edited]} (get scope (:file finding))]
+    (if line-texts
+      (assoc finding :line (placement/placed-line line-texts finding edited))
+      finding)))
 
 (defn- ^{:stratum 0} file-scope
   "{:edited lines :touched lines :line-count n :line-texts texts} for
