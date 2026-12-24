@@ -88,9 +88,11 @@
      :verify/tests-passed?]}; :exit-code is the value at
      [:execution/phase-results :verify :result :metrics :exit-code]. An
      input whose source is absent is left out, so a predicate on it fails.
-     The predicate-function registry comes from the execution context
-     under :dag/predicate-fns; with none, every :custom-fn predicate
-     fails as unknown. A failed predicate makes the task a dag/err with
+     The predicate-function registry is the run option
+     :dag/predicate-fns, read from [:execution/opts :dag/predicate-fns]
+     of the context the DAG task runs with (create-context keeps run
+     options there, as it does :repo-path); with none, every :custom-fn
+     predicate fails as unknown. A failed predicate makes the task a dag/err with
      code :success-predicate-failed although the sub-workflow succeeded.
 
   5. Evidence. The evaluation record goes on the task's result data under
@@ -138,6 +140,7 @@
   "A plan task's :task/capabilities reaches the DAG task that plan-task->dag-task builds"
   "A workflow DAG task with no :cap/success-predicate gets the same result it gets on main"
   "Verify's stored result holds :exit-code in its :metrics: 0 after a test run that passed, and the process's exit code after one that failed"
+  "A :custom-fn predicate passes when its function is supplied in the runner options under :dag/predicate-fns and the context is built by create-context"
   "A wiring test builds the sub-workflow result with process-phase-result from implement and verify phase results of the shapes those phases store, and :artifact-exists {:artifact-type :code}, :file-changed on a path implement wrote, :exit-code {:expected 0} and :test-passed {:suite :verify} each pass on it"]
 
  :spec/priority
