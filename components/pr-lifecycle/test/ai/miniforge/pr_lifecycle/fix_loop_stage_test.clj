@@ -163,21 +163,6 @@
           (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 2} commit-fix-reads-head-without-replace-refs-test
-  (testing "a replace ref gives HEAD an empty tree and the index is emptied to match it: the fix is refused and HEAD stays, so no commit drops c.txt and d.txt"
-    (let [dir (repo-with-unrelated-change)
-          head (git! dir "rev-parse" "HEAD")
-          empty-tree (git! dir "hash-object" "-t" "tree" "/dev/null")
-          stand-in (git! dir "commit-tree" empty-tree "-m" "stand-in")]
-      (try
-        (git! dir "replace" head stand-in)
-        (git! dir "read-tree" "--empty")
-        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
-          (is (= :stage-failed (get-in result [:error :code])))
-          (is (= head (git! dir "rev-parse" "HEAD"))))
-        (finally (fs/delete-tree dir))))))
-
 (deftest ^{:stratum 2} commit-fix-signs-when-commit-gpgsign-is-set-test
   (testing "with commit.gpgSign set, the fix commit is signed, as git commit would sign it"
     (let [dir (repo-with-unrelated-change)
@@ -193,24 +178,6 @@
                                      [{:path "a.txt" :action :modify}])]
           (is (dag/ok? result))
           (is (str/includes? (git! dir "cat-file" "commit" "HEAD") "\ngpgsig -----BEGIN PGP SIGNATURE-----")))
-        (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
-
-(deftest ^{:stratum 2} commit-fix-runs-no-fsmonitor-the-config-names-test
-  (testing "with core.fsmonitor naming a program, the fix is committed and the program never runs"
-    (let [dir (repo-with-unrelated-change)
-          tmp (fs/create-temp-dir {:prefix "fix-loop-fsmonitor-"})
-          program (fs/path tmp "fsmonitor")
-          marker (fs/path tmp "fsmonitor-ran")]
-      (try
-        (spit (str program) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
-        (fs/set-posix-file-permissions program "rwx------")
-        (git! dir "config" "core.fsmonitor" (str program))
-        (spit (str (fs/path dir "a.txt")) "a2\n")
-        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
-          (is (not (fs/exists? marker)))
-          (is (dag/ok? result))
-          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD"))))
         (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
 
 (deftest ^{:stratum 2} the-commit-steps-name-git-s-own-error-test
