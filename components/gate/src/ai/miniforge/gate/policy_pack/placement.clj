@@ -64,8 +64,10 @@
   "A string literal, a character literal or a line comment in a quote,
    whichever starts first: a string runs to the next double quote no
    backslash escapes, a backslash outside one starts a character literal,
-   so `\\\"` opens no string, and a semicolon outside one starts a comment."
-  #"\"(?:[^\"\\]|\\.)*\"|\\.|;[^\n]*")
+   so `\\\"` opens no string, and a semicolon outside one starts a comment.
+   A backslash before an ellipsis starts none: the ellipsis stays in the
+   code, where `string-elided?` finds it."
+  #"\"(?:[^\"\\]|\\.)*\"|\\(?!\.\.\.|…).|;[^\n]*")
 
 (def ^{:stratum 0} ^:private delimiter
   "A bracket, brace or parenthesis. Outside a quote's strings it may open

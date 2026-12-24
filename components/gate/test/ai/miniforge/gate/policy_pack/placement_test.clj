@@ -172,6 +172,10 @@
         "in Clojure source: on to the end of the top-level form")
     (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\\" ... \"done\""}))
         "a character literal for a double quote opens no string, so the ellipsis is outside one")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\... \"done\""}))
+        "a backslash before an ellipsis leaves the ellipsis outside the strings")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\… \"done\""}))
+        "the same, with an ellipsis character")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
         "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"
