@@ -25,6 +25,12 @@ now share one parser. This is the second of the two tasks in
 `work/ls-remote-exact-ref.spec.edn`, which this PR files under
 `work/done/`.
 
+## Motivation
+
+The push probe decides whether a release still owes a push. Reading a
+decoy's sha there can report a crashed push as done, so the PR is opened,
+or the release reported complete, for a branch that was never pushed.
+
 ## Changes in Detail
 
 1. `sandbox/remote-branch-sha!` reads the sha with `dag/ls-remote-sha`.
@@ -62,5 +68,15 @@ None. Library change; it takes effect on the next run.
 
 ## Related Issues/PRs
 
-1. Issue #3052.
-2. #3294, which added the shared parser.
+1. Issue [#3052](https://github.com/miniforge-ai/miniforge/issues/3052).
+2. [#3294](https://github.com/miniforge-ai/miniforge/pull/3294), which added
+   the shared parser.
+
+## Checklist
+
+- [x] Both release-executor readers use `dag/ls-remote-sha`.
+- [x] The private copy in `git.clj` is deleted; no reader keeps its own
+      parse.
+- [x] Restoring the first-token parse fails the new sandbox test.
+- [x] No test deleted; main's `sandbox_test.clj` is kept.
+- [x] `sandbox-test` and `git-test` pass.
