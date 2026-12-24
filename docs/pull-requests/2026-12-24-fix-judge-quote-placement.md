@@ -32,7 +32,9 @@ its quote, its cited line is untouched, and every place the file holds the
 quote is untouched: whichever of the two the finding is about, the base had
 it. A quote cut short at its end runs on to the end of its top-level form,
 as #3289 does for a quote read as parts, and one whose start is left out
-runs back to the start of its form. A quote with code left out between
+runs back to the start of its form. When what the quote holds already ends
+or starts the form, the code left out lies past it, so the place runs on to
+the file's last line or back to its first. A quote with code left out between
 its lines is also read as parts, so a place with lines between them counts
 too.
 
@@ -57,10 +59,10 @@ are untouched, and it is a warning.
 
 | File | Change |
 |------|--------|
-| `gate/policy_pack/placement.clj` | `quote-spans` collapses the quote from its lines as `quote-lines` reads them, each without its trailing elision, so an elision on a line before the last does not stay inside it; `collapsed-quote` is removed. A quote `cut-short?` at its end has each place widened to the end of its top-level form (`widened`, from #3289), and a quote `cut-front?`, its first line starting with an ellipsis, back to the form's start (`opened-earlier`). The file is read as forms only when a place is widened. A `gapped?` quote, with a trailing elision on a line before its last, is also matched as parts (`quote-parts`), and those places are widened too. #3289's split pattern `elision` is renamed `ellipsis`, beside `trailing-elision`. New public `abridged?`: the quote has an ellipsis anywhere, the judge's or the code's. `placed-line` matches the quote's first line without its trailing elision near the cited line and, when no near line holds it, that line up to any ellipsis (`ellipsis-onward`), as in `(catch Exception e ...))`. `quote-text` takes the pattern to cut. New helpers `near-hits` and `nearest`. |
+| `gate/policy_pack/placement.clj` | `quote-spans` collapses the quote from its lines as `quote-lines` reads them, each without its trailing elision, so an elision on a line before the last does not stay inside it; `collapsed-quote` is removed. A quote `cut-short?` at its end has each place run on to the end of its top-level form (`run-on`), or to the file's last line when the place already ends the form; a quote `cut-front?`, its first line starting with an ellipsis, runs back to the form's start (`run-back`), or to line 1 when the place already starts it. `quote-parts` keeps the parts of a quote that starts with an ellipsis, since `run-back` takes in the start it left out; on main it returned none. The file is read as forms only when a place is widened. A `gapped?` quote, with a trailing elision on a line before its last, is also matched as parts (`quote-parts`), and those places are widened too. #3289's split pattern `elision` is renamed `ellipsis`, beside `trailing-elision`. New public `abridged?`: the quote has an ellipsis anywhere, the judge's or the code's. `placed-line` matches the quote's first line without its trailing elision near the cited line and, when no near line holds it, that line up to any ellipsis (`ellipsis-onward`), as in `(catch Exception e ...))`. `quote-text` takes the pattern to cut. New helpers `near-hits` and `nearest`. |
 | `gate/policy_pack/scope.clj` | `pre-existing?` requires a cited line of the file, the quote held somewhere, the cited line untouched, and every place the quote is held untouched, instead of the cited line lying inside one of those places. `placed` leaves a finding whose line is not one of the file's (by `:line-count`, trailing blank lines included) where it is, and keeps a move off the lines the change edits or touches onto a line outside them only when the whole quote, with no ellipsis, starts there; otherwise the finding keeps its cited line. `outside-change?` also requires that no place the file holds the quote is on an edited line: a finding that quotes the change is about it, wherever it is cited. The ns doc points to `pre-existing?` and `placed`, whose docstrings have each condition and why. |
-| `gate/policy_pack/placement_test.clj` | `abridged?`, including code after an ellipsis and an ellipsis in the code; an ellipsis before closing brackets, line for line and on one line; a trailing elision on a line before the last, held line for line, on one line and as parts; a gapped quote also matching the place with a line between its parts; a quote held as written but cut short, widened to the end of its form; a quote whose start is left out, widened back to the start of its form or of the file; an exact match or no match reading no forms; the whole first line matched before its prefix. The check that code after an elision matches nothing is removed: #3289 reads such a quote as parts. |
-| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting form b elsewhere with its body elided: warns, naming the cited line. Quoting the edited form's own head with its body elided: blocks. Quoting the line the change wrote: blocks. No line, line 0 or past the end, quoting untouched code: blocks. Cited on the line the change wrote, with a prefix that matches only an untouched form below: blocks. The same quoting `(defn ...` or `(defn ...)`: blocks. Quoting with elisions code held unchanged in another form and on one line in the edited form: blocks. Quoting with an elision before its last line an edited form whose gap holds the added line, while an unchanged form holds the quoted lines together, with the last line ending in `...))`, in nothing, or in `...`: blocks. The same quote where every place is untouched and the change is earlier in the form: warns. Cited on an untouched line of add-to-a, quoting `;; tmp` and `1)` with its start left out: blocks. Cited on add-to-a's added line, quoting form b's `[]` and `2)`, with or without an ellipsis, while form a holds `[]` on the line above: blocks. Cited on that line, quoting the untouched `;; tmp` below it in full: warns, naming line 6. Cited on an added form, quoting from the untouched form above into it: blocks. Cited on the changed line, quoting form b's head with an elision: blocks. Cited one line past the file, quoting its untouched last line with an ellipsis: blocks. Cited on a trailing blank line, quoting the edited last form: blocks. Cited on untouched form b, quoting the line the change wrote: blocks. Cited in the edited form beside an untouched copy of its quote, with an added copy inside the form: blocks. |
+| `gate/policy_pack/placement_test.clj` | `abridged?`, including code after an ellipsis and an ellipsis in the code; an ellipsis before closing brackets, line for line and on one line; a trailing elision on a line before the last, held line for line, on one line and as parts; a gapped quote also matching the place with a line between its parts; a quote held as written but cut short, widened to the end of its form; a quote whose start is left out, back to the start of its form, or of the file when it already starts the form or no forms are known; a quote cut short after its form's last line, held as written or read as parts, on to the file's last line; a quote starting with an ellipsis on one line, read as parts and back to line 1 (on main: no place); an exact match or no match reading no forms; the whole first line matched before its prefix. The check that code after an elision matches nothing is removed: #3289 reads such a quote as parts. |
+| `gate/policy_pack_scope_test.clj` | Cited on an untouched line of the edited form, quoting form b elsewhere with its body elided: warns, naming the cited line. Quoting the edited form's own head with its body elided: blocks. Quoting the line the change wrote: blocks. No line, line 0 or past the end, quoting untouched code: blocks. Cited on the line the change wrote, with a prefix that matches only an untouched form below: blocks. The same quoting `(defn ...` or `(defn ...)`: blocks. Quoting with elisions code held unchanged in another form and on one line in the edited form: blocks. Quoting with an elision before its last line an edited form whose gap holds the added line, while an unchanged form holds the quoted lines together, with the last line ending in `...))`, in nothing, or in `...`: blocks. The same quote where every place is untouched and the change is earlier in the form: warns. Cited on an untouched line of add-to-a, quoting `;; tmp` and `1)` with its start left out: blocks. The same, quoting untouched form b with its start left out: blocks. The gap case with its start left out too: blocks. Cited on add-to-a's added line, quoting form b's `[]` and `2)`, with or without an ellipsis, while form a holds `[]` on the line above: blocks. Cited on that line, quoting the untouched `;; tmp` below it in full: warns, naming line 6. Cited on an added form, quoting from the untouched form above into it: blocks. Cited on the changed line, quoting form b's head with an elision: blocks. Cited one line past the file, quoting its untouched last line with an ellipsis: blocks. Cited on a trailing blank line, quoting the edited last form: blocks. Cited on untouched form b, quoting the line the change wrote: blocks. Cited in the edited form beside an untouched copy of its quote, with an added copy inside the form: blocks. |
 
 What blocks after this change:
 
@@ -74,11 +76,13 @@ What blocks after this change:
    the top-level form holding it has a touched line: the code it left out
    may be the change. On main, a quote ending in a bare `...` that matched
    an edited form's untouched head was demoted; it now blocks.
-6. A finding whose quote starts with a bare `...` line, when the start
-   of the top-level form holding it has a touched line. Without its first
-   line the quote matched only the untouched lines after it, and the
-   cited-line check that kept such a finding blocking on main is relaxed
-   here.
+6. A finding whose quote starts with an ellipsis, when the code before
+   what it holds has a touched line: back to the start of the top-level
+   form, or to line 1 when the quote holds the form's first line. Without
+   its first line the quote matched only the untouched lines after it, and
+   the cited-line check that kept such a finding blocking on main is
+   relaxed here. A quote that also leaves code out between its lines is
+   matched as parts too.
 7. A finding cited beside an edited form whose quote keeps code after an
    ellipsis, such as `(defn a ... 10)` cited on the blank line above
    `(defn a`. Placement now moves it onto the form, where it blocks. On
@@ -134,12 +138,12 @@ out inside the place, so a change there still blocks.
 ## Testing Plan
 
 1. `placement_test`, `policy_pack_scope_test` and `policy_pack_test` under
-   babashka: 63 tests, 251 assertions, 0 failures.
-2. Mutations of the merged code, each failing a test:
-   1. A trailing elision cutting everything after an ellipsis: 7 failures,
+   babashka: 63 tests, 256 assertions, 0 failures.
+2. Mutations of the final code, each failing a test:
+   1. A trailing elision cutting everything after an ellipsis: 8 failures,
       1 error.
    2. No cited-line check: 3 failures.
-   3. No check that the quote is held: 10 failures, 8 errors.
+   3. No check that the quote is held: 9 failures, 8 errors.
    4. The old rule (cited line inside a place): 1 failure, 2 errors.
    5. No check that the cited line is a line of the file: 4 failures.
    6. Placement with the trailing elision only: 2 failures.
@@ -154,10 +158,14 @@ out inside the place, so a change there still blocks.
        1 failure.
    15. No move at all: 4 failures, 2 errors.
    16. `outside-change?` ignoring the quote: 3 failures.
-   17. A gapped quote not matched as parts: 4 failures.
-   18. A cut-short quote not widened: 2 failures.
-   19. A quote with its start left out not widened: 3 failures.
+   17. A gapped quote not matched as parts: 6 failures.
+   18. A cut-short quote not run on: 4 failures.
+   19. A quote with its start left out not run back: 7 failures.
    20. The file read as forms on every call: 1 failure.
+   21. `run-back` stopping at the form's own start: 3 failures.
+   22. `run-on` stopping at the form's own end: 2 failures.
+   23. No parts for a quote that starts with an ellipsis: 3 failures.
+   24. A quote read as parts and cut short only widened: 1 failure.
    Before the merge, a bracket-tolerant `elision` pattern was dropped from
    each quote line. On the merged code, matching it only at a bare trailing
    ellipsis failed no test: placement's cut at any ellipsis and #3289's
@@ -171,7 +179,7 @@ out inside the place, so a change there still blocks.
    `[[366 394]]`, the quote's lines through the end of the untouched
    `resume-workflow-from-spec!`, touched lines `#{319 320 321 322}`, all
    outside the one edited form (lines 208-357): pre-existing.
-5. All 30 gate test namespaces under babashka: 376 tests, 1584 assertions.
+5. All 30 gate test namespaces under babashka: 376 tests, 1589 assertions.
    The 3 failures and 2 errors are in `format_test`, which fails the same
    way on main under babashka.
 6. The commit hook's brick tests.

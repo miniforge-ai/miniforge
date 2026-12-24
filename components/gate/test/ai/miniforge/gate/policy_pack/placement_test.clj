@@ -114,8 +114,15 @@
         "held as written but cut short at its end: on to the end of the top-level form")
     (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "...\n    (m y)))"}))
         "its start left out on a line of its own: back to the start of the top-level form")
-    (is (= [[1 4]] (placement/quote-spans form-lines {:file prose-file :current "...\n    (m y)))"}))
-        "back to the first line of a file not read as forms"))
+    (is (= [[1 4] [1 6]] (placement/quote-spans form-lines {:file prose-file :current "...\n    (m y)))"}))
+        "in a file not read as forms: back to its first line, and, read as parts, on to its last")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file :current "...\n(defn g [] (m 1))"}))
+        "its start left out before the form's first line: back to the file's first line")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file
+                                                      :current "(defn f [x]\n  (let [y (h (k x))]\n;; a note\n    (m y)))\n..."}))
+        "cut short after the form's last line: on to the file's last line")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x] ... (m y))) ..."}))
+        "read as parts and cut short after the form's last line: on to the file's last line"))
   (testing "an elision before the last line: also the parts in order, across lines between them"
     (let [file ["(defn x []" "  (try (f)" "    (catch Exception e" "      nil)))" ""
                 "(defn y []" "  (try (f)" "    (g)" "    (catch Exception e" "      nil)))"]]
@@ -136,8 +143,8 @@
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) ... (def a 1)"}))
         "the parts held, but not in order")
-    (is (empty? (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
-        "the start left out, so the lines before the first part are not known")
+    (is (= [[1 5] [1 7]] (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
+        "the start left out before a form's first line: back to the file's first line")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
 

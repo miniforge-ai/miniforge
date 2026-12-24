@@ -128,15 +128,29 @@
   (let [ends (keep #(when (<= (:start %) to (:end %)) (:end %)) forms)]
     [from (if (seq ends) (apply max ends) last-line)]))
 
-(defn- ^{:stratum 0} opened-earlier
+(defn- ^{:stratum 0} run-on
+  "SPAN, the [first last] lines of a quote the judge cut short at its end,
+   run on to the end of the top-level forms of FORMS (from
+   `top-level-forms`) that hold its last line, the latest end when two
+   forms share that line. When that line already ends them, or FORMS is
+   nil or none holds it, to LAST-LINE, the file's last: the code left out
+   then lies past the form, in code whose extent is not known."
+  [forms last-line [from to]]
+  (let [ends (keep #(when (<= (:start %) to (:end %)) (:end %)) forms)
+        end  (when (seq ends) (apply max ends))]
+    [from (if (and end (< to end)) end last-line)]))
+
+(defn- ^{:stratum 0} run-back
   "SPAN, the [first last] lines of a quote whose beginning the judge left
    out, run back to the start of the top-level forms of FORMS (from
    `top-level-forms`) that hold its first line, the earliest start when two
-   forms share that line, or to line 1 when FORMS is nil or none holds that
-   line: the code left out may start anywhere before what the quote holds."
+   forms share that line. When that line already starts them, or FORMS is
+   nil or none holds it, to line 1: the code left out then lies before the
+   form, in code whose extent is not known."
   [forms [from to]]
-  (let [starts (keep #(when (<= (:start %) from (:end %)) (:start %)) forms)]
-    [(if (seq starts) (apply min starts) 1) to]))
+  (let [starts (keep #(when (<= (:start %) from (:end %)) (:start %)) forms)
+        start  (when (seq starts) (apply min starts))]
+    [(if (and start (< start from)) start 1) to]))
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
@@ -210,12 +224,10 @@
 (defn- ^{:stratum 1} quote-parts
   "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
    the judge kept: split at each `ellipsis`, blank parts dropped. Nil when
-   none are left, or when QUOTE starts with an ellipsis, since the lines it
-   left out before its first part are not known."
+   none are left. The code left out before the first part of a quote that
+   starts with an ellipsis is taken in by `run-back`."
   [quote]
-  (let [[lead :as parts] (str/split (collapsed quote) ellipsis)]
-    (when-not (str/blank? lead)
-      (->> parts (remove str/blank?) vec not-empty))))
+  (->> (str/split (collapsed quote) ellipsis) (remove str/blank?) vec not-empty))
 
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
@@ -273,31 +285,30 @@
    whitespace is collapsed (`joined-spans`), since a judge may quote a form
    that spans lines on one line. The collapsed quote is its lines as
    `quote-lines` reads them, joined: a trailing elision on a line before the
-   last would otherwise stay inside it. A quote `cut-short?` at its end runs
-   on to the end of its top-level form in FILE (`widened`), and one
-   `cut-front?` back to its start (`opened-earlier`); FILE is read as forms
-   only when a place is widened. When nothing
-   holds the quote that way, or it is `gapped?`, it is also read as having
-   parts left out at each `ellipsis`, as a judge may cut a long form short:
-   then each place holds its parts in order, across any lines between them,
-   and is `widened` the same way. Otherwise an ellipsis the file holds is
-   the code's, not one the judge wrote. None when it has no quote or
-   nothing holds it."
+   last would otherwise stay inside it. When nothing holds the quote that
+   way, or it is `gapped?`, it is also read as having parts left out at
+   each `ellipsis`, as a judge may cut a long form short: then each place
+   holds its parts in order, across any lines between them, and runs on to
+   the end of its top-level form in FILE (`widened`). Otherwise an ellipsis
+   the file holds is the code's, not one the judge wrote. Each place of a
+   quote `cut-short?` at its end runs on past what it holds (`run-on`), and
+   of one `cut-front?` back before it (`run-back`), so the code the judge
+   left out is inside the place. FILE is read as forms only when a place is
+   run on or back. None when it has no quote or nothing holds it."
   [lines {:keys [file current]}]
   (let [quoted   (quote-lines current)
         numbered (collapsed-lines lines)
         forms    (delay (top-level-forms file lines))
         widen    #(widened @forms (count lines) %)
-        open     #(opened-earlier @forms %)
+        front    (if (cut-front? current) #(run-back @forms %) identity)
+        end      (if (cut-short? current) #(run-on @forms (count lines) %) identity)
         held     (concat (some->> quoted (line-runs lines))
                          (some->> quoted (str/join " ") collapsed not-empty vector
                                   (joined-spans numbered)))
         elided   (when (or (empty? held) (gapped? current))
                    (some->> (quote-parts current) (joined-spans numbered)))]
-    (->> (concat (cond->> held
-                   (cut-short? current) (map widen)
-                   (cut-front? current) (map open))
-                 (map widen elided))
+    (->> (concat (map (comp front end) held)
+                 (map (comp front (if (cut-short? current) end widen)) elided))
          distinct
          sort)))
 
