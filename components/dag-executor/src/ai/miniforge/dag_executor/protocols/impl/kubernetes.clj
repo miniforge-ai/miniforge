@@ -95,8 +95,10 @@
           {:metadata {:labels {:app "miniforge"
                                :component "task-executor"
                                :job-name job-name}
-                      ;; kubectl exec and cp reach the task container.
-                      :annotations {"kubectl.kubernetes.io/default-container" "task"}}
+                      ;; kubectl exec and cp reach the task container. A
+                      ;; keyword key, as the Job's other keys: the Job
+                      ;; round-trips through JSON, which keywordizes keys.
+                      :annotations {:kubectl.kubernetes.io/default-container "task"}}
            :spec {:restartPolicy "Never"
                   :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10

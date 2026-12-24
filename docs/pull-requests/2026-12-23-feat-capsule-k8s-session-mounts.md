@@ -57,7 +57,10 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
 4. The task container's env: the caller's (keys as strings), `HOME=/home/agent`, and `safe.directory` for
    the workdir, numbered after any GIT_CONFIG_* entries the caller sets.
 5. The pod is annotated `kubectl.kubernetes.io/default-container: task`, and `kubectl exec` and
-   `kubectl cp` pass `-c task`, so they reach the task container, not the writer.
+   `kubectl cp` pass `-c task`, so they reach the task container, not the writer. The annotation key is a
+   keyword, as the Job's other keys are. The Job is delivered as JSON, and
+   `kubernetes-submission-integration-test` compares it with the parsed delivery, which keywordizes keys. With
+   a string key, that test failed.
 6. `job-template.yaml` matches the spec.
 7. The catalog drops `:kubernetes/no-session-mount`, now unused.
 8. `client/run-kubectl-bounded` runs kubectl through `deadline-command/run!` with a deadline of
@@ -286,6 +289,14 @@ cannot land apart from it. It also moves the workdir check to `kubernetes-job-re
 `kubernetes.clj` would otherwise pass the three-layer limit (SL003). The review of that fix added 13 lines:
 the environment record takes the same normalized workdir as the Pod, and three tests close gaps it found.
 Copilot's review then noted that the Podman test's image lookup had no timeout; bounding it added 5.
+
+CI's integration step then ran until GitHub's six-hour limit on both heads, where it takes 37 to 57 minutes
+elsewhere. The cause found: the default-container annotation had a string key, so
+`kubernetes-submission-integration-test` failed. Its failure report prints the Job twice with the test's 4 MiB
+value, a single line of more than 8 MB. Making the key a keyword fixes the test. The full integration run on
+the JVM then took 42 minutes locally: the `miniforge` project passed 1096 tests, 0 failures. That the long line
+stalled CI's log handling is the likely explanation, not a proven one: GitHub kept no log of the cancelled
+step.
 
 ## Deployment Plan
 

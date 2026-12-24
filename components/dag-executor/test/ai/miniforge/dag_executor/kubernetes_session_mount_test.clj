@@ -187,7 +187,7 @@
       (is (every? :emptyDir (get-in spec [:spec :volumes])))
       (is (task-token/mount-disabled? (walk/stringify-keys (:spec spec)))))
     (testing "given kubectl exec and cp → they reach the task container"
-      (is (= "task" (get-in spec [:metadata :annotations "kubectl.kubernetes.io/default-container"]))))))
+      (is (= "task" (get-in spec [:metadata :annotations :kubectl.kubernetes.io/default-container]))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
