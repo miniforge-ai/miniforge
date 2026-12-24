@@ -22,7 +22,7 @@
    the fixture, per feedback: fixtures match the real producer's output."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt!
+            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of persist-attempt!
                                                     relative-to-cwd temp-git-repo
                                                     without-blocking]]
             [ai.miniforge.gate.messages :as messages]
@@ -33,6 +33,16 @@
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} recording-capsule-ctx
+  "`capsule-ctx` over `dir`, its execute function recording each call's
+   executor and environment in `calls`."
+  [dir calls]
+  (let [ctx   (capsule-ctx dir)
+        exec! (:execution/execute-fn ctx)]
+    (assoc ctx :execution/execute-fn (fn [executor env-id command opts]
+                                       (swap! calls conj [executor env-id])
+                                       (exec! executor env-id command opts)))))
 
 (def ^{:stratum 0} prose-keyword-src
   "A producer whose comment names two keywords as `:completed/:failed`,
@@ -297,20 +307,20 @@
       (spit (str dir "/ lead.clj") "(ns lead)\n")
       (spit (str dir "/README.md") "y\n")
       (is (= #{"README.md" "café.clj" " lead.clj"}
-             (set (#'repo/worktree-changed-paths dir "HEAD")))))))
+             (set (#'repo/worktree-changed-paths {:execution/worktree-path dir} "HEAD")))))))
 
 (deftest ^{:stratum 0} after-content-reads-under-the-worktree
   (testing "given an absolute path → it is read under the worktree, not from
             the host's root"
     (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
           dir     (temp-git-repo {"README.md" "x\n"})]
-      (is (= "x\n" (repo/after-content dir "README.md")))
-      (is (nil? (repo/after-content dir (str outside "/x.clj"))))))
+      (is (= "x\n" (repo/after-content {:execution/worktree-path dir} "README.md")))
+      (is (nil? (repo/after-content {:execution/worktree-path dir} (str outside "/x.clj"))))))
   (testing "given a relative worktree → it is resolved from the process
             directory once, as git resolves it"
     (let [dir      (temp-git-repo {"README.md" "x\n"})
           relative (relative-to-cwd dir)]
-      (is (= "x\n" (repo/after-content relative "README.md"))))))
+      (is (= "x\n" (repo/after-content {:execution/worktree-path relative} "README.md"))))))
 
 (deftest ^{:stratum 0} check-measures-a-retry-from-the-task-base
   ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
@@ -353,6 +363,42 @@
       (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-governed-check-reads-the-capsule-checkout
+  (testing "given the rename only in the capsule's checkout, the host path absent → judged there"
+    (let [producer "src/producer.clj"
+          consumer "tasks/report.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
+          _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
+          calls (atom [])
+          ctx (recording-capsule-ctx dir calls)
+          result (check/check-stale-references {:code/files []} ctx)]
+      (is (true? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:warnings result))))
+      (is (= #{[(:execution/executor ctx) (:execution/environment-id ctx)]} (set @calls))
+          "each command named the run's executor and environment")
+      (testing "and without a host worktree path, the same"
+        (is (= [":skipped"] (mapv :token (:warnings (check/check-stale-references
+                                                     {:code/files []}
+                                                     (dissoc ctx :execution/worktree-path)))))))
+      (testing "and a host run of the same context reads the host path"
+        (is (= [:stale-references-skipped]
+               (mapv :type (:warnings (check/check-stale-references
+                                       {:code/file-paths [producer]}
+                                       (dissoc (capsule-ctx dir) :execution/execute-fn)))))))))
+  (testing "given a path the capsule holds → its content read there; a link out of it, `..` or an absolute path → nil"
+    (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
+          dir     (temp-git-repo {"README.md" "x\n"})
+          read    #(repo/after-content (repo/checkout (capsule-ctx dir)) %)]
+      (Files/createSymbolicLink (.toPath (java.io.File. (str dir "/out.clj")))
+                                (.toPath (java.io.File. (str outside "/x.clj")))
+                                (make-array FileAttribute 0))
+      (is (= "x\n" (read "README.md")))
+      (is (= [nil nil nil] (mapv read ["out.clj"
+                                       (str "../" (.getName (java.io.File. outside)) "/x.clj")
+                                       (str outside "/x.clj")]))))))
 
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"

@@ -52,13 +52,13 @@
             (str phase)))
       (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local"))))
   (testing "a gate off the list refuses its phase, an unknown one too, and runs when local"
-    (doseq [gate [:format :stale-references :behavioral :precommit-discipline :made-up-gate]]
+    (doseq [gate [:format :behavioral :precommit-discipline :made-up-gate]]
       (is (= [gate] (:gates (sut/refusal {:config {:phase :plan :gates [:plan-complete gate]}} governed)))
           (str gate))
       (is (nil? (sut/refusal {:config {:phase :plan :gates [gate]}} {:execution/mode :local}))
           (str gate " local"))))
-  (testing "of the implement phase type's default gates, only format and stale-references are refused"
-    (is (= [:format :stale-references]
+  (testing "of the implement phase type's default gates, only format is refused"
+    (is (= [:format]
            (:gates (sut/refusal {:config {:phase :plan :gates [:syntax :format :lint :no-secrets
                                                                :codex-consultation :stale-references]}}
                                 governed))))))
@@ -121,9 +121,9 @@
     (is (= :failed (:execution/status ctx)))))
 
 (deftest ^{:stratum 2} a-gate-off-the-list-refuses-its-phase-before-it-runs-test
-  (let [[ctx ran] (run [{:phase :plan :gates [:plan-complete :stale-references]} {:phase :done}] :governed)
+  (let [[ctx ran] (run [{:phase :plan :gates [:plan-complete :format]} {:phase :done}] :governed)
         error (last (:execution/errors ctx))]
     (is (= [] ran))
-    (is (= [:plan [:stale-references]] [(:phase error) (:gates error)]))
-    (is (= (messages/t :governed/host-read-gates-refused {:phase "plan" :gates "stale-references"})
+    (is (= [:plan [:format]] [(:phase error) (:gates error)]))
+    (is (= (messages/t :governed/host-read-gates-refused {:phase "plan" :gates "format"})
            (:message error)))))

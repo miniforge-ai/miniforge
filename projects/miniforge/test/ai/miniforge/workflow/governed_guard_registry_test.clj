@@ -31,7 +31,7 @@
 
 (def ^{:stratum 0} refused-gates
   "Registered gates reviewed and left refused in a governed run."
-  #{:behavioral :format :stale-references :precommit-discipline
+  #{:behavioral :format :precommit-discipline
     :deploy-healthy :health-check :provision-validated
     :opsv/abort-gate :opsv/actuation-gate :opsv/blast-radius-gate :opsv/environment-gate
     :opsv/evidence-completeness-gate :opsv/instrumentation-gate
