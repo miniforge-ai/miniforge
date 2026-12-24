@@ -97,6 +97,11 @@ Each applies to a governed run only. In a local run nothing sets `:execution/exe
    assertions, 0 failures.
 4. The agent and phase-software-factory bricks under babashka fail the same tests as on #3276's head (1 and 35
    errors, from tests that need the JVM).
+5. After merging #3276 (with main): item 1's namespaces under babashka, 188 tests, 865 assertions, 0 failures.
+   On the JVM, every `release*-test` of phase-software-factory, `capsule-checkout-test`, every gate test
+   namespace, `file-context-test`, `explore-test`, `implement-test`, `review-artifact-resolution-test`,
+   `verify-test`, `governed-host-reads-test`, `governed-guard-registry-test`, `curator-test` and
+   `implementer-test`, 47 namespaces: 611 tests, 2783 assertions, 0 failures.
 
 ## Size
 
