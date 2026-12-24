@@ -195,6 +195,29 @@
                                                  {:verdicts verdicts :deadline-ms no-deadline-ms})]
         (is (= [:std/b] (keys (:by-rule result))))
         (is (every? :semantic/judge-failure (get-in result [:by-rule :std/b])))))
+    (testing "given a judge whose backend throws → a call failure for each rule asked about, and nothing kept"
+      (let [verdicts (atom {})
+            down     (fn [_client _request] (throw (ex-info "backend could not start" {})))
+            result   (sut/analyze-rules-on-files :mock down [rule-a] [{:path "src/a.clj" :content "(def a 1)"}]
+                                                 {:verdicts verdicts :deadline-ms no-deadline-ms})]
+        (is (= :completed (:status result)))
+        (is (= {:std/a [:call-failed]} (update-vals (:by-rule result) (partial mapv :semantic/judge-failure))))
+        (is (re-find #"backend could not start" (:rationale (first (get-in result [:by-rule :std/a])))))
+        (is (= {} @verdicts))))
+    (testing "given another call that keeps a pass while this one's backend throws → the pass, and the other rule fails"
+      (let [verdicts (atom {})
+            racing   (fn [_client _request]
+                       (judge verdicts clean)
+                       (throw (ex-info "backend could not start" {})))
+            result   (sut/analyze-rules-on-files :mock racing [rule-a rule-b]
+                                                 [{:path "src/a.clj" :content "(def a 1)"}]
+                                                 {:verdicts verdicts :deadline-ms no-deadline-ms})]
+        (is (= {:std/b [:call-failed]} (update-vals (:by-rule result) (partial mapv :semantic/judge-failure))))))
+    (testing "given a judge that throws an Error → it propagates"
+      (is (thrown? AssertionError
+                   (sut/analyze-rules-on-files :mock (fn [_client _request] (throw (AssertionError. "bug")))
+                                               [rule-a] [{:path "src/a.clj" :content "(def a 1)"}]
+                                               {:verdicts (atom {}) :deadline-ms no-deadline-ms}))))
     (testing "given another call that keeps a pass while this one outlasts the deadline → the pass, and the other rule fails"
       (let [verdicts (atom {})
             release  (promise)

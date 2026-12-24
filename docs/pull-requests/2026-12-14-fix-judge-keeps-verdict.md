@@ -39,10 +39,15 @@ The review phase has the same problem: `:policy-review` judges the files
       keeps nothing, even if it answers later.
    3. Editing a file, or a rule, makes it a new question.
    4. A kept verdict is never replaced: the first answer stands. A call that
-      answers, fails or is cut off at the deadline after another call kept a
-      verdict on the same file and rule reports the kept one, so a result
+      answers, fails, throws or is cut off at the deadline after another call
+      kept a verdict on the same file and rule reports the kept one, so a result
       matches what the run keeps. Its other rules keep their own answer or
       failure.
+   5. A judge call whose backend throws an exception, such as a CLI that cannot
+      start, is a failed call: a `:call-failed` failure for each rule it asked
+      about, as for `:success false`. Before, the exception ended the whole
+      batch, and the gate reported a `:semantic-error` for every rule, kept
+      passes included. An Error still propagates.
 2. `gate`: the judge the policy gates build gets the run's
    `:execution/judge-verdicts`.
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
@@ -63,8 +68,9 @@ file again and may report something it missed before.
 
 1. `analyze-rules-on-files-keeps-its-verdicts-test` covers a kept pass, a kept
    finding, an edited file, a rule not asked about before, a finding tagged with
-   no rule, a judge that failed, a passed deadline, and a call that answers,
-   fails or outlasts the deadline after another call kept a verdict.
+   no rule, a judge that failed or threw, a passed deadline, a call that
+   answers, fails, throws or outlasts the deadline after another call kept a
+   verdict, and an Error that propagates.
 2. `a-call-cut-off-at-the-deadline-keeps-no-verdict-test` has a judge call
    ignore its cancellation and answer after the deadline: nothing is kept, and
    the next round asks again.

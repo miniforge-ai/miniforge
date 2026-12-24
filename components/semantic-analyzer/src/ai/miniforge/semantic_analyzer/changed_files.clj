@@ -71,22 +71,36 @@
   (mapv #(parsing/judge-failure-violation % path :deadline-exceeded deadline-ms)
         applicable))
 
+(defn- ^{:stratum 0} call-failed-violations
+  "Judge failures for a file whose judge call threw: one per rule it asked
+   about, as a call answering `:success false` gives."
+  [rules path detail]
+  (mapv #(parsing/judge-failure-violation % path :call-failed detail) rules))
+
 (defn- ^{:stratum 0} judge-within
-  "(judge-fn) bounded by `remaining-ms`: its result, or ::deadline when the
-   call is still running then, after cancelling it. An exception judge-fn
-   throws is rethrown as itself; an interrupt of the waiting thread
-   cancels the call too."
+  "(judge-fn) bounded by `remaining-ms`: its result, ::deadline when the
+   call is still running then, after cancelling it, or {::failed message}
+   when judge-fn throws an exception, such as a backend that cannot start.
+   An Error judge-fn throws is rethrown as itself; an interrupt of the
+   waiting thread cancels the call and is rethrown."
   [remaining-ms judge-fn]
   (let [call (future (judge-fn))]
     (try+
      (let [result (deref call (max 0 remaining-ms) ::deadline)]
        (when (= ::deadline result) (future-cancel call))
        result)
-     (catch java.util.concurrent.ExecutionException e
-       (throw (or (.getCause e) e)))
      (catch InterruptedException e
        (future-cancel call)
-       (throw e)))))
+       (throw e))
+     (catch Object _
+       ;; deref wraps what judge-fn threw in an ExecutionException, and try+
+       ;; shows an ex-info inside one as its data: read the cause off it.
+       (let [thrown (:throwable &throw-context)
+             cause  (when (instance? java.util.concurrent.ExecutionException thrown)
+                      (.getCause ^Throwable thrown))]
+         (if (instance? Exception cause)
+           {::failed (or (ex-message cause) (.getName (class cause)))}
+           (throw (or cause thrown))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -115,7 +129,9 @@
    loop has it: a call cancelled at the deadline keeps nothing, even if it
    answers later. A call answering after another call sharing the atom kept
    a verdict on the same file and rule reports the kept verdict, and so does
-   a call that fails or is cut off at the deadline.
+   a call that fails, throws or is cut off at the deadline. A call whose
+   judge throws an exception is a failed call: a `:call-failed` failure for
+   each rule it asked about.
 
    Every rule's globs must compile: an exclusion that does not compile
    excludes nothing. The gate's judge, the production caller, holds only
@@ -148,7 +164,10 @@
              (let [remaining (- deadline-ms (- (System/currentTimeMillis) start-ms))
                    judged    (judge-within remaining
                                            #(judge/analyze-file-batched
-                                             llm-client complete-fn unjudged path content))]
+                                             llm-client complete-fn unjudged path content))
+                   answer    (if-let [detail (::failed judged)]
+                               (call-failed-violations unjudged path detail)
+                               judged)]
                (if (= ::deadline judged)
                  ;; the call outlasted the deadline — fail closed on this file,
                  ;; but for a rule another call kept a verdict on meanwhile
@@ -157,10 +176,10 @@
                          by-rule (judge/kept-or verdicts unjudged path content
                                                 (deadline-violations unjudged path deadline-ms)))
                         analyzed (inc calls) true)
-                 ;; judged — one call made; keep it and fold what is kept (possibly none)
+                 ;; judged, or failed — one call made; keep it and fold what is kept (possibly none)
                  (recur (next fs)
                         (parsing/index-by-rule
-                         by-rule (judge/keep-verdicts! verdicts unjudged path content judged))
+                         by-rule (judge/keep-verdicts! verdicts unjudged path content answer))
                         (inc analyzed) (inc calls) false)))))
          {:by-rule        by-rule
           :files-analyzed analyzed
