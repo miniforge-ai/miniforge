@@ -8,14 +8,13 @@
 
 ## Overview
 
-PR 4d of 24 that replace PR #2263. Stacked on PR 4c (`fix/pr-fix-pinned-objects`, #3288), which follows the merged PR
-4b (`fix/pr-fix-push-checked-id`, #3286); until PR 4c merges, this PR's base is PR 4c's branch, so its diff shows only
-its own part. The fix loop's check of its fix commit (`fix-head/unpushable-commits` and `fix-head/commit-files`) now
-reads every commit, tree and blob through `fix-objects/read-object`, which hashes the bytes `git cat-file --batch`
-returns and keeps them only when they hash to the id asked for, SHA-1 or SHA-256. It parses the commit and tree
-objects itself (`git-object`), walks the base and fix trees itself (`fix-objects/tree-changes`), and passes the base's
-file texts it read into the second gate run, so the gates measure the fix from checked bytes, not from what git shows
-at the base.
+PR 4d of 24 that replace PR #2263. It follows PR 4c (`fix/pr-fix-pinned-objects`, #3288), which pins what a commit id
+names for the fix's push and reads; PR 4c is merged, so this PR's base is main. The fix loop's check of its fix commit
+(`fix-head/unpushable-commits` and `fix-head/commit-files`) now reads every commit, tree and blob through
+`fix-objects/read-object`, which hashes the bytes `git cat-file --batch` returns and keeps them only when they hash to
+the id asked for, SHA-1 or SHA-256. It parses the commit and tree objects itself (`git-object`), walks the base and
+fix trees itself (`fix-objects/tree-changes`), and passes the base's file texts it read into the second gate run, so
+the gates measure the fix from checked bytes, not from what git shows at the base.
 
 Main releases on every green push, so this PR ships alone; it keeps main's exposure the same or narrows it: the fix
 loop's check refuses commits whose objects do not match their ids, and the push itself is unchanged.
@@ -176,7 +175,9 @@ credentials or the remote. Forged objects are inside the boundary.
 
 1. Git's fast-forward check before the push reads stored commit objects: a commit stored under base's id with
    origin's new tip added as a parent gets a plain push past it, and the push then replaces another author's commit on
-   origin. This PR does not change that check; PR 4e (`fix/pr-fix-push-lease`) pushes with a lease on base's id.
+   origin. This PR does not change that check. PR 4g (`fix/pr-fix-push-checked-objects`) closes this case: the push
+   reads only checked copies of base's commit and its parents, where origin's new tip is absent, so git refuses the push
+   ("fetch first"). PR 4e (`fix/pr-fix-push-lease`) also pushes with a lease on base's id.
 2. A fix commit whose object fails the check is refused as `:fix-head-moved`, naming only the fix commit: git's own
    walk from base checks the tip's hash and fails, so `unpushable-commits` returns `[sha]`, and the commits under it
    are not listed.
@@ -209,7 +210,8 @@ credentials or the remote. Forged objects are inside the boundary.
 ## Related Issues/PRs
 
 Part of a stack of 24 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-The code comes from PR #2263's last head, with review fixes added. This is PR 4d, stacked on PR 4c (#3288).
+The code comes from PR #2263's last head, with review fixes added. This is PR 4d; PR 4c (#3288) is merged, so it is
+based on main.
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -228,7 +230,7 @@ The code comes from PR #2263's last head, with review fixes added. This is PR 4d
    (#3277, merged).
 9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id (#3286, merged).
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
-    refuses ext (#3288).
+    refuses ext (#3288, merged).
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id (this PR).
 12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed.
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
