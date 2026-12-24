@@ -33,6 +33,8 @@ write access.
    the PR that would be checked out.
 2. `pr-respond-cmd` refuses with exit 1 unless that answer is false, before `checkout-pr!`.
 3. Two catalog messages, `:pr/respond-fork-refused` and `:pr/respond-fork-unknown`.
+4. `workflow-runner.execution-mode-test`'s `respond` helper stubs the new lookup as false, so its local-mode case
+   reaches its stubbed checkout without running `gh`.
 
 ## Behavior Changes
 
@@ -55,7 +57,9 @@ write access.
 
 ## Results
 
-1. Under babashka: the new test and the `pr` command, exit-code and messages tests, 35 tests, 0 failures.
+1. Under babashka: the new test and the `pr` command, exit-code and messages tests, 35 tests, 0 failures; with the
+   stub, `execution-mode-test` and the new test, 4 tests, 0 failures. CI's first run failed `execution-mode-test`,
+   which ran a real `gh pr view`; the stub fixes it.
 2. Mutants, each failing the test: M1, refused only on true (4 failures); M2, no check (6 failures).
 
 ## Deployment Plan
