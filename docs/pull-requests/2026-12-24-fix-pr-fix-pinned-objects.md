@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 4c of 21 that replace PR #2263. Stacked on PR 4b (`fix/pr-fix-push-checked-id`, #3286), which checks the fix commit
+PR 4c of 22 that replace PR #2263. Stacked on PR 4b (`fix/pr-fix-push-checked-id`, #3286), which checks the fix commit
 and pushes it by its id; until PR 4b merges, this PR's base is that branch, so its diff shows only its own part. One
 definition, `release/pinned-object-args` with `release/pinned-object-env`, turns off four git switches that change
 what an object id names, or which objects a walk from it reaches, without changing the id: replace refs, grafts, the
@@ -165,7 +165,12 @@ Within it, these stay on, by choice:
    so that list can leave out commits that landed; the refusal itself reads the parents from the commit object.
 2. Alternates (`objects/info/alternates`). They supply objects, and git reads a forged copy from them as it reads
    one from the repository's own object store: `cat-file` and `pack-objects` do not check stored content against its id.
-   PR 4d (`fix/pr-fix-verified-objects`) has the recheck hash every object it reads, wherever git found it.
+   PR 4d (`fix/pr-fix-verified-objects`) has the recheck hash every object it reads, wherever git found it. A forged
+   copy of the base commit, stored under the base's id with origin's new tip added as a parent, also gets the push past
+   git's fast-forward check, which walks the fix commit's history through stored objects: the push then replaces
+   another author's commit on origin, unless origin refuses non-fast-forwards (git 2.54, with this PR's push args).
+   PR 4d does not change that check; PR 4e (`fix/pr-fix-push-lease`) pushes with a lease on the base's id to
+   close it.
 3. Configuration the push reads, such as `remote.origin.pushurl`, `url.<base>.insteadOf` and `push.*`, and the
    `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` in the monitor's environment (the fix path
    removes `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`). Some of it runs a program at the push with the fix path's
@@ -176,9 +181,10 @@ Within it, these stay on, by choice:
    operator approve it before the fix loop runs.
 
 Hooks are not part of the definition. The fix path's git calls run with `core.hooksPath=/dev/null`
-(`git-dir/hooks-disabled-args`), apart from `fix-stage/index-paths`, `policy-eval.git-dir/metadata` and the `git
-remote get-url` calls, which run no hook, so no hook from a hooks directory runs, and the push also passes
-`--no-verify`. A hook the configuration defines still runs in staging (`post-index-change`) and the commit
+(`git-dir/hooks-disabled-args`; the gates through `gate.git-change/git-argv`), apart from `fix-stage/index-paths`,
+`policy-eval.git-dir/metadata`, the `git remote get-url` calls and the `git config --get remote.origin.url` that
+resolves a comment thread after the push, which run no hook, so no hook from a hooks directory runs, and the push also
+passes `--no-verify`. A hook the configuration defines still runs in staging (`post-index-change`) and the commit
 (`reference-transaction`, at `update-ref`), with the monitor's environment; only the push refuses one. PR 7b compares
 the configuration before staging and the commit, and PR 5 (`fix/pr-fix-helper-rules`) counts `hook.<name>.command`
 among the programs a configuration names, so the approval of PR 8 covers it. A hook the configuration defines also
@@ -193,9 +199,9 @@ reads of a file at the base (`base-text`, from which the secrets gate's diff rea
 from the commit object, not the commit-graph file (git 2.54 and 2.48), and a graft changes no tree. They still read
 the base's contents through git, which shows whatever is stored under an id, at the time of the gate run: PR 4d
 (`fix/pr-fix-verified-objects`) passes the base contents the fix loop read and checked into the gates, for `base-text`
-alone: `changed-paths` and the secrets gate's diff of the checkout against the base still read through git, and what
-is pushed does not depend on them, since PR 4d's `fix-head/commit-files` reads every file the commit changes from
-objects it checked.
+alone: `changed-paths`, the secrets gate's walk of the commits since the base and its diff of the checkout against the
+base still read through git. Whether the fix is pushed does not rest on them: the second gate run checks every file
+the commit changes, which PR 4d's `fix-head/commit-files` reads from objects it checked.
 
 `-c protocol.ext.allow=never` does not hold against `GIT_ALLOW_PROTOCOL` in the monitor's own environment: when the
 operator sets it and names `ext`, git allows the transport. Nor does `core.commitGraph=false` hold against
@@ -206,7 +212,7 @@ index without these args has no mutant run.
 
 ## Related Issues/PRs
 
-Part of a stack of 21 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+Part of a stack of 22 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
 PRs 0 to 4 are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
 PR #2263, with review fixes added. This is PR 4c, stacked on PR 4b (#3286).
 
@@ -229,17 +235,19 @@ PR #2263, with review fixes added. This is PR 4c, stacked on PR 4b (#3286).
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
     refuses ext (this PR).
 11. PR 4d, `fix/pr-fix-verified-objects`: the fix's recheck reads only objects whose bytes hash to their id.
-12. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-13. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-14. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
-15. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
+12. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
+    base.
+13. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+14. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+15. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
+16. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
     the commit and the gates' read of it.
-16. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-17. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-18. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-19. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-20. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-21. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+17. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+18. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+19. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+20. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+21. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+22. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 

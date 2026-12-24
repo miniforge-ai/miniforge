@@ -125,7 +125,7 @@
   "Push a commit, by its full id, to a remote branch as a fast-forward,
    with what an id names pinned (`pinned-object-args`), no pre-push hook,
    push signing, tags or submodules. Refused while the repository's own
-   config defines a hook.
+   config sets a hook key.
    Args: [worktree-path sha branch github-token git-args].
    Returns {:success? bool :error string}"
   git/push-commit!)
