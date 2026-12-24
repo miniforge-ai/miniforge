@@ -32,6 +32,7 @@
             run-fix! tag! text-bytes token-value tree! tree-bytes tree-commit! tree-with-byte-name]]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -279,6 +280,18 @@
                          "-p" base "-m" "fix")]
         (try
           (is (= "d/x.txt" (git! dir "diff-tree" "-r" "--name-only" base commit)) "git lists the tagged tree's file")
+          (is (nil? (fix-head/commit-files dir env base commit)))
+          (finally (fs/delete-tree dir)))))
+    (testing "base's tree holding two entries named fix.txt, which git's fsck refuses: no one base entry to measure the fix from, so the commit is unreadable"
+      (let [dir (repo! sha1-format {"README" "readme\n"})
+            readme (git! dir "rev-parse" "HEAD:README")
+            base (git! dir "commit-tree" (tree! dir (tree-bytes [(file-entry "README" readme)
+                                                                 (file-entry "fix.txt" (blob! dir "old\n"))
+                                                                 (file-entry "fix.txt" (blob! dir "other\n"))]))
+                       "-m" "base")
+            commit (tree-commit! dir base {"README" readme "fix.txt" (blob! dir "fixed\n")})]
+        (try
+          (is (str/includes? (:err (process/sh {:dir (str dir) :env env} "git" "fsck")) "duplicateEntries"))
           (is (nil? (fix-head/commit-files dir env base commit)))
           (finally (fs/delete-tree dir)))))))
 

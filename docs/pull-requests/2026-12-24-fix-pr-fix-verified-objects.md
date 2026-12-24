@@ -47,18 +47,21 @@ mismatch, so the check hashes the bytes it reads itself.
    names a tree entry is checked against.
 2. `fix-objects` (new):
    1. `read-object` runs `git cat-file --batch` (`batch-output`) for one id, with PR 4c's `release/pinned-object-args`
-      and `pinned-object-env` and `git-dir/hooks-disabled-args`, and returns the content only when its bytes, hashed
-      as an object of the type asked for, give back the id. The type is part of the hash, so a tag stored where a tree
-      is named, or a blob where a commit is, is refused too.
+      and `pinned-object-env` and `git-dir/hooks-disabled-args`, and returns the content only when git reports the
+      object stored as the type asked for and its bytes, hashed as an object of that type, give back the id. The type
+      is part of the hash, so a tag stored where a tree is named, or a blob where a commit is, is refused too. A
+      blob's bytes stored under a tree header hash to the blob's id, but git reports a tree, and the push would send a
+      tree, so they are refused as well.
    2. `read-commit` and `blob-text` read a commit's links and a blob's text through it.
    3. `tree-changes` compares the base and fix trees entry by entry (`entry-changes`) and walks each changed tree. It
       lists each added or changed file (modes 100644, 100755 and 120000) with the blob base holds at that path, if
       any. Names are compared by their bytes, and base's modes as git reads them (`base-entry`): an entry old git
       wrote under 100664 matches the fix tree's copy, which git rewrote as 100644. An entry whose mode and id equal
       base's is left out, and so is a deleted one. Each entry is read by the id its tree names, so two entries of one
-      name are both listed. It returns nil, so the commit is unreadable, when a tree cannot be read and checked, or a
-      changed entry is neither a file nor a tree (a gitlink, or a mode git does not write), or its name is not valid
-      UTF-8, holds a `/`, or is empty, `.` or `..`.
+      name are both listed. It returns nil, so the commit is unreadable, when a tree cannot be read and checked,
+      base's tree holds two entries of one name (`unique-names?`; git writes no such tree and its fsck refuses one),
+      so a fix entry has no one base entry to be measured from, or a changed entry is neither a file nor a tree (a
+      gitlink, or a mode git does not write), or its name is not valid UTF-8, holds a `/`, or is empty, `.` or `..`.
 3. `fix-head/commit-files` returns `{:files :base-texts}`: the fix commit's added and changed files, and the text base
    holds at each of their paths, every object read and checked. Nil when one cannot be. It no longer calls
    `diff-tree` or `cat-file blob`. `fix-head/unpushable-commits` reads the fix commit's parents from its checked bytes
@@ -99,8 +102,9 @@ mismatch, so the check hashes the bytes it reads itself.
    3. `commit-files-refuses-an-entry-it-does-not-take-test`: a changed entry named `..`, `.`, empty or `x/y` makes the
       commit unreadable, and so does one whose name is not UTF-8 and holds the blob base holds under another name that
       is not UTF-8 either (both decode to the same text), a changed entry stored with mode 100664, which git reads as
-      100644, and a changed directory entry that names a tag of a tree holding the credential, which git's `diff-tree`
-      reads through.
+      100644, a changed directory entry that names a tag of a tree holding the credential, which git's `diff-tree`
+      reads through, and a base tree holding two entries named `fix.txt`, which git's fsck reports as
+      `duplicateEntries`.
 7. `git-object-test/batch-record-takes-one-whole-record-test`: a record's type and content; nil for a `missing` line,
    a record longer or shorter than its stated size (one longer by a byte and still ending in a newline among them),
    one that does not end in a newline, and a negative or unreadable size.
@@ -109,7 +113,8 @@ mismatch, so the check hashes the bytes it reads itself.
    `src` tree is rewritten to hold `new.txt` with the credential. The empty base texts `commit-files` read still reach
    the gates, so the fix is refused and origin is unchanged.
 9. `a-forged-fix-tree-or-commit-is-not-read-test`: the fix commit's root tree, or the fix commit object, rewritten so
-   that git shows a clean blob at a fix file whose id holds the credential: `commit-files` returns nil.
+   that git shows a clean blob at a fix file whose id holds the credential: `commit-files` returns nil. So it does
+   when the fix blob's object is stored under a tree header with its bytes unchanged, which git reports as a tree.
 10. `gate.git-change-integration-test/base-text-answers-from-the-caller-s-base-texts-test`: the map's text, not git's,
    and nil for a path the map does not hold.
 11. Placement: every test this PR adds that builds a git repository takes over 100 ms, so it is a project test under
@@ -129,9 +134,9 @@ mismatch, so the check hashes the bytes it reads itself.
     `fix-loop-stage-test`, `fix-loop-test`, `controller-test`, `policy-eval-responder-test`, and gate's
     `git-change-test`, `no-secrets-test` and `syntax-test`): 198 tests, 681 assertions; and through
     `-M:test:integration`, this PR's two project namespaces and PR 4c's three, whose fixtures it changes: 20 tests,
-    115 assertions. No failures or errors.
+    119 assertions. No failures or errors.
 13. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run, the project
-   tests from `projects/miniforge/test`), under babashka, all 31 killed. There are 31 runs of 29 distinct edits; OV2
+   tests from `projects/miniforge/test`), under babashka, all 33 killed. There are 33 runs of 31 distinct edits; OV2
    and OV10 repeat OV1's and OV9's edits against a second test. An object read without the hash check (OV1, OV2); a
    base text that cannot be read taken as none (OV3); a base tree that cannot be read taken as empty (OV4); the fix
    commit's parents read through git (OV5); the second gate run without the base texts (OV6); the gate reading base
@@ -145,14 +150,16 @@ mismatch, so the check hashes the bytes it reads itself.
    tree read through git's view of its commit (OV27); a mode parsed from all its digits (OV28); the fix tree read
    without the hash check (OV29); the fix commit's tree read through git's view of the commit (OV30); a directory
    entry read through a tag to the tree it names, as git reads it, with the hash check left out (OV31): the hash check
-   alone already refuses the tag, since a tag's bytes hashed as a tree do not give the tag's id.
+   alone already refuses the tag, since a tag's bytes hashed as a tree do not give the tag's id; the type git reports
+   not checked (OV32); a base tree with two entries of one name walked (OV33).
 
 ## Deployment Plan
 
 No migration. The fix loop refuses, as `:fix-commit-rejected`, a fix commit whose objects do not hash to their ids,
 whose changed tree entries name an object of another type (a tree entry naming a tag, for example, which PR 4c read
-through and the push then failed on), or whose changed entries carry a mode git does not write or a name that is not
-one file's (not UTF-8, holding a `/`, or empty, `.` or `..`). The refusal's text now reads "the files commit {sha}
+through and the push then failed on), whose objects git reports under another type than the one named, whose base tree
+holds two entries of one name, or whose changed entries carry a mode git does not write or a name that is not one
+file's (not UTF-8, holding a `/`, or empty, `.` or `..`). The refusal's text now reads "the files commit {sha}
 changes, or base's copies of them, cannot be read, do not match their ids, or include an entry the fix check does not
 take (a submodule, a mode git does not write, or a name git does not write or that is not UTF-8)". A fix commit whose
 own object does not hash to its id is refused as `:fix-head-moved`. Each object read starts one `git cat-file --batch`
@@ -177,7 +184,8 @@ credentials or the remote. Forged objects are inside the boundary.
    origin's new tip added as a parent gets a plain push past it, and the push then replaces another author's commit on
    origin. This PR does not change that check. PR 4g (`fix/pr-fix-push-checked-objects`) closes this case: the push
    reads only checked copies of base's commit and its parents, where origin's new tip is absent, so git refuses the push
-   ("fetch first"). PR 4e (`fix/pr-fix-push-lease`) also pushes with a lease on base's id.
+   ("fetch first"). PR 4e (`fix/pr-fix-push-lease`) pushes with a lease on base's id, for a remote branch deleted or
+   moved meanwhile.
 2. A fix commit whose object fails the check is refused as `:fix-head-moved`, naming only the fix commit: git's own
    walk from base checks the tip's hash and fails, so `unpushable-commits` returns `[sha]`, and the commits under it
    are not listed.

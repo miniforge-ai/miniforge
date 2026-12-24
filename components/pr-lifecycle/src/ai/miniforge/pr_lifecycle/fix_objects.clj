@@ -56,6 +56,13 @@
     (try+ (apply process/sh opts "git" args)
           (catch Exception _ nil))))
 
+(defn ^{:stratum 0} unique-names?
+  "True when no two of tree `entries` (`git-object/tree-records`) have
+   names of the same bytes. Git writes no such tree, and its fsck refuses
+   one."
+  [entries]
+  (= (count entries) (count (into #{} (map :key) entries))))
+
 (defn ^{:stratum 0} base-entry
   "Base tree entry `entry` with its mode as git reads it
    (`git-object/canonical-mode`), so an entry old git wrote under 100664
@@ -130,10 +137,12 @@
    names by their bytes and base's modes as git reads them (`base-entry`);
    the fix tree's modes must be ones git writes. An entry whose mode and
    id match the base tree's is left out, as the remote already holds it,
-   and so is a deleted one; a changed tree is walked. Each fix tree entry is read by
-   the id it names, so two entries of one name are both listed. Nil when
-   a tree cannot be read and checked, or `entry-changes` refuses an
-   entry."
+   and so is a deleted one; a changed tree is walked. Each fix tree entry
+   is read by the id it names, so two entries of one name are both
+   listed. Nil when a tree cannot be read and checked, the base tree
+   holds two entries of one name (`unique-names?`), so that a fix entry
+   has no one base entry to be measured from, or `entry-changes` refuses
+   an entry."
   [worktree-path git-env base-tree fix-tree prefix]
   (let [id-bytes (quot (count fix-tree) 2)
         base-obj (when base-tree (read-object worktree-path git-env base-tree git-object/tree-type-name))
@@ -143,7 +152,7 @@
         by-key   (into {} (map (juxt :key base-entry)) base)
         walk     (partial tree-changes worktree-path git-env)
         changes  (map #(entry-changes walk (get by-key (:key %)) prefix %) fix)]
-    (when (and base fix (every? some? changes))
+    (when (and base fix (unique-names? base) (every? some? changes))
       (into [] cat changes))))
 
 ;------------------------------------------------------------------------------ Rich Comment
