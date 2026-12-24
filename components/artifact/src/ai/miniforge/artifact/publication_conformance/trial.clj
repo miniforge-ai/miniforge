@@ -59,19 +59,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} race
-  "Every creator stores a record of its own under `id` at once, over each
-   of `storages` in turn. `[record outcome]` for each, nil for one that did
-   not answer in time."
-  [storages id]
-  (conformance/at-once
-   (map (fn [n storage]
-          (let [mine (record n)]
-            (fn [] [mine (outcome (storage/create-record! storage id mine))])))
-        (range creators)
-        (cycle storages))
-   race-timeout-ms))
-
 (def ^{:stratum 1} one-winner
   "How the racing callers must be answered: one `:created`, the rest
    `:exists`."
@@ -99,6 +86,22 @@
   "Whether each of `storages` reads `record` under `id`."
   [storages id record]
   (mapv #(same? record (storage/read-record % id)) storages))
+
+(defn- ^{:stratum 1} creator
+  "A caller that stores record `n` under `id` over `storage`, answering
+   `[record outcome]`."
+  [id n storage]
+  (let [mine (record n)]
+    (fn [] [mine (outcome (storage/create-record! storage id mine))])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} race
+  "Every creator stores a record of its own under `id` at once, over each
+   of `storages` in turn. `[record outcome]` for each, nil for one that did
+   not answer in time."
+  [storages id]
+  (conformance/at-once (map (partial creator id) (range creators) (cycle storages)) race-timeout-ms))
 
 (comment
   (outcome :created))
