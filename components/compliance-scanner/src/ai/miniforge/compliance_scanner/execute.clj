@@ -97,17 +97,19 @@
    does not depend on the index. The delete runs only when no link lies on
    the path (`symlink/create-refusal`): a delete follows a linked `docs` or
    `docs/pull-requests`, which the git commands give time to put in place.
-   Where the doc's directory is not a directory, as under a file named
-   `docs`, no file can be there and nothing is deleted: `deleteIfExists`
-   raises for that path. Any other failed delete, such as of a doc that
-   cannot be stat'd, gives the anomaly. Returns the anomaly when it is not
-   put back."
+   Where a directory on the path is a file, as `docs` can be, no file can
+   be there and nothing is deleted (`symlink/under-a-file?`):
+   `deleteIfExists` raises for that path. Any other failed delete, such as
+   of a doc that cannot be stat'd, gives the anomaly. Returns the anomaly
+   when it is not put back."
   [repo-path pr-doc-path before]
   (if before
     (symlink/write-in-repo! repo-path pr-doc-path before)
     (or (symlink/create-refusal repo-path pr-doc-path)
         (let [doc (io/file (str repo-path) pr-doc-path)]
-          (try (when (.isDirectory (.getParentFile doc)) (java.nio.file.Files/deleteIfExists (.toPath doc))) nil
+          (try (when-not (symlink/under-a-file? repo-path pr-doc-path)
+                 (java.nio.file.Files/deleteIfExists (.toPath doc)))
+               nil
                (catch java.io.IOException e
                  (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
                                   {:file pr-doc-path :reason :io-error})))))))

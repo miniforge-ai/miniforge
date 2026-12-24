@@ -289,17 +289,18 @@
           (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
 
 (deftest ^{:stratum 1} a-pr-doc-whose-delete-fails-ends-the-run-test
-  (fx/with-fixture
-    (fn [{:keys [base repo]}]
-      (let [dir   (io/file repo "docs" "pull-requests")
-            stubs {#'git/git! (partial add-fails-locking dir)}]
-        (if-not (fx/search-enforced? base)
-          (println "a-pr-doc-whose-delete-fails-ends-the-run-test: skipped, search permission is not enforced")
-          (try
-            (is (= [[doc-path :io-error] [doc-path :commit-failed] ["." :rollback-failed]]
-                   (refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] stubs))))
-                "a doc that cannot be stat'd is not taken as gone")
-            (finally (.setExecutable dir true))))))))
+  (doseq [locked ["docs/pull-requests" "docs"]]
+    (fx/with-fixture
+      (fn [{:keys [base repo]}]
+        (let [dir   (io/file repo locked)
+              stubs {#'git/git! (partial add-fails-locking dir)}]
+          (if-not (fx/search-enforced? base)
+            (println "a-pr-doc-whose-delete-fails-ends-the-run-test: skipped, search permission is not enforced")
+            (try
+              (is (= [[doc-path :io-error] [doc-path :commit-failed] ["." :rollback-failed]]
+                     (refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] stubs))))
+                  (str "a doc under " locked ", which cannot be searched, is not taken as gone"))
+              (finally (.setExecutable dir true)))))))))
 
 (deftest ^{:stratum 1} a-file-named-docs-refuses-each-rule-and-the-run-goes-on-test
   (fx/with-fixture

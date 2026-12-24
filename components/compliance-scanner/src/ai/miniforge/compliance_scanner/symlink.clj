@@ -22,8 +22,9 @@
 
    Layer 0: the per-component link check, the check for a path that
             leaves the root, the real-path recheck, the check for a path
-            that is not a regular file, the error an open raises on a final
-            link, the anomalies a read or write returns
+            that is not a regular file, the check for a file where a
+            directory should be, the error an open raises on a final link,
+            the anomalies a read or write returns
    Layer 1: two reads and two writes that do not follow a final link; the
             refusal of a path to be created; the anomaly for an I/O error
    Layer 2: the recheck and a read or write together, for a file under a
@@ -69,6 +70,15 @@
   (let [path (.toPath (io/file (str rel-path)))]
     (or (.isAbsolute path)
         (boolean (some #(= ".." (str %)) (iterator-seq (.iterator path)))))))
+
+(defn ^{:stratum 0} under-a-file?
+  "True when a directory on `rel-path` under `repo-root` is a regular file,
+   as `docs` can be, so nothing can be at `rel-path`. A stat that fails is
+   not a file, so a path that cannot be read is not taken as empty."
+  [repo-root rel-path]
+  (let [parent (.getParentFile (io/file (str rel-path)))
+        dirs   (take-while some? (iterate #(.getParentFile ^java.io.File %) parent))]
+    (boolean (some #(.isFile (io/file (str repo-root) (str %))) dirs))))
 
 (defn- ^{:stratum 0} in-place?
   "True when `rel-path` under `repo-root` resolves to where it sits: its
