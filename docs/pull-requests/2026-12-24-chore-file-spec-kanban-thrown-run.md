@@ -15,6 +15,13 @@ it, and the change merged as #3293 after review. This PR moves the spec to
 `work/done/`, as the run's own kanban move did in the checkout it ran in,
 so the spec is no longer listed as outstanding work.
 
+## Motivation
+
+A spec left under `work/` after its change merged is still listed as
+outstanding, by the live scan and in the checked-in `work/QUEUE.md`. A
+dogfood run or an agent picking work from either could then implement
+merged work again.
+
 ## Changes in Detail
 
 1. `work/spec-kanban-thrown-run.spec.edn` moves to
@@ -35,4 +42,11 @@ None.
 
 ## Related Issues/PRs
 
-1. #3293, which implemented the spec.
+1. [#3293](https://github.com/miniforge-ai/miniforge/pull/3293), which
+   implemented the spec.
+
+## Checklist
+
+- [x] The spec's content is unchanged: byte-identical to main's copy.
+- [x] `work/QUEUE.md` regenerated with `bb work:queue` after the move.
+- [x] The diff against main is the move, the queue and this doc only.
