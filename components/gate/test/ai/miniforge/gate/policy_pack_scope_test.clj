@@ -240,6 +240,8 @@
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 3 :current "(defn a\n  []\n  ..."})))))
   (testing "cited beside the edited form, quoting it with code kept after an elision"
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 6 :current "(defn ... 10)"}))))
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 6 :current "(defn ..."}))))
+    (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 6 :current "(defn ...)"}))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line 2 :current "(defn a ... 10)"})))))
   (testing "quoting, with elisions, code held unchanged elsewhere and on one line in the edited form"
     (let [base    (str "(ns demo.core)\n\n(defn x []\n  (try (f)\n    (catch Exception e\n      nil)))\n\n"
@@ -247,6 +249,12 @@
           content (str/replace base "  1)))" "  2)))")]
       (is (not (:passed? (check (base-worktree base) {:content content}
                                 {:line 8 :current "(try (f) ...\n(catch Exception e ...))"}))))))
+  (testing "quoting, with an elision before its last line, an edited form whose gap holds the change"
+    (let [base    (str "(ns demo.core)\n\n(defn x []\n  (try (f)\n    (catch Exception e\n      nil)))\n\n"
+                       "(defn y []\n  (try (f)\n    (catch Exception e\n      nil)))\n")
+          content (str/replace base "(defn y []\n  (try (f)\n" "(defn y []\n  (try (f)\n    (g)\n")]
+      (is (not (:passed? (check (base-worktree base) {:content content}
+                                {:line 9 :current "(try (f) ...\n(catch Exception e ...))"}))))))
   (testing "cited on an untouched line of the edited form, quoting the line the change wrote"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 3 :current "  10)"})]
       (is (not (:passed? result)))

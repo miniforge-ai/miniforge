@@ -44,14 +44,27 @@
     (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"} #{}))
         "the file holds a literal ellipsis on the line before the cited one")))
 
-(deftest ^{:stratum 0} a-prefix-match-does-not-move-a-finding-off-the-edited-forms-test
-  (let [file    ["(def a 1)" "  :x" "  :y"]
-        finding {:line 3 :current "(def ... 9)"}]
-    (is (= 1 (placement/placed-line file finding #{})) "no form edited")
-    (is (= 1 (placement/placed-line file finding #{1 2 3})) "within the edited form")
-    (is (= 3 (placement/placed-line file finding #{2 3})) "off the edited lines")
+(deftest ^{:stratum 0} a-cut-quote-does-not-move-a-finding-off-the-edited-forms-test
+  (let [file ["(def a 1)" "  :x" "  :y"]]
+    (doseq [current ["(def ... 9)" "(def ...)"]]
+      (testing current
+        (is (= 1 (placement/placed-line file {:line 3 :current current} #{})) "no form edited")
+        (is (= 1 (placement/placed-line file {:line 3 :current current} #{1 2 3})) "within the edited form")
+        (is (= 3 (placement/placed-line file {:line 3 :current current} #{2 3})) "off the edited lines")
+        (is (= 1 (placement/placed-line file {:line 3 :current current} #{1})) "onto the edited lines")))
     (is (= 1 (placement/placed-line file {:line 3 :current "(def a 1)"} #{2 3}))
-        "the whole first line still moves it")))
+        "a first line quoted in full still moves it")
+    (is (= 3 (placement/placed-line ["(def s (str \"a...\" x))" "  :x" "  :y"]
+                                    {:line 3 :current "(def s (str \"a...\" x))"} #{2 3}))
+        "a first line with an ellipsis in it, even one the file holds")))
+
+(deftest ^{:stratum 0} a-quote-with-an-elision-before-its-last-line-is-gapped-test
+  (is (placement/gapped? {:current "(try (f) ...\n(catch Exception e ...))"}))
+  (is (placement/gapped? {:current "(defn b\n  ...\n  2)"}))
+  (is (not (placement/gapped? {:current "(try\n  (f)\n  (catch Exception e ...))\n"})))
+  (is (not (placement/gapped? {:current "(defn a ... 10)\n(defn b"})) "code after it: not an elision")
+  (is (not (placement/gapped? {:current "(def a 1)"})))
+  (is (not (placement/gapped? {}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

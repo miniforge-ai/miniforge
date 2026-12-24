@@ -25,7 +25,8 @@
    one the change leaves alone too, since a judge can cite a line far from
    what it quotes: whichever of the two it is about, the base had it. A
    quote with an elision may have left the change out, so its code must
-   lie outside the edited forms. The
+   lie outside the edited forms, and one with an elision before its last
+   line never counts as the base's, since the change may be in the gap. The
    governance setting [:policy-judge :policy-judge/finding-scope] turns
    that off (see `finding-scope`). A form whose only change is its stratum
    label, as a lint autofix rewrites it, is not edited, wherever the change
@@ -78,12 +79,14 @@
    with nothing removed beside them. A quote with an elision
    (`placement/elided?`) may have left the change out, so each place must
    also lie outside the forms the change edits. False for a finding on no
-   line of its file, with no quote, or with a quote the file does not hold,
-   and for a file SCOPE does not cover."
+   line of its file, with no quote, with a quote the file does not hold, or
+   with an elision before its quote's last line (`placement/gapped?`),
+   whose gap may hold the change, and for a file SCOPE does not cover."
   [scope {:keys [line] :as finding}]
   (let [{:keys [line-texts touched edited line-count]} (get scope (:file finding))
         spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
     (boolean (and (seq spans)
+                  (not (placement/gapped? finding))
                   (pos-int? line) (<= line line-count)
                   (not (contains? touched line))
                   (not-any? (partial placement/span-covers? touched) spans)

@@ -115,6 +115,24 @@
   [{:keys [current]}]
   (boolean (some (partial re-find elision) (str/split-lines (str current)))))
 
+(defn ^{:stratum 1} gapped?
+  "True when judge FINDING's quote (:current) has an `elision` before its
+   last line: code left out between lines it quotes, which may be the
+   change. `quote-spans` matches those lines as if nothing came between
+   them, so it can miss the place the quote is about."
+  [{:keys [current]}]
+  (->> (str/split-lines (str current))
+       (remove str/blank?)
+       butlast
+       (some (partial re-find elision))
+       boolean))
+
+(defn- ^{:stratum 1} cut-short?
+  "True when QUOTE's first line has an ellipsis (`ellipsis-onward`): the
+   judge may have left part of it out."
+  [quote]
+  (boolean (some->> quote str str/split-lines first (re-find ellipsis-onward))))
+
 (defn- ^{:stratum 1} near-lines
   "The line numbers of LINES within `citation-drift` of LINE, nearest
    first; none when LINE is not a positive integer."
@@ -163,20 +181,22 @@
    is about: the nearest line within `citation-drift` of its cited :line
    that holds the first line of its quote (:current) without its `elision`,
    or, when no near line does, holds that line up to any ellipsis
-   (`ellipsis-onward`). A match on that prefix alone is weaker than the
-   cited line, so it does not move a finding off EDITED, the lines of the
-   forms the change edits, onto a line outside them. Its cited :line when
-   that line holds the quote, when no near line or two equally near lines
-   do, or when it has no quote."
+   (`ellipsis-onward`). A match on a first line with an ellipsis
+   (`cut-short?`), or on its prefix alone, is weaker evidence than the line
+   the judge cited, so it does not move the finding off EDITED, the lines
+   of the forms the change edits, onto a line outside them. Its cited :line
+   when that line holds the quote, when no near line or two equally near
+   lines do, or when it has no quote."
   [lines {:keys [line current]} edited]
-  (let [near   (near-lines lines line)
-        whole  (near-hits lines near (quote-text elision current))
-        prefix (when (empty? whole)
-                 (nearest line (near-hits lines near (quote-text ellipsis-onward current))))]
-    (cond
-      (seq whole) (or (nearest line whole) line)
-      (and prefix (or (contains? edited prefix) (not (contains? edited line)))) prefix
-      :else line)))
+  (let [near  (near-lines lines line)
+        whole (near-hits lines near (quote-text elision current))
+        moved (nearest line (if (seq whole)
+                              whole
+                              (near-hits lines near (quote-text ellipsis-onward current))))
+        weak? (or (empty? whole) (cut-short? current))]
+    (if (and moved (or (not weak?) (contains? edited moved) (not (contains? edited line))))
+      moved
+      line)))
 
 (defn ^{:stratum 2} quote-spans
   "[first last] for each place in LINES (a file's content split into lines)
