@@ -94,9 +94,21 @@
         (is (= 3 (count (set (map first lines)))))
         (is (every? #(str/starts-with? % (str homes "/home.")) (map first lines)))
         (is (= ["0" "0" "0"] (map (comp str/trim second) lines)) "nothing one call wrote is in the next HOME")))
-    (testing "given a workdir that does not exist → the HOME it made is removed too"
+    (testing "given a workdir that does not exist → the HOME it made is removed too, and the prompt file"
       (doseq [p [nil (str prompt)]]
-        (is (= 1 (:exit (run (str dir "/missing") p))))))
+        (is (= 1 (:exit (run (str dir "/missing") p))))
+        (is (not (.exists prompt)))))
+    (testing "given mktemp failing → the argv does not run, and the prompt file is removed"
+      (let [failing (doto (io/file dir "failing-bin") .mkdir)]
+        (spit (io/file failing "mktemp") "#!/bin/sh\nexit 1\n")
+        (.setExecutable (io/file failing "mktemp") true)
+        (doseq [p [nil (str prompt)]]
+          (when p (spit prompt "p"))
+          (let [result (apply shell/sh (concat (sut/capsule-command (str dir) p ["sh" "-c" "echo ran"])
+                                               [:env (assoc env "PATH" (str failing ":" path))]))]
+            (is (= 1 (:exit result)) (pr-str result))
+            (is (not (str/includes? (:out result) "ran")))
+            (is (not (.exists prompt)))))))
     (testing "given a prompt file → it is gone while the argv runs, which reads it on stdin"
       (spit prompt "the prompt")
       (let [result (apply shell/sh (concat (sut/capsule-command (str dir) (str prompt)

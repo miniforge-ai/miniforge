@@ -25,8 +25,8 @@ This PR connects them:
 4. Each CLI call in the capsule gets a new, empty HOME, so config one call's agent writes to HOME is not read by
    the next call's CLI.
 5. A governed run's plan is not run as a DAG. A DAG task is a run on a host worktree; given this run's client,
-   its agent's calls would run in this run's capsule and checkout. The plan's tasks run in the run's own
-   capsule, in the phases after plan.
+   its agent's calls would run in this run's capsule and checkout. The whole plan goes to the run's own
+   implement phase, in its capsule (`build-implement-task` passes it as `:task/plan`).
 
 ## Motivation
 
@@ -59,9 +59,9 @@ was not read; other files Codex reads from HOME now start empty too.
 6. `runner-environment/refuse-network-access-when-governed!`: the docstring said the agent CLI runs on the host.
    It now says why the refusal stays: the setting lifts the Codex sandbox's own network block inside the
    capsule. The refusal itself is unchanged.
-7. `execution-dag/dag-skip-reason` returns `:governed` for a governed run's plan (`:execution/mode`), before
-   the other reasons, so the run does not enter `execute-plan-as-dag`. Its DAG tasks, merge resolution and PR
-   conflict resolution, which all take the run's client, are not reached.
+7. `execution-dag/dag-skip-reason` returns `:governed` for a governed run's plan (`:execution/mode`), after
+   `:not-plan-phase` and before the other reasons, so the run does not enter `execute-plan-as-dag`. Its DAG
+   tasks, merge resolution and PR conflict resolution, which all take the run's client, are not reached.
 8. `llm-client/call-with-system-prompt`: a capsule client's request loses `:resume`. Each capsule call has a new
    HOME, so the transcript an earlier call's Claude CLI wrote under `~/.claude` is gone, and `--resume` with its
    id would fail the call. The implementer still records the session id; a governed retry starts a new session.
@@ -83,8 +83,8 @@ was not read; other files Codex reads from HOME now start empty too.
    its agents, whose calls were refused.
 4. In the capsule, each CLI call's HOME is a new directory under `/tmp`, removed when the CLI exits. A call the
    supervisor stops (its process group is killed) leaves its directory until the capsule is released.
-5. A governed run whose plan could run as a DAG runs it in its own capsule, one task after another, in the
-   phases after plan. Before, its DAG tasks ran on host worktrees and every agent call there was refused.
+5. A governed run whose plan could run as a DAG gives the whole plan to its one implement phase, in its own
+   capsule. Before, its DAG tasks ran on host worktrees and every agent call there was refused.
 6. A governed implementer retry starts a new Claude session instead of resuming the last one.
 
 ## Known Limits
@@ -111,6 +111,24 @@ was not read; other files Codex reads from HOME now start empty too.
    the agent into the capsule. This PR leaves them on. Whether the capsule's checkout gets snapshots is that
    design's decision 3 ("Governed capsules: not now"), which this PR does not change.
 9. Parallel DAG execution is not available to a governed run until each DAG task gets its own capsule.
+10. The agent now edits the capsule's checkout, and nothing copies it back to the host worktree. Phases this
+    PR does not change still read the host worktree in a governed run, so a governed run does not yet
+    complete:
+    1. Review rehydrates the implement artifact's files from the host worktree
+       (`review-task/resolve-implement-artifact`), so the reviewer sees base content and no new files. Its base
+       diff does come from the capsule.
+    2. Verify passes the host worktree path as the capsule command's workdir (`verify/run-tests-in-capsule!`),
+       a path the capsule does not have.
+    3. Release reads committed files' content from the host worktree (`release-state/rehydrate-committed-files`)
+       for the PR metadata; the commit itself stages in the capsule.
+    4. The implementer's context pack indexes the host worktree (`implement-context/build-context-pack`), and
+       its files win over the capsule read in `resolve-existing-files`.
+    5. The implementer's session checkpoint is read and written in the host worktree; no capsule call reads it.
+    These are the next PR: the governed phases read the capsule's checkout.
+11. A capsule call keeps the system prompt in argv (`call-with-system-prompt`), since a host file need not
+    exist in the capsule. Linux refuses any one argv string over 128 KiB, and `backends.edn` notes the
+    reviewer's system prompt runs past 200 KB (not measured for this PR), so such a call fails to start. The
+    next PR copies the system prompt into the capsule as the user prompt already is.
 
 ## Testing Plan
 
@@ -123,8 +141,10 @@ was not read; other files Codex reads from HOME now start empty too.
 2. `llm.capsule-exec-test/test-each-call-gets-a-new-empty-home`: the wrapper run by `sh`, with a stand-in
    `mktemp` first on PATH that records its arguments and makes each HOME in a test directory. Three calls, with
    and without a prompt file: each HOME is new and empty (a file one call writes is not in the next one's), the
-   CLI's exit status is kept, and a missing workdir exits 1. Every HOME was asked for as
-   `-d /tmp/miniforge-home.XXXXXX`, and none is left.
+   CLI's exit status is kept, and a missing workdir exits 1 and removes the prompt file. The prompt file is gone
+   while the CLI runs and reads it on stdin; a missing prompt file exits non-zero without running the CLI; a
+   failing `mktemp` exits 1 without running it and removes the prompt file; under `bash -e` a CLI's exit 7 is
+   returned by both wrappers. Every HOME was asked for as `-d /tmp/miniforge-home.XXXXXX`, and none is left.
 3. `agent.implementer.collect-test/capsule-files-are-collected-from-the-capsule-checkout-test`: given the host
    worktree as the working dir, a capsule session's promoted tree is read from the capsule's checkout, after a
    call that succeeded and after one that failed.
@@ -132,14 +152,14 @@ was not read; other files Codex reads from HOME now start empty too.
    (`:governed`); a local one is not skipped for that reason.
 5. `llm.system-prompt-test`: a capsule client's call drops `--resume`; a host client's keeps it.
 6. `workflow.runner-preparation-test`:
-   1. `a-governed-run-context-carries-a-capsule-client`: the context's client is governed; a buffered call goes to
-      `dag-exec/execute!` with the run's executor and environment, in `/workspace` (not the host worktree path),
-      with `claude` in the command; a streaming call goes to `dag-exec/exec-argv` and never to `execute!`; the
-      client's own exec function never runs.
+   1. `a-governed-run-context-carries-a-capsule-client`: the context's client is governed; a buffered call goes
+      to `dag-exec/execute!` with the run's executor and environment, in `/capsule/checkout` (not the host
+      worktree path), with `claude` in the command; a streaming call goes to `dag-exec/exec-argv` and never to
+      `execute!`.
    2. `a-governed-run-context-carries-the-session-file-functions`: the executor's write and remove functions and
       `execute!` are in a governed context, `:execution/exec-fn` is not; a local context has none of them.
    3. `a-governed-run-on-a-host-executor-is-refused`: a `:worktree` executor gives `:invalid-input` with
-      `:executor-type :worktree`, and no call is made.
+      `:executor-type :worktree`.
 
 ### Updated tests
 
@@ -148,25 +168,27 @@ was not read; other files Codex reads from HOME now start empty too.
    helper `context-for` stubs `dag-exec/executor-type`, since the test executors are keywords. The capsule
    checkout differs from the host worktree path (`/capsule/checkout`), so a call in the wrong one fails. The
    restored-run test makes a call and checks it reaches the capsule.
-2. `llm.capsule-exec-test/test-each-call-gets-a-new-empty-home`: a missing prompt file exits non-zero without
-   running the CLI; the prompt file is gone while the CLI runs and reads it on stdin; and under `bash -e` a
-   CLI's exit 7 is returned by both wrappers with HOME removed.
-3. `agent.implementer.collect-test/session-checkpoint-is-not-collected-test`: the capsule case's context
+2. `agent.implementer.collect-test/session-checkpoint-is-not-collected-test`: the capsule case's context
    carries `:execution/capsule-workdir`, as a governed context does.
 
 ### Counts
 
-1. The covering namespaces under babashka (`llm.capsule-exec-test`, `llm.governed-client-test`,
-   `llm.agent-env-test`, `llm.system-prompt-test`, `workflow.runner-preparation-test`,
-   `workflow.anomaly.build-initial-context-test`, `workflow.runner-vocabulary-test`, `workflow.host-restore-test`,
-   `workflow.runner-environment-codex-network-test`): 62 tests, 782 assertions, 0 failures.
-2. The llm brick under babashka: 31 of 34 namespaces load (3 use classes babashka lacks, untouched here),
-   277 tests, 1670 assertions, 0 failures.
-3. The workflow brick under babashka, with the phase component's test helpers on the classpath: 221 of 222
-   namespaces load, 1227 tests, 5095 assertions passed, 1 failure and 8 errors. The base commit gives the same 9
-   failing tests (1226 tests, 5082 passed), from classes and libraries babashka lacks. CI runs the brick on the
-   JVM.
-4. 24 mutants, each run against the covering namespaces; all but one killed:
+These ran under babashka on this branch after merging main `ca09d5713`; CI runs the bricks on the JVM.
+
+1. The covering namespaces (`llm.capsule-exec-test`, `llm.governed-client-test`, `llm.agent-env-test`,
+   `llm.system-prompt-test`, `workflow.runner-preparation-test`, `workflow.anomaly.build-initial-context-test`,
+   `workflow.runner-vocabulary-test`, `workflow.host-restore-test`,
+   `workflow.runner-environment-codex-network-test`, `workflow.dag-activation-diagnostics-test`): 78 tests,
+   829 assertions, 0 failures.
+2. The llm brick: 32 of 35 namespaces load (3 use classes babashka lacks, untouched here), 280 tests, 1708
+   assertions, 0 failures.
+3. The agent brick: 78 of 78 namespaces, 751 tests, 3843 assertions passed, 0 failures, 1 error:
+   `invoke-catch-rethrows-errors` constructs a `StackOverflowError` by reflection, which babashka's native
+   image does not register. This PR does not change that test or the code it covers.
+4. The workflow brick, with the phase component's test helpers on the classpath: 222 of 223 namespaces load,
+   1231 tests, 5123 assertions passed, 1 failure and 8 errors. They are the same 9 failing tests main gives
+   (checked at `f41836d42`), from classes and libraries babashka lacks.
+5. 28 mutants, each run against the covering namespaces; all but one killed:
    1. HOME not set for the CLI, in either wrapper.
    2. HOME not removed after the CLI exits, in either wrapper.
    3. HOME not removed when the workdir is missing, in either wrapper.
@@ -182,7 +204,9 @@ was not read; other files Codex reads from HOME now start empty too.
    13. The implementer's promoted or written files read from its working dir, not the capsule's checkout.
    14. The prompt file kept while the CLI runs.
    15. The CLI run without the prompt file as its stdin.
-   16. The prompt file's redirection on the group, not in a subshell: survives. Every shell tried (macOS
+   16. The prompt file kept when the workdir is missing, or when `mktemp` fails.
+   17. A failing `mktemp` ignored, in either wrapper (the CLI would run with an empty HOME).
+   18. The prompt file's redirection on the group, not in a subshell: survives. Every shell tried (macOS
        `sh` and `bash --posix`, `dash`, busybox `sh` in `task-runner`, `alpine`'s `sh`, each also with `-e`)
        carries on after the failed redirection in an `if` condition, so HOME is removed either way. The
        subshell stays because POSIX (2.8.1) lets a non-interactive shell exit on a redirection error of a
@@ -204,5 +228,5 @@ No config change. Governed mode is opt-in (`--execution-mode governed`); a local
 ## Checklist
 
 1. [x] Failures returned as data (`:invalid-input` anomaly), with messages from the catalog.
-2. [x] Tests ship with the code; each new check has a mutant that a test kills.
+2. [x] Tests ship with the code; each new check has a mutant, and all but one are killed (Counts 5).
 3. [x] No branch on runtime kind; the executor's own functions are passed in.
