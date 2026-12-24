@@ -25,6 +25,7 @@
    OSS tier uses git push/fetch. Fleet tier will add object store
    (S3/GCS/MinIO) as an alternative persistence backend."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -193,13 +194,13 @@
         (if-let [e (failed-step fetch-r "git fetch failed")]
           (result/err :restore-fetch-failed e)
           (let [co-r (exec-fn ["git" "checkout" branch])]
-            (if-let [e (failed-step co-r "git checkout failed")]
+            (if-let [e (failed-step co-r (messages/t :workspace/checkout-failed))]
               (result/err :restore-checkout-failed e)
               (let [sha-r (exec-fn "git rev-parse HEAD")]
-                (if-let [e (failed-step sha-r "git rev-parse failed")]
+                (if-let [e (failed-step sha-r (messages/t :workspace/rev-parse-failed))]
                   (result/err :restore-sha-failed e)
                   (result/ok {:restored? true
                               :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
                               :branch branch})))))))
       (catch Exception e
-        (result/err :restore-failed (.getMessage e))))))
+        (result/err :restore-failed (messages/t :workspace/restore-failed {:message (.getMessage e)}))))))

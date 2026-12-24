@@ -1225,7 +1225,12 @@
                     (fn [_d _id cmd opts _started]
                       (swap! calls conj [cmd opts])
                       {:data {:exit-code 0
-                              :stdout (if (= cmd "git status --porcelain") " M f" "sha")}})]
+                              :stdout (cond
+                                        (= cmd "git status --porcelain") " M f"
+                                        (and (vector? cmd) (some #{"ls-remote"} cmd))
+                                        "sha	refs/heads/task/x
+"
+                                        :else "sha")}})]
         (is (true? (get-in (proto/persist-workspace! executor "c1" {:branch "task/x"})
                            [:data :persisted?])))
         (let [authed (credentialed-calls @calls)]
