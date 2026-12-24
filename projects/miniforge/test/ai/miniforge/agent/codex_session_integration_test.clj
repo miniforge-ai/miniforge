@@ -97,11 +97,12 @@
         (is (contains? (set (setting args "enabled_tools")) "context_read"))
         (is (not (contains? (set (setting args "enabled_tools")) "context_write")))
         (is (= ["MINIFORGE_CODEX_PATH" "MINIFORGE_HOME"] (setting args "env_vars")))))
-    (testing (str where ": the implementer writes and has a shell")
+    (testing (str where ": the implementer writes in its sandbox, not through the context server, and has a shell")
       (let [args (argv (first (open :implementer)))]
         (is (some #{"--sandbox=workspace-write"} args))
         (is (not-any? #{"shell_tool"} args))
-        (is (contains? (set (setting args "enabled_tools")) "context_write"))))
+        (is (contains? (set (setting args "enabled_tools")) "context_read"))
+        (is (not (contains? (set (setting args "enabled_tools")) "context_write")))))
     (testing (str where ": a session with no role gets no tool at all")
       (let [args (argv (first (open nil)))]
         (is (some #{"--sandbox=read-only"} args))
