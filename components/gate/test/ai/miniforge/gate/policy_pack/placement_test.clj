@@ -26,6 +26,11 @@
    the same `(def c 3)`."
   ["(def a 1)" "" "(def b 2)" "" "(def c 3)" "" "(def c 3)" "(def d 4)"])
 
+(def ^{:stratum 0} ^:private form-lines
+  "A file with `(defn f ...)` on lines 1-3 and `(defn g ...)` on line 5,
+   where lines 2, 3 and 5 each hold `))`."
+  ["(defn f [x]" "  (let [y (h (k x))]" "    (m y)))" "" "(defn g [] (m 1))"])
+
 (deftest ^{:stratum 0} span-covers-a-line-of-the-set-test
   (is (true? (placement/span-covers? #{4 9} [3 5])))
   (is (true? (placement/span-covers? #{5} [5 5])) "a one-line span")
@@ -51,11 +56,21 @@
     (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
     (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
         "across a blank line"))
+  (testing "part of the quote left out, as a judge may cut a long form short"
+    (is (= [[3 5]] (placement/quote-spans lines {:current "(def b ... (def c 3)"})))
+    (is (= [[5 8] [7 8]] (placement/quote-spans lines {:current "(def c … 4)"}))
+        "from each place that holds the part before the elision")
+    (is (= [[1 5]] (placement/quote-spans lines {:current "(def a 1) … (def b 2) ... 3)"}))
+        "two elisions")
+    (is (= [[1 3]] (placement/quote-spans form-lines {:current "(defn f [x] ... ))"}))
+        "on to the last place its unit holds the part after the elision, and no further"))
   (testing "nothing held, or nothing quoted"
     (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))
     (is (empty? (placement/quote-spans lines {})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
+    (is (empty? (placement/quote-spans lines {:current "(def d 4) ... (def a 1)"}))
+        "the parts held, but not in order")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
 

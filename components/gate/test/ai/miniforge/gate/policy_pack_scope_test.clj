@@ -238,6 +238,10 @@
   (testing "quoting untouched lines of the edited form on one line, as a judge may"
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
       (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base"))))
+  (testing "quoting untouched lines of the edited form with part left out, as a judge may"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp … 1)"})]
+      (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
 
 (deftest ^{:stratum 2} with-edited-forms-a-finding-the-base-already-had-blocks-test
@@ -324,6 +328,8 @@
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "  []\n  (prn :x)"})))))
   (testing "quoting lines that run onto the added line, on one line"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] (prn :x)"})))))
+  (testing "quoting lines either side of the added line, with it left out"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] ... ;; tmp"})))))
   (testing "quoting a line the change also added a copy of"
     (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))

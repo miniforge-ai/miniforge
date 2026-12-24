@@ -34,6 +34,17 @@
   "The ellipsis that ends a quote the judge cut short."
   #"(\.\.\.|…)\s*$")
 
+(def ^{:stratum 0} ^:private elision
+  "An ellipsis where the judge left part of a quote out, with the
+   whitespace on either side of it."
+  #"\s*(?:\.\.\.|…)\s*")
+
+(def ^{:stratum 0} ^:private unit-start
+  "A line with text in its first column, which starts a top-level unit of
+   a file, such as a top-level form or a top-level key. The unit runs to
+   the next such line."
+  #"^\S")
+
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
   [lines text n]
@@ -49,6 +60,28 @@
    included."
   [text part]
   (take-while some? (iterate #(some->> % inc (str/index-of text part)) (str/index-of text part))))
+
+(defn- ^{:stratum 0} end-of-parts
+  "The offset just past the last of PARTS where TEXT holds them in order
+   from offset FROM, each after the one before; FROM when there are no
+   PARTS, nil when TEXT does not hold them."
+  [text from parts]
+  (loop [pos from, [part & more :as left] parts]
+    (if (empty? left)
+      pos
+      (when-let [at (str/index-of text part pos)]
+        (recur (+ at (count part)) more)))))
+
+(defn- ^{:stratum 0} last-in-unit
+  "END, the offset just past a place TEXT holds PART, moved to just past
+   the last place that holds PART before the next of BOUNDS (offsets where
+   units start) after END, or before the end of TEXT. END when there is no
+   PART."
+  [text bounds part end]
+  (if part
+    (let [limit (or (first (subseq bounds > end)) (count text))]
+      (+ (str/last-index-of text part (- limit (count part))) (count part)))
+    end))
 
 (defn- ^{:stratum 0} joined
   "The texts of NUMBERED, [line-number text] pairs, joined by single
@@ -69,6 +102,12 @@
    offset not past POS."
   [starts pos]
   (some-> (first (rsubseq starts <= pos)) val))
+
+(defn- ^{:stratum 0} unit-offsets
+  "The offsets of STARTS (from `line-starts`) whose line number is in
+   UNIT-LINES, as a sorted set."
+  [starts unit-lines]
+  (into (sorted-set) (comp (filter (comp unit-lines val)) (map key)) starts))
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
@@ -99,11 +138,12 @@
        (map #(str/trim (str/replace % trailing-elision "")))
        (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
 
-(defn- ^{:stratum 1} collapsed-quote
-  "QUOTE on one line: its whitespace collapsed (`collapsed`) and a trailing
-   elision dropped; nil when nothing is left."
+(defn- ^{:stratum 1} quote-parts
+  "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
+   the judge kept: split at each `elision`, blank parts dropped. Nil when
+   none are left."
   [quote]
-  (-> (collapsed quote) (str/replace trailing-elision "") collapsed not-empty))
+  (->> (str/split (collapsed quote) elision) (remove str/blank?) vec not-empty))
 
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
@@ -121,15 +161,28 @@
   (->> (map vector (iterate inc 1) (map collapsed lines))
        (remove (comp empty? second))))
 
+(defn- ^{:stratum 1} unit-lines
+  "The line numbers of LINES that start a unit (`unit-start`), as a set."
+  [lines]
+  (set (keep-indexed #(when (re-find unit-start %2) (inc %1)) lines)))
+
 (defn- ^{:stratum 1} joined-spans
   "[first last] for each place the `joined` text of NUMBERED (from
-   `collapsed-lines`) holds TEXT, a quote on one line as `collapsed-quote`
-   gives it: the lines the place starts and ends on."
-  [numbered text]
-  (let [starts      (line-starts numbered)
-        last-offset (dec (count text))]
-    (for [at (occurrences (joined numbered) text)]
-      [(line-at starts at) (line-at starts (+ at last-offset))])))
+   `collapsed-lines`) holds PARTS, a quote on one line as `quote-parts`
+   gives it. From each place holding the first part, the nearest places
+   after it hold the rest in order (`end-of-parts`), and the place runs on
+   to the last place holding the last part in the same unit, the lines from
+   one of UNIT-LINES to the next (`last-in-unit`). The lines the place
+   starts and ends on."
+  [numbered unit-lines [lead & more]]
+  (let [text   (joined numbered)
+        starts (line-starts numbered)
+        bounds (unit-offsets starts unit-lines)]
+    (for [at    (occurrences text lead)
+          :let  [near (end-of-parts text (+ at (count lead)) more)]
+          :when near
+          :let  [end (last-in-unit text bounds (last more) near)]]
+      [(line-at starts at) (line-at starts (dec end))])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -153,11 +206,11 @@
    file the quote can be about. A place is a run of consecutive lines that
    holds the quote line for line (`line-runs`), or lines that hold it once
    whitespace is collapsed (`joined-spans`), since a judge may quote a form
-   that spans lines on one line. None when it has no quote or nothing holds
-   it."
+   that spans lines on one line and leave part of it out. None when it has
+   no quote or nothing holds it."
   [lines {:keys [current]}]
   (->> (concat (some->> (quote-lines current) (line-runs lines))
-               (some->> (collapsed-quote current) (joined-spans (collapsed-lines lines))))
+               (some->> (quote-parts current) (joined-spans (collapsed-lines lines) (unit-lines lines))))
        distinct
        sort))
 
