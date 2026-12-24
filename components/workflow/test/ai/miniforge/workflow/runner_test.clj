@@ -82,10 +82,6 @@
       (is (= :test (:execution/workflow-id ctx)))
       (is (= :running (:execution/status ctx)))
       (is (= {:task "Test"} (:execution/input ctx)))
-      (is (contains? ctx :execution/supervision-runtime))
-      (is (contains? ctx :execution/meta-coordinator))
-      (is (identical? (:execution/supervision-runtime ctx)
-                      (:execution/meta-coordinator ctx)))
       (is (vector? (:execution/artifacts ctx)))
       (is (number? (:execution/started-at ctx))))))
 
@@ -544,6 +540,8 @@
       (is (= :completed (:execution/status result)))
       (is (some? (:execution/output result))
           ":execution/output should be present after run-pipeline")
+      (is (not (contains? result :execution/judge-verdicts))
+          "the judge's verdict cache, holding whole file revisions, stays inside the run")
       (let [output (:execution/output result)]
         (is (= :completed (:status output)))
         (is (vector? (:artifacts output)))

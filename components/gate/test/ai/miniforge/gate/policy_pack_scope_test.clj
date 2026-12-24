@@ -20,6 +20,7 @@
    change edits, and records findings elsewhere in the file, and findings
    the judge graded :minor, as warnings."
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.event-stream.interface :as event-stream]
    [ai.miniforge.gate.policy-pack :as sut]
    [babashka.fs :as fs]
@@ -106,8 +107,11 @@
   "The verify policy gate on CONTENT as the change to FILE (`path` unless
    given) in REPO ([dir base-sha] from `base-worktree`, deleted
    afterwards), with the judge reporting at LINES and rule evidence
-   published to STREAM, if any."
-  [[dir sha] {:keys [content file worktree? stream] :or {file path worktree? true}} & lines]
+   published to STREAM, if any. The governance setting
+   [:policy-judge :policy-judge/finding-scope] is FINDING-SCOPE,
+   :edited-lines unless given, whatever the host's config says."
+  [[dir sha] {:keys [content file worktree? stream finding-scope]
+              :or {file path worktree? true finding-scope :edited-lines}} & lines]
   (let [artifact {:code/files     [{:path file :content content :action :modify}]
                   :code/base-refs [sha]}
         ctx      (cond-> {:policy-packs        [{:pack/id "scope-test" :pack/rules [judge-rule]}]
@@ -116,7 +120,13 @@
                    worktree? (assoc :execution/worktree-path (str dir))
                    stream    (assoc :event-stream stream :workflow/id "wf-scope"))]
     (try
-      (sut/check-policy-verify artifact ctx)
+      (let [load-governance config/load-governance-config]
+        (with-redefs [config/load-governance-config
+                      (fn [config-key & opts]
+                        (if (= :policy-judge config-key)
+                          {:policy-judge/finding-scope finding-scope}
+                          (apply load-governance config-key opts)))]
+          (sut/check-policy-verify artifact ctx)))
       (finally (fs/delete-tree dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -229,6 +239,22 @@
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
+
+(deftest ^{:stratum 2} with-edited-forms-a-finding-the-base-already-had-blocks-test
+  (testing "inside the edited form, quoting a line the change leaves alone"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a :finding-scope :edited-forms}
+                              {:line 6 :current "  ;; tmp"})))))
+  (testing "outside the edited form, the finding still warns"
+    (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :edited-forms} 9)]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Outside the forms this change edits")))))
+
+(deftest ^{:stratum 2} an-unknown-finding-scope-fails-the-gate-test
+  (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :edited-line} 9)]
+    (is (not (:passed? result)) "even a finding outside the edit blocks: nothing is scoped")
+    (is (= [:policy-pack/finding-scope-invalid] (map :code (:errors result))))
+    (is (= :edited-line (-> result :errors first :data :policy-judge/finding-scope)))
+    (is (str/includes? (-> result :errors first :message) ":edited-line"))))
 
 (deftest ^{:stratum 2} a-form-the-change-only-relabelled-is-not-edited-test
   (let [b-first   (str "(ns demo.core)\n\n(defn ^{:stratum 1} b\n  []\n  2)\n\n"

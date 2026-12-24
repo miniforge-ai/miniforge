@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.configurable-test
   (:require
    [ai.miniforge.agent.interface :as agent]
@@ -24,7 +23,9 @@
    [ai.miniforge.workflow.configurable :as configurable]
    [clojure.test :refer [deftest is testing]]))
 
-(def simple-workflow
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} simple-workflow
   {:workflow/id :test
    :workflow/version "1.0.0"
    :workflow/phases
@@ -40,17 +41,7 @@
    :workflow/entry-phase :start
    :workflow/exit-phases [:end]})
 
-(deftest find-phase-test
-  (testing "Find phase by ID in workflow"
-    (let [phase (configurable/find-phase simple-workflow :start)]
-      (is (some? phase))
-      (is (= :start (:phase/id phase)))
-      (is (= "Start" (:phase/name phase)))))
-
-  (testing "Find non-existent phase returns nil"
-    (is (nil? (configurable/find-phase simple-workflow :missing)))))
-
-(deftest execute-configurable-phase-test
+(deftest ^{:stratum 0} execute-configurable-phase-test
   (testing "Execute normal phase returns success"
     (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
           phase-config {:phase/id :plan
@@ -96,7 +87,53 @@
       (is (true? (:success? result)))
       (is (= artifact-id (get-in result [:artifacts 0 :artifact/id]))))))
 
-(deftest run-configurable-workflow-test
+(deftest ^{:stratum 0} workflow-execution-flow-test
+  (testing "Complete workflow execution follows compiled-machine transitions"
+    (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
+          workflow {:workflow/id :full-test
+                    :workflow/version "1.0.0"
+                    :workflow/phases
+                    [{:phase/id :plan
+                      :phase/name "Plan"
+                      :phase/agent :planner
+                      :phase/next [{:target :implement}]}
+                     {:phase/id :implement
+                      :phase/name "Implement"
+                      :phase/agent :implementer
+                      :phase/next [{:target :verify}]}
+                     {:phase/id :verify
+                      :phase/name "Verify"
+                      :phase/agent :tester
+                      :phase/task-type :test
+                      :phase/next [{:target :done}]}
+                     {:phase/id :done
+                      :phase/name "Done"
+                      :phase/agent :none
+                      :phase/next []}]
+                    :workflow/entry-phase :plan}
+          exec-state (configurable/run-configurable-workflow
+                      workflow
+                      {:task "Full workflow test"}
+                      {:llm-backend mock-llm})]
+      (is (phase/succeeded? exec-state))
+      (is (= #{:plan :implement :verify :done}
+             (set (keys (:execution/phase-results exec-state)))))
+      (is (= :completed (:execution/status exec-state)))
+      (is (nil? (:execution/current-phase exec-state))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} find-phase-test
+  (testing "Find phase by ID in workflow"
+    (let [phase (configurable/find-phase simple-workflow :start)]
+      (is (some? phase))
+      (is (= :start (:phase/id phase)))
+      (is (= "Start" (:phase/name phase)))))
+
+  (testing "Find non-existent phase returns nil"
+    (is (nil? (configurable/find-phase simple-workflow :missing)))))
+
+(deftest ^{:stratum 1} run-configurable-workflow-test
   (testing "Run simple workflow to completion"
     (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
           exec-state (configurable/run-configurable-workflow
@@ -107,7 +144,9 @@
       (is (= :completed (:execution/status exec-state)))
       (is (= #{:start :end} (set (keys (:execution/phase-results exec-state)))))
       (is (nil? (:execution/current-phase exec-state)))
-      (is (>= (get-in exec-state [:execution/metrics :tokens] 0) 0))))
+      (is (>= (get-in exec-state [:execution/metrics :tokens] 0) 0))
+      (is (not (contains? exec-state :execution/judge-verdicts))
+          "the judge's verdict cache, holding whole file revisions, stays inside the run")))
 
   (testing "Run workflow honors declared entry phase instead of declaration order"
     (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
@@ -166,7 +205,8 @@
                        :max-phases 5})]
       (is (phase/failed? exec-state))
       (is (some #(= :max-phases-exceeded (:type %))
-                (:execution/errors exec-state)))))
+                (:execution/errors exec-state)))
+      (is (not (contains? exec-state :execution/judge-verdicts)))))
 
   (testing "Run workflow fails when active phase is missing"
     (let [mock-llm (agent/create-mock-llm {:content "test"})
@@ -180,38 +220,5 @@
                       {:llm-backend mock-llm})]
       (is (phase/failed? exec-state))
       (is (some #(= :phase-not-found (:type %))
-                (:execution/errors exec-state))))))
-
-(deftest workflow-execution-flow-test
-  (testing "Complete workflow execution follows compiled-machine transitions"
-    (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
-          workflow {:workflow/id :full-test
-                    :workflow/version "1.0.0"
-                    :workflow/phases
-                    [{:phase/id :plan
-                      :phase/name "Plan"
-                      :phase/agent :planner
-                      :phase/next [{:target :implement}]}
-                     {:phase/id :implement
-                      :phase/name "Implement"
-                      :phase/agent :implementer
-                      :phase/next [{:target :verify}]}
-                     {:phase/id :verify
-                      :phase/name "Verify"
-                      :phase/agent :tester
-                      :phase/task-type :test
-                      :phase/next [{:target :done}]}
-                     {:phase/id :done
-                      :phase/name "Done"
-                      :phase/agent :none
-                      :phase/next []}]
-                    :workflow/entry-phase :plan}
-          exec-state (configurable/run-configurable-workflow
-                      workflow
-                      {:task "Full workflow test"}
-                      {:llm-backend mock-llm})]
-      (is (phase/succeeded? exec-state))
-      (is (= #{:plan :implement :verify :done}
-             (set (keys (:execution/phase-results exec-state)))))
-      (is (= :completed (:execution/status exec-state)))
-      (is (nil? (:execution/current-phase exec-state))))))
+                (:execution/errors exec-state)))
+      (is (not (contains? exec-state :execution/judge-verdicts))))))

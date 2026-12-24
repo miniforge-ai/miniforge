@@ -29,6 +29,7 @@
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.release]
+   [ai.miniforge.phase-software-factory.release-committed-work-support :refer [git! with-task-branch]]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
    [ai.miniforge.release-executor.interface :as release-executor]))
 
@@ -36,16 +37,6 @@
 
 (def ^{:stratum 0} some-sha
   "0123456789abcdef0123456789abcdef01234567")
-
-(defn ^{:stratum 0} git!
-  "Run git in `dir` with a fixed identity; return trimmed stdout."
-  [dir & args]
-  (let [{:keys [exit out err]}
-        (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@example.invalid"
-               "-c" "commit.gpgsign=false" "-c" "protocol.file.allow=always"
-               (concat args [:dir dir]))]
-    (is (zero? exit) (str "git " (str/join " " args) ": " err))
-    (str/trim out)))
 
 (defn ^{:stratum 0} release-ctx
   [worktree impl-status environment-metadata]
@@ -83,13 +74,6 @@
        (mapcat (comp :code/files :artifact/content))
        (into {} (map (juxt :path identity)))))
 
-(defn ^{:stratum 0} failing-diff
-  "Capsule executor stub: every commit resolves, every `git diff` fails."
-  [_executor _env-id command _opts]
-  (if (str/includes? command "rev-parse")
-    {:ok? true :data {:exit-code 0 :stdout some-sha}}
-    {:ok? true :data {:exit-code 128 :stdout "" :stderr "fatal: bad object"}}))
-
 (defn ^{:stratum 0} enter-error
   "Run release's :enter on `ctx` and return the ExceptionInfo it throws,
    or nil when it returns."
@@ -99,7 +83,34 @@
     nil
     (catch clojure.lang.ExceptionInfo e e)))
 
+(deftest ^{:stratum 0} host-reader-refuses-a-path-outside-the-worktree-test
+  (testing "the host reader does not read a path whose target leaves the worktree"
+    (with-task-branch "src/feature.clj"
+      (fn [dir _base _head]
+        (let [{:keys [content failure]} ((release-scan/host-reader dir) "../outside.clj")]
+          (is (nil? content))
+          (is (str/includes? (:detail failure) "outside the worktree")))))))
+
+(deftest ^{:stratum 0} capsule-reader-fails-on-a-missing-path-test
+  (testing "the capsule reader, run through a real sh -c, fails on a path it
+            cannot read instead of returning empty content"
+    (with-task-branch "src/feature.clj"
+      (fn [dir _base _head]
+        (let [sh-exec (fn [_executor _env-id command {:keys [workdir]}]
+                        (let [{:keys [exit out err]} (shell/sh "sh" "-c" command :dir workdir)]
+                          {:ok? true :data {:exit-code exit :stdout out :stderr err}}))
+              read    (release-scan/capsule-reader sh-exec :mock-executor "env-1" dir)]
+          (is (= "(ns feature)\n" (:content (read "src/feature.clj"))))
+          (is (some? (:failure (read "src/missing.clj")))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} failing-diff
+  "Capsule executor stub: every commit resolves, every `git diff` fails."
+  [_executor _env-id command _opts]
+  (if (str/includes? command "rev-parse")
+    {:ok? true :data {:exit-code 0 :stdout some-sha}}
+    {:ok? true :data {:exit-code 128 :stdout "" :stderr "fatal: bad object"}}))
 
 (defn ^{:stratum 1} capsule-ctx
   "A governed release context on a clean capsule worktree at `worktree`
@@ -116,36 +127,7 @@
              {:ok? true :data {:exit-code 0 :stdout ""}}
              (execute-fn executor env-id command opts)))))
 
-(defn ^{:stratum 1} commit-file!
-  "Write `path` under `dir` and commit it; return the new HEAD."
-  [dir path content]
-  (let [file (io/file dir path)]
-    (io/make-parents file)
-    (spit file content)
-    (git! dir "add" "--" path)
-    (git! dir "commit" "-q" "-m" (str "add " path))
-    (git! dir "rev-parse" "HEAD")))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} with-task-branch
-  "Call `f` with a repo whose base commit holds README.md and whose task
-   commit adds `path`, and with the two commits' shas. The worktree is
-   clean."
-  [path f]
-  (let [dir (str (fs/create-temp-dir {:prefix "release-committed-"}))]
-    (try
-      (git! dir "init" "-q")
-      (let [base (commit-file! dir "README.md" "# base\n")
-            head (commit-file! dir path "(ns feature)\n")]
-        (is (= "" (git! dir "status" "--porcelain")) "fixture: worktree is clean")
-        (f dir base head))
-      (finally
-        (fs/delete-tree dir)))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(deftest ^{:stratum 3} committed-work-is-released-not-skipped-test
+(deftest ^{:stratum 1} committed-work-is-released-not-skipped-test
   (testing ":already-implemented on a clean worktree whose branch committed
             work beyond its base releases that work"
     (with-task-branch "src/feature.clj"
@@ -155,7 +137,7 @@
           (is (some? prepared) "release must prepare, not skip")
           (is (= #{"src/feature.clj"} (released-paths prepared))))))))
 
-(deftest ^{:stratum 3} resumed-run-measures-from-the-recorded-task-base-test
+(deftest ^{:stratum 1} resumed-run-measures-from-the-recorded-task-base-test
   (testing "a resumed run whose environment base is already past the work
             measures from the base the first implement attempt recorded"
     (with-task-branch "src/feature.clj"
@@ -167,7 +149,7 @@
           (is (some? prepared))
           (is (= #{"src/feature.clj"} (released-paths prepared))))))))
 
-(deftest ^{:stratum 3} branch-with-nothing-beyond-base-still-skips-test
+(deftest ^{:stratum 1} branch-with-nothing-beyond-base-still-skips-test
   (testing "a clean worktree at its base commit skips as before"
     (with-task-branch "src/feature.clj"
       (fn [dir _base head]
@@ -176,7 +158,7 @@
           (is (nil? prepared))
           (is (= :completed (get-in result [:phase :status]))))))))
 
-(deftest ^{:stratum 3} committed-path-git-would-quote-is-released-test
+(deftest ^{:stratum 1} committed-path-git-would-quote-is-released-test
   (testing "a committed file whose name git quotes without -z is read and released"
     (with-task-branch "src/\u00e9t\u00e9 b.clj"
       (fn [dir base _head]
@@ -184,7 +166,7 @@
                                   (release-ctx dir :already-implemented {:base-sha base}))]
           (is (= #{"src/\u00e9t\u00e9 b.clj"} (released-paths prepared))))))))
 
-(deftest ^{:stratum 3} base-the-clone-never-fetched-is-passed-over-test
+(deftest ^{:stratum 1} base-the-clone-never-fetched-is-passed-over-test
   (testing "a base sha that names no commit here is not diffed, and a clean
             worktree with no other base skips as before"
     (with-task-branch "src/feature.clj"
@@ -194,38 +176,7 @@
           (is (nil? prepared))
           (is (= :completed (get-in result [:phase :status]))))))))
 
-(deftest ^{:stratum 3} failed-committed-diff-is-raised-not-skipped-test
-  (testing "a committed scan whose git diff fails raises the git error"
-    (let [ex (enter-error (capsule-ctx "/workspace" some-sha failing-diff))]
-      (is (= :release/git-status-failed (:type (ex-data ex))))
-      (is (str/includes? (str (ex-message ex)) "bad object")))))
-
-(deftest ^{:stratum 3} capsule-executor-error-is-raised-not-skipped-test
-  (testing "a committed scan the capsule executor cannot run raises its error"
-    (let [ex (enter-error
-              (capsule-ctx "/workspace" some-sha
-                           (fn [_executor _env-id _command _opts]
-                             {:ok? false :error {:code :exec-failed
-                                                 :message "container not running"}})))]
-      (is (= :release/git-status-failed (:type (ex-data ex))))
-      (is (str/includes? (str (ex-message ex)) "container not running")))))
-
-(deftest ^{:stratum 3} recorded-files-carry-the-release-when-the-scan-fails-test
-  (testing "when the committed scan fails but implement recorded files,
-            release goes ahead with the recorded files: the branch's commits
-            ship either way, and the files only feed the PR metadata"
-    (let [dir (str (fs/create-temp-dir {:prefix "release-recorded-"}))]
-      (try
-        (spit (io/file dir "a.clj") "(ns a)")
-        (let [{:keys [prepared]} (enter-release
-                                  (assoc-in (capsule-ctx dir some-sha failing-diff)
-                                            [:execution/phase-results :implement :artifact]
-                                            {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
-          (is (= #{"a.clj"} (released-paths prepared))))
-        (finally
-          (fs/delete-tree dir))))))
-
-(deftest ^{:stratum 3} capsule-scan-runs-in-the-capsule-checkout-test
+(deftest ^{:stratum 1} capsule-scan-runs-in-the-capsule-checkout-test
   (testing "a governed run scans the capsule's own checkout, not the host
             worktree path, and keeps a SHA-256 base sha"
     (let [calls      (atom [])
@@ -244,26 +195,7 @@
       (is (every? #(= "/workspace" (second %)) @calls))
       (is (some #(str/includes? (first %) sha256) @calls)))))
 
-(deftest ^{:stratum 3} exit-one-with-output-is-a-failure-not-a-missing-commit-test
-  (testing "rev-parse exiting 1 with an error (a capsule whose container is
-            gone) raises instead of reading as a missing commit and skipping"
-    (let [ex (enter-error
-              (capsule-ctx "/workspace" some-sha
-                           (fn [_executor _env-id _command _opts]
-                             {:ok? true :data {:exit-code 1 :stdout ""
-                                               :stderr "Error: No such container: env-1"}})))]
-      (is (= :release/git-status-failed (:type (ex-data ex))))
-      (is (str/includes? (str (ex-message ex)) "No such container")))))
-
-(deftest ^{:stratum 3} host-reader-refuses-a-path-outside-the-worktree-test
-  (testing "the host reader does not read a path whose target leaves the worktree"
-    (with-task-branch "src/feature.clj"
-      (fn [dir _base _head]
-        (let [{:keys [content failure]} ((release-scan/host-reader dir) "../outside.clj")]
-          (is (nil? content))
-          (is (str/includes? (:detail failure) "outside the worktree")))))))
-
-(deftest ^{:stratum 3} committed-symlink-is-released-without-its-target-test
+(deftest ^{:stratum 1} committed-symlink-is-released-without-its-target-test
   (testing "a committed symlink to a file outside the worktree is released by
             path, and the target's content never enters the release"
     (let [outside (str (fs/create-temp-file {:prefix "release-secret-"}))]
@@ -283,7 +215,7 @@
         (finally
           (fs/delete outside))))))
 
-(deftest ^{:stratum 3} committed-submodule-is-released-not-raised-test
+(deftest ^{:stratum 1} committed-submodule-is-released-not-raised-test
   (testing "a committed submodule is released by path, not read as a file"
     (let [sub (str (fs/create-temp-dir {:prefix "release-sub-"}))]
       (try
@@ -301,7 +233,7 @@
         (finally
           (fs/delete-tree sub))))))
 
-(deftest ^{:stratum 3} reverted-work-measured-from-the-recorded-base-skips-test
+(deftest ^{:stratum 1} reverted-work-measured-from-the-recorded-base-skips-test
   (testing "the recorded base decides even when its diff is empty: work a
             repair reverted is not counted against a newer environment base"
     (with-task-branch "src/feature.clj"
@@ -315,7 +247,7 @@
           (is (nil? prepared))
           (is (= :completed (get-in result [:phase :status]))))))))
 
-(deftest ^{:stratum 3} governed-success-release-scans-the-capsule-checkout-test
+(deftest ^{:stratum 1} governed-success-release-scans-the-capsule-checkout-test
   (testing "a governed release with implement :success lists its dirty files
             in the capsule's checkout, not the host worktree path"
     (let [workdirs   (atom #{})
@@ -334,7 +266,7 @@
       (is (= #{"/workspace"} @workdirs))
       (is (= #{"a.clj"} (released-paths prepared))))))
 
-(deftest ^{:stratum 3} dirty-symlink-target-never-enters-the-release-test
+(deftest ^{:stratum 1} dirty-symlink-target-never-enters-the-release-test
   (testing "an untracked symlink to a file outside the worktree, the only
             change, is released by path and never read, on the host or
             through the capsule reader under sh -c"
@@ -362,15 +294,46 @@
         (finally
           (fs/delete outside))))))
 
-(deftest ^{:stratum 3} capsule-reader-fails-on-a-missing-path-test
-  (testing "the capsule reader, run through a real sh -c, fails on a path it
-            cannot read instead of returning empty content"
-    (with-task-branch "src/feature.clj"
-      (fn [dir _base _head]
-        (let [sh-exec (fn [_executor _env-id command {:keys [workdir]}]
-                        (let [{:keys [exit out err]} (shell/sh "sh" "-c" command :dir workdir)]
-                          {:ok? true :data {:exit-code exit :stdout out :stderr err}}))
-              read    (release-scan/capsule-reader sh-exec :mock-executor "env-1" dir)]
-          (is (= "(ns feature)\n" (:content (read "src/feature.clj"))))
-          (is (some? (:failure (read "src/missing.clj")))))))))
+;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} failed-committed-diff-is-raised-not-skipped-test
+  (testing "a committed scan whose git diff fails raises the git error"
+    (let [ex (enter-error (capsule-ctx "/workspace" some-sha failing-diff))]
+      (is (= :release/git-status-failed (:type (ex-data ex))))
+      (is (str/includes? (str (ex-message ex)) "bad object")))))
+
+(deftest ^{:stratum 2} capsule-executor-error-is-raised-not-skipped-test
+  (testing "a committed scan the capsule executor cannot run raises its error"
+    (let [ex (enter-error
+              (capsule-ctx "/workspace" some-sha
+                           (fn [_executor _env-id _command _opts]
+                             {:ok? false :error {:code :exec-failed
+                                                 :message "container not running"}})))]
+      (is (= :release/git-status-failed (:type (ex-data ex))))
+      (is (str/includes? (str (ex-message ex)) "container not running")))))
+
+(deftest ^{:stratum 2} recorded-files-carry-the-release-when-the-scan-fails-test
+  (testing "when the committed scan fails but implement recorded files,
+            release goes ahead with the recorded files: the branch's commits
+            ship either way, and the files only feed the PR metadata"
+    (let [dir (str (fs/create-temp-dir {:prefix "release-recorded-"}))]
+      (try
+        (spit (io/file dir "a.clj") "(ns a)")
+        (let [{:keys [prepared]} (enter-release
+                                  (assoc-in (capsule-ctx dir some-sha failing-diff)
+                                            [:execution/phase-results :implement :artifact]
+                                            {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
+          (is (= #{"a.clj"} (released-paths prepared))))
+        (finally
+          (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} exit-one-with-output-is-a-failure-not-a-missing-commit-test
+  (testing "rev-parse exiting 1 with an error (a capsule whose container is
+            gone) raises instead of reading as a missing commit and skipping"
+    (let [ex (enter-error
+              (capsule-ctx "/workspace" some-sha
+                           (fn [_executor _env-id _command _opts]
+                             {:ok? true :data {:exit-code 1 :stdout ""
+                                               :stderr "Error: No such container: env-1"}})))]
+      (is (= :release/git-status-failed (:type (ex-data ex))))
+      (is (str/includes? (str (ex-message ex)) "No such container")))))

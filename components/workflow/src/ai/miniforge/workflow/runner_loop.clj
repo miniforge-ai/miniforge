@@ -37,7 +37,7 @@
             (>= iteration max-phases)      (outcome/handle-max-phases-exceeded context max-phases)
             (and phase (> consecutive max-phase-retries))
             (outcome/handle-phase-retry-exhausted context phase max-phase-retries)
-            :else (recur (iteration/execute-single-iteration pipeline context callbacks iteration control-state)
+            :else (recur (iteration/execute-single-iteration pipeline context callbacks control-state)
                          (inc iteration)
                          phase
                          consecutive)))))))

@@ -5,6 +5,7 @@
   (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-pod-observation :as observation]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
+            [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
             [ai.miniforge.dag-executor.kubernetes-creation-fixtures :as creation]
             [ai.miniforge.dag-executor.kubernetes-pod-fixtures :as pods]
             [ai.miniforge.kubernetes-target.interface :as target]
@@ -86,6 +87,16 @@
     (with-redefs [command/run! (constantly (response change))]
       (is (= :pod-owner-unconfirmed
              (get-in (observation/verify! nil retained observation-timeout-ms candidate) [:error :code]))))))
+
+(deftest ^{:stratum 2} test-a-pod-is-admitted-only-with-both-containers-ready
+  (doseq [change [#(assoc-in % ["status" "containerStatuses" 0 "ready"] false)
+                  #(assoc-in % ["status" "containerStatuses" 1 "state"] {"terminated" {"exitCode" 0}})
+                  #(update-in % ["status" "containerStatuses"] (comp vec rest))
+                  #(update % "status" dissoc "containerStatuses")]]
+    (with-redefs [command/run! (constantly (response change))]
+      (let [failure (observation/verify! nil retained observation-timeout-ms candidate)]
+        (is (= :pod-failed (get-in failure [:error :code])))
+        (is (= (messages/t :kubernetes/containers-not-ready) (get-in failure [:error :message])))))))
 
 (deftest ^{:stratum 2} test-late-identity-validation-does-not-admit-the-pod
   (let [expired (atom false)
