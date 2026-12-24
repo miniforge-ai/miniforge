@@ -84,10 +84,13 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    4. An answer that breaks off, one that stalls after its headers, a registry that is
       down, a registry that takes another password, an address in use, and a stopped
       gateway.
+   5. A client that stops reading a 32 MB answer, over a socket that holds 1 KB, is cut
+      off once the answer timeout passes. Without the abort, the whole answer arrives
+      once it reads again.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 789 of 600 reportable lines. The PR was at 599 when
+MINIFORGE_PR_BUDGET_OVERRIDE: 823 of 600 reportable lines. The PR was at 599 when
 Copilot's reviews asked for twelve fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry

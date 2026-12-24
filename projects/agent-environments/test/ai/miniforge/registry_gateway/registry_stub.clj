@@ -29,6 +29,15 @@
    then sends nothing, as a registry that hangs does."
   "stalled")
 
+(def ^{:stratum 0} large
+  "The name of a manifest whose answer is longer than a connection holds
+   in flight."
+  "large")
+
+(def ^{:stratum 0} large-bytes
+  "The length of `large`'s answer: past what loopback buffers hold."
+  (* 32 1024 1024))
+
 (def ^{:private true :stratum 0} stall-ms
   "How long a stalled answer sends nothing: past any gateway's test timeout."
   60000)
@@ -95,6 +104,7 @@
       (= "/v2/" path) {:status 200}
       (str/ends-with? path broken-off) {:status 200 :content (.getBytes "part") :cut-short 10}
       (str/ends-with? path stalled) {:status 200 :content (.getBytes "part") :cut-short 10 :stalls? true}
+      (str/ends-with? path large) {:status 200 :content (byte-array large-bytes)}
       (str/ends-with? path "/blobs/uploads/") (upload! held here (str path (random-uuid)) nil content)
       (str/includes? path "/blobs/uploads/")
       (upload! held here path (second (re-find #"digest=(.+)$" (.getQuery uri))) content)

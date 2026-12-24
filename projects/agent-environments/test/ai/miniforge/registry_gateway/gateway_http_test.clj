@@ -16,8 +16,9 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io ByteArrayInputStream IOException]
+   [java.net InetSocketAddress Socket SocketTimeoutException URI]
    [java.time Instant]
-   [java.util Arrays]))
+   [java.util Arrays Base64]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,6 +47,24 @@
   [behind repository]
   (let [[host path] (str/split repository #"/" 2)]
     (image/push! stub/owner (str (behind host) "/" path))))
+
+(defn- ^{:stratum 0} read-after-pause
+  "What a client gets that asks for `uri` as `credential` and reads nothing
+   for `ms`: `:whole` for the whole answer, `:cut-off` for less, and
+   `:hung` when nothing ends it. Its socket takes almost nothing in flight."
+  [uri {:credential/keys [username secret]} ms]
+  (let [at (URI/create uri)
+        login (.encodeToString (Base64/getEncoder) (.getBytes (str username ":" secret) "UTF-8"))
+        request (str "GET " (.getPath at) " HTTP/1.1\r\nHost: " (.getHost at) ":" (.getPort at)
+                     "\r\nAuthorization: Basic " login "\r\nConnection: close\r\n\r\n")]
+    (with-open [socket (doto (Socket.) (.setReceiveBufferSize 1024) (.setSoTimeout 10000)
+                         (.connect (InetSocketAddress. (.getHost at) (.getPort at))))]
+      (doto (.getOutputStream socket) (.write (.getBytes request "UTF-8")) (.flush))
+      (Thread/sleep (long ms))
+      (try+
+        (if (< (count (.readAllBytes (.getInputStream socket))) stub/large-bytes) :cut-off :whole)
+        (catch SocketTimeoutException _ :hung)
+        (catch IOException _ :cut-off)))))
 
 (defn- ^{:stratum 0} token-refused
   [host scope]
@@ -97,6 +116,15 @@
               uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/stalled)
               pulled (future (try+ (http/send! credential "GET" uri) :whole (catch IOException _ :broken)))]
           (is (= :broken (deref pulled 10000 :hung))))
+        (finally (core/stop! gateway) ((:stop! registry)))))))
+
+(deftest ^{:stratum 1} a-client-that-stops-reading-is-cut-off-test
+  (testing "given a client that stops reading a large answer → the gateway closes its connection once the answer timeout passes"
+    (let [registry (stub/registry!)
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
+      (try
+        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))]
+          (is (= :cut-off (read-after-pause (str (http/uri-of (str prefix "app")) "/manifests/" stub/large) credential 2000))))
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
