@@ -18,12 +18,16 @@
         path (java.nio.file.Paths/get (str file-path) (into-array String []))]
     (.matches (.getPathMatcher fs (str "glob:" pattern)) path)))
 
-(defn- ^{:stratum 0} create-registry
-  "Create and load the tool registry used by this gate."
-  [worktree-path]
-  (let [registry (tool-registry/create-registry {:project-dir worktree-path})]
-    (tool-registry/load-tools registry)
-    registry))
+(defn- ^{:stratum 0} project-dir
+  "The directory whose `.miniforge/tools` the gate's registry loads: the
+   run's worktree, or nil for a governed run (an execute function in
+   `ctx`), which loads the built-in and operator tools only. A governed
+   run's task repo is not trusted on the host: its tool configs name the
+   LSP commands a repair would start, and its host worktree stays at the
+   base while the agent edits the capsule's checkout."
+  [ctx]
+  (when-not (get ctx :execution/execute-fn)
+    (or (get ctx :execution/worktree-path) ".")))
 
 (defn- ^{:stratum 0} format-capable-tools
   [registry]
@@ -38,26 +42,34 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} create-registry
+  "Create and load the tool registry used by this gate, for `ctx`'s run
+   (`project-dir`)."
+  [ctx]
+  (let [registry (tool-registry/create-registry {:project-dir (project-dir ctx)})]
+    (tool-registry/load-tools registry)
+    registry))
+
 (defn- ^{:stratum 1} tool-matches-file?
   [file-path tool]
   (some #(file-matches-format-pattern? file-path %)
         (get-in tool [:tool/config :lsp/file-patterns] [])))
 
+;------------------------------------------------------------------------------ Layer 2
+
 ;; File formatting via LSP
-(defn ^{:stratum 1} get-or-create-tool-registry
+(defn ^{:stratum 2} get-or-create-tool-registry
   "Get an injected tool registry from context, or create one."
   [ctx]
   (or (get ctx :tool-registry)
-      (create-registry (or (get ctx :execution/worktree-path) "."))))
+      (create-registry ctx)))
 
-(defn ^{:stratum 1} registry-context
+(defn ^{:stratum 2} registry-context
   [ctx]
   (if-let [registry (get ctx :tool-registry)]
     {:registry registry :owned? false}
-    {:registry (create-registry (or (get ctx :execution/worktree-path) "."))
+    {:registry (create-registry ctx)
      :owned? true}))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} format-tool-for-file
   [registry file-path]

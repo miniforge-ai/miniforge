@@ -21,19 +21,22 @@
    the host worktree:
    :explore — loads :files-in-scope from the capsule's checkout, confined to it (`capsule-checkout/load-files-in-scope`), and searches the knowledge store; no agent, no gates.
    :plan — the planner runs in the capsule; its task holds the context's explore result, the knowledge store, and the operator's packs and Codex pin.
+   :implement — loads :files-in-scope from the capsule's checkout, confined to it (`capsule-checkout/load-files-in-scope`), and builds no context pack of the host worktree (`implement-context/resolve-pack-context`); the implementer runs in the capsule with no host session checkpoint; the curator collects its files through the executor only (`curator.evidence/capsule-collection?`); its task holds the knowledge store, and the operator's packs and Codex pin, as :plan's does.
    :verify — runs the test command in the capsule's checkout (`verify/run-tests-in-capsule!`).
    :review — the reviewer runs in the capsule; its task holds implement's files read there (`capsule-checkout/rehydrate-files`), the diff `git-change/run` reads there, the knowledge store, and the operator's packs and Codex pin.
    :done — sets the run's status and reads nothing."
-  #{:explore :plan :verify :review :done})
+  #{:explore :plan :implement :verify :review :done})
 
 (def ^{:stratum 0} capsule-safe-gates
   "The gates a governed run's phase may carry, each traced as checking the
-   phase's artifact or reading the capsule's checkout through the executor:
+   phase's artifact, reading the capsule's checkout through the executor, or
+   reading only the operator's files on the host:
    :plan-complete — the plan artifact's tasks.
    :codex-consultation — the artifact's :codex/consultation marker.
    :syntax — the artifact's files, and the changed files `git-change/run` reads in the capsule.
    :lint — the repository's linters, run in the capsule (`lint.command`) over files git lists there.
    :no-secrets — the artifact, and git objects `git-change/run` reads in the capsule, diffed in host temp files.
+   :format — the artifact's paths, matched against the built-in and operator LSP tools, none from the host worktree's `.miniforge/tools` (`format.tools/project-dir`); a governed repair formats nothing and starts no LSP.
    :policy-verify, :policy-review — implement's files read in the capsule (`policy-pack.worktree`), and its diff read there; the rule checks run on that content.
    :tests-pass, :test — the gated phase's test counts, else the artifact's.
    :coverage — the artifact's coverage figure.
@@ -43,7 +46,7 @@
    :policy-pack — the artifact, against the context's packs.
    :stale-references — git in the capsule's checkout (`git-change/run`), and the changed files there, confined to it (`git-change/capsule-file-text`).
    :noop — checks nothing."
-  #{:plan-complete :codex-consultation :syntax :lint :no-secrets :policy-verify :policy-review
+  #{:plan-complete :codex-consultation :syntax :lint :no-secrets :format :policy-verify :policy-review
     :tests-pass :test :coverage :review-approved :quality-check :release-ready :policy-pack
     :stale-references :noop})
 

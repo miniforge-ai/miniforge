@@ -45,23 +45,22 @@
     (doseq [phase sut/capsule-safe-phases]
       (is (nil? (sut/refusal {:config {:phase phase :gates (vec sut/capsule-safe-gates)}} governed)) (str phase))))
   (testing "a phase off the list is refused, an unknown or unnamed one too, and runs when local"
-    (doseq [phase [:implement :release :compliance-execute :made-up nil]]
+    (doseq [phase [:release :compliance-execute :made-up nil]]
       (let [refused (sut/refusal {:config {:phase phase}} governed)]
         (is (= [phase (messages/t :governed/host-read-phase-refused {:phase (str (some-> phase name))})]
                [(:phase refused) (:message refused)])
             (str phase)))
       (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local"))))
   (testing "a gate off the list refuses its phase, an unknown one too, and runs when local"
-    (doseq [gate [:format :behavioral :precommit-discipline :made-up-gate]]
+    (doseq [gate [:behavioral :precommit-discipline :made-up-gate]]
       (is (= [gate] (:gates (sut/refusal {:config {:phase :plan :gates [:plan-complete gate]}} governed)))
           (str gate))
       (is (nil? (sut/refusal {:config {:phase :plan :gates [gate]}} {:execution/mode :local}))
           (str gate " local"))))
-  (testing "of the implement phase type's default gates, only format is refused"
-    (is (= [:format]
-           (:gates (sut/refusal {:config {:phase :plan :gates [:syntax :format :lint :no-secrets
+  (testing "implement with its phase type's default gates runs"
+    (is (nil? (sut/refusal {:config {:phase :implement :gates [:syntax :format :lint :no-secrets
                                                                :codex-consultation :stale-references]}}
-                                governed))))))
+                           governed)))))
 
 (deftest ^{:stratum 1} any-sign-of-a-governed-run-turns-the-guard-on-test
   (let [client (llm/create-client {:backend :claude :exec-fn (fn [& _] {:out "" :err "" :exit 0})})
@@ -105,25 +104,25 @@
 (deftest ^{:stratum 2} a-governed-run-with-no-verify-never-reaches-release-test
   (let [[ctx ran started] (run no-verify :governed)
         error (last (:execution/errors ctx))]
-    (is (= [:plan] ran) "implement and release are not entered")
-    (is (= [:plan] started) "nor started")
+    (is (= [:plan :implement] ran) "release is not entered")
+    (is (= [:plan :implement] started) "nor started")
     (is (= :failed (:execution/status ctx)))
-    (is (= [:governed-host-read-refused :implement []] [(:type error) (:phase error) (:gates error)]))
-    (is (= (messages/t :governed/host-read-phase-refused {:phase "implement"}) (:message error))))
+    (is (= [:governed-host-read-refused :release []] [(:type error) (:phase error) (:gates error)]))
+    (is (= (messages/t :governed/host-read-phase-refused {:phase "release"}) (:message error))))
   (testing "a local run of the same workflow releases"
     (let [[ctx ran] (run no-verify :local)]
       (is (= [:plan :implement :release :done] ran))
       (is (= :completed (:execution/status ctx))))))
 
 (deftest ^{:stratum 2} a-refused-phase-ends-the-run-without-a-redirect-test
-  (let [[ctx ran] (run [{:phase :plan} {:phase :implement :on-fail :plan} {:phase :done}] :governed)]
+  (let [[ctx ran] (run [{:phase :plan} {:phase :release :on-fail :plan} {:phase :done}] :governed)]
     (is (= [:plan] ran) "plan does not run again")
     (is (= :failed (:execution/status ctx)))))
 
 (deftest ^{:stratum 2} a-gate-off-the-list-refuses-its-phase-before-it-runs-test
-  (let [[ctx ran] (run [{:phase :plan :gates [:plan-complete :format]} {:phase :done}] :governed)
+  (let [[ctx ran] (run [{:phase :plan :gates [:plan-complete :behavioral]} {:phase :done}] :governed)
         error (last (:execution/errors ctx))]
     (is (= [] ran))
-    (is (= [:plan [:format]] [(:phase error) (:gates error)]))
-    (is (= (messages/t :governed/host-read-gates-refused {:phase "plan" :gates "format"})
+    (is (= [:plan [:behavioral]] [(:phase error) (:gates error)]))
+    (is (= (messages/t :governed/host-read-gates-refused {:phase "plan" :gates "behavioral"})
            (:message error)))))
