@@ -26,6 +26,7 @@
    [ai.miniforge.artifact.content-json :as content-json]
    [ai.miniforge.artifact.publication :as publication]
    [ai.miniforge.artifact.publication-boundary :as publication-boundary]
+   [ai.miniforge.artifact.publication-conformance :as publication-conformance]
    [ai.miniforge.artifact.publication-directory :as publication-directory]
    [ai.miniforge.artifact.publication-identity :as publication-identity]
    [ai.miniforge.artifact.publication-inventory :as publication-inventory]
@@ -87,6 +88,16 @@
 (def ^{:stratum 0} memory-publication-storage
   "Publication storage held in memory, for tests and fake-backed runs."
   publication-memory/create)
+
+(defn ^{:stratum 0} run-publication-conformance
+  "Run the checks every publication storage must pass. `:make-target` makes
+   a target for each check, a map. `:storage` is the adapter. An optional
+   `:reopen` opens another storage over the same records, as after a
+   restart; racing callers then use both.
+   Returns one `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. No detail holds a record."
+  [opts]
+  (publication-conformance/run opts))
 
 (defn- ^{:stratum 0} target-storage
   "The publication storage `target` names: itself, or the directory at that
