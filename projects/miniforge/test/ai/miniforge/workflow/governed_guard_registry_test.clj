@@ -23,7 +23,7 @@
   "Registered phases reviewed and left refused in a governed run: each
    reads or changes the host worktree, or runs work there, or is not yet
    traced."
-  #{:implement :release :pr-monitor :observe
+  #{:release :pr-monitor :observe
     :compliance-scan :compliance-classify :compliance-plan :compliance-execute
     :deploy :provision :validate
     :sec-parse-scan :sec-classify :sec-trace-source :sec-verify-docs :sec-generate-exclusions
@@ -31,7 +31,7 @@
 
 (def ^{:stratum 0} refused-gates
   "Registered gates reviewed and left refused in a governed run."
-  #{:behavioral :format :precommit-discipline
+  #{:behavioral :precommit-discipline
     :deploy-healthy :health-check :provision-validated
     :opsv/abort-gate :opsv/actuation-gate :opsv/blast-radius-gate :opsv/environment-gate
     :opsv/evidence-completeness-gate :opsv/instrumentation-gate
@@ -89,7 +89,7 @@
     (doseq [p sut/capsule-safe-phases]
       (is (nil? (sut/refusal (phase/get-phase-interceptor {:phase p}) governed)) (str p))))
   (testing "a refused phase's registry interceptor is refused"
-    (is (= :implement (:phase (sut/refusal (phase/get-phase-interceptor {:phase :implement}) governed))))))
+    (is (= :release (:phase (sut/refusal (phase/get-phase-interceptor {:phase :release}) governed))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
