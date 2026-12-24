@@ -10,7 +10,8 @@
 
 This PR adds the three publication storage checks that need hooks from the
 adapter's owner. A check whose hook a target lacks is unrun. The local
-directory passes the two it can run. API surface class 1: in-process
+directory passes two of them; the third needs another identity, so its
+test leaves it unrun. API surface class 1: in-process
 protocols and EDN values.
 
 ## Motivation
