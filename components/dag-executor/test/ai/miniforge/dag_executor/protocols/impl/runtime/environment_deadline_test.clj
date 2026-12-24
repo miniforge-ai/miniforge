@@ -79,11 +79,17 @@
 (deftest ^{:stratum 1} exec-argv-test
   (testing "no deadline: kubectl runs the command as it is"
     (is (= ["k" "exec" "p" "-n" "ns" "-c" "task" "--" "sh" "-c" "ls"]
-           (kubernetes-exec/exec-argv "k" "ns" "p" nil "ls"))))
+           (kubernetes-exec/exec-argv "k" "ns" "p" nil nil "ls"))))
   (testing "a deadline: kubectl passes its stdin to the supervisor, which runs the command"
     (is (= (concat ["k" "exec" "p" "-n" "ns" "-c" "task" "-i" "--" "sh" "-c" sut/supervisor-script "sh"]
                    deadline-args ["true"])
-           (kubernetes-exec/exec-argv "k" "ns" "p" deadline-ms ["true"])))))
+           (kubernetes-exec/exec-argv "k" "ns" "p" deadline-ms nil ["true"]))))
+  (testing "a workdir: the command runs in it, under the supervisor when there is a deadline"
+    (is (= ["k" "exec" "p" "-n" "ns" "-c" "task" "--" "sh" "-c" kubernetes-exec/run-in-workdir "sh" "/w" "sh" "-c" "ls"]
+           (kubernetes-exec/exec-argv "k" "ns" "p" nil "/w" "ls")))
+    (is (= (concat ["k" "exec" "p" "-n" "ns" "-c" "task" "-i" "--" "sh" "-c" sut/supervisor-script "sh"]
+                   deadline-args ["sh" "-c" kubernetes-exec/run-in-workdir "sh" "/w" "true"])
+           (kubernetes-exec/exec-argv "k" "ns" "p" deadline-ms "/w" ["true"])))))
 
 (comment
   (sut/supervised-argv deadline-ms ["true"]))
