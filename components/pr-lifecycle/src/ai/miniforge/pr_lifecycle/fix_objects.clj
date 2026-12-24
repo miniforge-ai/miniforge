@@ -112,10 +112,10 @@
         content))))
 
 (defn ^{:stratum 1} entry-changes
-  "The files fix tree entry `entry` adds or changes against `old`, the
-   base entry whose name has the same bytes (nil for none), under the
-   path `prefix`, as `tree-changes` lists them: none when its mode and id
-   equal `old`'s; one {:path :oid :base} for a file; for a tree, what
+  "The trees and files fix tree entry `entry` adds or changes against
+   `old`, the base entry whose name has the same bytes (nil for none),
+   under the path `prefix`, as `tree-changes` lists them: none when its
+   mode and id equal `old`'s; one blob entry for a file; for a tree, what
    `walk`, `tree-changes` taking a base tree, a fix tree and a prefix,
    gives. Nil when its name is not one file's (`entry-name?`) or it is
    neither a file (`git-object/file-modes`) nor a tree
@@ -126,7 +126,8 @@
       (= [mode oid] [(:mode old) (:oid old)]) []
       (not (entry-name? name))                nil
       (= git-object/tree-mode mode)           (walk (base-subtree old) oid (str path "/"))
-      (contains? git-object/file-modes mode)  [{:path path :oid oid :base (base-blob old)}]
+      (contains? git-object/file-modes mode)  [{:type git-object/blob-type-name :path path :oid oid
+                                                :base (base-blob old)}]
       :else                                   nil)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -150,20 +151,22 @@
   (boolean (some->> (read-object worktree-path git-env oid type) (write-object! dir oid type))))
 
 (defn ^{:stratum 2} tree-changes
-  "The files tree `fix-tree` adds or changes against tree `base-tree`
-   (nil for none), under the path `prefix`, as [{:path :oid :base}]: :oid
-   the blob the fix tree names, :base the blob `base-tree` names at that
-   path when it holds a file there. Both trees are read and checked
-   (`read-object`) and compared here, entry by entry (`entry-changes`),
-   names by their bytes and base's modes as git reads them (`base-entry`);
-   the fix tree's modes must be ones git writes. An entry whose mode and
-   id match the base tree's is left out, as the remote already holds it,
-   and so is a deleted one; a changed tree is walked. Each fix tree entry
-   is read by the id it names, so two entries of one name are both
-   listed. Nil when a tree cannot be read and checked, the base tree
-   holds two entries of one name (`unique-names?`), so that a fix entry
-   has no one base entry to be measured from, or `entry-changes` refuses
-   an entry."
+  "The trees and files tree `fix-tree` adds or changes against tree
+   `base-tree` (nil for none), under the path `prefix`, as
+   [{:type :path :oid :base}]: first `fix-tree` itself, a tree entry with
+   :path `prefix` and :base `base-tree`; then a blob entry for each file,
+   :oid the blob the fix tree names and :base the blob `base-tree` names
+   at that path when it holds a file there; and a changed tree's own
+   entries. Both trees are read and checked (`read-object`) and compared
+   here, entry by entry (`entry-changes`), names by their bytes and
+   base's modes as git reads them (`base-entry`); the fix tree's modes
+   must be ones git writes. An entry whose mode and id match the base
+   tree's is left out, as the remote already holds it, and so is a
+   deleted one. Each fix tree entry is read by the id it names, so two
+   entries of one name are both listed. Nil when a tree cannot be read
+   and checked, the base tree holds two entries of one name
+   (`unique-names?`), so that a fix entry has no one base entry to be
+   measured from, or `entry-changes` refuses an entry."
   [worktree-path git-env base-tree fix-tree prefix]
   (let [id-bytes (quot (count fix-tree) 2)
         base-obj (when base-tree (read-object worktree-path git-env base-tree git-object/tree-type-name))
@@ -174,14 +177,14 @@
         walk     (partial tree-changes worktree-path git-env)
         changes  (map #(entry-changes walk (get by-key (:key %)) prefix %) fix)]
     (when (and base fix (unique-names? base) (every? some? changes))
-      (into [] cat changes))))
+      (into [{:type git-object/tree-type-name :path prefix :oid fix-tree :base base-tree}] cat changes))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; A commit's tree and parents, from bytes that hash to its id
   (read-commit "/path/to/worktree" (release/local-git-env) "<commit id>")
 
-  ;; The files a fix commit's tree changes against base's tree
+  ;; The trees and files a fix commit's tree changes against base's tree
   (tree-changes "/path/to/worktree" (release/local-git-env) "<base tree id>" "<fix tree id>" "")
 
   ;; A checked copy of a blob in an object directory a push can read
