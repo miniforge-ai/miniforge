@@ -5,6 +5,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.llm.interface :as llm]
             [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.governed-host-reads :as host-reads]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
             [clojure.test :refer [deftest is testing]]))
@@ -145,6 +146,22 @@
   (let [ctx (context-for :local (counting-client (atom 0)))]
     (is (every? nil? ((juxt :execution/write-session-files-fn :execution/remove-session-files-fn
                             :execution/execute-fn) ctx)))))
+
+(deftest ^{:stratum 2} the-guard-and-the-capsule-wiring-agree-on-a-governed-run
+  (testing "a governed context has the capsule client, the executor's execute! and the mode, and the guard is on"
+    (let [ctx (context-for :governed (counting-client (atom 0)))]
+      (is (= [true true true true true]
+             [(= :governed (:execution/mode ctx)) (llm/client-governed? (:llm-backend ctx))
+              (some? (:execution/execute-fn ctx)) (host-reads/governed? ctx) (host-reads/capsule-wired? ctx)]))
+      (is (nil? (host-reads/refusal {:config {:phase :plan}} ctx)) "its allowed phases run")))
+  (testing "a local context has none of them, and the guard is off"
+    (let [ctx (context-for :local (counting-client (atom 0)))]
+      (is (= [false false false false false]
+             [(= :governed (:execution/mode ctx)) (llm/client-governed? (:llm-backend ctx))
+              (some? (:execution/execute-fn ctx)) (host-reads/governed? ctx) (host-reads/capsule-wired? ctx)]))))
+  (testing "a governed run with no capsule gets no context at all"
+    (is (= :invalid-input (:anomaly/type (context-for :local (counting-client (atom 0))
+                                                      {:execution-mode :governed}))))))
 
 (deftest ^{:stratum 2} a-governed-run-on-a-host-executor-is-refused
   (let [result (context-for :governed (counting-client (atom 0)) {:executor ::worktree})]

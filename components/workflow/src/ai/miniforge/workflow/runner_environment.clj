@@ -398,7 +398,9 @@
    history, and the next successful phase's push sends history. When
    another gate denied it, or the worktree cannot be scanned, the work is
    committed but not pushed (`:push? false`); the next persist that can
-   scan it and finds nothing pushes the held commits."
+   scan it and finds nothing pushes the held commits. A phase a governed
+   run's guard refused (`:execution/governed-refusal`) ran nothing, so
+   nothing is committed or pushed for it."
   [context phase-ctx]
   (let [executor (get context :execution/executor)
         env-id   (get context :execution/environment-id)
@@ -427,6 +429,7 @@
         ;; leak a real commit into the live worktree. So local persistence
         ;; requires a worktree.
         skip     (cond
+                   (get phase-ctx :execution/governed-refusal) :phase-refused
                    (= :secrets-detected denial) :secrets-detected
                    (get-in context [:execution/opts :skip-environment?]) :environment-skipped
                    (nil? executor) :no-executor
@@ -501,11 +504,13 @@
    committed the work of the phase CONTEXT ran. A persist that was skipped,
    rejected or threw leaves that work in the worktree for the next
    boundary commit, which must name this phase too: otherwise implement's
-   work committed at verify's boundary reads as a verify by-product."
+   work committed at verify's boundary reads as a verify by-product. A
+   phase the governed guard refused ran nothing, so it is not noted."
   [context phase-ctx result]
-  (if (and (some? result) (dag/ok? result))
-    (dissoc phase-ctx :execution/unpersisted-phases)
-    (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
+  (cond
+    (and (some? result) (dag/ok? result)) (dissoc phase-ctx :execution/unpersisted-phases)
+    (get phase-ctx :execution/governed-refusal) phase-ctx
+    :else (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
