@@ -304,16 +304,18 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              ;; Set once the pipeline holds the run id's owner lock. A start
-              ;; refused because another process runs that id never sets it:
-              ;; the manifest under the id is that process's.
-              owned? (atom false)
+              ;; The id the pipeline holds the owner lock for, set once it
+              ;; holds it. That id is the one the run checkpoints under, which
+              ;; the run's :execution-opts can set in place of WORKFLOW-ID. A
+              ;; start refused because another process runs the id never sets
+              ;; it: the manifest under the id is that process's.
+              owned-id (atom nil)
               result (try+
                        (execution/execute-with-events {:run-pipeline run-pipeline
                                                        :workflow workflow
                                                        :workflow-input run-input
                                                        :context (assoc context :on-run-owned
-                                                                       (fn [_run-id] (reset! owned? true)))
+                                                                       (fn [run-id] (reset! owned-id run-id)))
                                                        :artifact-store artifact-store
                                                        :event-stream event-stream
                                                        :workflow-id workflow-id
@@ -323,9 +325,9 @@
                        (catch Object thrown
                          ;; A run that threw a classified failure failed: it
                          ;; has no result for finish-spec!, so its spec would
-                         ;; stay in work/in-progress/ and leave the checkout
-                         ;; dirty. The pipeline ran with CONTEXT, so its
-                         ;; checkpoint root is resolved from that. It has also
+                         ;; stay in work/in-progress/. The pipeline ran with
+                         ;; CONTEXT, so its checkpoint root is resolved from
+                         ;; that. It has also
                          ;; fed its entry, so its cycle runs as a returned
                          ;; run's does. An interrupted run's failed event
                          ;; names no class: it was cancelled, so it feeds
@@ -333,7 +335,7 @@
                          ;; returned cancelled run's does.
                          (when (execution/thrown-failure-class thrown (:throwable &throw-context))
                            (spec-kanban/finish-spec-on-throw! provenance
-                                                               (when @owned? (str workflow-id))
+                                                               (some-> @owned-id str)
                                                                context)
                            (trigger-meta-loop-after-workflow!))
                          (throw+)))

@@ -15,8 +15,8 @@
 `work/in-progress/` when a run starts (`spec-kanban/start-spec!`) and to
 `work/done/` or `work/failed/` when the run returns (`finish-spec!`). A run
 that threw skipped `finish-spec!`: the spec stayed in `work/in-progress/`,
-the launching checkout was left with a tracked file deleted, and the next
-`bb dogfood` refused the dirty tree.
+where stale copies collected, and its checkpoint manifest kept pointing
+there.
 
 Now, when the run fails by throwing, the pipeline call's catch files the
 spec under `work/failed/` (`finish-spec-on-throw!`), points the run's
@@ -27,18 +27,23 @@ cancelled run's does. A start refused because another process holds the
 run id's owner lock files its own spec but leaves the manifest under that
 id alone: it is the live run's.
 
+Not in this change: the checkout still has the spec's original tracked path
+deleted, as it does after a returned run, so `bb dogfood`'s clean-tree check
+refuses the next run until the move is committed. Run 8 itself, which
+returned, left its checkout in that state.
+
 Miniforge wrote this change in dogfood run 8, from
 `work/spec-kanban-thrown-run.spec.edn`. The supervising session then fixed
 the checkpoint root the throw path searched, kept interrupted runs in
-progress, kept a refused start off the live run's manifest, and added
-runner-level tests.
+progress, kept a refused start off the live run's manifest, repointed the
+manifest under the id the run actually owned, and added runner-level tests.
 
 ## Motivation
 
 A dogfood run that throws (for example a namespace that fails to load)
-should leave the checkout clean for the next run. Before this change
-someone had to restore the spec by hand, and stale copies collected in
-`work/in-progress/`.
+should file its spec as a returned failed run does. Before this change its
+spec stayed in `work/in-progress/`, stale copies collected there, and a
+resume of the run looked for the spec where it no longer belonged.
 
 ## Changes in Detail
 
@@ -65,7 +70,9 @@ someone had to restore the spec by hand, and stale copies collected in
    `work/failed/`. It passes the run id only when the pipeline called the
    context's `:on-run-owned`, which `run-pipeline` calls once it holds the
    id's owner lock and never for a refused start; otherwise it passes nil,
-   and only the spec file moves.
+   and only the spec file moves. The id it passes is the one the callback
+   received, not the `workflow-id` it asked for: the run's `:execution-opts`
+   can set `:workflow-id`, which `create-workflow-context` merges over it.
 3. `spec-run-harness/run-spec!` takes an optional spec and options, so a
    test can run a real work spec through `run-workflow-from-spec!`.
 
@@ -87,12 +94,14 @@ someone had to restore the spec by hand, and stale copies collected in
       names its own spec, and this attempt's spec is in `work/failed/`.
       `run-pipeline`'s side of that contract is tested in the workflow
       component (`run-pipeline-calls-on-run-owned-only-as-the-owner-test`).
+   5. `:execution-opts` sets the run id. The manifest under that id follows
+      the spec to `work/failed/`.
 2. `kanban_test` covers `finish-spec-on-throw!` alone: a spec outside
    `work/` is not moved; the spec moves with or without a manifest; an
    anomaly from `record-spec-path!` and a failed move are warned about.
 3. On the JVM: `thrown-run-spec-test`, `kanban-test`,
    `spec-kanban-tracking-test`, `run-identity-test`, `meta-loop-feed-test`,
-   `runner-control-wiring-test` and `manifest-wiring-test`, 53 tests, 119
+   `runner-control-wiring-test` and `manifest-wiring-test`, 54 tests, 120
    assertions, 0 failures.
 4. Mutations, each failing a test:
    1. The call site reading `(get opts :checkpoint/root)` again: 1 failure.
@@ -101,6 +110,8 @@ someone had to restore the spec by hand, and stale copies collected in
    4. Filing an interrupted run under `work/failed/`: 2 failures.
    5. Repointing the manifest without owning the run id: 1 failure.
    6. Not passing `:on-run-owned` to the pipeline: 2 failures, 1 error.
+   7. Repointing the id the runner asked for, not the one the run owned:
+      1 failure.
 
 ## Deployment Plan
 

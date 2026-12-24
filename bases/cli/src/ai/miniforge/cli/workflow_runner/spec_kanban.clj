@@ -136,10 +136,10 @@
    spec stays where it is, as `finish-spec!` leaves a cancelled run's.
 
    - `provenance`  — the run's spec provenance, as `start-spec!` returned it.
-   - `workflow-id` — the id the pipeline adopted as its `:execution/id`, or
-                     nil when the run never held that id's owner lock: a
-                     manifest under the id is then another run's, so only
-                     the file moves.
+   - `workflow-id` — the id the pipeline held the owner lock for and
+                     checkpointed under, or nil when it held none: a
+                     manifest under the id it asked for is then another
+                     run's, so only the file moves.
    - `run-opts`    — the options the pipeline ran with. `record-spec-path!`
                      resolves the checkpoint root from them as the pipeline
                      did, so a root given through the run's execution options

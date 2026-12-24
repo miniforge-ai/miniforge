@@ -118,6 +118,24 @@
           (is (fs/exists? (str root "/work/in-progress/thrown.spec.edn")) "the spec stays where the move failed")
           (is (str/includes? (str err) "disk full") "the failure is warned about on stderr"))))))
 
+(deftest ^{:stratum 1} a-run-id-set-by-execution-opts-is-the-manifest-repointed-test
+  (testing ":execution-opts sets the id the pipeline owns and checkpoints under"
+    (with-work-spec
+      (fn [root spec]
+        (fs/with-temp-dir [checkpoints {:prefix "thrown-run-root-"}]
+          (let [run-id (random-uuid)
+                manifest (write-manifest! (str checkpoints) run-id "in-progress")
+                run-pipeline (fn [_workflow _input opts]
+                               ((:on-run-owned opts) (:workflow-id opts))
+                               (throw (ex-info "boom" {})))]
+            (run-spec-at! run-pipeline spec
+                          {:quiet true :execution-opts {:checkpoint/root (str checkpoints)
+                                                        :workflow-id run-id}}
+                          {})
+            (is (= (str (fs/absolutize (str root "/work/failed/thrown.spec.edn")))
+                   (:workflow/spec-path (read-string (slurp manifest))))
+                "the manifest under the id the run owned follows the spec")))))))
+
 (deftest ^{:stratum 1} a-refused-start-leaves-the-live-runs-manifest-alone-test
   (testing "another process holds the run id's owner lock, so the start is refused"
     (with-work-spec
