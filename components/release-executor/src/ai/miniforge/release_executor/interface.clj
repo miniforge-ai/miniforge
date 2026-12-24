@@ -100,6 +100,17 @@
    child process. Args: []."
   shell/local-git-env)
 
+(def ^{:stratum 0} pinned-object-args
+  "Global git options that pin what an object id names and what a walk
+   from it reaches: replace refs, the commit-graph file and pack bitmaps
+   off. Used with `pinned-object-env` by `push-commit!`, and by the fix
+   loop's staging, commit and reads of the commit it pushes."
+  git/pinned-object-args)
+
+(def ^{:stratum 0} pinned-object-env
+  "GIT_GRAFT_FILE=/dev/null, the environment half of `pinned-object-args`."
+  git/pinned-object-env)
+
 (def ^{:stratum 0} commit-changes!
   "Commit staged changes. Args: [worktree-path message].
    Returns {:success? bool :commit-sha string :error string}"
@@ -111,14 +122,19 @@
   git/push-branch!)
 
 (def ^{:stratum 0} push-commit!
-  "Push a commit, by its full id, to a remote branch as a fast-forward.
+  "Push a commit, by its full id, to a remote branch as a fast-forward,
+   with what an id names pinned (`pinned-object-args`), no pre-push hook,
+   push signing, tags or submodules. Refused while the repository's own
+   config sets a hook key, or when git cannot list that config: the
+   listing fails, is interrupted, or runs past
+   `ai.miniforge.release-executor.git/config-list-timeout-ms`.
    Args: [worktree-path sha branch github-token git-args].
    Returns {:success? bool :error string}"
   git/push-commit!)
 
 (def ^{:stratum 0} remote-branch-sha!
-  "The commit origin's branch names, via `git ls-remote`.
-   Args: [worktree-path branch github-token].
+  "The commit origin's branch names, via `git <git-args> ls-remote`.
+   Args: [worktree-path branch github-token & [git-args]].
    Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
    failure when origin cannot be asked or its fetch and push URLs differ."
   git/remote-branch-sha!)
