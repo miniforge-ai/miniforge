@@ -19,7 +19,9 @@
   "The line an LLM-judge finding is about. The judge reads a file without
    line numbers and counts them itself, so the :line it cites can sit a line
    or two from the code it quotes under :current."
-  (:require [clojure.string :as str]))
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.gate.edited-forms :as edited-forms]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -33,6 +35,11 @@
 (def ^{:stratum 0} ^:private trailing-elision
   "The ellipsis that ends a quote the judge cut short."
   #"(\.\.\.|…)\s*$")
+
+(def ^{:stratum 0} ^:private elision
+  "An ellipsis where the judge left part of a quote out, with the
+   whitespace on either side of it."
+  #"\s*(?:\.\.\.|…)\s*")
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -49,6 +56,17 @@
    included."
   [text part]
   (take-while some? (iterate #(some->> % inc (str/index-of text part)) (str/index-of text part))))
+
+(defn- ^{:stratum 0} end-of-parts
+  "The offset just past the last of PARTS where TEXT holds them in order
+   from offset FROM, each after the one before; FROM when there are no
+   PARTS, nil when TEXT does not hold them."
+  [text from parts]
+  (loop [pos from, [part & more :as left] parts]
+    (if (empty? left)
+      pos
+      (when-let [at (str/index-of text part pos)]
+        (recur (+ at (count part)) more)))))
 
 (defn- ^{:stratum 0} joined
   "The texts of NUMBERED, [line-number text] pairs, joined by single
@@ -69,6 +87,27 @@
    offset not past POS."
   [starts pos]
   (some-> (first (rsubseq starts <= pos)) val))
+
+(defn- ^{:stratum 0} top-level-forms
+  "The spans of the top-level forms of LINES, the content of FILE, from
+   `edited-forms/form-spans`, when FILE is read as forms
+   (`edited-forms/form-file?`) and its content reads; nil otherwise."
+  [file lines]
+  (when (edited-forms/form-file? file)
+    (let [spans (edited-forms/form-spans (str/join "\n" lines) false {})]
+      (when-not (anomaly/anomaly? spans) spans))))
+
+(defn- ^{:stratum 0} widened
+  "SPAN, the [first last] lines of a quote matched with part of it left
+   out, run on to the end of the top-level forms of FORMS (from
+   `top-level-forms`) that hold its last line, the latest end when two
+   forms share that line, or to LAST-LINE, the file's last, when FORMS is
+   nil or none holds that line. The nearest place that holds the quote's
+   end can close an inner form; where the forms are not known, the quote
+   is not known to end sooner."
+  [forms last-line [from to]]
+  (let [ends (keep #(when (<= (:start %) to (:end %)) (:end %)) forms)]
+    [from (if (seq ends) (apply max ends) last-line)]))
 
 (defn ^{:stratum 0} span-covers?
   "True when SPAN, [first last] line numbers as `quote-spans` gives them,
@@ -105,6 +144,16 @@
   [quote]
   (-> (collapsed quote) (str/replace trailing-elision "") collapsed not-empty))
 
+(defn- ^{:stratum 1} quote-parts
+  "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
+   the judge kept: split at each `elision`, blank parts dropped. Nil when
+   none are left, or when QUOTE starts with an elision, since the lines it
+   left out before its first part are not known."
+  [quote]
+  (let [[lead :as parts] (str/split (collapsed quote) elision)]
+    (when-not (str/blank? lead)
+      (->> parts (remove str/blank?) vec not-empty))))
+
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
    quote's lines as `quote-lines` reads them, line for line."
@@ -123,13 +172,18 @@
 
 (defn- ^{:stratum 1} joined-spans
   "[first last] for each place the `joined` text of NUMBERED (from
-   `collapsed-lines`) holds TEXT, a quote on one line as `collapsed-quote`
-   gives it: the lines the place starts and ends on."
-  [numbered text]
-  (let [starts      (line-starts numbered)
-        last-offset (dec (count text))]
-    (for [at (occurrences (joined numbered) text)]
-      [(line-at starts at) (line-at starts (+ at last-offset))])))
+   `collapsed-lines`) holds PARTS, a quote on one line whole
+   (`collapsed-quote`) or split where the judge left text out
+   (`quote-parts`): from each place holding the first part, the nearest
+   places after it holding the rest in order (`end-of-parts`). The lines
+   the place starts and ends on."
+  [numbered [lead & more]]
+  (let [text   (joined numbered)
+        starts (line-starts numbered)]
+    (for [at   (occurrences text lead)
+          :let [end (end-of-parts text (+ at (count lead)) more)]
+          :when end]
+      [(line-at starts at) (line-at starts (dec end))])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -153,13 +207,21 @@
    file the quote can be about. A place is a run of consecutive lines that
    holds the quote line for line (`line-runs`), or lines that hold it once
    whitespace is collapsed (`joined-spans`), since a judge may quote a form
-   that spans lines on one line. None when it has no quote or nothing holds
-   it."
-  [lines {:keys [current]}]
-  (->> (concat (some->> (quote-lines current) (line-runs lines))
-               (some->> (collapsed-quote current) (joined-spans (collapsed-lines lines))))
-       distinct
-       sort))
+   that spans lines on one line. Only when nothing holds the quote as
+   written is it read as having parts left out at its ellipses, as a judge
+   may cut a long form short: then each place holds its parts in order and
+   runs on to the end of its top-level form in FILE (`widened`), since an
+   ellipsis in the code itself is not one the judge wrote. None when it has
+   no quote or nothing holds it."
+  [lines {:keys [file current]}]
+  (let [numbered (collapsed-lines lines)
+        held     (concat (some->> (quote-lines current) (line-runs lines))
+                         (some->> (collapsed-quote current) vector (joined-spans numbered)))
+        elided   (when (empty? held) (some->> (quote-parts current) (joined-spans numbered)))]
+    (->> (or (seq held)
+             (some->> (seq elided) (map (partial widened (top-level-forms file lines) (count lines)))))
+         distinct
+         sort)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

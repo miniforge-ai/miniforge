@@ -26,6 +26,32 @@
    the same `(def c 3)`."
   ["(def a 1)" "" "(def b 2)" "" "(def c 3)" "" "(def c 3)" "(def d 4)"])
 
+(def ^{:stratum 0} ^:private form-lines
+  "A file with `(defn f ...)` on lines 1-4, a comment in its first column
+   on line 3, and `(defn g ...)` on line 6, where lines 2, 4 and 6 each
+   hold `))`."
+  ["(defn f [x]" "  (let [y (h (k x))]" ";; a note" "    (m y)))" "" "(defn g [] (m 1))"])
+
+(def ^{:stratum 0} ^:private shared-lines
+  "A file where `(defn before ...)` ends on line 2 and `(defn f ...)`
+   starts on that line and runs to line 4, and line 2 also holds `))`."
+  ["(defn before []" "  0) (defn f [x] (inc (dec x))" "  (prn :added)" "  x)"])
+
+(def ^{:stratum 0} ^:private print-lines
+  "A file whose line 2 prints a literal ellipsis and line 3 prints
+   something else."
+  ["(defn p []" "  (println \"...\")" "  (println \"added\"))"])
+
+(def ^{:stratum 0} ^:private source-file
+  "A path read as Clojure source, so that a quote's top-level form is
+   known."
+  "demo.clj")
+
+(def ^{:stratum 0} ^:private prose-file
+  "A path not read as forms, so that a quote's top-level form is not
+   known."
+  "notes.md")
+
 (deftest ^{:stratum 0} span-covers-a-line-of-the-set-test
   (is (true? (placement/span-covers? #{4 9} [3 5])))
   (is (true? (placement/span-covers? #{5} [5 5])) "a one-line span")
@@ -51,11 +77,29 @@
     (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
     (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
         "across a blank line"))
+  (testing "part of the quote left out, as a judge may cut a long form short"
+    (is (= [[3 5]] (placement/quote-spans lines {:file source-file :current "(def b ... (def c 3)"})))
+    (is (= [[5 8] [7 8]] (placement/quote-spans lines {:file source-file :current "(def c … 4)"}))
+        "from each place that holds the part before the elision")
+    (is (= [[1 5]] (placement/quote-spans lines {:file source-file :current "(def a 1) … (def b 2) ... 3)"}))
+        "two elisions")
+    (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x] ... ))"}))
+        "on to the end of the top-level form, past a comment in its first column, and no further")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file prose-file :current "(defn f [x] ... ))"}))
+        "on to the end of a file not read as forms")
+    (is (= [[2 4]] (placement/quote-spans shared-lines {:file source-file :current "(defn f [x] ... ))"}))
+        "on to the latest end of the forms that share the line"))
+  (testing "an ellipsis the file holds is the code's, not the judge's"
+    (is (= [[2 2]] (placement/quote-spans print-lines {:file source-file :current "(println \"...\")"}))))
   (testing "nothing held, or nothing quoted"
     (is (empty? (placement/quote-spans lines {:current "(def c 3)\n(def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def x 9)"})))
     (is (empty? (placement/quote-spans lines {})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
+    (is (empty? (placement/quote-spans lines {:current "(def d 4) ... (def a 1)"}))
+        "the parts held, but not in order")
+    (is (empty? (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
+        "the start left out, so the lines before the first part are not known")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
 

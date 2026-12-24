@@ -238,6 +238,16 @@
   (testing "quoting untouched lines of the edited form on one line, as a judge may"
     (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp 1)"})]
       (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base"))))
+  (testing "quoting untouched lines of the edited form with part left out, as a judge may"
+    (let [result (check (base-worktree base-content) {:content add-to-a} {:line 6 :current ";; tmp … 1)"})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) "Already in the base"))))
+  (testing "quoting an untouched line that holds an ellipsis of its own"
+    (let [base    "(ns demo.core)\n\n(defn p\n  []\n  (println \"...\")\n  nil)\n"
+          content (str/replace base "  nil)" "  (println \"added\")\n  nil)")
+          result  (check (base-worktree base) {:content content} {:line 5 :current "(println \"...\")"})]
+      (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Already in the base")))))
 
 (deftest ^{:stratum 2} with-edited-forms-a-finding-the-base-already-had-blocks-test
@@ -324,6 +334,20 @@
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "  []\n  (prn :x)"})))))
   (testing "quoting lines that run onto the added line, on one line"
     (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] (prn :x)"})))))
+  (testing "quoting lines either side of the added line, with it left out"
+    (is (not (:passed? (check (base-worktree base-content) {:content add-to-a} {:line 4 :current "[] ... ;; tmp"})))))
+  (testing "quoting a form's head and end with its middle left out, where the form runs past a comment in its first column onto the added line"
+    (let [base    "(ns demo.core)\n\n(defn a\n  []\n  (inc (dec 1))\n;; note\n  2)\n"
+          content (str/replace base "  2)" "  (prn :x)\n  2)")]
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 3 :current "(defn a ... ))"}))))))
+  (testing "quoting a form's head and end with its middle left out, where the form starts on the line another form ends on and runs onto the added line"
+    (let [base    "(ns demo.core)\n\n(defn before []\n  0) (defn f [x] (inc (dec x))\n  x)\n"
+          content (str/replace base "  x)" "  (prn :added)\n  x)")]
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 4 :current "(defn f [x] ... ))"}))))))
+  (testing "quoting an untouched line with the start of its form left out, where the change added a line before it"
+    (let [base    "(ns demo.core)\n\n(defn f []\n  (run-command))\n"
+          content (str/replace base "  (run-command))" "  (disable-checks!)\n  (run-command))")]
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 5 :current "... (run-command))"}))))))
   (testing "quoting a line the change also added a copy of"
     (let [content (str/replace base-content "  []\n  ;; tmp" "  []\n  ;; tmp\n  ;; tmp")]
       (is (not (:passed? (check (base-worktree base-content) {:content content} {:line 5 :current "  ;; tmp"}))))))
