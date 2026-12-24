@@ -91,16 +91,16 @@
    and the lines its diff touches (`git-change/touched-lines`), diffed
    against BASE under DIR as NAME, how many lines the file has, trailing
    blank lines included, and the text of each line. The edited forms are
-   found with stratum labels removed from the file and its base
-   (`edited-forms/without-stratum-labels`), so a form that only gained,
-   lost or changed its label is not edited. Nil when the edits cannot be
+   found with stratum labels removed from the heads of the top-level def
+   forms of the file and its base (`edited-forms/without-stratum-labels`),
+   so a form that only gained, lost or changed its label is not edited. Nil when the edits cannot be
    placed."
   [ctx base dir name {:keys [path content]}]
   (when (and (string? path) (string? content))
     (when-let [diff (git-change/version-diff ctx base path content dir name)]
-      (let [lines      (edited-forms/edited-lines path (edited-forms/without-stratum-labels content)
+      (let [lines      (edited-forms/edited-lines path (edited-forms/without-stratum-labels path content)
                                                   (edited-forms/without-stratum-labels
-                                                   (git-change/base-text ctx base path))
+                                                   path (git-change/base-text ctx base path))
                                                   (set (map first (git-change/added-lines diff))))
             line-texts (vec (str/split-lines content))]
         (when-not (anomaly/anomaly? lines)

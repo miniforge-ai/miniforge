@@ -124,47 +124,63 @@
   (is (= ["(def x 1)" "(def y 2)"]
          (map :text (edited-forms/form-spans "(def x 1) (def y 2)\n" false)))))
 
-(deftest ^{:stratum 0} without-stratum-labels-keeps-every-line-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} without-stratum-labels-keeps-every-line-test
   (is (= "(defn b\n  []\n  2)\n(def ^:private c 3)\n"
-         (edited-forms/without-stratum-labels "(defn ^{:stratum 1} b\n  []\n  2)\n(def ^{:stratum 0} ^:private c 3)\n"))
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 1} b\n  []\n  2)\n(def ^{:stratum 0} ^:private c 3)\n"))
       "a label alone, with the space after it")
   (is (= "(defn ^{:private true} b [] 2)"
-         (edited-forms/without-stratum-labels "(defn ^{:stratum 2 :private true} b [] 2)"))
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 2 :private true} b [] 2)"))
       "a label first in a map with other keys")
   (is (= "(def ^{:dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"
-         (edited-forms/without-stratum-labels "(def ^{:stratum 0 :dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"))
+         (edited-forms/without-stratum-labels path "(def ^{:stratum 0 :dynamic true :doc \"A ^{:stratum 1} x.\"} *d* nil)"))
       "a label first in a map that holds a docstring, and the docstring's text kept")
-  (is (= "{:stratum 2}" (edited-forms/without-stratum-labels "{:stratum 2}"))
+  (is (= "{:stratum 2}" (edited-forms/without-stratum-labels path "{:stratum 2}"))
       "a map that is not metadata keeps its :stratum")
   (is (= "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"
-         (edited-forms/without-stratum-labels "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"))
+         (edited-forms/without-stratum-labels path "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"))
       "a label in a string, a regex literal or a comment is text, not metadata")
   (is (= "(def q \\\") (defn z [] 3)"
-         (edited-forms/without-stratum-labels "(def q \\\") (defn ^{:stratum 1} z [] 3)"))
+         (edited-forms/without-stratum-labels path "(def q \\\") (defn ^{:stratum 1} z [] 3)"))
       "a quote character literal opens no string")
   (is (= "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn f [] 1)"
-         (edited-forms/without-stratum-labels "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn ^{:stratum 1} f [] 1)"))
+         (edited-forms/without-stratum-labels path "(def m\n  #! a \"\n  \"^{:stratum 0}\")\n(defn ^{:stratum 1} f [] 1)"))
       "a quote in a #! comment opens no string")
   (is (= "(def a#!b 1) (defn g [] 2)"
-         (edited-forms/without-stratum-labels "(def a#!b 1) (defn ^{:stratum 1} g [] 2)"))
+         (edited-forms/without-stratum-labels path "(def a#!b 1) (defn ^{:stratum 1} g [] 2)"))
       "a #! inside a symbol opens no comment")
   (is (= "(def a'#!b [:k#!b]) (defn g [] 2)"
-         (edited-forms/without-stratum-labels "(def a'#!b [:k#!b]) (defn ^{:stratum 1} g [] 2)"))
+         (edited-forms/without-stratum-labels path "(def a'#!b [:k#!b]) (defn ^{:stratum 1} g [] 2)"))
       "a #! after a quote inside a symbol, or inside a keyword, opens no comment")
   (doseq [prefix ["'" "1" "#_" "#'"]]
     (let [source (str "(def m\n  [" prefix "#! a \"\n   \"(defn ^{:stratum 0} f [] 1)\"])\n")]
-      (is (= source (edited-forms/without-stratum-labels source))
+      (is (= source (edited-forms/without-stratum-labels path source))
           (str "a quote in a #! comment after " prefix " opens no string"))))
   (is (= "(def n (:stratum (meta '^{:stratum 0} x)))"
-         (edited-forms/without-stratum-labels "(def n (:stratum (meta '^{:stratum 0} x)))"))
+         (edited-forms/without-stratum-labels path "(def n (:stratum (meta '^{:stratum 0} x)))"))
       "a label on a quoted value is data, not a def's label")
   (let [long-string (str "(def s \"" (str/join (repeat 20000 "a\\\"b")) "\")")]
     (is (= (str long-string " (defn f [] 1)")
-           (edited-forms/without-stratum-labels (str long-string " (defn ^{:stratum 1} f [] 1)")))
+           (edited-forms/without-stratum-labels path (str long-string " (defn ^{:stratum 1} f [] 1)")))
         "a long string is read without overflowing the stack"))
-  (is (nil? (edited-forms/without-stratum-labels nil))))
-
-;------------------------------------------------------------------------------ Layer 1
+  (is (= "(def a 1)\r\n(defn f [] 1)\r\n(defn g [] 2)"
+         (edited-forms/without-stratum-labels path "(def a 1)\r\n(defn ^{:stratum 1} f [] 1)\r\n(defn ^{:stratum 1} g [] 2)"))
+      "lines that end in a carriage return and line feed")
+  (doseq [form ["(def n (:stratum (meta (second '(def ^{:stratum 0} x 1)))))"
+                "(def n (quote (def ^{:stratum 0} x 1)))"
+                "'(def ^{:stratum 0} x 1)"
+                "#?(:clj (defn ^{:stratum 1} h [] 1))"]]
+    (is (= form (edited-forms/without-stratum-labels path form))
+        (str "a def form that is not a top-level form, which stratum-lint never labels, keeps its label: " form)))
+  (is (= "(defn ^{:stratum 1} f [] 1"
+         (edited-forms/without-stratum-labels path "(defn ^{:stratum 1} f [] 1"))
+      "content the reader cannot read is kept as it is")
+  (doseq [other ["resources/demo.edn" "bb/demo.bb" "docs/notes.md"]]
+    (is (= "{:template (def ^{:stratum 0} x 1)}\n(def ^{:stratum 0} y 2)\n"
+           (edited-forms/without-stratum-labels other "{:template (def ^{:stratum 0} x 1)}\n(def ^{:stratum 0} y 2)\n"))
+        (str "a file stratum-lint does not label keeps its labels: " other)))
+  (is (nil? (edited-forms/without-stratum-labels path nil))))
 
 (deftest ^{:stratum 1} form-spans-carries-each-unit's-columns-test
   (is (= [[1 10] [11 20]]

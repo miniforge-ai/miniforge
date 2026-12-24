@@ -120,33 +120,28 @@
 (def ^{:stratum 0} ^:private def-head
   "The head of a `(def…` form, where stratum-lint writes a label: its
    opening symbol and the metadata after it, each a map or a keyword or
-   symbol, up to the def's name, with the spaces before the name. It is
-   matched in code with its strings cut out, so a map holding a string,
-   such as a `:doc`, ends where the string starts. Metadata anywhere
-   else, such as on a quoted value, is data the code reads."
-  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]++))*+[ \t]*+")
+   symbol, up to the def's name, with the spaces before the name. A map
+   ends at a string, comment or character literal in it, such as a `:doc`,
+   so a label is matched only where stratum-lint writes it, first in the
+   map, and never in that literal's text."
+  #"\(def[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]*+(?:[\p{javaWhitespace},]++\^(?:\{[^{}\";\\]*+\}?|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\]++))*+[ \t]*+")
 
-(def ^{:stratum 0} ^:private source-tokens
-  "Clojure source split into tokens where the reader starts one, so that
-   a `#!` line comment opens only where the reader opens it: after
-   whitespace, a delimiter, a quote, a number or a `#_`, never inside a
-   symbol or keyword, which a `#` or quote does not end. The tokens are a
-   string or regex body, to its closing quote or, with none, the end of
-   the text; a line comment, from `;` or `#!` to a newline or carriage
-   return; a character literal; whitespace; a number, which a `#` ends; a
-   symbol or keyword; a `#_` or other `#` dispatch; and any other
-   character, `%` included, which is read as a `#()` argument, as it
-   almost always is. A string is matched with possessive runs, not a repeated
-   alternation, which the regex engine would follow by recursion and
-   overflow the stack on a long one."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|(?:;|#!)[^\r\n]*+|\\.?|[\p{javaWhitespace},]++|[+-]?\d[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#%]*+|[^\p{javaWhitespace},\";'@^`~()\[\]{}\\#%\d][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+|#[_=?:#]?|.")
+(def ^{:stratum 0} ^:private source-extensions
+  "Extensions of the files stratum-lint writes labels in: the Clojure
+   source it collects from a directory (its `clojure-files`), and the
+   files this repo's lint gate passes it (`.miniforge/config.edn`)."
+  #{"clj" "cljc"})
 
-(defn- ^{:stratum 0} kept-token?
-  "True when TEXT, a token of `source-tokens` or a run of them that it
-   opens, is a string or regex body, a line comment or a character
-   literal: text that is a value or a remark, never metadata."
-  [text]
-  (or (#{\" \; \\} (first text)) (str/starts-with? text "#!")))
+(defn- ^{:stratum 0} line-offsets
+  "The offset in CONTENT at which each of its lines starts, the first line
+   first. A line ends at a line feed, a carriage return, or both, as the
+   reader counts lines."
+  [content]
+  (let [matcher (re-matcher #"\r\n|\r|\n" content)]
+    (loop [offsets [0]]
+      (if (.find matcher)
+        (recur (conj offsets (.end matcher)))
+        offsets))))
 
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
@@ -289,12 +284,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} unlabelled-head
-  "HEAD, a def form's head (`def-head`), with its stratum label removed
-   (`stratum-labels`)."
-  [head]
-  (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
-          head stratum-labels))
+(defn- ^{:stratum 1} unlabelled-at
+  "CONTENT with the stratum label removed (`stratum-labels`) from the head
+   of the def form that starts at OFFSET (`def-head`); CONTENT as it is
+   when the form there is no def form."
+  [content offset]
+  (let [matcher (doto (re-matcher def-head content) (.region offset (count content)))]
+    (if (.lookingAt matcher)
+      (str (subs content 0 offset)
+           (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
+                   (.group matcher) stratum-labels)
+           (subs content (.end matcher)))
+      content)))
 
 (defn- ^{:stratum 1} unmatched-forms
   "FORMS the base cannot vouch for: every form whose :context and :text
@@ -389,20 +390,26 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} without-stratum-labels
-  "CONTENT with every stratum label removed (`stratum-labels`) from the
-   heads of its def forms (`def-head`), and each line kept at its number,
-   so that a form whose only change is its label reads as its base copy.
-   Strings, regex literals, comments and character literals
-   (`source-tokens`) keep their text, and so does metadata outside a def's
-   head: a label written there is a value or a remark, and changing it is
-   an edit. Nil for nil."
-  [content]
-  (when content
-    (->> (re-seq source-tokens content)
-         (partition-by kept-token?)
-         (map (partial apply str))
-         (map #(if (kept-token? %) % (str/replace % def-head unlabelled-head)))
-         (apply str))))
+  "CONTENT, the content of PATH, with the stratum label removed from the
+   head of each of its top-level forms (`unlabelled-at`), as edamame reads
+   them (`form-spans`), and each line kept at its number, so that a form
+   whose only change is its label reads as its base copy. stratum-lint
+   writes labels only there, and only in Clojure source
+   (`source-extensions`): a label inside a form, quoted or nested, or in
+   EDN data, a string or a comment, is a value or a remark, and changing it
+   is an edit. CONTENT as it is in any other file, and when edamame cannot
+   read it (`edited-lines` then reports that it cannot be placed). Nil for
+   nil."
+  [path content]
+  (let [spans (when (and content (contains? source-extensions (file-extension path)))
+                (form-spans content false {}))]
+    (if (or (nil? spans) (anomaly/anomaly? spans))
+      content
+      (let [offsets (line-offsets content)]
+        (->> spans
+             (map (fn [{:keys [start start-col]}] (+ (offsets (dec start)) (dec start-col))))
+             (sort >)
+             (reduce unlabelled-at content))))))
 
 (defn ^{:stratum 2} edited-lines
   "The set of CONTENT's line numbers a change edits, given BASE (PATH's
