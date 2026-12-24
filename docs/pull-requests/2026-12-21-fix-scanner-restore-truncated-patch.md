@@ -38,6 +38,8 @@ Domain: the `compliance-scanner` component only. Base branch: `main`.
 2. `execute.clj`, `fix-and-pr-for-rule!`: `unrestored` starts from `patch-tasks!`'s `:unrestored`, so a
    file not written back joins `:files-refused` and adds the `rollback-refusal`. Both docstrings name the
    write-back.
+3. Messages: `:execute/rollback-failed` no longer names a refused PR doc as the cause, since a failed
+   patch write now gives it too (Copilot's review of ff8c6d37f).
 
 ## Behavior Changes
 
