@@ -47,7 +47,8 @@ The review phase has the same problem: `:policy-review` judges the files
       start, is a failed call: a `:call-failed` failure for each rule it asked
       about, as for `:success false`. Before, the exception ended the whole
       batch, and the gate reported a `:semantic-error` for every rule, kept
-      passes included. An Error still propagates.
+      passes included. An Error, and an interrupt of the judge or of the thread
+      waiting on it, still propagates and stops the batch.
 2. `gate`: the judge the policy gates build gets the run's
    `:execution/judge-verdicts`.
 3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
@@ -70,7 +71,8 @@ file again and may report something it missed before.
    finding, an edited file, a rule not asked about before, a finding tagged with
    no rule, a judge that failed or threw, a passed deadline, a call that
    answers, fails, throws or outlasts the deadline after another call kept a
-   verdict, and an Error that propagates.
+   verdict, an interrupted backend that stops the batch before the next file,
+   and an Error that propagates.
 2. `a-call-cut-off-at-the-deadline-keeps-no-verdict-test` has a judge call
    ignore its cancellation and answer after the deadline: nothing is kept, and
    the next round asks again.

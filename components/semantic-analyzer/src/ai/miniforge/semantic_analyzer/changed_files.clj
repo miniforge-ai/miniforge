@@ -81,7 +81,8 @@
   "(judge-fn) bounded by `remaining-ms`: its result, ::deadline when the
    call is still running then, after cancelling it, or {::failed message}
    when judge-fn throws an exception, such as a backend that cannot start.
-   An Error judge-fn throws is rethrown as itself; an interrupt of the
+   An Error or an InterruptedException judge-fn throws is rethrown as
+   itself, so an interrupted backend stops the batch; an interrupt of the
    waiting thread cancels the call and is rethrown."
   [remaining-ms judge-fn]
   (let [call (future (judge-fn))]
@@ -98,7 +99,7 @@
        (let [thrown (:throwable &throw-context)
              cause  (when (instance? java.util.concurrent.ExecutionException thrown)
                       (.getCause ^Throwable thrown))]
-         (if (instance? Exception cause)
+         (if (and (instance? Exception cause) (not (instance? InterruptedException cause)))
            {::failed (or (ex-message cause) (.getName (class cause)))}
            (throw (or cause thrown))))))))
 
@@ -131,7 +132,7 @@
    a verdict on the same file and rule reports the kept verdict, and so does
    a call that fails, throws or is cut off at the deadline. A call whose
    judge throws an exception is a failed call: a `:call-failed` failure for
-   each rule it asked about.
+   each rule it asked about. An interrupted judge stops the batch.
 
    Every rule's globs must compile: an exclusion that does not compile
    excludes nothing. The gate's judge, the production caller, holds only

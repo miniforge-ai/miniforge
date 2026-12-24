@@ -213,6 +213,17 @@
                                                  [{:path "src/a.clj" :content "(def a 1)"}]
                                                  {:verdicts verdicts :deadline-ms no-deadline-ms})]
         (is (= {:std/b [:call-failed]} (update-vals (:by-rule result) (partial mapv :semantic/judge-failure))))))
+    (testing "given a judge whose backend is interrupted → the batch stops, and no later file is judged"
+      (let [calls       (atom 0)
+            interrupted (fn [_client _request]
+                          (swap! calls inc)
+                          (throw (InterruptedException. "process wait interrupted")))]
+        (is (thrown? InterruptedException
+                     (sut/analyze-rules-on-files :mock interrupted [rule-a]
+                                                 [{:path "src/a.clj" :content "(def a 1)"}
+                                                  {:path "src/b.clj" :content "(def b 1)"}]
+                                                 {:verdicts (atom {}) :deadline-ms no-deadline-ms})))
+        (is (= 1 @calls))))
     (testing "given a judge that throws an Error → it propagates"
       (is (thrown? AssertionError
                    (sut/analyze-rules-on-files :mock (fn [_client _request] (throw (AssertionError. "bug")))
