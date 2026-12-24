@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.placement-test
-  (:require [ai.miniforge.gate.policy-pack.placement :as placement]
+  (:require [ai.miniforge.gate.edited-forms :as edited-forms]
+            [ai.miniforge.gate.policy-pack.placement :as placement]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +59,19 @@
   (is (false? (placement/span-covers? #{2 6} [3 5])) "lines on either side")
   (is (false? (placement/span-covers? #{nil} [3 5])) "no line"))
 
+(deftest ^{:stratum 0} a-quote-with-an-ellipsis-is-abridged-test
+  (is (true? (placement/abridged? {:current "(defn a\n  []\n  ...)"})))
+  (is (true? (placement/abridged? {:current "(def a …"})))
+  (is (true? (placement/abridged? {:current "(def c ... (def d 4)"})) "code after the ellipsis")
+  (is (true? (placement/abridged? {:current "(str \"a...\" x)"})) "an ellipsis in the code")
+  (is (false? (placement/abridged? {:current "(def a 1)"})))
+  (is (false? (placement/abridged? {})) "no quote"))
+
+(deftest ^{:stratum 0} a-quote's-whole-first-line-is-matched-before-its-prefix-test
+  (let [file ["(def s (str \"a...\" x))" "(def t (str \"a\" y))"]]
+    (is (= 1 (placement/placed-line file {:line 2 :current "(str \"a...\" x)"}))
+        "the file holds a literal ellipsis on the line before the cited one")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} placed
@@ -77,6 +91,13 @@
     (is (= [[7 8]] (placement/quote-spans lines {:current "3)   (def d …"})))
     (is (= [[3 5]] (placement/quote-spans lines {:current "(def b 2) (def c 3)"}))
         "across a blank line"))
+  (testing "an ellipsis followed only by closing brackets matches the parts around it"
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3)\n(def d ...)"})))
+    (is (= [[7 8]] (placement/quote-spans lines {:current "(def c 3) (def d …)"}))))
+  (testing "a trailing elision on a line before the last, held line for line, on one line, and as parts"
+    (is (= [[1 2] [1 5] [4 4] [4 5]]
+           (placement/quote-spans ["(try (f)" "(catch Exception e" "  nil))" "(try (f) (catch Exception e" "  2))"]
+                                  {:current "(try (f) ...\n(catch Exception e"}))))
   (testing "part of the quote left out, as a judge may cut a long form short"
     (is (= [[3 5]] (placement/quote-spans lines {:file source-file :current "(def b ... (def c 3)"})))
     (is (= [[5 8] [7 8]] (placement/quote-spans lines {:file source-file :current "(def c … 4)"}))
@@ -88,7 +109,31 @@
     (is (= [[1 6]] (placement/quote-spans form-lines {:file prose-file :current "(defn f [x] ... ))"}))
         "on to the end of a file not read as forms")
     (is (= [[2 4]] (placement/quote-spans shared-lines {:file source-file :current "(defn f [x] ... ))"}))
-        "on to the latest end of the forms that share the line"))
+        "on to the latest end of the forms that share the line")
+    (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x]\n  (let [y (h (k x))] ..."}))
+        "held as written but cut short at its end: on to the end of the top-level form")
+    (is (= [[1 4]] (placement/quote-spans form-lines {:file source-file :current "...\n    (m y)))"}))
+        "its start left out on a line of its own: back to the start of the top-level form")
+    (is (= [[1 4] [1 6]] (placement/quote-spans form-lines {:file prose-file :current "...\n    (m y)))"}))
+        "in a file not read as forms: back to its first line, and, read as parts, on to its last")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file :current "...\n(defn g [] (m 1))"}))
+        "its start left out before the form's first line: back to the file's first line")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file
+                                                      :current "(defn f [x]\n  (let [y (h (k x))]\n;; a note\n    (m y)))\n..."}))
+        "cut short after the form's last line: on to the file's last line")
+    (is (= [[1 6]] (placement/quote-spans form-lines {:file source-file :current "(defn f [x] ... (m y))) ..."}))
+        "read as parts and cut short after the form's last line: on to the file's last line"))
+  (testing "an elision before the last line: also the parts in order, across lines between them"
+    (let [file ["(defn x []" "  (try (f)" "    (catch Exception e" "      nil)))" ""
+                "(defn y []" "  (try (f)" "    (g)" "    (catch Exception e" "      nil)))"]]
+      (is (= [[2 3] [2 4] [7 10]]
+             (placement/quote-spans file {:file source-file :current "(try (f) ...\n(catch Exception e"})))))
+  (testing "the file is read as forms only when a place is widened"
+    (let [reads (atom 0)]
+      (with-redefs [edited-forms/form-spans (fn [& _] (swap! reads inc) [])]
+        (placement/quote-spans lines {:file source-file :current "(def c 3)"})
+        (placement/quote-spans lines {:file source-file :current "(def x 9)"}))
+      (is (zero? @reads))))
   (testing "an ellipsis the file holds is the code's, not the judge's"
     (is (= [[2 2]] (placement/quote-spans print-lines {:file source-file :current "(println \"...\")"}))))
   (testing "nothing held, or nothing quoted"
@@ -98,8 +143,8 @@
     (is (empty? (placement/quote-spans lines {:current "(def d 4) (def a 1)"})))
     (is (empty? (placement/quote-spans lines {:current "(def d 4) ... (def a 1)"}))
         "the parts held, but not in order")
-    (is (empty? (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
-        "the start left out, so the lines before the first part are not known")
+    (is (= [[1 5] [1 7]] (placement/quote-spans lines {:file source-file :current "... (def c 3)"}))
+        "the start left out before a form's first line: back to the file's first line")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
 
@@ -129,6 +174,8 @@
   (is (= 1 (placed 2 "  (def a 1)  ")) "trimmed")
   (is (= 1 (placed 2 "(def a...")) "a trailing elision dropped")
   (is (= 1 (placed 2 "(def a …")) "a trailing ellipsis character dropped")
+  (is (= 1 (placed 2 "(def a ...)")) "an elision dropped with the closing brackets after it")
+  (is (= 1 (placed 2 "(def a ... 1)")) "cut at an ellipsis with code after it")
   (is (= 1 (placed 2 "(def a 1)\n(def x 9)")) "later lines ignored"))
 
 (deftest ^{:stratum 2} a-finding-with-nothing-to-place-stays-test
