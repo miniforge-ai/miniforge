@@ -35,6 +35,7 @@
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
@@ -634,12 +635,14 @@
     (let [dir (repo! {"README" "base\n"})
           remote (origin! dir)
           head (git! dir "rev-parse" "HEAD")
-          intrude #(run! (partial commit! dir) credential-commits)
+          intruders (atom nil)
+          intrude #(reset! intruders (mapv (partial commit! dir) credential-commits))
           graft #(write! dir ".git/info/grafts" (str (git! dir "rev-parse" "HEAD") " " head "\n"))
           hidden (before (after fix/commit-fix graft) intrude)]
       (try
         (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {#'fix/commit-fix hidden})]
           (is (= :fix-head-moved (:reason result)))
+          (is (= @intruders (take 2 (:commits result))) "the refusal names the commits the graft hides")
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
@@ -672,7 +675,7 @@
         (finally (fs/delete-tree dir) (fs/delete-tree remote) (fs/delete-tree tmp))))))
 
 (deftest ^{:stratum 2} a-commit-whose-files-cannot-be-read-is-not-pushed-test
-  (testing "git cannot read the files of the fix commit: refused as unreadable, and nothing is pushed"
+  (testing "the files of the fix commit cannot be read: refused as unreadable, and nothing is pushed"
     (let [dir (repo! {"README" "base\n"})
           remote (origin! dir)
           head (git! dir "rev-parse" "HEAD")]
@@ -682,7 +685,7 @@
           (is (= :fix-commit-rejected (:reason result)))
           (is (= (git! dir "rev-parse" "HEAD") (:unpushed-commit result)))
           (is (str/includes? (str (:error result))
-                             (str "git cannot read the files commit " (:unpushed-commit result) " changes")))
+                             (messages/system-t :fix/commit-unreadable {:sha (:unpushed-commit result)})))
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
@@ -698,7 +701,8 @@
           (is (= "tag" (git! dir "cat-file" "-t" (str (:unpushed-commit result) ":fix.txt")))
               "the fix commit's entry names the tag")
           (is (= :fix-commit-rejected (:reason result)))
-          (is (str/includes? (str (:error result)) "git cannot read the files commit"))
+          (is (str/includes? (str (:error result))
+                             (messages/system-t :fix/commit-unreadable {:sha (:unpushed-commit result)})))
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
@@ -714,7 +718,7 @@
                         "mktree")
           commit (git! dir "commit-tree" tree "-p" head "-m" "fix")]
       (try
-        (let [files (fix-head/commit-files dir (release/local-git-env) head commit)]
+        (let [files (:files (fix-head/commit-files dir (release/local-git-env) head commit))]
           (is (= ["fix.txt" "fix.txt"] (mapv :path files)))
           (is (= ["harmless\n" fake-credential] (mapv :content files))))
         (finally (fs/delete-tree dir))))))
@@ -732,7 +736,7 @@
           commit (git! dir "commit-tree" tree "-p" head "-m" "fix")]
       (try
         (is (= [["link" "README"] ["run.sh" "echo fixed\n"]]
-               (mapv (juxt :path :content) (fix-head/commit-files dir (release/local-git-env) head commit))))
+               (mapv (juxt :path :content) (:files (fix-head/commit-files dir (release/local-git-env) head commit)))))
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} commit-files-reads-a-gitlink-a-gitmodules-hides-test
