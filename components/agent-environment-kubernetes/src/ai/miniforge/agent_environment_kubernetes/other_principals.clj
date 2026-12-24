@@ -63,8 +63,9 @@
 
 (def ^{:private true :stratum 0} reading-secrets
   "Reading a Secret, which may hold the account's token, for each verb. A
-   patch reads it too: the server answers one with the whole Secret."
-  [["get" "secrets"] ["list" "secrets"] ["watch" "secrets"] ["patch" "secrets"]])
+   patch reads it too: the server answers one with the whole Secret, and a
+   delete of all with each Secret it deleted."
+  [["get" "secrets"] ["list" "secrets"] ["watch" "secrets"] ["patch" "secrets"] ["deletecollection" "secrets"]])
 
 (def ^{:private true :stratum 0} debugging
   "Adding a container to a pod that runs, as `kubectl debug` does, for each verb."

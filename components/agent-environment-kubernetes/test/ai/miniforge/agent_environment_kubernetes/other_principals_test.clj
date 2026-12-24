@@ -304,6 +304,9 @@
            ["patch Secrets in the account's namespace, which answers with each one whole"
             #(asked? % "patch" "secrets" "-n" refusals/account-namespace)
             #{["read" "account" "patch"]}]
+           ["delete all Secrets in the account's namespace, which answers with each one deleted"
+            #(asked? % "deletecollection" "secrets" "-n" refusals/account-namespace)
+            #{["read" "account" "deletecollection"]}]
            ["add a container to a running pod"
             #(asked? % "patch" "pods" "--subresource=ephemeralcontainers")
             #{["debug" "environment" "patch"] ["debug" "account" "patch"]}]
@@ -478,7 +481,7 @@
                           (for [place ["environment" "account"] verb ["create" "patch" "update"]] ["rewrite" "roles" place verb])
                           (for [verb ["create" "patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
                           (for [verb ["patch" "update"]] ["rebind" "cluster" "unlisted" verb])
-                          (for [verb ["get" "list" "watch" "patch"]] ["read" "account" verb])
+                          (for [verb ["get" "list" "watch" "patch" "deletecollection"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
                           (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"
                                                                           "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
@@ -578,7 +581,9 @@
     (let [deletes? #(or (asked? % "delete") (asked? % "deletecollection") (collection-delete? %))
           wrong (get-in (result-for {"tenant" (principal an-account deletes?)} (fn [_ answer] answer) one-level)
                         [:check/detail :wrong-answers])]
-      (is (= (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
+      (is (= (assoc (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
+                    ;; A delete of all Secrets answers with each, so it reads them.
+                    ["read" "deletecollection"] 1)
              (frequencies (for [[_ kind _ verb] (keys wrong)] [kind verb]))))))
   (testing "given a cluster whose delete of all deletes nothing, as no object has the name → the answer is unknown, not admitted"
     (let [refused-all (principal an-account (constantly false))

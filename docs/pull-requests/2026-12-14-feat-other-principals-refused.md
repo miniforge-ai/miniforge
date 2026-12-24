@@ -63,8 +63,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       token of each account `install-access!` makes, or impersonating it. Creating a
       Secret that Kubernetes fills with the provider account's token, or one of no type,
       which admission may let through where it refuses the first. Reading Secrets in the
-      account's namespace, and patching them, which the server answers with the whole
-      Secret. Each is asked, not tried. Getting a client certificate from the cluster's
+      account's namespace, patching them, which the server answers with the whole Secret,
+      and deleting all of them, which answers with each one deleted. Each is asked, not
+      tried. Getting a client certificate from the cluster's
       `kube-apiserver-client` signer, which signs one for any user name, each account's
       included. Or from `kube-apiserver-client-kubelet`, which signs one for any node's
       name, and a node may make the token of each account its pods run as. One route is
@@ -151,7 +152,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       answers. It may take the provider account's token and run commands in its pods.
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
-3. 67 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 68 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, pairing a make with only its own
@@ -168,7 +169,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    deleted nothing as admitted, and dropping the finalizer or the owner change. So were
    dropping the routes through a request made by name, taking its names as a create
    without a name does, letting another name's approval count, and dropping the route the
-   cluster approves for it.
+   cluster approves for it, and dropping the delete of all Secrets from the Secret reads.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
@@ -187,15 +188,15 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1368 of 600 reportable lines. The lines past 600 are the last
-twenty-two review fixes: emptied roles, bindings across the cluster, pods under the default
-account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
-controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
-rewrites and makes, workloads without the provider's labels, each account's token and
+MINIFORGE_PR_BUDGET_OVERRIDE: 1373 of 600 reportable lines. The lines past 600 are the last
+twenty-three review fixes: emptied roles, bindings across the cluster, pods under the
+default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
+scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
+role rewrites and makes, workloads without the provider's labels, each account's token and
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
-changes of a finalizer or an owner alone, and requests made by name. Each probes one more
-way past contract item 6. Split off, the check would ship passing principals that it
-knows can get past it.
+changes of a finalizer or an owner alone, requests made by name, and deletes of all Secrets.
+Each probes one more way past contract item 6. Split off, the check would ship passing
+principals that it knows can get past it.
 
 ## Deployment Plan
 
