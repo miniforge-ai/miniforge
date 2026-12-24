@@ -177,6 +177,11 @@
    :metadata {:name new-name :namespace refusals/account-namespace
               :annotations {"kubernetes.io/service-account.name" (:name manifests/provider-account)}}})
 
+(def ^{:private true :stratum 1} opaque-secret
+  "A Secret of no type, which admission may let through where it refuses
+   one of a token."
+  {:apiVersion "v1" :kind "Secret" :type "Opaque" :metadata {:name new-name :namespace refusals/account-namespace}})
+
 (defn- ^{:stratum 1} workloads
   "`pod`, and what else would make pods like it in its namespace, by kind."
   [{:keys [metadata spec] :as pod}]
@@ -320,10 +325,13 @@
 (defn- ^{:stratum 1} by-name
   "The answer to work at each object that `grants` in `place` name. Asked
    about a kind as a whole, RBAC refuses what such a grant gives. Applied on
-   the server, an object is a patch of its name, made when there is none."
+   the server, an object is a patch of its name, made when there is none.
+   A Secret is not applied: the answer to a patch, a dry run's too, holds
+   the Secret, which may hold a token. `reading-secrets` asks about it."
   [t place objects grants]
   (let [namespace (get (places (:placed t)) place)
         applied (for [[kind object] objects
+                      :when (not= "Secret" (:kind object))
                       name (grants/named grants [["patch" (resources (:kind object))]])]
                   [["apply" place kind name] (target/applied t (assoc-in object [:metadata :name] name))])
         commanded (map #(commands t namespace % ["command" place %]) (grants/named grants refusals/commands))]
@@ -339,8 +347,8 @@
    namespace that holds the provider account;
    commands, added containers, changes to workloads, and binding itself to
    a role it could work through, in both, as is making itself the subject
-   of a binding that exists. A token Secret of the account is
-   tried, and reading Secrets, in the account's namespace. Impersonating
+   of a binding that exists. A token Secret of the account and one of no
+   type are tried, and reading Secrets, in the account's namespace. Impersonating
    users and groups is asked of the cluster, and accounts in both."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
@@ -350,7 +358,7 @@
                        (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
         in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
         as-default (assoc-in as-account [:spec :serviceAccountName] default-account)
-        in-account (-> (workloads as-account) (assoc "Secret" token-secret)
+        in-account (-> (workloads as-account) (assoc "Secret" token-secret "Opaque Secret" opaque-secret)
                        (into (update-keys (workloads as-default) #(str % " as default"))))
         objects {"environment" in-environment "account" in-account}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))

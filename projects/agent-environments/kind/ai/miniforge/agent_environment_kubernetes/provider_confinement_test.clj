@@ -213,10 +213,15 @@
           (is (= 11 (count results)))
           (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))
       (testing "given the administrator as the other principal → all is admitted, so no request is refused for its form"
-        (let [{:check/keys [outcome detail]} (peek (vec (checked admin)))]
+        (let [{:check/keys [outcome detail]} (peek (vec (checked admin)))
+              unlisted (into {} (for [place ["environment" "account" "cluster"] verb ["patch" "update"]]
+                                  [["another" "rebind" place "unlisted" verb] :answer/unknown]))
+              probed (apply dissoc (:wrong-answers detail) (keys unlisted))]
           (is (= :check/failed outcome))
-          (is (< 100 (count (:wrong-answers detail))))
-          (is (= #{:answer/admitted} (set (vals (:wrong-answers detail))))))))))
+          (testing "and a binding no probe names is unknown, as one to a role it may bind may exist"
+            (is (= unlisted (select-keys (:wrong-answers detail) (keys unlisted)))))
+          (is (< 100 (count probed)))
+          (is (= #{:answer/admitted} (set (vals probed)))))))))
 
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for

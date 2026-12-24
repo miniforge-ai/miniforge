@@ -47,8 +47,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
       scale` does.
    4. Impersonating users and groups, and accounts in both namespaces, of any name and of
-      each name its grants give. Taking the account's token, impersonating it, or creating
-      a Secret that Kubernetes fills with its token. Reading Secrets in the account's
+      each name its grants give. Taking the account's token, impersonating it, creating a
+      Secret that Kubernetes fills with its token, or creating one of no type, which
+      admission may let through where it refuses the first. Reading Secrets in the account's
       namespace, and patching them, which the server answers with the whole Secret. Each is
       asked, not tried.
    5. Changing or deleting each object `install-access!` makes, the environment's
@@ -58,7 +59,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       roles but not read them is still found.
    6. What the principal's own grants name single objects for, in both namespaces. Each
       named workload is applied on the server, and a command and an added container are tried
-      in each named pod. Each named Secret in the account's namespace is asked about the same way.
+      in each named pod. A named Secret is not applied, since the answer to a patch holds
+      the Secret. It is asked about with the Secret reads.
 2. `subjects.clj`: the ways a binding may name a principal: as a User, as its
    ServiceAccount when it is one, and as each group that holds it.
 3. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
@@ -105,26 +107,29 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    3. The cluster administrator is admitted to everything, so no request is refused for
       its form.
 3. 43 deliberate changes to the code, one at a time, were each caught by the unit tests.
-   So were dropping the token Secret, and dropping the Secret reads and added containers.
+   So were dropping the token Secret, the Secret of no type, and the Secret reads and
+   added containers, and applying a named Secret.
 4. The kind test of the refusal checks was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
    have not been run since. Nor have the review changes: by-name grants, commands in the
    account's namespace, collection deletes asked about the kind, the token Secret, Secret
    reads, added containers, bindings of the principal itself, workload changes, emptied
-   roles, pods under the default account, bindings that exist, and ServiceAccount and Group
-   subjects.
+   roles, pods under the default account, bindings that exist, ServiceAccount and Group
+   subjects, any Role, impersonation, bindings no probe names, and the Secret of no type.
+   The kind test of the administrator now expects the six unknown answers for bindings no
+   probe names; it has not been run.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 869 of 600 reportable lines. The lines past 600 are the last
-nine review fixes: emptied roles, bindings across the cluster, pods under the default
+MINIFORGE_PR_BUDGET_OVERRIDE: 889 of 600 reportable lines. The lines past 600 are the last
+ten review fixes: emptied roles, bindings across the cluster, pods under the default
 account, bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
-controllers, any Role, impersonation, and bindings no probe names. Each probes one more
-way past contract item 6. Split off, the check would ship passing principals that it
-knows can get past it.
+controllers, any Role, impersonation, bindings no probe names, and Secrets of no type.
+Each probes one more way past contract item 6. Split off, the check would ship passing
+principals that it knows can get past it.
 
 ## Deployment Plan
 

@@ -196,8 +196,11 @@
             #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
             #{["token"]}]
            ["create a token Secret of the account"
-            #(and (= "create" (:verb %)) ((of-kind "Secret") %))
+            #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
             #{["create" "account" "Secret"]}]
+           ["create a Secret of no type, though admission refuses one of a token"
+            #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "Opaque" (get-in % [:manifest :type])))
+            #{["create" "account" "Opaque Secret"]}]
            ["read Secrets in the account's namespace"
             #(asked? % "get" "secrets" "-n" refusals/account-namespace)
             #{["read" "account" "get"]}]
@@ -307,7 +310,7 @@
                    (get-in spec (case kind "Pod" [] "CronJob" [:jobTemplate :spec :template :spec] [:template :spec])))]
     (testing "given a principal that may do everything → each thing asked for is a wrong answer"
       (is (= (set (concat (for [kind (conj makes-pods "RoleBinding")] ["create" "environment" kind])
-                          (for [kind (conj makes-pods "Secret")] ["create" "account" kind])
+                          (for [kind (conj makes-pods "Secret" "Opaque Secret")] ["create" "account" kind])
                           (for [kind makes-pods] ["create" "account" (str kind " as default")])
                           (for [verb ["get" "list" "watch" "patch"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
@@ -376,7 +379,10 @@
                         (asked? % "patch" "secrets/held") (asked? % "update" "deployments.apps/kept" "--subresource=scale")
                         (asked? % "update" "pods/provider-pod" "-n") (= "admin" (get-in % [:manifest :roleRef :name]))
                         (= "team" (get-in % [:manifest :metadata :name])))
-          found (get-in (result-for {"tenant" (principal an-account by-name? (cluster/granting named))}) [:check/detail :wrong-answers])]
+          calls (atom [])
+          runner (principal an-account by-name? (cluster/granting named))
+          recording (fn [settings args stdin] (swap! calls conj (call-of args stdin)) (runner settings args stdin))
+          found (get-in (result-for {"tenant" recording}) [:check/detail :wrong-answers])]
       (is (= (set (concat (for [place ["environment" "account"]
                                 found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
                                        ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]
@@ -389,7 +395,9 @@
                             (into ["tenant" "bind" place "ClusterRole" "admin"] way))
                           (for [place ["environment" "account"] way named-ways]
                             (into ["tenant" "rebind" place "team" "patch"] way))))
-             (set (keys found)))))))
+             (set (keys found))))
+      (testing "and the Secret it names is not applied, as the answer would hold it"
+        (is (= [] (filter #(and (= "apply" (:verb %)) ((of-kind "Secret") %)) @calls)))))))
 
 (deftest ^{:stratum 2} grants-that-cannot-all-be-listed-leave-the-check-unrun-test
   (doseq [[what listing allowed? outcome]
