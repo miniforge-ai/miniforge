@@ -149,7 +149,8 @@ was not read; other files Codex reads from HOME now start empty too.
    checkout differs from the host worktree path (`/capsule/checkout`), so a call in the wrong one fails. The
    restored-run test makes a call and checks it reaches the capsule.
 2. `llm.capsule-exec-test/test-each-call-gets-a-new-empty-home`: a missing prompt file exits non-zero without
-   running the CLI, and under `bash -e` a CLI's exit 7 is returned by both wrappers with HOME removed.
+   running the CLI; the prompt file is gone while the CLI runs and reads it on stdin; and under `bash -e` a
+   CLI's exit 7 is returned by both wrappers with HOME removed.
 3. `agent.implementer.collect-test/session-checkpoint-is-not-collected-test`: the capsule case's context
    carries `:execution/capsule-workdir`, as a governed context does.
 
@@ -165,11 +166,11 @@ was not read; other files Codex reads from HOME now start empty too.
    namespaces load, 1227 tests, 5095 assertions passed, 1 failure and 8 errors. The base commit gives the same 9
    failing tests (1226 tests, 5082 passed), from classes and libraries babashka lacks. CI runs the brick on the
    JVM.
-4. 20 mutants, each run against the covering namespaces; all but one killed:
+4. 24 mutants, each run against the covering namespaces; all but one killed:
    1. HOME not set for the CLI, in either wrapper.
-   2. HOME not removed after the CLI exits.
+   2. HOME not removed after the CLI exits, in either wrapper.
    3. HOME not removed when the workdir is missing, in either wrapper.
-   4. The CLI's exit status replaced by 0.
+   4. The CLI's exit status replaced by 0, in either wrapper.
    5. The streaming path, or the buffered path, left on the client's own exec function.
    6. The old mark only (`governed-client`) in place of the capsule client.
    7. A worktree executor allowed.
@@ -179,7 +180,9 @@ was not read; other files Codex reads from HOME now start empty too.
    11. `:resume` kept on a capsule call.
    12. The CLI's status taken without `if`, in either wrapper (errexit skips the removal).
    13. The implementer's promoted or written files read from its working dir, not the capsule's checkout.
-   14. The prompt file's redirection on the group, not in a subshell: survives. Every shell tried (macOS
+   14. The prompt file kept while the CLI runs.
+   15. The CLI run without the prompt file as its stdin.
+   16. The prompt file's redirection on the group, not in a subshell: survives. Every shell tried (macOS
        `sh` and `bash --posix`, `dash`, busybox `sh` in `task-runner`, `alpine`'s `sh`, each also with `-e`)
        carries on after the failed redirection in an `if` condition, so HOME is removed either way. The
        subshell stays because POSIX (2.8.1) lets a non-interactive shell exit on a redirection error of a

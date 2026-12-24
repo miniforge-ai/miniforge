@@ -97,6 +97,12 @@
     (testing "given a workdir that does not exist → the HOME it made is removed too"
       (doseq [p [nil (str prompt)]]
         (is (= 1 (:exit (run (str dir "/missing") p))))))
+    (testing "given a prompt file → it is gone while the argv runs, which reads it on stdin"
+      (spit prompt "the prompt")
+      (let [result (apply shell/sh (concat (sut/capsule-command (str dir) (str prompt)
+                                                                ["sh" "-c" "cat; test -e \"$0\" && echo present || echo gone" (str prompt)])
+                                           [:env env]))]
+        (is (= "the promptgone\n" (:out result)) (pr-str result))))
     (testing "given a prompt file that cannot be opened → the argv does not run, and the HOME it made is removed"
       (let [result (apply shell/sh (concat (sut/capsule-command (str dir) (str dir "/missing.txt") ["sh" "-c" "echo ran"])
                                            [:env env]))]
@@ -108,7 +114,7 @@
         (let [script-and-args (drop 2 (sut/capsule-command (str dir) p ["sh" "-c" "exit 7"]))]
           (is (= 7 (:exit (apply shell/sh (concat ["bash" "-e" "-c"] script-and-args [:env env]))))))))
     (testing "→ every HOME was asked for under /tmp, and none is left"
-      (is (= (repeat 8 "-d /tmp/miniforge-home.XXXXXX") (str/split-lines (slurp args))))
+      (is (= (repeat 9 "-d /tmp/miniforge-home.XXXXXX") (str/split-lines (slurp args))))
       (is (empty? (.list homes))))
     (run! io/delete-file (reverse (file-seq dir)))))
 
