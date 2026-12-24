@@ -3,9 +3,13 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.effect-transaction.current-commit-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
+            [ai.miniforge.effect-transaction.record :as record]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.file-durability.interface :as durability]
+            [ai.miniforge.runtime-signing.interface :as signing]
             [clojure.test :refer [deftest is testing]])
   (:import [java.io File]))
 
@@ -54,7 +58,159 @@
     (let [arguments (concat [(fixture/tmp-dir) (random-uuid)] ports)]
       (is (= :invalid-input (:anomaly/type (apply fx/commit-current! arguments)))))))
 
+(deftest ^{:stratum 0} signing-outage-leaves-durable-intent-retryable-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        id (random-uuid)
+        opts {:effect-id id :effect-class (:effect/class t) :grant-id (:grant/id g)
+              :envelope-id (:effect/envelope-id t) :envelope (:effect/envelope t)
+              :proposal (:effect/proposal t)}
+        not-a-directory (File. ^String dir "not-a-directory")
+        out-of-reach (signing/file-custody (File. not-a-directory "runtime-signing.key"))
+        outage? #(= :unavailable (:anomaly/type %))
+        admit! (fn [claim!] (claim! g (constantly true)))
+        clock (constantly fixture/now)]
+    (spit not-a-directory "")
+    (with-redefs [signing/runtime-custody (constantly out-of-reach)]
+      (is (outage? (grant/check-signature g)))
+      (is (outage? (envelope-signature/check-binding t)))
+      (is (outage? (envelope-signature/bind t true)))
+      (is (outage? (fx/save-signed-proposal! dir nil opts fixture/now)))
+      (is (nil? (fx/read-record dir id)))
+      (is (outage? (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!)))))
+      (is (= t (fx/read-record dir (:effect/id t)))))
+    (is (= :succeeded (:effect/state (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!))))))))
+
+(deftest ^{:stratum 0} legacy-grant-expiry-can-admit-a-timed-model-claim-test
+  (doseq [permit [true {:admission/expires-at (.plusSeconds fixture/now 25)}]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          dated (update g :grant/expires-at #(java.util.Date/from %))
+          admit! (fn [claim!] (claim! dated (constantly permit)))]
+      (is (= :succeeded
+             (:effect/state (fx/commit-guarded! dir t (constantly fixture/now) admit!
+                                                (fn [_] (fixture/succeed!)))))))))
+
+(deftest ^{:stratum 0} thrown-admission-before-claim-propagates
+  (let [dir (fixture/tmp-dir)
+        {t :transaction} (fixture/merge-case! dir)
+        failure (ex-info "fixture failed before claiming" {})
+        result (try
+                 (fx/commit-guarded! dir t (constantly fixture/now)
+                                     (fn [_] (throw failure))
+                                     (fn [_] (throw (AssertionError. "effect should not run"))))
+                 (catch Exception e e))]
+    (is (identical? failure result))
+    (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} unconfirmed-claim-cannot-reach-the-provider-test
+  (doseq [confirm-settlement? [true false]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          received (atom [])
+          outage (anomaly/anomaly :fault "fixture claim confirmation failed" {})
+          confirm! durability/confirm!
+          confirmations (atom 0)
+          admit! (fn [claim!] (claim! g (constantly true)))]
+      (with-redefs [durability/confirm! (fn [file]
+                                        (if (and (> (swap! confirmations inc) 1) confirm-settlement?)
+                                          (confirm! file)
+                                          outage))]
+        (let [result (fx/commit-guarded! dir t (constantly fixture/now) admit!
+                                         (partial capture-success! received))]
+          (is (= (:effect/id t) (:effect/id result)))
+          (is (= (if confirm-settlement? :failed :unknown-outcome) (:effect/state result)))))
+      (is (= 2 @confirmations))
+      (is (empty? @received))
+      (is (= :failed (:effect/state (fx/read-record dir (:effect/id t))))))))
+
+(deftest ^{:stratum 1} exact-grant-expiry-leaves-the-proposal-unclaimed-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        received (atom [])
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (is (= :unauthorized
+           (:anomaly/type (fx/commit-guarded! dir t (constantly (:grant/expires-at g)) admit!
+                                               (partial capture-success! received)))))
+    (is (empty? @received))
+    (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
+(deftest ^{:stratum 1} missing-claim-return-settles-without-delivering
+  (doseq [refused [false nil (anomaly/anomaly :unavailable "fixture admission failed after the claim" {})]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          calls (atom [])
+          admit! (fn [claim!] (claim! g (constantly true)) refused)
+          result (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! calls))]
+      (is (= (:effect/id t) (:effect/id result)))
+      (is (= :failed (:effect/state result)))
+      (is (= result (fx/read-record dir (:effect/id t))))
+      (is (empty? @calls)))))
+
+(deftest ^{:stratum 1} thrown-admission-after-claim-settles-unsent-and-preserves-interruption
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        calls (atom [])
+        failure (InterruptedException. "fixture interrupted after claiming")
+        admit! (fn [claim!] (claim! g (constantly true)) (throw failure))]
+    (try
+      (let [result (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! calls))]
+        (is (Thread/interrupted))
+        (is (= (:effect/id t) (:effect/id result)))
+        (is (= :failed (:effect/state result)))
+        (is (= result (fx/read-record dir (:effect/id t))))
+        (is (empty? @calls)))
+      (finally (Thread/interrupted)))))
+
+(deftest ^{:stratum 1} expiry-during-claim-confirmation-fences-delivery-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        seen (atom [])
+        now (atom fixture/now)
+        confirm! durability/confirm!
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [durability/confirm! (fn [file]
+                                      (let [confirmed (confirm! file)]
+                                        (reset! now fixture/much-later)
+                                        confirmed))]
+      (is (= :failed (:effect/state (fx/commit-guarded! dir t #(deref now) admit!
+                                                         (partial capture-success! seen))))))
+    (is (empty? @seen))
+    (is (= :failed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
+(deftest ^{:stratum 1} failed-settlement-reports-unknown-for-the-claimed-effect-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        received (atom [])
+        advance! record/advance!
+        outage (anomaly/anomaly :fault "fixture settlement write failed" {})
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [record/advance! (fn [root expected changes now]
+                                  (if (= :committing (:effect/state expected))
+                                    outage
+                                    (advance! root expected changes now)))]
+      (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
+             (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
+    (is (= 1 (count @received)))
+    (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
+
+(deftest ^{:stratum 1} unconfirmed-settlement-reports-the-retained-effect-id-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        confirm! durability/confirm!
+        checked (atom 0)
+        received (atom [])
+        outage (anomaly/anomaly :fault "fixture settlement confirmation failed" {})
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [durability/confirm! (fn [file]
+                                      (if (= 2 (swap! checked inc))
+                                        outage
+                                        (confirm! file)))]
+      (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
+             (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
+    (is (= 1 (count @received)))))
 
 (deftest ^{:stratum 1} exact-claimed-record-reaches-executor-test
   (let [dir (fixture/tmp-dir)

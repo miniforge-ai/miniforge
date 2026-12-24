@@ -116,7 +116,7 @@
         (try
           (is (= :conflict
                  (try+ (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
-                                            {:resume-machine-snapshot {:execution/id id}
+                                            {:resume-machine-snapshot {:execution/mode :local :execution/id id}
                                              :checkpoint/root (str root)})
                        :started
                        (catch [:anomaly/type :conflict] _ :conflict))))
@@ -143,7 +143,7 @@
           #(try (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
                                      {:checkpoint/root (str alias)
                                       :execution/checkpoint-root (str alias)
-                                      :resume-machine-snapshot {:execution/id (random-uuid)
+                                      :resume-machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                                                 :execution/checkpoint-root (str alias)}
                                       :resume-phase-results {}})
                 (catch clojure.lang.ExceptionInfo _ nil)))
@@ -162,7 +162,7 @@
                                          :snapshot (owner/owner snapshot-root id)})
                            (throw (ex-info "stop here" {})))}
           #(try (runner/run-pipeline {:workflow/id :owner-test :workflow/pipeline []} {}
-                                     {:resume-machine-snapshot {:execution/id id
+                                     {:resume-machine-snapshot {:execution/mode :local :execution/id id
                                                                 :execution/checkpoint-root snapshot-root}
                                       :checkpoint/root opts-root})
                 (catch clojure.lang.ExceptionInfo _ nil)))
@@ -213,13 +213,16 @@
         (finally (owner/release! held))))))
 
 (deftest ^{:stratum 0} an-unreadable-owners-directory-is-not-no-owner-test
+  ;; File.exists reads an owner file that cannot be reached as missing,
+  ;; so a lookup that checked existence first would report no owner.
+  ;; Root can still search a directory with no permissions; no user,
+  ;; root included, can search a .owners that is a plain file.
   (fs/with-temp-dir [root {:prefix "run-owner-denied-"}]
     (let [id     (random-uuid)
-          owners (fs/parent (owner/owner-file root id))]
-      (owner/release! (owner/acquire! root id))
-      (fs/set-posix-file-permissions owners "---------")
-      (try (is (anomaly/anomaly? (owner/owner root id)))
-           (finally (fs/set-posix-file-permissions owners "rwx------"))))))
+          lock   (owner/owner-file root id)]
+      (spit (fs/file (fs/parent lock)) "")
+      (is (not (fs/exists? lock)) "File.exists reads the owner file as missing")
+      (is (anomaly/anomaly? (owner/owner root id))))))
 
 (deftest ^{:stratum 0} a-claim-tries-again-past-a-probe-test
   ;; Another process's probe holds the lock for an instant; a claim that

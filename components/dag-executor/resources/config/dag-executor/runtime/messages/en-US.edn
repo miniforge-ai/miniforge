@@ -15,6 +15,7 @@
   :kubernetes/invalid-setting "Invalid Kubernetes executor setting: {key}."
   :kubernetes/job-creation-unconfirmed "Kubernetes did not confirm creation of the exact Job. Reconcile its identity before retrying."
   :kubernetes/pod-owner-unconfirmed "Kubernetes did not confirm that the observed Pod belongs to the created Job. Reconcile its identity before retrying."
+  :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
 
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"
@@ -48,6 +49,12 @@
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
   :kubernetes/exec-interrupted "kubectl exec was interrupted"
   :kubernetes/exec-failed "kubectl exec failed: {reason}"
+
+  ;; Session files (write-session-files!)
+  :executor/session-names-invalid "Session ids and session file names must be plain names ([A-Za-z0-9][A-Za-z0-9._-]*); refused: {names}"
+  :executor/session-mount-missing "Environment {environment-id} has no session mount: it was not acquired by this executor"
+  :executor/session-files-host "A worktree environment runs on this host, so it has no read-only session mount"
+  :kubernetes/no-session-mount "A Kubernetes capsule has no read-only session mount yet"
 
   ;; State management
   :state/task-not-found          "Task {task-id} not found"

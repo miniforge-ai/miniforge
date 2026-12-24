@@ -190,10 +190,6 @@
         (if (phase/succeeded? result)
           (cond-> (dag-plan/workflow-success (last artifacts) metrics)
             pr-info (assoc :pr-info pr-info)
-            ;; Carry sub-workflow's worktree path so apply-dag-success can
-            ;; merge changes back into the parent worktree for release.
-            (:execution/worktree-path result)
-            (assoc :worktree-path (:execution/worktree-path result))
             ;; Carry the persisted branch name so the orchestrator can register
             ;; it for downstream tasks' base resolution.
             task-branch (assoc :task-branch task-branch))

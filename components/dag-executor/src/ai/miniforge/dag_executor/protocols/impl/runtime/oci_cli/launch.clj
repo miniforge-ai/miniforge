@@ -26,6 +26,7 @@
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]))
@@ -37,7 +38,9 @@
 ;; ============================================================================
 (def ^{:stratum 0} default-workdir "/workspace")
 
-(defn ^{:stratum 0} build-launch-plan
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} build-launch-plan
   "Assemble the execution plan for a pending launch from what the launch site
    actually knows: the resolved image digest, the caller's mounts / env /
    trust level from env-config, and the capsule's keep-alive command. Optional
@@ -52,7 +55,10 @@
    backend, env-config's :agent-backend or else the configured [:llm :backend],
    plus the names env-config's :env-passthrough lists. An :untrusted plan
    also sets `untrusted-env-blanks` for `image-env`, the image's ENV as
-   {name value}, under any value env-config gives.
+   {name value}, under any value env-config gives. A plan for a capsule that
+   clones env-config's :repo-url marks its workdir safe for git
+   (`workspace/safe-workdir-env`), after the untrusted filter, which drops a
+   caller's GIT_CONFIG_* tuples.
 
    This one plan is both what `check-plan-security` inspects and what
    `create-container` receives as :execution-plan, so the plan the gate
@@ -75,21 +81,24 @@
      (cond-> {:image-digest image-digest
               :command      ["sleep" "infinity"]
               :mounts       (get env-config :mounts [])
-              :env          plan-env
+              :env          (cond-> plan-env
+                              (:repo-url env-config)
+                              (workspace/safe-workdir-env image-env (get env-config :workdir default-workdir)))
               :trust-level  trust-level}
        (:time-limit-ms env-config)   (assoc :time-limit-ms (:time-limit-ms env-config))
        (:memory-limit-mb env-config) (assoc :memory-limit-mb (:memory-limit-mb env-config))
        (:network-profile env-config) (assoc :network-profile (:network-profile env-config))
        (:secrets-refs env-config)    (assoc :secrets-refs (:secrets-refs env-config))))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} security-gate-check
+(defn ^{:stratum 2} security-gate-check
   "Run the capsule-isolation security gate for a pending launch. Resolves the
    image's content-addressed digest via `digest-fn` (injected for testing),
    builds the launch plan the gate inspects via `build-launch-plan`, and
    applies `plan-security/check-plan-security`. The host-path allowlist is the
-   sandbox workdir (the only host path a well-formed plan mounts today).
+   sandbox workdir and the capsule's session directory (:session-host-dir,
+   mounted read-only by `session-files/with-session-mount`).
 
    Returns `result/ok` carrying the gate decision when the launch may proceed
    (a passing gate may still carry non-blocking :security/warnings — e.g. a
@@ -114,7 +123,9 @@
   (let [digest          (digest-fn descriptor image)
         image-env       (when digest (image-env-fn descriptor digest))
         plan            (build-launch-plan digest env-config image-env)
-        security-config {:host-path-allowlist #{(get env-config :workdir default-workdir)}
+        security-config {:host-path-allowlist (cond-> #{(get env-config :workdir default-workdir)}
+                                                (:session-host-dir env-config)
+                                                (conj (:session-host-dir env-config)))
                          :rootless-action     plan-security/default-rootless-action}
         decision        (plan-security/check-plan-security plan descriptor security-config)
         bad-names       (filter refused-env-name? (keys (:env plan)))]

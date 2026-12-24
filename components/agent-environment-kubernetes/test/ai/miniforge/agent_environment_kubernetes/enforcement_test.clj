@@ -154,9 +154,9 @@
         failure (checked calls pauses [])
         [namespace-create binding-create] (take 2 @calls)
         dry-runs (filter dry-run? @calls)]
-    (testing "given every request refused by its policy → passed after three rounds of seven"
+    (testing "given every request refused by its policy → passed after three rounds of eight"
       (is (nil? failure))
-      (is (= 21 (count dry-runs)))
+      (is (= 24 (count dry-runs)))
       (is (= "true" (get-in (json/parse-string (:stdin (last dry-runs))) ["metadata" "labels" "miniforge.ai/parameter-probe"])))
       (is (= [1000 1000] @pauses)))
     (testing "the namespace labelled as the provider's and the check's, then the probe's pod access there"
@@ -167,7 +167,7 @@
       (is (= ["miniforge-agent-environment-probe-x1" "miniforge-agent-environment-provider-pods" [enforcement/account]]
              ((juxt (comp :namespace :metadata) (comp :name :roleRef) :subjects) (json/parse-string (:stdin binding-create) true)))))
     (testing "only the two room probes per round use the installer, and the namespace deleted last without waiting"
-      (is (= {"--as=system:serviceaccount:miniforge-agent-environment:provider-probe" 15 "name" 6}
+      (is (= {"--as=system:serviceaccount:miniforge-agent-environment:provider-probe" 18 "name" 6}
              (frequencies (map #(last (:args %)) dry-runs))))
       (is (= ["delete" "namespace" "miniforge-agent-environment-probe-x1" "--wait=false"] (:args (peek @calls)))))))
 

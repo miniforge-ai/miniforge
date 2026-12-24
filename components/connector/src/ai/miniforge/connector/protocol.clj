@@ -41,4 +41,7 @@
 (defprotocol ^{:stratum 0} SinkConnector
   "Sink connector protocol for data publication."
   (publish [this handle schema-name records opts]
-    "Write records. Returns {:publish/records-written long :publish/records-failed long}"))
+    "Write records. `opts` holds :publish/record-ids, one distinct string per
+     record, in the records' order. Returns {:publish/receipts [receipt ...]}
+     with exactly one receipt per record id (see
+     ai.miniforge.connector.receipt/Receipt), or a canonical anomaly map."))

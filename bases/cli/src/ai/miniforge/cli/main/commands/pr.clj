@@ -29,13 +29,21 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.pr-monitor :as pr-monitor]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.pr-review.rule-source :as rule-source]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} working-dir
+  "The operator's repo: the URL flow reads its rules here, and fetches the
+   PR into a worktree of it."
+  []
+  (System/getProperty "user.dir"))
 
 ;; Shell helpers
 (defn- ^{:stratum 0} sh! [& args]
@@ -131,6 +139,13 @@
 (defn- ^{:stratum 1} push! []
   (zero? (:exit (sh! "git" "push"))))
 
+(defn- ^{:stratum 1} gh-pr-head-sha
+  "The head commit of `pr-number` via the GitHub CLI, or nil on failure."
+  [pr-number]
+  (let [r (sh! "gh" "pr" "view" (str pr-number) "--json" "headRefOid" "--jq" ".headRefOid")]
+    (when (zero? (:exit r))
+      (not-empty (str/trim (:out r))))))
+
 (defn- ^{:stratum 1} gh-pr-base-ref
   "Resolve the base-branch ref for `pr-number` via the GitHub CLI.
    Returns a remote-prefixed ref like \"origin/main\", or nil on failure."
@@ -147,15 +162,18 @@
 (defn ^{:stratum 2} pr-review-cmd
   "N13 §2.2 Standards Reviewer entry point.
 
-   Checks out the given PR URL, derives the base ref, and runs the
-   compliance-scanner in PR-scoped read-only mode. Prints rendered
-   review comments per N13 §2.3 to stdout.
+   Fetches the given PR's head into a temporary worktree
+   (`pr-lifecycle/with-pr-worktree`, as `pr review-monitor` does), derives
+   the base ref, and runs the compliance-scanner there in PR-scoped
+   read-only mode. The operator's checkout is not switched, so rule paths,
+   the default standards included, resolve against it and not against the
+   PR's tree: a PR cannot change the rules it is reviewed against. Prints
+   rendered review comments per N13 §2.3 to stdout.
 
    With `--post`, additionally batch-posts the rendered comments as a
-   single PR review (event=COMMENT) via `pr-lifecycle/post-review!`.
-   The PR head SHA needed for the create-review API is derived from
-   the worktree HEAD after `gh pr checkout`. Does NOT apply fixes —
-   that remains the Comment Response Agent's job.
+   single PR review (event=COMMENT) via `pr-lifecycle/post-review!`, on
+   the worktree's HEAD, the PR head. Does NOT apply fixes — that remains
+   the Comment Response Agent's job.
 
    Pass --repo <path> + --base <ref> to operate on an existing checkout
    without using `gh` to fetch metadata; `--url <pr-url>` is the default
@@ -163,18 +181,23 @@
 
    A `--standards` path that is not a directory, or a `--pack` that cannot
    be found or is not a pack, exits 1 before anything is checked out: none
-   of the rules asked for could run. The review checks both again, after
-   checkout, since the PR can change either. Any failed review exits 1,
-   with nothing posted: a refusal there, a pack file that does not parse,
-   a scan that refused a rule, an `--out` format it cannot emit, or, by
-   path, a repo that does not exist, a missing `--base`, or a review that
-   threw. So do a URL that does not parse, a checkout or base-ref lookup
-   that fails, a call with neither a URL nor both `--repo` and `--base`,
-   which prints the usage, and, with `--post`, a review that could not be
+   of the rules asked for could run. The pack is read only after its links
+   are checked (`rule-source/link-refusal`). The review checks both again,
+   and refuses rules the operator's checkout changes against the base, as
+   when it is on the PR's branch. Any failed review exits 1, with nothing
+   posted: a refusal there, a pack file that does not parse, a scan that
+   refused a rule, an `--out` format it cannot emit, or, by path, a repo
+   that does not exist, a missing `--base`, or a review that threw. So do
+   a URL that does not parse, a head or base-ref lookup or a worktree that
+   fails, a call with neither a URL nor both `--repo` and `--base`, which
+   prints the usage, and, with `--post`, a review that could not be
    posted."
   [opts]
   (let [{:keys [url repo base]} opts
-        refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
+        refusal (or (options/standards-refusal opts)
+                    (rule-source/link-refusal (if (and repo base) repo (working-dir))
+                                              (some-> (:pack opts) options/pack-source))
+                    (options/pack-refusal opts))]
     (cond
       refusal
       (do (display/print-error (:anomaly/message refusal))
@@ -197,10 +220,10 @@
           (do
             (display/print-info (messages/t :pr/reviewing {:url url}))
             (let [base-ref (gh-pr-base-ref number)
-                  branch   (checkout-pr! number)]
+                  sha      (gh-pr-head-sha number)]
               (cond
-                (not branch)
-                (do (display/print-error (messages/t :pr/respond-checkout-failed))
+                (not sha)
+                (do (display/print-error (messages/t :pr/review-head-failed {:n number}))
                     (shared/exit! 1))
 
                 (not base-ref)
@@ -208,18 +231,26 @@
                     (shared/exit! 1))
 
                 :else
-                (let [cwd (System/getProperty "user.dir")]
-                  (display/print-info
-                   (messages/t :pr/respond-on-branch {:branch branch}))
-                  (when (anomaly/anomaly?
-                         (pr-review/run-pr-review!
-                          cwd
-                          (cond-> {:base-ref base-ref}
-                            (:standards opts) (assoc :standards (:standards opts))
-                            (:pack opts)      (assoc :pack (:pack opts))
-                            (:rules opts)     (assoc :rules (:rules opts))
-                            (:out opts)       (assoc :out (keyword (:out opts)))
-                            (:post opts)      (assoc :post? true :pr-number number))))
+                (let [r (pr-lifecycle/with-pr-worktree
+                         (working-dir) number sha
+                         (fn [{:keys [worktree-path]}]
+                           (pr-review/run-pr-review!
+                            worktree-path
+                            (cond-> {:base-ref base-ref :rules-repo (working-dir)}
+                              (:standards opts) (assoc :standards (:standards opts))
+                              (:pack opts)      (assoc :pack (:pack opts))
+                              (:rules opts)     (assoc :rules (:rules opts))
+                              (:out opts)       (assoc :out (keyword (:out opts)))
+                              (:post opts)      (assoc :post? true :pr-number number)))))]
+                  (cond
+                    (not (dag/ok? r))
+                    (do (display/print-error
+                         (messages/t :pr/review-worktree-failed
+                                     {:n number :code (str (get-in r [:error :code]))
+                                      :message (get-in r [:error :message] "")}))
+                        (shared/exit! 1))
+
+                    (anomaly/anomaly? (get-in r [:data :result]))
                     (shared/exit! 1))))))))
 
       :else

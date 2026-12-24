@@ -16,20 +16,29 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.artifact.interface
-  "Public API for the artifact component."
+  "Public API for the artifact component (API surface class 1)."
   (:require
    #?@(:bb []
        :default [[ai.miniforge.artifact.datalevin-store :as datalevin-store]])
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.artifact.candidate :as candidate]
    [ai.miniforge.artifact.core :as core]
    [ai.miniforge.artifact.content-json :as content-json]
    [ai.miniforge.artifact.publication :as publication]
    [ai.miniforge.artifact.publication-boundary :as publication-boundary]
+   [ai.miniforge.artifact.publication-conformance :as publication-conformance]
+   [ai.miniforge.artifact.publication-conformance.trial :as publication-trial]
+   [ai.miniforge.artifact.publication-directory :as publication-directory]
    [ai.miniforge.artifact.publication-identity :as publication-identity]
    [ai.miniforge.artifact.publication-inventory :as publication-inventory]
+   [ai.miniforge.artifact.publication-memory :as publication-memory]
+   [ai.miniforge.artifact.publication-read :as publication-read]
    [ai.miniforge.artifact.snapshot :as snapshot]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
+   [malli.core :as m]
    [ai.miniforge.artifact.interface.protocols.artifact-store :as p]
+   [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
    [ai.miniforge.artifact.protocols.records.transit-store :as transit-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -69,44 +78,45 @@
 
 (def ^{:stratum 0} canonical-publication-directory?
   "True for an existing canonical absolute publication directory, without writing or claiming ownership."
-  publication/canonical-directory?)
+  publication-directory/canonical?)
 
-(defn ^{:stratum 0} publish!
-  "Synchronously publish an immutable artifact to an existing canonical directory.
-   Returns the artifact only after file and ancestor-directory durability barriers.
-   The same ID/content is retryable; different content is never overwritten.
-   Accepts nil, booleans, strings, keywords, symbols, numbers, UUIDs, instants,
-   maps, vectors, sets and lists only when they round-trip with Clojure equality.
-   Java arrays and deferred sequences are refused; use vectors for binary values.
-   Encoding is limited to 16 MiB and 128 levels. Failures are anomalies;
-   an unconfirmed write may already exist and must be retried with identical data.
-   The host must exclusively control the directory and its ancestors; no symlinks.
-   Filesystems without hard links or directory force support fail closed.
-   This uncached store is separate from the mutable ArtifactStore protocol."
-  [directory artifact]
-  (if (and (string? directory) (not (str/blank? directory)) (schema/valid-artifact? artifact))
-    (publication-boundary/call-with-exception-handling
-     (:artifact/id artifact) #(publication/publish! directory artifact))
-    (publication-boundary/failure :invalid-input :publication/invalid (:artifact/id artifact))))
+(def ^{:stratum 0} directory-publication-storage
+  "The local adapter of the publication storage port (hosting-target contract,
+   need 3): an existing canonical directory. A path that is not safe to
+   publish to is refused by each operation."
+  publication-directory/over-directory)
 
-(defn ^{:stratum 0} read-published
-  "Read and validate an immutable artifact without consulting a memory cache.
-   Returns nil only for an absent ID; corruption and unsafe paths are anomalies."
-  [directory id]
-  (if (and (string? directory) (not (str/blank? directory)) (uuid? id))
-    (publication-boundary/call-with-exception-handling id :fault :publication/read-failed
-                                                     #(publication/read-record directory id))
-    (publication-boundary/failure :invalid-input :publication/invalid id)))
+(def ^{:stratum 0} memory-publication-storage
+  "Publication storage held in memory, for tests and fake-backed runs."
+  publication-memory/create)
 
-(defn ^{:stratum 0} list-published
-  "Read every immutable publication, or return an anomaly for any unreadable record.
-   Ignores temporary/unrelated files; refuses malformed owned filenames and symlinks.
-   Enumeration is not a transaction: callers needing a snapshot must own the directory."
-  [directory]
-  (if (and (string? directory) (not (str/blank? directory)))
-    (publication-boundary/call-with-exception-handling
-     nil :fault :publication/read-failed (partial publication-inventory/read-records directory))
-    (publication-boundary/failure :invalid-input :publication/invalid nil)))
+(def ^{:stratum 0} publication-write-refused
+  "What a `run-publication-conformance` hook returns when the target refused
+   the write."
+  publication-trial/refused)
+
+(defn ^{:stratum 0} run-publication-conformance
+  "Run the checks every publication storage must pass. `:make-target` makes
+   a target for each check, a map. `:storage` is the adapter. Three optional
+   hooks: `:reopen` opens another storage over the same records, as after a
+   restart; racing callers then use both. `:disconnect!` makes the records
+   unreachable for every storage of the target. `:write-as-other!` takes an
+   id and a byte array and tries to store it, over a record that exists
+   too, as an identity that is not miniforge's. It returns
+   `publication-write-refused` when the target refused.
+   Returns one `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`. No detail holds a record."
+  [opts]
+  (publication-conformance/run opts))
+
+(defn- ^{:stratum 0} target-storage
+  "The publication storage `target` names: itself, or the directory at that
+   path. Nil when it is neither."
+  [target]
+  (cond
+    (string? target) (when-not (str/blank? target) (publication-directory/over-directory target))
+    (satisfies? storage/PublicationStorage target) target))
 
 ;; Re-export protocol for public API
 (def ^{:stratum 0} ArtifactStore
@@ -170,6 +180,50 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} publish!
+  "Synchronously publish an immutable artifact to `target`: an existing
+   canonical directory, or a PublicationStorage.
+   Returns the artifact only once the storage reports it durable and it reads
+   back with the same content. In a directory that is after file and
+   ancestor-directory durability barriers.
+   The same ID/content is retryable; different content is never overwritten.
+   Accepts nil, booleans, strings, keywords, symbols, numbers, UUIDs, instants,
+   maps, vectors, sets and lists only when they round-trip with Clojure equality.
+   Java arrays and deferred sequences are refused; use vectors for binary values.
+   Encoding is limited to 16 MiB and 128 levels. Failures are anomalies;
+   an unconfirmed write may already exist and must be retried with identical data.
+   The host must exclusively control a directory and its ancestors; no symlinks.
+   Filesystems without hard links or directory force support fail closed.
+   This uncached store is separate from the mutable ArtifactStore protocol."
+  [target artifact]
+  (let [storage (target-storage target)]
+    (if (and storage (schema/valid-artifact? artifact))
+      (publication-boundary/call-with-exception-handling
+       (:artifact/id artifact) #(publication/publish! storage artifact))
+      (publication-boundary/failure :invalid-input :publication/invalid (:artifact/id artifact)))))
+
+(defn ^{:stratum 1} read-published
+  "Read and validate an immutable artifact without consulting a memory cache.
+   Returns nil only for an absent ID; corruption and unsafe paths are anomalies.
+   `target` is as in [[publish!]]."
+  [target id]
+  (let [storage (target-storage target)]
+    (if (and storage (uuid? id))
+      (publication-boundary/call-with-exception-handling id :fault :publication/read-failed
+                                                         #(publication-read/read-record storage id))
+      (publication-boundary/failure :invalid-input :publication/invalid id))))
+
+(defn ^{:stratum 1} list-published
+  "Read every immutable publication, or return an anomaly for any unreadable record.
+   In a directory, ignores temporary/unrelated files and refuses malformed owned
+   filenames and symlinks. `target` is as in [[publish!]].
+   Enumeration is not a transaction: callers needing a snapshot must own the target."
+  [target]
+  (if-let [storage (target-storage target)]
+    (publication-boundary/call-with-exception-handling
+     nil :fault :publication/read-failed (partial publication-inventory/read-records storage))
+    (publication-boundary/failure :invalid-input :publication/invalid nil)))
+
 (defn ^{:stratum 1} create-store
   "Create a Datalevin-based artifact store (JVM only).
    For Babashka compatibility, use create-transit-store instead.
@@ -201,3 +255,37 @@
                 (or (and task-id (= task-id (:task-id origin)))
                     (and agent-id (= agent-id (:agent-id origin))))))
             all-artifacts)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} publish-candidate!
+  "Retain an unaccepted payload through immutable publication storage.
+   The trusted host supplies context: artifact ID, tenant/run scope, retention
+   deadline and the complete vector of released input digests and label sets.
+   Labels (opaque keywords, as in hosted context approvals) are unioned. Even
+   public inputs need an explicit label. Payload content cannot set authority.
+   Use a host-exclusive target; this is candidate persistence, not acceptance."
+  [target context payload]
+  (if (m/validate candidate/Context context)
+    (anomaly/let-ok [record (candidate/retained-record context payload)]
+      (publish! target record))
+    (publication-boundary/failure :invalid-input :candidate/invalid nil)))
+
+(defn ^{:stratum 2} inspect-candidate
+  "Read an unaccepted candidate for internal validation. The trusted host
+   supplies current authorized artifact ID, tenant/run scope, allowed labels
+   and clock instant on each call. Missing, expired, out-of-scope, unlabeled
+   or disallowed candidates are refused. Never use this internal inspection
+   as authority to export or deliver a candidate."
+  [target access]
+  (if (m/validate candidate/Access access)
+    (anomaly/let-ok [artifact (read-published target (:artifact/id access))]
+      (let [record (:artifact/content artifact)]
+        (cond
+          (not (and (= :manifest (:artifact/type artifact))
+                    (= candidate/candidate-version (:artifact/version artifact))
+                    (m/validate candidate/Record record)
+                    (candidate/permitted? record access))) (candidate/denied (:artifact/id access))
+          (candidate/intact? record) artifact
+          :else (publication-boundary/failure :fault :publication/read-failed (:artifact/id access)))))
+    (candidate/denied nil)))

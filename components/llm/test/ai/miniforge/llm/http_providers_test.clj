@@ -138,6 +138,17 @@
     (let [body (impl/ollama-request-body {:prompt "hi" :model "m"})]
       (is (not (contains? body :options))))))
 
+(deftest ^{:stratum 0} ollama-preserves-explicit-sampling-and-roles-test
+  (let [body (impl/ollama-request-body {:prompt "input" :system "instructions"
+                                        :temperature 0.0 :num-ctx 8192})]
+    (is (= [{:role "system" :content "instructions"}
+            {:role "user" :content "input"}] (:messages body)))
+    (is (= {:temperature 0.0 :num_ctx 8192} (:options body))))
+  (let [body (impl/ollama-request-body {:messages [{:role "user" :content "hi"}]
+                                        :system " " :temperature 0.4})]
+    (is (= [{:role "user" :content "hi"}] (:messages body)))
+    (is (= {:temperature 0.4} (:options body)))))
+
 (deftest ^{:stratum 0} openai-request-body-test
   (testing "system becomes the leading system-role message"
     (let [body (impl/openai-request-body {:prompt "hi" :model "gpt-x" :system "s"})]
@@ -219,6 +230,34 @@
                                                             :num-ctx 65536})
                                         {:prompt "long surface"})))]
       (is (= {:num_ctx 65536} (:options (:body captured)))))))
+
+(deftest ^{:stratum 1} ollama-forwards-system-and-zero-temperature-test
+  (let [{:keys [captured]}
+        (capture-http (http-200 {:message {:content "ok"}})
+                      #(llm/complete (llm/create-client {:backend :ollama :model "m"})
+                                     {:system "rules" :prompt "data" :temperature 0.0}))]
+    (is (= [{:role "system" :content "rules"}
+            {:role "user" :content "data"}] (get-in captured [:body :messages])))
+    (is (= {:temperature 0.0} (get-in captured [:body :options])))))
+
+(deftest ^{:stratum 1} ollama-preserves-optional-output-schema-test
+  (testing "structured chat carries the schema alongside the prompt and model options"
+    (let [schema {:type "object" :properties {:label {:type "string"}}}
+          {:keys [captured]}
+          (capture-http (http-200 {:message {:content "ok"}})
+                        #(llm/complete (llm/create-client {:backend :ollama :model "m"})
+                                       {:system "rules" :prompt "data" :temperature 0.0
+                                        :num-ctx 8192 :json-schema schema}))
+          body (:body captured)]
+      (is (= schema (:format body)))
+      (is (= [{:role "system" :content "rules"}
+              {:role "user" :content "data"}] (:messages body)))
+      (is (= {:temperature 0.0 :num_ctx 8192} (:options body)))))
+  (testing "unconstrained requests keep the default format and streaming flag"
+    (doseq [request [{:prompt "hi"} {:prompt "hi" :json-schema {}}]]
+      (let [body (impl/ollama-request-body (assoc request :streaming? true))]
+        (is (true? (:stream body)))
+        (is (not (contains? body :format)))))))
 
 (deftest ^{:stratum 1} openai-compat-wiring-test
   (testing "the generic backend rides the OpenAI wire shape, carries an

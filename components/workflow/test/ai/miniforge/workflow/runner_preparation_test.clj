@@ -17,18 +17,23 @@
 (deftest ^{:stratum 0} the-agent-capsule-exec-runs-in-the-capsule-checkout
   ;; A runner-acquired capsule records the host worktree as :worktree-path;
   ;; the capsule's own checkout is :capsule-workdir (/workspace by default).
-  (let [seen (atom nil)]
-    (with-redefs [dag-exec/execute! (fn [_executor _env-id _cmd opts]
-                                      (reset! seen opts)
-                                      {:data {:stdout "" :stderr "" :exit-code 0}})]
+  (let [seen (atom nil)
+        copied (atom nil)]
+    (with-redefs [dag-exec/execute! (fn [_executor _env-id cmd _opts]
+                                      (reset! seen cmd)
+                                      {:ok? true :data {:stdout "" :stderr "" :exit-code 0}})
+                  dag-exec/copy-to! (fn [_executor env-id _local remote]
+                                      (reset! copied [env-id remote])
+                                      {:ok? true :data {}})]
       (let [ctx (preparation/build-initial-context
                  {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
                  {:task "x"}
                  {:execution-mode :governed :executor ::capsule :environment-id "env-1"
                   :worktree-path "/host/worktrees/task-1" :capsule-workdir "/workspace"}
                  (constantly nil))]
-        ((:execution/exec-fn ctx) "true")
-        (is (= "/workspace" (:workdir @seen)))))))
+        ((:execution/exec-fn ctx) ["true"] {:stdin "p"})
+        (is (= "env-1" (first @copied)) "the prompt is copied into the capsule")
+        (is (= ["/workspace" (second @copied) "true"] (take-last 3 @seen)))))))
 
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]
@@ -54,7 +59,7 @@
 
 (def ^{:stratum 0} resume-opts
   "Options that restore a run from a machine snapshot instead of starting it."
-  {:resume-machine-snapshot {:execution/id (random-uuid)}
+  {:resume-machine-snapshot {:execution/mode :governed :execution/id (random-uuid)}
    :resume-phase-results {}
    :resume-reset-terminal? true})
 

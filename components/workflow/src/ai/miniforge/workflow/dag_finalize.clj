@@ -103,7 +103,6 @@
   (let [results (vals all-results)
         artifacts (->> results (mapcat #(get-in % [:data :artifacts] [])))
         pr-infos (->> results (keep #(get-in % [:data :pr-info])) vec)
-        worktree-paths (->> results (keep #(get-in % [:data :worktree-path])) vec)
         metrics (map result-metrics results)
         total-tokens   (->> metrics (map #(get % :tokens 0))      (reduce + 0))
         total-cost     (->> metrics (map #(get % :cost-usd 0.0))  (reduce + 0.0))
@@ -116,8 +115,7 @@
       (some #(true? (:cost-unavailable? %)) metrics) (assoc :cost-unavailable? true)
       ;; A task whose usage is partly unknown leaves :total-tokens a lower bound.
       (some #(true? (:tokens-unavailable? %)) metrics) (assoc :tokens-unavailable? true)
-      (seq pr-infos) (assoc :pr-infos pr-infos)
-      (seq worktree-paths) (assoc :worktree-paths worktree-paths))))
+      (seq pr-infos) (assoc :pr-infos pr-infos))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -146,5 +144,4 @@
                    :tasks-unreached unreached
                    :sub-workflow-ids (vec sub-workflow-ids))
       (seq failures) (assoc :task-failures failures)
-      (:pr-infos metrics-agg) (assoc :pr-infos (:pr-infos metrics-agg))
-      (:worktree-paths metrics-agg) (assoc :worktree-paths (:worktree-paths metrics-agg)))))
+      (:pr-infos metrics-agg) (assoc :pr-infos (:pr-infos metrics-agg)))))

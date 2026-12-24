@@ -19,13 +19,18 @@
   "A real repository for `rule-source-test`: a base commit holding the
    rules and a PR commit that changes them or not. Git runs without the
    GIT_* variables a launching git hook may export, and every link points
-   into the repository."
+   into the repository. `with-empty-repo` gives the other review tests a
+   repo path that is a git worktree, which `pr-rules-refusal` requires,
+   and `url-flow` stubs gh and the worktree for the URL flow."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
+   [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
-   [ai.miniforge.compliance-scanner.interface :as scanner])
+   [ai.miniforge.compliance-scanner.interface :as scanner]
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -56,17 +61,47 @@
 (defn ^{:stratum 0} write!
   "Write `files`, a map of relative path to content, under `root`. A
    `[:link <target>]` content makes a link to `target`, relative, in place
-   of the path."
+   of the path, and a nil content deletes the path."
   [root files]
   (doseq [[rel content] files
           :let [path (fs/path root rel)]]
     (fs/create-dirs (fs/parent path))
     (fs/delete-if-exists path)
-    (if (vector? content)
-      (Files/createSymbolicLink path (fs/path (second content)) (make-array FileAttribute 0))
-      (spit (str path) content))))
+    (cond
+      (nil? content)    nil
+      (vector? content) (Files/createSymbolicLink path (fs/path (second content)) (make-array FileAttribute 0))
+      :else             (spit (str path) content))))
+
+(def ^{:stratum 0} ^:dynamic *repo*
+  "The empty git repository `with-empty-repo` makes: a repo path for a
+   review whose rules lie outside it, where `pr-rules-refusal` finds a
+   worktree and nothing in it to check."
+  nil)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} with-empty-repo
+  "A `:once` fixture: bind `*repo*` to a new empty git repository while
+   `f` runs, then delete it."
+  [f]
+  (let [dir (str (fs/create-temp-dir {:prefix "pr-review-repo-"}))]
+    (try
+      (git! dir "init" "-q")
+      (binding [*repo* dir] (f))
+      (finally (fs/delete-tree dir)))))
+
+(defn ^{:stratum 1} url-flow
+  "Stubs for the URL flow: PR 7 with base `base` and head `sha` from gh,
+   reviewed in a worktree that stands in for `*repo*`, after `before`
+   runs."
+  [base sha & {:keys [before] :or {before (constantly nil)}}]
+  {#'pr-lifecycle/parse-pr-url     (fn [_] {:number 7})
+   #'pr/gh-pr-base-ref             (fn [_] base)
+   #'pr/gh-pr-head-sha             (fn [_] sha)
+   #'pr/working-dir                (constantly *repo*)
+   #'pr-lifecycle/with-pr-worktree (fn [_ _ head f]
+                                     (before)
+                                     (dag/ok {:result (f {:worktree-path *repo*}) :sha head}))})
 
 (def ^{:stratum 1} base-files
   "The base commit's files: two rule directories, a pack and a source file."
@@ -82,16 +117,17 @@
   (git! root "rev-parse" "HEAD"))
 
 (defn ^{:stratum 1} review
-  "Run `run-pr-review!` on the repo at `root` against `base`, with `rules`,
-   a map of :standards or :pack to a path under `root`, and the scan
-   counted, not run. Returns `{:output :scans}`."
-  [root base rules]
+  "Run `run-pr-review!` on the repo at `root`, or on its subdirectory
+   `from`, against `base`, with `rules`, a map of :standards or :pack to a
+   path under `root`, and the scan counted, not run. Returns
+   `{:output :scans}`."
+  [root base rules & {:keys [from]}]
   (let [scans  (atom 0)
         output (with-redefs [scanner/pr-review (fn [& _] (swap! scans inc) passed)]
                  (with-out-str
                    (binding [*err* *out*]
                      (pr-review/run-pr-review!
-                      root (merge {:base-ref base} (update-vals rules #(str root "/" %)))))))]
+                      (cond-> root from (str "/" from)) (merge {:base-ref base} (update-vals rules #(str root "/" %)))))))]
     {:output output :scans @scans}))
 
 ;------------------------------------------------------------------------------ Layer 2

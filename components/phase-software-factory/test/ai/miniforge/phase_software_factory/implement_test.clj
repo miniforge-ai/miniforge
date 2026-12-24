@@ -30,7 +30,6 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.response.interface :as response]))
 
@@ -179,7 +178,7 @@
       (is (= 0 (get-in result [:metrics :implementation :repair-cycles]))
           "Nil iterations should fall back to first-attempt metrics"))))
 
-;------------------------------------------------------------------------------ Layer 2b: Stream watchdog stall classification
+;; Stream watchdog stall classification
 (defn- ^{:stratum 0} mock-curator-no-files
   "Mock curator returning the terminal :curator/no-files-written verdict —
    the empty-diff outcome a killed/stalled agent leaves behind."
@@ -856,6 +855,30 @@
                 "the phase retries the turn within its iteration budget")
             (is (nil? (get-in final-result [:phase :verdict])))))))))
 
+(deftest ^{:stratum 2} implement-does-not-curate-a-stopped-session-test
+  ;; A session the context's session check stopped leaves its files on
+  ;; disk. The curator would run git on them and promote them as a
+  ;; degraded handoff; the implementer's error stands instead.
+  (testing "a stopped session with files on disk: no curator, no handoff, the error stands"
+    (let [curated (atom false)]
+      (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                    agent/invoke (fn [_ _ _]
+                                   (response/error "Session stopped"
+                                                   {:data {:implementer/stopped-by :session-check
+                                                           :session-check {:changed ["core.fsmonitor"]}}}))
+                    agent/curate-implement-output
+                    (fn [_]
+                      (reset! curated true)
+                      (response/success {:code/files [{:path "src/core.clj" :content "(ns core)" :action :create}]}
+                                        {:metrics {:tokens 25 :duration-ms 50}}))]
+        (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+              enter-result ((:enter interceptor)
+                            (assoc (create-base-context) :phase-config {:phase :implement}))]
+          (is (false? @curated))
+          (is (= "Session stopped" (get-in enter-result [:phase :result :error :message])))
+          (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
+          (is (nil? (get-in enter-result [:phase :result :output :code/files]))))))))
+
 (deftest ^{:stratum 2} implement-retries-a-thrown-turn-without-curating-it-test
   ;; An implementer that throws (a stream read failure, an interrupt) is
   ;; turned into an error by the agent boundary. Its session may have
@@ -1136,11 +1159,9 @@
       ;; Not the terminal :failed — the phase should retry.
       (is (not= :failed (get-in final-ctx [:phase :status]))
           "a stalled run must not terminate as :failed")
-      ;; derive-termination-reason resolves the stall to :agent-stalled.
-      (let [reason (phase-terminal/derive-termination-reason
-                     result {:stalled? true :stall/gap-duration-ms 120000})]
-        (is (= :agent-stalled (:phase/termination-reason reason)))
-        (is (= 120000 (:stall/gap-duration-ms reason)))))))
+      ;; The runner's :workflow/phase-completed reads the reason from here.
+      (is (= :agent-stalled (get-in final-ctx [:phase :phase/termination-reason])))
+      (is (= 120000 (get-in final-ctx [:phase :stall/gap-duration-ms]))))))
 
 (deftest ^{:stratum 2} rate-limit-classification-survives-consultation-normalization-test
   (testing "a specialized-agent failure whose scalar :output carries a

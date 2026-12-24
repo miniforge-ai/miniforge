@@ -80,7 +80,7 @@
     (is (= "OpenCode" (get-in impl/backends [:opencode :provider])))
     (is (false? (get-in impl/backends [:opencode :streaming?])))
     (is (not (contains? (get impl/backends :opencode) :api-key-env)))
-    (is (= :argv (get-in impl/backends [:opencode :prompt-via])))))
+    (is (= :stdin (get-in impl/backends [:opencode :prompt-via])))))
 
 (deftest ^{:stratum 0} with-client-config-test
   (testing "an isolated client isolates every request"
@@ -280,7 +280,7 @@
       ;; Explicit sandbox + approval-policy config replaces the deprecated
       ;; --full-auto alias.
       (is (some #(= "--ignore-user-config" %) args))
-      (is (some #(= "--sandbox=workspace-write" %) args))
+      (is (some #(= "--sandbox=read-only" %) args) "the call was granted nothing")
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args))
       (is (some #(= "--skip-git-repo-check" %) args))
       (is (= "fix bug" (last args))))))
@@ -324,9 +324,12 @@
       (is (some #(= "gpt-4o" %) args)))))
 
 (deftest ^{:stratum 1} codex-args-system-test
-  (testing "system prompt adds -c flag with JSON-encoded value"
-    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be helpful"})]
-      (is (some #(str/starts-with? % "system_prompt=") args)))))
+  (testing "the system prompt goes in the setting Codex reads it from, quoted as TOML takes it"
+    (let [args ((private-fn 'codex-args) {:prompt "p" :system "be \"helpful\"\nand brief"})]
+      (is (some #{["-c" "developer_instructions=\"be \\\"helpful\\\"\\nand brief\""]} (partition 2 1 args)))
+      (is (not-any? #(str/starts-with? % "system_prompt") args))))
+  (testing "a call without one sends no developer instructions"
+    (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
 
 ;; ============================================================================
 ;; cursor-args
@@ -360,14 +363,16 @@
     (let [args ((private-fn 'opencode-args) {:prompt "explain"})]
       (is (= ["run" "--pure" "--agent"] (take 3 args)))
       (is (re-matches #"miniforge-[0-9a-f]{8}" (nth args 3)))
-      (is (= ["explain"] (drop 4 args))))))
+      (is (empty? (drop 4 args)))))
+  (testing "an explicit argument transport carries the positional prompt"
+    (is (= "explain" (last (cli-args/opencode-args {:prompt "explain" :prompt-via :argv}))))))
 
 (deftest ^{:stratum 1} opencode-args-model-and-files-test
   (testing "the model and attached files pass through; the request's own agent is not used"
     (let [args ((private-fn 'opencode-args)
                 (merge supervised {:prompt "fix it" :model "anthropic/claude-sonnet-4-5"
                                    :agent "build" :files ["README.md" "src/core.clj"]}))]
-      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj" "fix it"]
+      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj"]
              (drop 4 args)))
       (is (not (some #{"build"} args))))))
 

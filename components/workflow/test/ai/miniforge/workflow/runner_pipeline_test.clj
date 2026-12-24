@@ -90,7 +90,7 @@
       ;; Stub one iteration to return the same stuck (same-phase, non-terminal)
       ;; context, simulating implement failing + re-entering forever.
       (with-redefs [iteration/execute-single-iteration
-                    (fn [_pipeline ctx _callbacks _iteration _control] (swap! calls inc) ctx)]
+                    (fn [_pipeline ctx _callbacks _control] (swap! calls inc) ctx)]
         (let [result (execute-pipeline-loop [{:phase :implement}] stuck-ctx {} (atom {}) 50)]
           (is (= :failed (:execution/status result))
               "the loop must terminate the workflow, not spin to max-phases")

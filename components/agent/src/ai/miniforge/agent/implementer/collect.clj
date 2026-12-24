@@ -45,8 +45,9 @@
 (defn ^{:stratum 0} session-stop
   "What the context's :execution/session-check-fn returns when called
    after an agent session, before any git command reads the working tree
-   the session wrote: nil to go on, anything else to stop, so that no
-   such command runs. Nil when the context has no check. A session can
+   the session wrote: nil to go on, anything else, `false` included, to
+   stop, so that no such command runs. Nil when the context has no check.
+   Callers call it once per session and pass the result on. A session can
    write the repository's git config, and `git status` runs the
    fsmonitor hook and the filters it names."
   [context]
@@ -84,13 +85,14 @@
 (defn ^{:stratum 1} collect-session-artifact
   "Collect a file artifact from the promoted or written working tree,
    without the session checkpoint (`without-session-checkpoint`); nil,
-   and no git command run, when `session-stop` stops it.
+   and no git command run, when `stop`, the session's `session-stop`
+   result, is not nil.
 
    The promoted tree holds every change since the task base, earlier
    rounds' included. When the call failed, nothing is collected unless
    this session wrote files itself."
-  [context session-mode working-dir pre-session-snapshot call-succeeded?]
-  (when-not (session-stop context)
+  [context session-mode working-dir pre-session-snapshot stop call-succeeded?]
+  (when (nil? stop)
     (let [promoted #(without-session-checkpoint
                      (collect-promoted-artifact context session-mode working-dir))
           written  #(without-session-checkpoint
@@ -107,14 +109,15 @@
   "Re-normalize a session's raw channels into the implementer result shape,
    re-collecting the file artifact from what was written this turn. Used by the
    submission-recovery turn (the main turn normalizes inline so it can also
-   surface the file artifact for its fallback log). A refused recovery
-   session (`artifact-session/allowlist-refused?`) collects no files: Cursor
-   never ran, so nothing in the working tree is that turn's work."
+   surface the file artifact for its fallback log). Called only for a
+   session the session check let go on. A refused recovery session
+   (`artifact-session/allowlist-refused?`) collects no files: Cursor never
+   ran, so nothing in the working tree is that turn's work."
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
    context working-dir]
   (let [file-artifact (when-not (artifact-session/allowlist-refused? llm-result)
                         (collect-session-artifact context session-mode working-dir
-                                                  pre-session-snapshot
+                                                  pre-session-snapshot nil
                                                   (llm/success? llm-result)))]
     (result-boundary/normalize-llm-result
      {:role :implement
