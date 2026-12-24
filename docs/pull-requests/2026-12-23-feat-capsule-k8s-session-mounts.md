@@ -80,12 +80,16 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
     records, and refuses the Pod with `:kubernetes/containers-not-ready`.
 11. The caller's env values are made strings before the workdir's git entry is added, as
     `build-env-vars` made them before, so a GIT_CONFIG_COUNT given as a number is read, not thrown on.
-12. The workspace volume is mounted at the workdir (`:workdir`, else `/workspace`), which is also the
-    working directory and the safe directory. On the read-only root, a checkout at any other path would be
-    unwritable. The job template mounts it at `{{WORKDIR}}`. `acquire-environment!` refuses, before any
-    kubectl call, a workdir the volume cannot be mounted at (`workdir-refusal`, `:workdir-refused`): a
-    relative path, `/tmp`, HOME or the session mount, a directory above one (`/home`, `/`), or a path under
-    the read-only session mount. Paths are compared after normalizing `.`, `..` and a trailing slash.
+12. The workspace volume is mounted at the workdir (`:workdir`, else `/workspace`, in its normal form,
+    `resources/capsule-workdir`), which is also the working directory and the safe directory. On the
+    read-only root, a checkout at any other path would be unwritable. The job template mounts it at
+    `{{WORKDIR}}`. `acquire-environment!` refuses, before any kubectl call, a workdir the volume cannot be
+    mounted at (`resources/workdir-refusal`, `:workdir-refused`): a relative path, `/tmp`, HOME or the
+    session mount, a directory above one (`/home`, `/`), or a path under the read-only session mount. The
+    workdir is a path in the container, so it is read as a POSIX path with string operations, whatever the
+    host's file system (`resources/workdir-segments`): it must start with `/`; empty and `.` segments are
+    dropped and `..` applied, a `..` above the root refused; segment vectors are compared, so a mount is at
+    or under the workdir when the workdir's segments are a prefix of the mount's.
 
 ## Behavior Changes
 
@@ -184,11 +188,12 @@ one git config entry in command scope (GIT_CONFIG_*) that names the workdir and 
    `task` is not ready, whose writer has terminated, with `task` missing, or with no container states, is
    refused with `:kubernetes/containers-not-ready`.
 7. `kubernetes-pod-fixtures`: the observed Pod carries both containers, ready and running.
-8. `kubernetes-session-mount-test`: a workdir of `/repo` is the workspace mount, the working directory and
-   the safe directory, and `/workspace` is not mounted; no workdir mounts it at `/workspace`.
+8. `kubernetes-session-mount-test`: a workdir of `/repo`, `/repo/` or `//x/../repo/.` is mounted, worked in
+   and marked safe as `/repo`, and `/workspace` is not mounted; no workdir mounts it at `/workspace`.
    `test-a-workdir-the-volume-cannot-mount-at-is-refused`: each refused kind of workdir fails acquisition
-   with `:kubernetes/workdir-refused` and runs no kubectl; `/repo`, `/repo/`, `/tmp/repo`, a path under HOME
-   and `/tmpx` are not refused.
+   with `:kubernetes/workdir-refused` and runs no kubectl, among them `//tmp`, `/a/../tmp`, `/x/..`, `/..`,
+   `relative` and the empty string; `/repo`, `/repo/`, `/tmp/repo`, `/tmp/./x`, a path under HOME, `/tmpx`
+   and `/run/miniforge-sessionx` are not refused. The segments and normal form are checked directly too.
 9. `kubernetes-readiness-test`: a Failed Pod with terminated containers is reported by its phase
    (`:kubernetes/pod-ended`), not by a container.
 
@@ -202,7 +207,7 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    the code it covers.
 2. The Podman tests, with Podman's local `task-runner`, `task-runner-clojure` and `alpine` images (no pull):
    2 tests, 13 assertions, 0 failures.
-3. 42 mutants, each run against the tests that cover it, all killed:
+3. 49 mutants, each run against the tests that cover it; all but one killed:
    1. The session mount writable in the task container (Podman test).
    2. No safe.directory entry (Podman test: git fails in the root-owned workdir).
    3. HOME not mounted (Podman test).
@@ -245,6 +250,24 @@ These ran under babashka on this branch (based on main `471893380`); CI runs the
    40. The workdir compared without normalizing.
    41. A terminated container reported before a terminal phase.
    42. The workspace mount without the default workdir.
+   43. `..` kept as a segment.
+   44. `.` kept as a segment.
+   45. A `..` above the root allowed.
+   46. The pod spec given the workdir unnormalized.
+   47. The mount prefix test reversed.
+   48. "Under the session mount" as a string prefix (`/run/miniforge-sessionx` refused).
+   49. The previous `java.io.File` check brought back: survives on macOS, as it must. There `java.io.File`
+       follows POSIX rules and gives the same answer for every case; it differs only on a Windows host, where
+       `/workspace` is not absolute. No test on a POSIX host can tell them apart, which is why the check no
+       longer uses the host's file system.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 629/600 reportable lines. The PR was at 595 when the merge-gate review found a
+defect in its own workdir check: it read the container path with the host's file system rules, so on a
+Windows host every workdir, the default included, was refused. The 34-line fix changes code this PR adds and
+cannot land apart from it. It also moves the workdir check to `kubernetes-job-resources`, since
+`kubernetes.clj` would otherwise pass the three-layer limit (SL003).
 
 ## Deployment Plan
 

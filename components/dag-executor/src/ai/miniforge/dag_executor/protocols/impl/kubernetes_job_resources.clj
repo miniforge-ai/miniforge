@@ -4,7 +4,11 @@
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources
   "Project legacy resource and environment values without dispatching provider requests,
    and the values every capsule Pod's containers share."
-  (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]))
+  (:require [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
+            [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
+            [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+            [ai.miniforge.dag-executor.result :as result]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,6 +72,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} workdir-segments
+  "The segments of `workdir` (nil: the default), a POSIX path in the
+   container whatever this host's file system: empty and `.` segments
+   dropped, `..` applied. nil when it does not start with `/`, or a `..`
+   goes above the root."
+  [workdir]
+  (let [path (str (or workdir (default-workdir)))]
+    (when (str/starts-with? path "/")
+      (reduce (fn [segments segment]
+                (case segment
+                  ("" ".") segments
+                  ".." (if (seq segments) (pop segments) (reduced nil))
+                  (conj segments segment)))
+              [] (str/split path #"/")))))
+
 (def ^{:stratum 1} pod-containers
   "The Pod's containers acquisition waits for and admits only when both are
    ready: `kubectl exec` and `cp` reach `task`, the session files go through
@@ -80,5 +99,29 @@
   (let [defaults (:resources (defaults/data))
         merged (merge-with merge defaults resources)]
     (update-vals (select-keys merged [:limits :requests]) project-resource)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} capsule-workdir
+  "`workdir` (nil: the default) normalized (`workdir-segments`), or nil."
+  [workdir]
+  (some->> (workdir-segments workdir) (str/join "/") (str "/")))
+
+(defn ^{:stratum 2} workdir-refusal
+  "The failed result for a `workdir` the workspace volume cannot be mounted
+   at, or nil: a relative path, one of the capsule's own mounts (/tmp, HOME,
+   the session mount) or a directory above one (two mounts at one path, or
+   a mount point hidden by the volume), or a path under the read-only
+   session mount. Compared as segments (`workdir-segments`). nil `workdir`
+   is the default."
+  [workdir]
+  (let [segments (workdir-segments workdir)
+        mounts ["/tmp" capsule-paths/home capsule-paths/session-mount]
+        prefix? (fn [a b] (and (<= (count a) (count b)) (= a (subvec b 0 (count a)))))]
+    (when (or (nil? segments)
+              (some #(prefix? segments (workdir-segments %)) mounts)
+              (prefix? (workdir-segments capsule-paths/session-mount) segments))
+      (result/err :workdir-refused (messages/t :kubernetes/workdir-refused
+                                               {:workdir workdir :mounts (str/join ", " mounts)})))))
 
 (comment (build-resource-spec nil))

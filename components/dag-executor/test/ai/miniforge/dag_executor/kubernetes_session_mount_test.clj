@@ -113,17 +113,23 @@
 (deftest ^{:stratum 0} test-a-workdir-the-volume-cannot-mount-at-is-refused
   (testing "given a capsule mount, a directory above one, a path under the session mount, or a relative path → refused before any kubectl call"
     (with-redefs [command/run! (fn [& _] (throw (AssertionError. "kubectl ran")))]
-      (doseq [workdir ["/tmp" "/tmp/" capsule-paths/home "/home" "/" capsule-paths/session-mount
-                       (str capsule-paths/session-mount "/repo") "repo" "/home/agent/../agent"]]
+      (doseq [workdir ["/tmp" "/tmp/" "//tmp" "/a/../tmp" capsule-paths/home "/home" "/" "/x/.." capsule-paths/session-mount
+                       (str capsule-paths/session-mount "/repo") "repo" "relative" "" "/.." "/a/../.." "/home/agent/../agent"]]
         (let [refused (proto/acquire-environment! (kubernetes/create-kubernetes-executor {:namespace "capsules"})
                                                   (random-uuid) {:workdir workdir})]
           (is (= :workdir-refused (get-in refused [:error :code])) workdir)
           (is (= (messages/t :kubernetes/workdir-refused
                              {:workdir workdir :mounts (str "/tmp, " capsule-paths/home ", " capsule-paths/session-mount)})
                  (get-in refused [:error :message])))))))
-  (testing "given the default, a path of its own, or one under /tmp or HOME → not refused"
-    (doseq [workdir [nil "/workspace" "/repo" "/repo/" "/tmp/repo" (str capsule-paths/home "/repo") "/tmpx"]]
-      (is (nil? (kubernetes/workdir-refusal workdir)) (pr-str workdir)))))
+  (testing "given the default, a path of its own, or one under /tmp or HOME → not refused; compared as POSIX segments on any host"
+    (doseq [workdir [nil "/workspace" "/repo" "/repo/" "/tmp/repo" "/tmp/./x" (str capsule-paths/home "/repo") "/tmpx"
+                     "/run/miniforge-sessionx"]]
+      (is (nil? (resources/workdir-refusal workdir)) (pr-str workdir))))
+  (testing "given a path to normalize → its POSIX form, the separator `/` whatever the host's"
+    (is (= ["tmp" "x"] (resources/workdir-segments "/tmp/./x")))
+    (is (= "/repo" (resources/capsule-workdir "//x/../repo/.")))
+    (is (= "/workspace" (resources/capsule-workdir nil)))
+    (is (nil? (resources/capsule-workdir "/..")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -161,13 +167,14 @@
                                          [:spec :template]) "task"))]
         (is (= #{{:name "GIT_CONFIG_COUNT" :value "2"} {:name "GIT_CONFIG_KEY_1" :value "safe.directory"}}
                (set (filter (comp #{"GIT_CONFIG_COUNT" "GIT_CONFIG_KEY_1"} :name) env))))))
-    (testing "given a workdir other than /workspace → the workspace volume is mounted there, the working and safe directory"
-      (let [task (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" "/repo" {} {} "t") [:spec :template])
-                            "task")]
-        (is (= "/repo" (:workingDir task)))
-        (is (= "workspace" (:name (get (mounts task) "/repo"))))
-        (is (not (contains? (mounts task) "/workspace")))
-        (is (some #{{:name "GIT_CONFIG_VALUE_0" :value "/repo"}} (:env task)))))
+    (testing "given a workdir other than /workspace, also unnormalized → the workspace volume is mounted at its normal form, the working and safe directory"
+      (doseq [workdir ["/repo" "/repo/" "//x/../repo/."]]
+        (let [task (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" workdir {} {} "t") [:spec :template])
+                              "task")]
+          (is (= "/repo" (:workingDir task)) workdir)
+          (is (= "workspace" (:name (get (mounts task) "/repo"))))
+          (is (not (contains? (mounts task) "/workspace")))
+          (is (some #{{:name "GIT_CONFIG_VALUE_0" :value "/repo"}} (:env task))))))
     (testing "given no workdir → the workspace volume at /workspace"
       (let [task (container (get-in (kubernetes/build-job-spec "job-1" "capsules" "i" nil {} {} "t") [:spec :template])
                             "task")]

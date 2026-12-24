@@ -59,22 +59,6 @@
   "Retain the existing eight-character task suffix without changing workload names."
   8)
 
-(defn ^{:stratum 0} workdir-refusal
-  "The failed result for a `workdir` the workspace volume cannot be mounted
-   at, or nil: a relative path, one of the capsule's own mounts (/tmp, HOME,
-   the session mount) or a directory above one (two mounts at one path, or
-   a mount point hidden by the volume), or a path under the read-only
-   session mount. nil `workdir` is the default."
-  [workdir]
-  (let [as-path (fn ^java.nio.file.Path [^String s] (.normalize (.toPath (java.io.File. s))))
-        path (as-path (str (or workdir (resources/default-workdir))))
-        mounts ["/tmp" capsule-paths/home capsule-paths/session-mount]]
-    (when (or (not (.isAbsolute path))
-              (some #(.startsWith (as-path %) path) mounts)
-              (.startsWith path (as-path capsule-paths/session-mount)))
-      (result/err :workdir-refused (messages/t :kubernetes/workdir-refused
-                                               {:workdir workdir :mounts (str/join ", " mounts)})))))
-
 ;; ============================================================================
 ;; Job Spec Generation
 ;; ============================================================================
@@ -83,7 +67,7 @@
 
    The `task` container runs 'sleep infinity' to keep the pod alive for
    interactive command execution, as uid 1000 on a read-only root with
-   writable /tmp, HOME and the workdir (`workdir`, else /workspace), where
+   writable /tmp, HOME and the workdir (`resources/capsule-workdir`), where
    the workspace volume is mounted. Its emptyDir volumes are root's, so
    its env marks the workdir safe for git (`workspace/safe-workdir-env`),
    and the `git-config` init container writes the image's global git
@@ -135,15 +119,15 @@
                   [{:name "task"
                     :image image
                     :imagePullPolicy "IfNotPresent"
-                    :workingDir (or workdir (resources/default-workdir))
+                    :workingDir (resources/capsule-workdir workdir)
                     :command resources/keep-alive
                     :env (resources/build-env-vars
                           (-> (update-vals (update-keys env-map name) str)
                               (assoc "HOME" capsule-paths/home)
-                              (workspace/safe-workdir-env {} (or workdir (resources/default-workdir)))))
+                              (workspace/safe-workdir-env {} (resources/capsule-workdir workdir))))
                     :resources (resources/build-resource-spec resources)
                     :securityContext resources/container-security
-                    :volumeMounts [{:name "workspace" :mountPath (or workdir (resources/default-workdir))}
+                    :volumeMounts [{:name "workspace" :mountPath (resources/capsule-workdir workdir)}
                                    {:name "tmp" :mountPath "/tmp"}
                                    {:name "home" :mountPath capsule-paths/home}
                                    {:name "session" :mountPath capsule-paths/session-mount
@@ -240,7 +224,7 @@
                    :options env-config}]
       (cond
         (result/err? effective) effective
-        (workdir-refusal workdir) (workdir-refusal workdir)
+        (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
         :else
         (acquisition/acquire! (partial creation/create! kubectl-path job-spec
                                                      (:kubernetes/creation-request-timeout-ms config))
