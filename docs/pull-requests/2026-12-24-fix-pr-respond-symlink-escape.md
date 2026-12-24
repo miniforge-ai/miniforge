@@ -76,12 +76,14 @@ Neither stops a link the PR author commits.
 2. `pr-lifecycle.responder-fix-read-test/gather-context-reads-only-files-in-the-worktree-test`: in a git worktree, a
    comment group on `a.clj` gets its content; groups on a link to the secret, a `..` path and the absolute path get
    none.
-3. `repo-index.build-index-test/a-committed-symlink-is-not-indexed-test`, three cases, each checking that neither
+3. `repo-index.build-index-test/a-committed-symlink-is-not-indexed-test`, four cases, each checking that neither
    `get-file` nor a search returns the secret's text:
    1. a committed link to a file outside the repo is left out and listed in `:files-skipped`;
    2. a file `a"b` beside a link named `"a\"b"`, its C-quoted name, keeps its own name and is read as itself;
    3. a committed `d/f.txt` whose directory is replaced on disk by a link to an outside directory is left out and
-      listed.
+      listed;
+   4. a file `x` beside a link `x` keeps its trailing space as the last entry: `run-git-command` trims the whole
+      output, and with `-z` the final NUL ends it, so no space is trimmed.
 4. The existing scan test's commit passes `-c commit.gpgsign=false`, as the new ones do, so a signing setup in the
    user's global config is not invoked.
 5. `compliance-scanner.symlink-test/linked-files-are-skipped-not-scanned-test` (unchanged) still sees both linked
@@ -94,7 +96,8 @@ Neither stops a link the PR author commits.
 2. Under babashka, after the fix: `file-context-test`, `responder-fix-read-test`, `responder-test` and the repo-index
    suite, 82 tests, 0 failures; the compliance-scanner suite, 177 tests, 0 failures.
 3. Mutants, each failing its test: M1, no containment check in `file-within-root` (4 failures); M2,
-   `read-file-content` slurps the joined path (2); M3, no link check in `skip-reason` (10); M4, the link check on the
+   `read-file-content` slurps the joined path (2); M7, the listing trimmed after its final NUL is dropped (2); M3, no
+   link check in `skip-reason` (10); M4, the link check on the
    last segment only (4); M5, main's `ls-tree` listing and parser (1, the quoted case's name); M6, `symlinked-files`
    without `:files-skipped` (2).
 4. An independent review reproduced the case-insensitive bypass against this PR's first version on macOS, through

@@ -117,6 +117,19 @@
       (let [index (repo-index/build-index (str repo))]
         (is (= ["a\"b"] (mapv :path (:files index))) "the entry keeps its own name")
         (is (no-secret? index)))))
+  (testing "the last entry's trailing space is kept, so `x ` is not read as the link `x`"
+    (let [parent (temp-dir)
+          repo   (doto (io/file parent "repo") .mkdirs)
+          secret (io/file parent "secret.txt")]
+      (spit secret "hostsecret\n")
+      (spit (io/file repo "a.txt") "one\n")
+      (spit (io/file repo "x ") "plain\n")
+      (link! (io/file repo "x") secret)
+      (commit-all! repo)
+      (let [index (repo-index/build-index (str repo))]
+        (is (= ["a.txt" "x "] (mapv :path (:files index))))
+        (is (= [{:path "x" :reason :symlink}] (:files-skipped index)))
+        (is (no-secret? index)))))
   (testing "a committed directory that a link replaced on disk is left out"
     (let [parent  (temp-dir)
           repo    (doto (io/file parent "repo") .mkdirs)
