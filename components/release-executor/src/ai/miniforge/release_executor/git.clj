@@ -476,12 +476,13 @@
         (result/shell-success {:output (get r :out "")})
         (result/shell-failure (get r :err "") (timeout-data r))))
     ;; Interrupted mid-push, it may have reached origin: :interrupted?
-    ;; marks the outcome unknown, and the flag is set again.
+    ;; marks the outcome unknown, and the flag is set again. An exception
+    ;; with no message is named by its class.
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
-      (result/shell-failure (.getMessage e) {:interrupted? true}))
+      (result/shell-failure (or (.getMessage e) (str e)) {:interrupted? true}))
     (catch Exception e
-      (result/shell-failure (.getMessage e)))))
+      (result/shell-failure (or (.getMessage e) (str e))))))
 
 (defn- ^{:stratum 1} with-https-token-fallback!
   "Run `push!` (a 1-arg fn: extra env map or nil -> shell-result) with no
@@ -685,10 +686,9 @@
    with push.followTags set: a tag the gates did not read, its annotation
    included. Submodule recursion is off, so push.recurseSubmodules=only
    cannot skip this push and still succeed.
-   A plain fast-forward push, never forced, so a remote branch that moved
-   rejects it; one deleted meanwhile is created again. `sha` must be a
-   full commit id. Token handling as
-   push-branch!.
+   A plain push, never forced: git refuses it unless it fast-forwards
+   the remote branch; one deleted meanwhile is created again. `sha` must
+   be a full commit id. Token handling as push-branch!.
    Returns {:success? bool :error string}"
   [worktree-path sha branch-name github-token git-args]
   (let [push-git-args (conj (vec git-args) "--no-replace-objects")]

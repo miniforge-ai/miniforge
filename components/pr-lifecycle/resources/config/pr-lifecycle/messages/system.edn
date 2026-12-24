@@ -107,11 +107,11 @@
   :fix/commit-moved
   "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
   :fix/commit-rejected
-  "Fix committed but not pushed: commit {sha} in {path} could not be shown to pass the fix gates as committed: {error}. It is left in place."
+  "Fix committed but not pushed, and left in place: commit {sha} in {path} could not be shown to pass the fix gates as committed. {error}"
   :fix/push-failed
-  "Fix committed but not pushed: the push of commit {sha} from {path} failed: {error}. It is left in place."
+  "Fix committed but not pushed, and left in place: the push of commit {sha} from {path} failed: {error}"
   :fix/push-unknown
-  "Fix committed: the push of commit {sha} from {path} was stopped before git finished, so it may have reached origin: {error}. It is left in place."
+  "Fix committed and left in place, but the push of commit {sha} from {path} did not finish, so it may have reached origin or may still reach it: {error}"
   :fix/commit-unreadable
   "git cannot read the files commit {sha} changes"
   :fix/stage-head-unreadable

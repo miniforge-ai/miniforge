@@ -8,8 +8,8 @@
 
 ## Overview
 
-PR 4b of 21 that replace PR #2263. Stacked on PR 4 (`fix/pr-fix-commit-tree`, #3277), whose `commit-fix` returns the
-id of the commit it built; until PR 4 merges, this PR's base is that branch, so its diff shows only its own part.
+PR 4b of 21 that replace PR #2263. It follows PR 4 (`fix/pr-fix-commit-tree`, #3277, merged), whose `commit-fix`
+returns the id of the commit it built; its base is main.
 `commit-fix` now only commits. The fix loop then checks that the commit is one commit on the base and that its files
 pass the gates as committed, and pushes that commit by its id (`release/push-commit!`), with replace refs off and
 without tags or submodule recursion. PR 4c (`fix/pr-fix-pinned-objects`) turns off the other git switches that change
@@ -19,10 +19,10 @@ Main releases on every green push, so this PR ships alone; it keeps main's expos
 loop pushes the PR branch by name, so it sends whatever the branch names at the push; this PR sends only a commit the
 gates read as committed.
 
-The diff passes the 600-line budget by a few lines:
+The diff passes the 600-line budget by 140 lines:
 
 ```text
-MINIFORGE_PR_BUDGET_OVERRIDE: 667/600 lines; the commit check, the second gate run and the push by id only close the gap together, and PR 4 and PR 4c already hold the parts that could split off.
+MINIFORGE_PR_BUDGET_OVERRIDE: 740/600 lines; the commit check, the second gate run and the push by id only close the gap together, and PR 4 and PR 4c already hold the parts that could split off.
 ```
 
 ## Motivation
@@ -40,9 +40,10 @@ what the gates never read.
       (`fix-head/unpushable-commits`, from the commit object's `parent` lines), naming the commits found;
    2. runs the fix gates again on the commit's own files (`fix-head/commit-files`, the blobs as committed, so after
       any clean filter) and refuses as `:fix-commit-rejected` when one fails, or when git cannot read them;
-   3. pushes that commit by its id (`fix-loop/push-fix`, through `release/push-commit!`, change 2), a plain
-      fast-forward, which the remote refuses when its branch moved forward or aside from the base; a branch deleted
-      on the remote meanwhile is created again. Whatever a local ref names by then is not sent.
+   3. pushes that commit by its id (`fix-loop/push-fix`, through `release/push-commit!`, change 3), a plain
+      push, which git refuses unless it fast-forwards the remote branch: when that branch moved forward or aside from
+      the base (a graft gets past that check; see Known Limits). A branch deleted on the remote meanwhile is created
+      again. Whatever a local ref names by then is not sent.
 
    Both refusals end the loop with their own reason, and so does a failed push (`:fix-push-failed`, with git's
    error), which main retried; the next attempt would stop at the unpushed commit anyway, as `:fix-head-moved` before
@@ -77,7 +78,7 @@ what the gates never read.
 
 ## Testing Plan
 
-1. The tests of change 1 are in `fix-loop-head-test` with a real bare origin. Each wraps one step of the fix loop
+1. The tests of change 1 are in `fix-loop-head-test` with a real bare origin. Most wrap one step of the fix loop
    (`check-fix`, `commit-fix`, `push-fix`, `fix-stage/commit-tree!` or `fix-stage/move-head!`) to change the worktree
    or a ref right before or after it, or replaces one (`fix-head/commit-files`, `release/push-commit!`) to make it
    fail. PR 3 applies a fix before its gates read it, so the tests that rewrite a fix file wrap the gates rather than
@@ -109,13 +110,16 @@ what the gates never read.
    `:fix-commit-rejected` because git cannot read the commit's files, origin unchanged.
 9. `commit-files-reads-each-entry-by-its-id-test`: a commit whose tree holds two entries named `fix.txt`, the second
    with the credential: `fix-head/commit-files` returns both contents.
+   `commit-files-reads-an-executable-and-a-link-test`: an executable file and a symbolic link are both read.
    `commit-files-reads-a-gitlink-a-gitmodules-hides-test`: a commit with a gitlink that a `.gitmodules` in the worktree
    marks `ignore = all`, and one with a gitlink that names a blob: `commit-files` returns nothing for each.
 10. `a-failed-push-is-not-reported-as-pushed-test`: the push fails: the loop ends as `:fix-push-failed`, with the
     push's error, naming the unpushed fix commit. Its stub never pushes, so its origin check cannot fail. A push
-    stopped at its deadline ends the same way, with `:push-outcome-unknown?` set and a message saying the push may
-    have reached origin. `a-fix-made-with-head-detached-at-the-base-is-pushed-by-its-id-test`: with HEAD detached at
-    the base, the fix commit reaches origin's PR branch and the local PR branch stays at the base.
+    stopped at its deadline, or interrupted, ends the same way, with `:push-outcome-unknown?` set and a message saying
+    the push may have reached origin; `git-test/interrupted-host-calls-are-unknown-outcomes-test` checks that an
+    interrupt with no message still gives the push an error text.
+    `a-fix-made-with-head-detached-at-the-base-is-pushed-by-its-id-test`: with HEAD detached at the base, the fix
+    commit reaches origin's PR branch and the local PR branch stays at the base.
 11. `a-commit-a-failed-attempt-left-is-not-built-on-test` and `a-pr-branch-ahead-of-head-is-refused-test` come from
     PR 3; here their push stub is `release/push-commit!`, the push this PR makes. A second session's commit sits on
     the one left behind and is refused as `:fix-head-moved` before any push, so mutant P2 is caught by the session
@@ -124,21 +128,23 @@ what the gates never read.
     branch or a branch named exactly the commit's id; a ref name or a short id is refused; a non-fast-forward is
     rejected; with `push.followTags` no tag is sent, once the test has checked the tag exists; with
     `push.recurseSubmodules=only` the commit still reaches the remote; with a replace ref turning the commit's id into
-    an annotated tag on another commit, the named commit is sent. The sub-test that pushes the named commit while the
+    an annotated tag on another commit, the named commit is sent; a branch deleted on the remote is created again; a
+    branch name starting with `-`, which git takes, is refused. The
+    sub-test that pushes the named commit while the
     local branch names a later one runs first, while the remote is still at the base, so a push that sends nothing
     fails it.
 13. `fix-loop-test/commit-fix-runs-git-with-hooks-disabled-test`: `commit-fix`, then `push-fix`, reach the origin with
     the hooks in the checkout's hooks directory never run.
 14. Under babashka, the 126 test namespaces of the components this stack touches (`pr-lifecycle`, `release-executor`,
-    `dag-executor`, `gate`, `cli`, `phase-software-factory` and `workflow`): 1659 tests, 7135 passing. The 3 failures
+    `dag-executor`, `gate`, `cli`, `phase-software-factory` and `workflow`): 1661 tests, 7152 passing. The 3 failures
     and 3 errors fail the same way on main under babashka:
     `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a `StackOverflowError` there, and
     four `gate.format-test` `repair-format-*` tests, one of which fails two assertions. On the JVM, the 8 test
     namespaces of the changed code (`fix-loop-head-test`, `fix-loop-stage-test`, `fix-loop-test`, `controller-test`,
     release-executor's `git-env-test`, `git-test` and `release-write-redaction-test`, and
-    `worktree-persist-commit-test`): 167 tests, 721 assertions, no failures or errors.
+    `worktree-persist-commit-test`): 169 tests, 738 assertions, no failures or errors.
 15. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), under
-    babashka, all 25 killed: the fix push following tags (F2), recursing into submodules (F4), naming the commit
+    babashka, all 33 killed: the fix push following tags (F2), recursing into submodules (F4), naming the commit
     without `^{commit}` (RF1), or reading through replace refs (RO2); the commit range (N1) or the fix commit's parent
     (N2) not checked; the fix commit's parents read through grafts (G1); the push sending the branch name (N3);
     committed files not gated again, rewritten (N4a) or through a clean filter (N4b); the commit's files not read
@@ -146,21 +152,25 @@ what the gates never read.
     `.gitmodules` hides not read (GL1), or one that names a blob read as that blob (GB1); an unreadable commit passing
     the gates (CU1); fix-head reading through replace refs (N5); the push running the hooks directory's hooks (H1); a
     failed push reported as pushed (N6), or under another reason (PF2); a push stopped before git finished reported as
-    plainly failed (PU1); the fix's id read back from HEAD (RC1). From PR 3, now that a commit step can fail after it
-    commits: a base taken from the attempt's own HEAD (P1), no check before an attempt (P2), and the check before an
-    attempt comparing only HEAD, not the PR branch (B3).
+    plainly failed (PU1), or an interrupted one so (PU2); an interrupt with no message giving no error text (IE1), or
+    another exception with none (IE2); a SHA-256 commit id refused (SH1); the push taking a branch name that starts
+    with `-` (VB1); an executable file (FM1) or a symbolic link (FM2) not read as a file; the refspec naming the
+    branch without `refs/heads/` (RS1); the fix's id read back from HEAD (RC1). From PR 3, now that a commit step can
+    fail after it commits: a base taken from the attempt's own HEAD (P1), no check before an attempt (P2), and the
+    check before an attempt comparing only HEAD, not the PR branch (B3).
 
 ## Deployment Plan
 
 No migration. After a refusal as `:fix-head-moved`, `:fix-commit-rejected` or `:fix-push-failed`, the checkout stays
 as it was left, the unpushed fix commit included, and the next fix loop there stops before its first attempt until the
-operator restores it, unless a push that was stopped at its deadline or interrupted had reached origin: that refusal
-says the push may have reached origin, and a next fix loop starts from origin's tip as usual. A fix push no longer
-sends tags, and sends the branch and no submodule even with `push.recurseSubmodules=only`. It no longer passes `-u`,
-so it writes no upstream into the checkout's config; a later plain `git push` in a checkout that had no upstream, such
-as the policy responder's, finds none. A fix made with HEAD detached, or on another branch, at the base is now pushed:
-the branch push sent the unmoved PR branch, reported success, and left the fix unpushed. The PR branch stays at the
-base locally, so the next fix loop there stops as `:fix-head-moved`.
+operator restores it, unless a push that hit its deadline or was interrupted reached origin: that refusal says the
+push may have reached origin, or may still reach it after an interrupt, which stops the wait and not git, and a next
+fix loop starts from origin's tip as usual. A fix push no longer sends tags, and sends the branch and no submodule
+even with `push.recurseSubmodules=only`. It pushes a commit id with no `-u`, so it writes no upstream into the
+checkout's config (git sets none for an id, even with `-u`); a later plain `git push` in a checkout that had no
+upstream, such as the policy responder's, finds none. A fix made with HEAD detached, or on another branch, at the base
+is now pushed: the branch push sent the unmoved PR branch, reported success, and left the fix unpushed. The PR branch
+stays at the base locally, so the next fix loop there stops as `:fix-head-moved`.
 
 ## Security Considerations
 
@@ -182,29 +192,32 @@ The push and the listing of the commits a `:fix-head-moved` refusal names still 
 pack bitmaps. A process that writes the git dir can make the push send a parent the commit does not have, or, with a
 commit-graph record that names another root tree for the fix commit, a tree no gate read: when the remote already
 holds the commit's real tree, that push succeeds. Either way objects no gate read reach the remote, and the refusal
-can name fewer commits than landed. The check itself reads the parents from the commit object, so it is not changed.
-PR 4c turns these off for the push and every fix-path read.
+can name fewer commits than landed. Git's own fast-forward check before the push follows a graft too: a graft that
+names origin's new tip as the fix commit's parent lets the push replace origin's tip with the fix commit, dropping
+another author's commit, unless origin itself refuses non-fast-forwards. The fix loop's own check reads the parents
+from the commit object, so a graft does not change what it finds, and it does not stop this push either: the fix
+commit's real parent is the base. PR 4c turns these off for the push and every fix-path read.
 
-Git does not check, when it reads an object, that the stored content hashes to its id; only the receiving side of a
-push and `git fsck` do. A process that writes `.git/objects` can store other content under an id: base's copy of a
-changed file holding a credential line, so the secrets gate takes the line as unchanged while the push never sends
-base's copy, or a planted pack whose copy of base's blob makes a delta read one way here and another on the remote.
-The second gate run then reads content the remote does not get. PR 4d (`fix/pr-fix-verified-objects`) has the recheck
-read only bytes it hashed against their ids.
+The reads the fix path makes (`cat-file`, `diff-tree` and the gates' `diff`) do not check that the stored content
+hashes to its id; the receiving side of a push does. A process that writes `.git/objects` can store other content
+under an id: base's copy of a changed file holding a credential line, so the secrets gate takes the line as unchanged
+while the push never sends base's copy, or a planted pack whose copy of base's blob makes a delta read one way here
+and another on the remote. The second gate run then reads content the remote does not get. PR 4d
+(`fix/pr-fix-verified-objects`) has the recheck read only bytes it hashed against their ids.
 
 The programs the checkout's git configuration names still run, as on main: `core.sshCommand`, `core.gitProxy`, the
 credential helpers and `core.askPass`, a remote helper a `<transport>::` URL selects, `remote.origin.uploadpack` and
-`remote.origin.receivepack`, clean filters at staging, the signing program at the commit, a `core.fsmonitor`
-program at staging and at `commit-files`' `diff-tree`, and, when the remote offers signed pushes, the push-signing
-program (`push.gpgSign`). A hook the configuration defines (`hook.<name>.command` with `hook.<name>.event`) runs
-whatever `core.hooksPath` says on git 2.54: `pre-push` and `reference-transaction` at the fix's push, as at main's.
-PR 4c turns fsmonitor off for the fix path, refuses the push while the repository's config defines a hook, and passes
-`--no-signed` to the push. The
-configuration can
-also change between the session and the push. PR 7 (`fix/pr-fix-config-guard`) compares it before the push, PR 7b
-(`fix/pr-fix-config-guard-gates`) before the gates, staging and the commit, and PR 8 (`fix/pr-fix-config-approval`) has
-an operator approve it before the fix loop runs. A `.gitattributes` the session writes in the worktree stays allowed:
-it can only assign drivers the configuration defines, and the second gate run reads the committed blobs.
+`remote.origin.receivepack`, clean filters at staging, the signing program at the commit, a `core.fsmonitor` program
+at staging and at `commit-files`' `diff-tree`, and, when the remote offers signed pushes, the push-signing program
+(`push.gpgSign`). A hook the configuration defines (`hook.<name>.command` with `hook.<name>.event`) runs whatever
+`core.hooksPath` says on git 2.54: `post-index-change` in the gates and staging, `reference-transaction` when the
+commit step moves HEAD, and `pre-push` and `reference-transaction` at the fix's push, as at main's. PR 4c turns
+fsmonitor off for the fix path, refuses the push while the repository's config defines a hook, and passes
+`--no-signed` to the push. The configuration can also change between the session and the push. PR 7
+(`fix/pr-fix-config-guard`) compares it before the push, PR 7b (`fix/pr-fix-config-guard-gates`) before the gates,
+staging and the commit, and PR 8 (`fix/pr-fix-config-approval`) has an operator approve it before the fix loop runs. A
+`.gitattributes` the session writes in the worktree stays allowed: it can assign git's built-in conversions, such as
+`working-tree-encoding`, and the drivers the configuration defines, and the second gate run reads the committed blobs.
 
 A tree entry with mode `040000` that names an annotated tag on a tree, or a commit, is read through it (`diff-tree`
 peels it to a tree), so the gates see that tree's files; the push then fails on the entry, the loop ends as
@@ -212,18 +225,19 @@ peels it to a tree), so the gates see that tree's files; the push then fails on 
 Nothing is pushed.
 
 A commit the fix loop refuses after building it stays where HEAD put it: the tip of the local PR branch when HEAD
-names that branch. The gates refused it, so it can hold what they found, and the pushes that skip these checks, run in
-that checkout, would send it: conflict resolution, `mf pr respond`, the policy responder and the controller's initial
-PR (issue #2944). Main pushed such a commit at once. A gate that throws while it reads the commit's files ends the loop
-with that exception; the commit stays, unpushed. The pushed-fix arm of `run-fix-loop` stays a multi-form `do`, as on
-main: a helper for it calls functions of its own stratum, so the pre-commit hook's stratum autofix moves it, and then
-its callers, up a layer, and fix_loop.clj would pass three layers. That needs a namespace split of its own.
+names that branch. It can hold what the gates found (`:fix-commit-rejected`) or commits they never read
+(`:fix-head-moved`), and the pushes that skip these checks, run in that checkout, would send it: conflict resolution,
+`mf pr respond`, the policy responder and the controller's initial PR (issue #2944). Main pushed such a commit at
+once. A gate that throws while it reads the commit's files ends the loop with that exception; the commit stays,
+unpushed. The pushed-fix arm of `run-fix-loop` is a multi-form `do`, now a `cond` arm where main had an `if` branch: a
+helper for it calls functions of its own stratum, so the pre-commit hook's stratum autofix moves it, and then its
+callers, up a layer, and fix_loop.clj would pass three layers. That needs a namespace split of its own.
 
 ## Related Issues/PRs
 
 Part of a stack of 21 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-PRs 0 to 3 are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
-PR #2263, with review fixes added. This is PR 4b, stacked on PR 4 (#3277).
+PRs 0 to 4 are merged; each later PR is based on the one before it. The code comes from 5cded3c14, the head of
+PR #2263, with review fixes added. This is PR 4b, based on main after PR 4 (#3277).
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -239,7 +253,7 @@ PR #2263, with review fixes added. This is PR 4b, stacked on PR 4 (#3277).
 7. PR 3, `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (#2830,
    merged).
 8. PR 4, `fix/pr-fix-commit-tree`: the fix commit built with commit-tree, and HEAD moved to it by compare-and-swap
-   (#3277).
+   (#3277, merged).
 9. PR 4b, `fix/pr-fix-push-checked-id`: the fix commit checked, then pushed by its id (this PR).
 10. PR 4c, `fix/pr-fix-pinned-objects`: the fix's push and reads pin what a commit id names; the fix path's git
     refuses ext.
@@ -258,8 +272,8 @@ PR #2263, with review fixes added. This is PR 4b, stacked on PR 4 (#3277).
 
 ## Checklist
 
-- [x] New assertions fail on the base branch. The head test does not load on PR 4, which lacks `fix/push-fix` and
-  `fix-head/commit-files`; with those stood in, `one-checked-commit-is-pushed-test` and
+- [x] New assertions fail on the base branch. The head test does not load on PR 4, which lacks `fix/push-fix`,
+  `fix-head/commit-files` and `release/push-commit!`; with those stood in, `one-checked-commit-is-pushed-test` and
   `push-sends-the-checked-commit-not-the-branch-test` pass, since PR 4 pushes inside `commit-fix`, and the rest fail
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
 - [ ] Copilot review comments answered

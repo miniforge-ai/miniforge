@@ -112,6 +112,9 @@
         (testing "a ref name or an abbreviated id is refused"
           (is (not (:success? (git/push-commit! worktree "HEAD" "fix/x" nil nil))))
           (is (not (:success? (git/push-commit! worktree (subs fix 0 12) "fix/x" nil nil)))))
+        (testing "a branch name starting with '-', which git would take, is refused"
+          (is (not (:success? (git/push-commit! worktree fix "-x" nil nil))))
+          (is (str/blank? (git! remote "for-each-ref" "refs/heads/-x"))))
         (testing "a push that is not a fast-forward is rejected"
           (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
         (is (= fix (git! remote "rev-parse" "fix/x")))
@@ -136,5 +139,10 @@
             (git! worktree "tag" "-a" "-m" "fake annotation" "v-other" other)
             (git! worktree "replace" "-f" replaced (git! worktree "rev-parse" "v-other"))
             (is (:success? (git/push-commit! worktree replaced "fix/x" nil nil)))
-            (is (= replaced (git! remote "rev-parse" "fix/x"))))))
+            (is (= replaced (git! remote "rev-parse" "fix/x")))))
+        (testing "a branch deleted on the remote meanwhile is created again"
+          (git! remote "update-ref" "-d" "refs/heads/fix/x")
+          (let [again (commit! "again\n")]
+            (is (:success? (git/push-commit! worktree again "fix/x" nil nil)))
+            (is (= again (git! remote "rev-parse" "fix/x"))))))
       (finally (fs/delete-tree base)))))

@@ -719,6 +719,22 @@
           (is (= ["harmless\n" fake-credential] (mapv :content files))))
         (finally (fs/delete-tree dir))))))
 
+(deftest ^{:stratum 2} commit-files-reads-an-executable-and-a-link-test
+  (testing "a commit adding an executable file and a symbolic link: both are read"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          script (git-in! dir "echo fixed\n" "hash-object" "-w" "--stdin")
+          target (git-in! dir "README" "hash-object" "-w" "--stdin")
+          tree (git-in! dir (str "100644 blob " (git! dir "rev-parse" "HEAD:README") "\tREADME\n"
+                                 "120000 blob " target "\tlink\n"
+                                 "100755 blob " script "\trun.sh\n")
+                        "mktree")
+          commit (git! dir "commit-tree" tree "-p" head "-m" "fix")]
+      (try
+        (is (= [["link" "README"] ["run.sh" "echo fixed\n"]]
+               (mapv (juxt :path :content) (fix-head/commit-files dir (release/local-git-env) head commit))))
+        (finally (fs/delete-tree dir))))))
+
 (deftest ^{:stratum 2} commit-files-reads-a-gitlink-a-gitmodules-hides-test
   (testing "a commit with a gitlink that a .gitmodules in the worktree marks ignore = all: the commit is unreadable"
     (let [dir (repo! {"README" "base\n"})
@@ -771,6 +787,18 @@
           (is (true? (:push-outcome-unknown? result)))
           (is (str/includes? (str (:error result)) "may have reached origin"))
           (is (str/includes? (str (:error result)) "stub push deadline")))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote)))))
+  (testing "the push is interrupted: the loop ends the same way"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)]
+      (try
+        (let [stopped {:success? false :error "java.lang.InterruptedException" :interrupted? true}
+              result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'release/push-commit! (constantly stopped)})]
+          (is (= :fix-push-failed (:reason result)))
+          (is (true? (:push-outcome-unknown? result)))
+          (is (str/includes? (str (:error result)) "may have reached origin"))
+          (is (str/includes? (str (:error result)) "java.lang.InterruptedException")))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
 (deftest ^{:stratum 2} a-fix-made-with-head-detached-at-the-base-is-pushed-by-its-id-test

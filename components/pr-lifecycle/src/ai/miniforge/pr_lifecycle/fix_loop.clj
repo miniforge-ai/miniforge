@@ -362,16 +362,19 @@
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
    directory turned off: the remote gets that commit and the history its objects
    name, whatever a local ref or a replace ref says by then
-   (`release/push-commit!`). A plain fast-forward push, so a remote
-   branch that moved rejects it. Returns dag/ok, or dag/err
-   :push-failed, whose data holds :timed-out? or :interrupted? when git
-   was stopped, so the push may have reached origin."
+   (`release/push-commit!`). It is a
+   plain push: git refuses it unless it fast-forwards the remote branch.
+   Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
+   is true when the push hit its deadline or was interrupted (:timed-out?
+   or :interrupted?): it may have reached origin, and after an interrupt
+   git may still be running."
   [worktree-path sha branch]
   (let [push-result (release/push-commit! worktree-path sha branch nil
                                           git-dir/hooks-disabled-args)]
     (if (schema/succeeded? push-result)
       (dag/ok {:commit-sha sha :branch branch})
-      (dag/err :push-failed (:error push-result) (select-keys push-result [:timed-out? :interrupted?])))))
+      (dag/err :push-failed (:error push-result)
+               {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))}))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -460,9 +463,10 @@
    commit whose only parent is the base (else :fix-head-moved), and its
    files must pass the gates again (else :fix-commit-rejected); only then
    is it pushed, by its id, and a failed push ends the loop with git's
-   error (:fix-push-failed, with :push-outcome-unknown? when git was
-   stopped and the push may have reached origin). Each refusal leaves what it found in place
-   for the operator. The gates, these checks and the push run git with
+   error (:fix-push-failed; with :push-outcome-unknown? when the push did
+   not finish, so the commit :unpushed-commit names may be on origin).
+   Each refusal leaves what it found in place for the operator. The
+   gates, these checks and the push run git with
    `release/local-git-env`, and the commit (`fix-stage`) with the same
    repository variables removed; the checks and the push read objects
    without replace refs. The parent is read from the commit object
@@ -612,8 +616,7 @@
                       recheck-error (fix-stage/failure-text recheck)
                       push-result (when (and files (dag/ok? recheck))
                                     (push-fix worktree-path commit-sha branch))
-                      push-unknown? (boolean (some (get-in push-result [:error :data] {})
-                                                   [:timed-out? :interrupted?]))]
+                      push-unknown? (get-in push-result [:error :data :outcome-unknown?] false)]
                   (cond
                     (not (dag/ok? commit-result))
                     (recur (inc attempt)
@@ -653,9 +656,9 @@
                                  :error (fix-stage/failure-text push-result)}
                                 {:unpushed-commit       commit-sha
                                  :push-outcome-unknown? push-unknown?
-                                 :before          before
-                                 :attempts        attempt
-                                 :metrics         new-metrics})
+                                 :before                before
+                                 :attempts              attempt
+                                 :metrics               new-metrics})
 
                     :else
                     (do

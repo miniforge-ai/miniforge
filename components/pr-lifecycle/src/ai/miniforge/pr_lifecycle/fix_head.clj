@@ -18,15 +18,17 @@
 (ns ai.miniforge.pr-lifecycle.fix-head
   "The commits a fix push may carry. The fix gates read the changes from
    the commit HEAD named before the session, and `fix-loop/commit-fix`
-   commits onto HEAD. A session that commits, or moves the branch, would
-   have the push carry commits the gates never read: an agent that
+   commits onto HEAD. A session that commits would have the fix commit,
+   and so its push, carry commits the gates never read: an agent that
    commits a credential and removes it in a second commit leaves a clean
-   tree and the credential in the pushed history. The fix loop reads
-   `state` before and after each session and refuses the fix when it
-   changed. A process the session left running can still commit or edit
-   files before the fix is committed, so the fix commit itself must be
-   one commit on the recorded head (`unpushable-commits`), and its files
-   (`commit-files`) pass the gates again before it is pushed by its id.
+   tree and the credential in the pushed history. A session that moves
+   the branch leaves commits there that the checkout's other pushes
+   send. The fix loop reads `state` before and after each session and
+   refuses the fix when it changed. A process the session left running
+   can still commit or edit files before the fix is committed, so the fix
+   commit itself must be one commit on the recorded head
+   (`unpushable-commits`), and its files (`commit-files`) pass the gates
+   again before it is pushed by its id.
    Every attempt measures from one commit, pinned when the fix loop
    starts: the PR branch's tip on origin (`remote-tip`). An attempt whose
    commit step failed may leave a commit behind, and an attempt that
@@ -108,8 +110,8 @@
 
 (defn ^{:stratum 2} state
   "{:head :ref :branch}: the commit HEAD names, the ref HEAD names
-   (\"HEAD\" when detached), and the commit `branch`, the ref the fix's
-   push sends, names (nil when there is no such branch). All three: the
+   (\"HEAD\" when detached), and the commit `branch`, the PR branch,
+   names (nil when there is no such branch). All three: the
    fix is committed onto whatever HEAD names, and a session can detach
    HEAD and then move the branch. Nil when git cannot read HEAD."
   [worktree-path git-env branch]
