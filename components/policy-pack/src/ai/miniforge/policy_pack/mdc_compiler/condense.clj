@@ -62,6 +62,22 @@
    miniforge#765)."
   #"^\s*(?:[-*]|\d+\.)\s+.*")
 
+(defn- ^{:stratum 0} list-item-step
+  "One line's step in `list-items`: a line matching ITEM-START (the caller
+   passes `bullet-line-pattern`) opens an item, keeping its indent; an
+   indented line continues an open item, trimmed and joined on with a
+   space; any other line closes it."
+  [item-start {:keys [items open?] :as acc} line]
+  (let [continues? (re-find #"^\s+\S" line)]
+    (cond
+      (re-matches item-start line)
+      {:items (conj items (str/trimr line)) :open? true}
+
+      (and open? continues?)
+      (assoc acc :items (conj (pop items) (str (peek items) " " (str/trim line))))
+
+      :else (assoc acc :open? false))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bullet-line?
@@ -77,19 +93,9 @@
    and joined on with a single space. A blank or unindented line ends an
    item; lines outside every item are dropped."
   [lines]
-  (let [continues? #(re-find #"^\s+\S" %)]
-    (:items
-     (reduce (fn [{:keys [items open?] :as acc} line]
-               (cond
-                 (re-matches bullet-line-pattern line)
-                 {:items (conj items (str/trimr line)) :open? true}
-
-                 (and open? (continues? line))
-                 (assoc acc :items (conj (pop items) (str (peek items) " " (str/trim line))))
-
-                 :else (assoc acc :open? false)))
-             {:items [] :open? false}
-             lines))))
+  (:items (reduce (partial list-item-step bullet-line-pattern)
+                  {:items [] :open? false}
+                  lines)))
 
 (defn- ^{:stratum 1} keep-whole-sentences
   "`sentences-within`, falling back to a hard character cut ONLY when the

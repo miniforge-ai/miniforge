@@ -1,4 +1,4 @@
-#:pack{:created-at #inst "2026-12-24T13:15:47.056-00:00",
+#:pack{:created-at #inst "2026-12-24T13:23:50.588-00:00",
        :version "2026.12",
        :rules
        [#:rule{:title
@@ -1384,7 +1384,7 @@
                     :std/pre-commit-discipline
                     :std/tests-with-code]}],
        :trust-level :trusted,
-       :updated-at #inst "2026-12-24T13:15:47.056-00:00",
+       :updated-at #inst "2026-12-24T13:23:50.588-00:00",
        :author "miniforge.ai",
        :taxonomy-ref
        #:taxonomy{:id :miniforge/dewey, :min-version "1.0.0"},
