@@ -23,7 +23,7 @@
   "Registered phases reviewed and left refused in a governed run: each
    reads or changes the host worktree, or runs work there, or is not yet
    traced."
-  #{:explore :implement :verify :review :release :pr-monitor :observe
+  #{:explore :implement :release :pr-monitor :observe
     :compliance-scan :compliance-classify :compliance-plan :compliance-execute
     :deploy :provision :validate
     :sec-parse-scan :sec-classify :sec-trace-source :sec-verify-docs :sec-generate-exclusions
@@ -31,9 +31,7 @@
 
 (def ^{:stratum 0} refused-gates
   "Registered gates reviewed and left refused in a governed run."
-  #{:behavioral :coverage :tests-pass :test :format :stale-references
-    :policy-pack :policy-review :policy-verify :precommit-discipline
-    :quality-check :release-ready :review-approved
+  #{:behavioral :format :stale-references :precommit-discipline
     :deploy-healthy :health-check :provision-validated
     :opsv/abort-gate :opsv/actuation-gate :opsv/blast-radius-gate :opsv/environment-gate
     :opsv/evidence-completeness-gate :opsv/instrumentation-gate

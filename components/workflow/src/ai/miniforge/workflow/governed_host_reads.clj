@@ -20,8 +20,10 @@
   "The phases a governed run may run, each traced as reading nothing from
    the host worktree:
    :plan — the planner runs in the capsule; its task holds the context's explore result, the knowledge store, and the operator's packs and Codex pin.
+   :verify — runs the test command in the capsule's checkout (`verify/run-tests-in-capsule!`).
+   :review — the reviewer runs in the capsule; its task holds implement's files read there (`capsule-checkout/rehydrate-files`), the diff `git-change/run` reads there, the knowledge store, and the operator's packs and Codex pin.
    :done — sets the run's status and reads nothing."
-  #{:plan :done})
+  #{:plan :verify :review :done})
 
 (def ^{:stratum 0} capsule-safe-gates
   "The gates a governed run's phase may carry, each traced as checking the
@@ -31,8 +33,16 @@
    :syntax — the artifact's files, and the changed files `git-change/run` reads in the capsule.
    :lint — the repository's linters, run in the capsule (`lint.command`) over files git lists there.
    :no-secrets — the artifact, and git objects `git-change/run` reads in the capsule, diffed in host temp files.
+   :policy-verify, :policy-review — implement's files read in the capsule (`policy-pack.worktree`), and its diff read there; the rule checks run on that content.
+   :tests-pass, :test — the gated phase's test counts, else the artifact's.
+   :coverage — the artifact's coverage figure.
+   :review-approved — the review verdict.
+   :quality-check — the artifact's quality issues.
+   :release-ready — the release output's readiness.
+   :policy-pack — the artifact, against the context's packs.
    :noop — checks nothing."
-  #{:plan-complete :codex-consultation :syntax :lint :no-secrets :noop})
+  #{:plan-complete :codex-consultation :syntax :lint :no-secrets :policy-verify :policy-review
+    :tests-pass :test :coverage :review-approved :quality-check :release-ready :policy-pack :noop})
 
 (defn ^{:stratum 0} governed?
   "True when `ctx` shows any sign of a governed run: mode :governed, an LLM
