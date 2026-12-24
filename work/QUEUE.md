@@ -144,6 +144,7 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
+| high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
 
 ## Theme — Git provider support (`git-providers`, status: planned)

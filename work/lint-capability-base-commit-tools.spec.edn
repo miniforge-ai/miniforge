@@ -1,0 +1,75 @@
+;; =============================================================================
+;; Spec: The :lint capability runs declared tools as N4 §3.1.1 requires
+;; =============================================================================
+;;
+;; Why this exists: N4 §3.1.1 (0.10.0-draft) lets a capability check-fn run
+;; a tool the repository declares. Item 1 requires the declaration, and the
+;; repository-local code and configuration the tool runs, to come from the
+;; task's base commit. Item 2 forbids writing to the checkout. The :lint
+;; capability meets neither today. components/gate/src/ai/miniforge/gate/
+;; lint/command.clj runs each declared argv with :dir at the task's worktree,
+;; so `bb lint:kondo-files` loads bb.edn and tasks/lint.clj from the task's
+;; checkout and clj-kondo reads .clj-kondo/config.edn from it: a task can
+;; edit those files to make lint pass without linting. This repository also
+;; declares `bb lint:stratum-files`, which runs stratum-lint --fix over the
+;; files it is given, so the capability rewrites files in the checkout.
+
+{:spec/title "Run the :lint capability's declared tools from the base commit, without writing to the checkout"
+
+ :spec/description
+ "Make the :lint capability (components/gate/src/ai/miniforge/gate/
+  capabilities/gates.clj check-lint, which runs gate :lint) conform to
+  N4 §3.1.1 items 1 and 2.
+
+  Item 1: the declaration is already read at the task's base commit
+  (gate/lint/declaration.clj). The code and configuration each declared
+  command runs must come from that commit too. For this repository that is
+  bb.edn, the tasks/ namespaces the bb task requires, and the linters'
+  repository settings such as .clj-kondo/config.edn. One way: materialize
+  the base commit outside the checkout (a detached `git worktree add` or a
+  `git archive` extract in a scratch directory), run the declared argv from
+  there, and pass the changed files of the task's checkout as absolute
+  paths. The sources the tool analyzes stay the task's current checkout,
+  including the sources clj-kondo builds its call cache from, so a
+  wrong-arity call into a namespace the task changed is still judged
+  against the task's version of that namespace.
+
+  Item 2: when the capability runs, no declared tool may write to the
+  checkout. stratum-lint's --fix rewrites the files it is given, so the
+  capability must give a rewriting tool copies outside the checkout, or run
+  it in check-only mode. The implement phase's :lint gate keeps --fix: it
+  is a gate, not a policy check-fn, and its fixes are meant for the
+  phase's persistence commit.
+
+  Remove the scratch directory and every temporary file before the
+  capability returns. A tool that is missing, errors or times out stays a
+  rule failure under N4 §3.5.1."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/gate/src/ai/miniforge/gate/lint/"
+          "components/gate/src/ai/miniforge/gate/capabilities/"
+          "components/gate/test/ai/miniforge/gate/"]}
+
+ :spec/constraints
+ ["Conform to N4 §3.1.1 items 1 to 4 (v0.10.0-draft) for the :lint capability"
+  "Keep stratum-lint --fix in the implement phase's :lint gate; only the capability path must not write to the checkout"
+  "Do not weaken N4 §3.5.1 fail-closed: a declared tool that is missing, errors or times out is a rule failure"
+  "Analysis reads the task's current checkout; only the code that runs and its configuration come from the base commit"]
+
+ :spec/acceptance-criteria
+ ["A capability run over a checkout whose bb.edn or tasks/lint.clj was changed to exit 0 without linting still reports the clj-kondo error in a changed file"
+  "A capability run over a checkout whose .clj-kondo/config.edn disables a linter still reports that linter's error in a changed file"
+  "A capability run reports a wrong-arity call into a namespace the same checkout changed, judged against the checkout's version of that namespace"
+  "After a capability run with stratum-lint declared, `git status --porcelain` in the checkout is unchanged from before the run"
+  "After a capability run, the scratch directory holding the base commit no longer exists"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness}
+  :theme :policy-enforcement
+  :rationale "A task under the gate can switch off the :lint capability by editing repository-local tool code, so the capability does not yet guarantee what N4 says it checks."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

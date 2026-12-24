@@ -11,9 +11,10 @@
 N4 moves to 0.10.0-draft. §3.1.1 gains a declared-tool exception: a capability
 check-fn may run a tool the repository declares, read-only, over the task's
 current checkout. Today that is the `:lint` capability's `:lint/linters`. The
-declaration is read at the task's base commit. Determinism for such a
-capability means equal results for identical artifacts, checkout, base commit
-and tool. A missing tool, or one that errors or times out, is still a rule
+declaration, and the repository-local code and configuration the tool runs, come
+from the task's base commit; the tool analyzes the task's current checkout.
+Determinism for such a capability means equal results for identical artifacts,
+checkout, base commit and tool. A missing tool, or one that errors or times out, is still a rule
 failure under §3.5.1. Every other check function stays pure.
 
 §3.5.3 now says such a capability is conformant under isolation. The
@@ -22,7 +23,9 @@ pack gets no capabilities beyond the governed run's is unchanged.
 
 `work/policy-gate-compiler.spec.edn` cites the amended sections instead of the
 tracking spec, and `work/n4-tool-backed-capabilities.spec.edn` moves to
-`work/done/`.
+`work/done/`. A new work spec,
+`work/lint-capability-base-commit-tools.spec.edn`, tracks making the `:lint`
+capability meet items 1 and 2: it does neither today.
 
 ## Motivation
 
@@ -60,9 +63,12 @@ PR review then changed two things:
   "cannot change which tool runs". The gate runs the declared command in the
   task's checkout, so the command line is fixed but a repository-local tool's
   own code (for `bb lint:kondo-files`, `bb.edn` and `tasks/lint.clj`) is read
-  from the checkout. Item 1 now claims only what is true: the task cannot
-  change the declaration. Whether the tool's code must also come from the base
-  commit is open on the PR.
+  from the checkout, and clj-kondo reads `.clj-kondo/config.edn` from it, so a
+  task could edit them to make lint pass without linting. The maintainer
+  decided the tool's code and configuration must also come from the base
+  commit. Item 1 now requires that, and the sources the tool analyzes stay the
+  task's checkout. The gate does not do this yet; the new work spec tracks
+  it.
 - Item 2 forbade every side effect, which made `bb lint:kondo-files`
   nonconformant: it builds a clj-kondo cache in a temporary directory and
   deletes it after. Item 2 now allows a temporary file outside the checkout
@@ -76,7 +82,8 @@ PR review then changed two things:
 | `specs/normative/N4-policy-packs.md` | 0.10.0-draft: §3.1.1 MUST items 3 and 4 point to a new declared-tool exception; §3.5.3's isolation paragraph covers it; Version History entry |
 | `work/policy-gate-compiler.spec.edn` | The purity constraint cites N4 §3.1.1 (v0.10.0-draft) and §3.5.3 instead of the tracking spec |
 | `work/done/n4-tool-backed-capabilities.spec.edn` | Moved from `work/`; all four acceptance criteria are met |
-| `work/QUEUE.md` | Regenerated with `bb work:queue`; the moved spec leaves the policy-enforcement table |
+| `work/lint-capability-base-commit-tools.spec.edn` | New: run the `:lint` capability's declared tools from the base commit, without writing to the checkout |
+| `work/QUEUE.md` | Regenerated with `bb work:queue`; the moved spec leaves the policy-enforcement table and the new one joins it |
 
 ## Testing Plan
 
@@ -90,6 +97,11 @@ PR review then changed two things:
   tools read at the base commit; §3.5.1 fail-closed is restated, not weakened.
 - Annex A and §3.5.4 still read correctly with the exception; neither needed
   a change.
+- The new work spec's claims checked against main: `lint/command.clj` runs
+  each declared argv with `:dir` at the task's worktree, `lint/declaration.clj`
+  reads `.miniforge/config.edn` at the base commit, and that file declares
+  `bb lint:stratum-files`, which runs stratum-lint `--fix`. Its priority, theme
+  and criteria follow rule 021, and `bb work:queue` lists it.
 - markdownlint passes on the changed Markdown files.
 
 ## Deployment Plan
@@ -100,6 +112,12 @@ Documentation and work-spec change only. No code path changes.
 
 - `work/policy-gate-compiler.spec.edn` adopted the scoped exception this
   amendment states.
+- `work/lint-capability-base-commit-tools.spec.edn` brings the `:lint`
+  capability into line with items 1 and 2. Besides the base-commit code, it
+  covers a second gap found while writing it: this repository declares
+  `bb lint:stratum-files`, which runs stratum-lint `--fix`, so the capability
+  rewrites files in the checkout. The implement phase's `:lint` gate keeps
+  `--fix`.
 
 ## Checklist
 

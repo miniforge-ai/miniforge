@@ -7,7 +7,7 @@
 # N4 — Policy Packs & Gates Standard
 
 **Version:** 0.10.0-draft
-**Date:** 2026-12-22
+**Date:** 2026-12-23
 **Status:** Draft
 **Conformance:** MUST
 
@@ -542,8 +542,14 @@ repository declares (today the `:lint` capability's `:lint/linters` in
 `.miniforge/config.edn`), read-only, over the task's current checkout. Such a
 capability is a declared-tool capability, and:
 
-1. It MUST read the declaration naming the tool at the task's base commit, so the
-   task under the gate cannot change the declaration.
+1. It MUST take the declaration naming the tool, and the repository-local code
+   and configuration the tool runs, from the task's base commit, so the task
+   under the gate cannot change what the check runs or how it is configured.
+   Repository-local code is what the declared command loads from the
+   repository, such as a `bb.edn` task and the namespaces that task requires.
+   Configuration is the tool's settings kept in the repository, such as
+   `.clj-kondo/config.edn`. The sources the tool analyzes are the task's
+   current checkout.
 2. It MUST NOT write to the checkout. A temporary file it creates MUST be outside
    the checkout and removed before it returns. It MUST have no other side
    effects.
@@ -2251,10 +2257,11 @@ the meantime.
 
 **Version History:**
 
-- 0.10.0-draft (2026-12-22): A capability check-fn may run a tool the repository
-  declares, read-only, over the task's checkout, with the declaration read at the
-  task's base commit (§3.1.1). §3.5.3 no longer calls such a capability
-  nonconformant under isolation.
+- 0.10.0-draft (2026-12-23): A capability check-fn may run a tool the repository
+  declares, read-only, over the task's checkout. The declaration, and the
+  repository-local code and configuration the tool runs, come from the task's
+  base commit (§3.1.1). §3.5.3 no longer calls such a capability nonconformant
+  under isolation.
 
 - 0.9.0-draft (2026-12-12): Bind policy admission and current authorization to the attested workflow identity
   (§5.6).
