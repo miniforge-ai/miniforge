@@ -3,8 +3,10 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.governed-host-reads-test
   "A governed run stops, with a cataloged refusal, before a phase or gate
-   that would read the host worktree runs; a local run is unchanged."
+   not traced as reading nothing from the host worktree runs, an unknown
+   one included; a local run is unchanged."
   (:require
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution :as execution]
    [ai.miniforge.workflow.governed-host-reads :as sut]
@@ -21,6 +23,11 @@
    {:phase :release}
    {:phase :done}])
 
+(def ^{:stratum 0} governed
+  "A governed run's context with all of its capsule wiring."
+  {:execution/mode :governed :execution/executor ::capsule :execution/environment-id "env-1"
+   :execution/execute-fn (fn [& _] {:ok? true :data {:exit-code 0}})})
+
 (defn- ^{:stratum 0} interceptor
   "ENTRY's interceptor: its :enter records the phase in RAN and completes."
   [ran entry]
@@ -31,21 +38,49 @@
              (assoc ctx :phase {:name (:phase entry) :status :completed :started-at 0
                                 :result {:status :success :output {}}}))})
 
-(deftest ^{:stratum 0} each-host-reader-is-refused-only-when-governed-test
-  (let [governed {:execution/mode :governed}]
-    (doseq [phase [:verify :review :release :compliance-execute]]
-      (is (= phase (:phase (sut/refusal {:config {:phase phase}} governed))) (str phase))
-      (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local")))
-    (doseq [gate [:policy-verify :policy-review :stale-references :format]]
-      (is (= [gate] (:gates (sut/refusal {:config {:phase :implement :gates [:syntax gate]}} governed)))
-          (str gate))
-      (is (nil? (sut/refusal {:config {:phase :implement :gates [gate]}} {:execution/mode :local}))
-          (str gate " local")))
-    (testing "a phase and gates that read the capsule run"
-      (is (nil? (sut/refusal {:config {:phase :implement :gates [:syntax :lint :no-secrets]}} governed)))
-      (is (nil? (sut/refusal {:config {:phase :plan}} governed))))))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} only-the-allowed-phases-and-gates-run-when-governed-test
+  (testing "each allowed phase, with every allowed gate, runs"
+    (doseq [phase sut/capsule-safe-phases]
+      (is (nil? (sut/refusal {:config {:phase phase :gates (vec sut/capsule-safe-gates)}} governed)) (str phase))))
+  (testing "a phase off the list is refused, an unknown or unnamed one too, and runs when local"
+    (doseq [phase [:explore :implement :verify :review :release :compliance-execute :made-up nil]]
+      (let [refused (sut/refusal {:config {:phase phase}} governed)]
+        (is (= [phase (messages/t :governed/host-read-phase-refused {:phase (str (some-> phase name))})]
+               [(:phase refused) (:message refused)])
+            (str phase)))
+      (is (nil? (sut/refusal {:config {:phase phase}} {:execution/mode :local})) (str phase " local"))))
+  (testing "a gate off the list refuses its phase, an unknown one too, and runs when local"
+    (doseq [gate [:format :stale-references :policy-verify :tests-pass :precommit-discipline :made-up-gate]]
+      (is (= [gate] (:gates (sut/refusal {:config {:phase :plan :gates [:plan-complete gate]}} governed)))
+          (str gate))
+      (is (nil? (sut/refusal {:config {:phase :plan :gates [gate]}} {:execution/mode :local}))
+          (str gate " local"))))
+  (testing "of the implement phase type's default gates, only format and stale-references are refused"
+    (is (= [:format :stale-references]
+           (:gates (sut/refusal {:config {:phase :plan :gates [:syntax :format :lint :no-secrets
+                                                               :codex-consultation :stale-references]}}
+                                governed))))))
+
+(deftest ^{:stratum 1} any-sign-of-a-governed-run-turns-the-guard-on-test
+  (let [client (llm/create-client {:backend :claude :exec-fn (fn [& _] {:out "" :err "" :exit 0})})
+        plan {:config {:phase :plan}}
+        incomplete (messages/t :governed/capsule-wiring-incomplete {:phase "plan"})]
+    (testing "one sign alone turns the guard on, and refuses even an allowed phase"
+      (doseq [[label ctx] [["mode" {:execution/mode :governed}]
+                           ["a governed client" {:llm-backend (llm/governed-client client)}]
+                           ["the executor's execute!" {:execution/execute-fn (fn [& _] {:ok? true})}]]]
+        (is (sut/governed? ctx) label)
+        (is (= incomplete (:message (sut/refusal plan ctx))) label)))
+    (testing "the full wiring lets plan run; any part missing, or an unmarked client, refuses it"
+      (is (nil? (sut/refusal plan (assoc governed :llm-backend (llm/governed-client client)))))
+      (doseq [k [:execution/executor :execution/environment-id :execution/execute-fn]]
+        (is (= incomplete (:message (sut/refusal plan (dissoc governed k)))) (str k)))
+      (is (= incomplete (:message (sut/refusal plan (assoc governed :llm-backend client))))))
+    (testing "a local run with an unmarked client is not guarded"
+      (is (not (sut/governed? {:execution/mode :local :llm-backend client})))
+      (is (nil? (sut/refusal {:config {:phase :release}} {:execution/mode :local :llm-backend client}))))))
 
 (defn- ^{:stratum 1} run
   "Run ENTRIES in MODE until the run leaves :running. Returns [ctx phases
@@ -56,7 +91,8 @@
         pipeline (mapv (partial interceptor ran) entries)
         workflow {:workflow/id :governed-host-reads :workflow/version "1.0.0" :workflow/pipeline entries}
         callbacks {:on-phase-start (fn [ctx _] (swap! started conj (:execution/current-phase ctx)) nil)}]
-    (loop [ctx (assoc (context/create-context workflow {:task "Test"} {}) :execution/mode mode)
+    (loop [ctx (merge (context/create-context workflow {:task "Test"} {})
+                      (if (= :governed mode) governed {:execution/mode mode}))
            n   20]
       (if (or (zero? n) (not= :running (:execution/status ctx)))
         [ctx @ran @started]
@@ -66,29 +102,28 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-governed-run-with-no-verify-stops-before-release-test
+(deftest ^{:stratum 2} a-governed-run-with-no-verify-never-reaches-release-test
   (let [[ctx ran started] (run no-verify :governed)
         error (last (:execution/errors ctx))]
-    (is (= [:plan :implement] ran) "release is not entered")
-    (is (= [:plan :implement] started) "nor started")
+    (is (= [:plan] ran) "implement and release are not entered")
+    (is (= [:plan] started) "nor started")
     (is (= :failed (:execution/status ctx)))
-    (is (= [:governed-host-read-refused :release []] [(:type error) (:phase error) (:gates error)]))
-    (is (= (messages/t :governed/host-read-phase-refused {:phase "release"}) (:message error))))
+    (is (= [:governed-host-read-refused :implement []] [(:type error) (:phase error) (:gates error)]))
+    (is (= (messages/t :governed/host-read-phase-refused {:phase "implement"}) (:message error))))
   (testing "a local run of the same workflow releases"
     (let [[ctx ran] (run no-verify :local)]
       (is (= [:plan :implement :release :done] ran))
       (is (= :completed (:execution/status ctx))))))
 
 (deftest ^{:stratum 2} a-refused-phase-ends-the-run-without-a-redirect-test
-  (let [[ctx ran] (run [{:phase :implement} {:phase :verify :on-fail :implement} {:phase :done}] :governed)]
-    (is (= [:implement] ran) "implement does not run again")
+  (let [[ctx ran] (run [{:phase :plan} {:phase :verify :on-fail :plan} {:phase :done}] :governed)]
+    (is (= [:plan] ran) "plan does not run again")
     (is (= :failed (:execution/status ctx)))))
 
-(deftest ^{:stratum 2} a-host-reading-gate-refuses-its-phase-before-it-runs-test
-  (let [[ctx ran] (run [{:phase :plan} {:phase :implement :gates [:syntax :stale-references]} {:phase :done}]
-                       :governed)
+(deftest ^{:stratum 2} a-gate-off-the-list-refuses-its-phase-before-it-runs-test
+  (let [[ctx ran] (run [{:phase :plan :gates [:plan-complete :stale-references]} {:phase :done}] :governed)
         error (last (:execution/errors ctx))]
-    (is (= [:plan] ran))
-    (is (= [:implement [:stale-references]] [(:phase error) (:gates error)]))
-    (is (= (messages/t :governed/host-read-gates-refused {:phase "implement" :gates "stale-references"})
+    (is (= [] ran))
+    (is (= [:plan [:stale-references]] [(:phase error) (:gates error)]))
+    (is (= (messages/t :governed/host-read-gates-refused {:phase "plan" :gates "stale-references"})
            (:message error)))))

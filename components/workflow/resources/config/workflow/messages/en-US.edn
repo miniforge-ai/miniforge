@@ -170,9 +170,11 @@
   :governed/no-capsule-hint "Start Docker or configure a Kubernetes cluster"
   :governed/host-executor   "A governed workflow cannot run on a worktree executor: its agent CLI would run on this host"
   :governed/host-read-phase-refused
-  "Refused: a governed run cannot run its {phase} phase yet. The phase reads the changed files from the host worktree, which holds the base, not the capsule's checkout the agent edited."
+  "Refused: a governed run cannot run its {phase} phase yet. It is not a phase traced as reading nothing from the host worktree, which holds the base, not the capsule's checkout the agent edited."
+  :governed/capsule-wiring-incomplete
+  "Refused: this governed run's {phase} phase cannot run. The run lacks part of its capsule wiring (the governed mode, the executor, the environment, the executor's execute! or a governed client), so its phases would reach the host."
   :governed/host-read-gates-refused
-  "Refused: a governed run cannot run its {phase} phase yet. Its gates {gates} read the changed files from the host worktree, which holds the base, not the capsule's checkout the agent edited."
+  "Refused: a governed run cannot run its {phase} phase yet. Its gates {gates} are not gates traced as reading nothing from the host worktree, which holds the base, not the capsule's checkout the agent edited."
   :governed/runtime-selection-failed
   "No capsule executor available for governed workflow: container runtime selection failed. {detail}"
   :governed/runtime-selection-hint

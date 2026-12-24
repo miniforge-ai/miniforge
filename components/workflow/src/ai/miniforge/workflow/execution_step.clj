@@ -49,13 +49,15 @@
     (-> context (update :execution/errors conj error) fail)))
 
 (defn- ^{:stratum 0} refused-host-read
-  "CONTEXT failed on a governed run's phase that would read the host
-   worktree (`governed-host-reads/refusal`): nothing of the phase runs, and
-   the run ends rather than redirecting to another phase."
+  "CONTEXT failed on a governed run's phase the guard refuses
+   (`governed-host-reads/refusal`): nothing of the phase runs, the run ends
+   rather than redirecting to another phase, and `:execution/governed-refusal`
+   tells the phase-boundary persist there is nothing to commit or push."
   [context {:keys [phase gates message]} fail]
   (-> context
       (update :execution/errors conj
               (outcome/make-execution-error :governed-host-read-refused message {:phase phase :gates gates}))
+      (assoc :execution/governed-refusal {:phase phase :gates gates})
       fail))
 
 (defn- ^{:stratum 0} advance [pipeline context interceptor result ports]
