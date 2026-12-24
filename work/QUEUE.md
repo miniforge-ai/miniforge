@@ -169,6 +169,7 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18 | correctness |
+| high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | correctness |
 | medium | ○ | reliability-taxonomy | `rn-03b-reliability-deployment-id.spec.edn` — RN-03b: Every reliability event carries its deployment's :deployment/id | correctness |
 
 ## Theme — unassigned (`unassigned`, status: planned)
@@ -204,7 +205,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `pr-comment-monitoring.spec.edn` — PR Comment Monitoring — Autonomous Fix/Resolve Workflow | - |
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
-| medium | ● | unassigned | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
 | medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |
 | medium | ● | unassigned | `rn-08-safe-mode.spec.edn` — RN-08: Safe-Mode Posture with Triggers, Behavior, and Exit Protocol | - |

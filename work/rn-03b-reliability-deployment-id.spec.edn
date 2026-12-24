@@ -216,7 +216,7 @@
   :axes #{:correctness}
   :theme :reliability-taxonomy
   :rationale "The reliability engine emits all four reliability events without the :deployment/id N3 requires, so no consumer can scope them to a deployment."
-  :blocks []
+  :blocks ["rn-05-degradation-modes.spec.edn"]
   :blocked-by ["rn-03-reliability-events.spec.edn"]}
 
  :spec/workflow-type :canonical-sdlc}
