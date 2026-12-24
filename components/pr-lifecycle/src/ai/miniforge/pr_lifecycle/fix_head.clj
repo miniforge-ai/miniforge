@@ -47,23 +47,27 @@
 (defn ^{:stratum 0} git-out
   "Stdout of `git args` run in `worktree-path` with `git-env` as its whole
    environment, or nil when git fails or cannot start. Objects are read
-   without replace refs (--no-replace-objects): a push sends the real
-   ones, and a replacement could show another commit's parents or files.
-   No hook runs (`git-dir/hooks-disabled-args`)."
+   as the fix's push reads them (`release/pinned-object-args` and
+   `release/pinned-object-env`): no replace ref, graft, commit-graph file
+   or pack bitmap changes a commit's parents or files. No hooks-directory
+   hook or fsmonitor runs (`git-dir/hooks-disabled-args`)."
   [worktree-path git-env & args]
-  (let [{:keys [exit out]} (try+ (apply process/sh {:dir (str worktree-path) :env git-env}
-                                        "git" "--no-replace-objects"
-                                        (concat git-dir/hooks-disabled-args args))
+  (let [env                (merge git-env release/pinned-object-env)
+        {:keys [exit out]} (try+ (apply process/sh {:dir (str worktree-path) :env env}
+                                        "git" (concat release/pinned-object-args
+                                                      git-dir/hooks-disabled-args args))
                                  (catch Exception _ nil))]
     (when (= 0 exit)
       out)))
 
 (defn ^{:stratum 0} remote-tip
   "{:sha s}, the commit `branch` names on origin, the remote the fix is
-   pushed to; or {:error message} when origin cannot be asked or has no
-   such branch."
+   pushed to, asked with hooks, fsmonitor and ext:: off as the push is
+   (`git-dir/hooks-disabled-args`); or {:error message} when origin
+   cannot be asked or has no such branch."
   [worktree-path branch]
-  (let [{:keys [success? sha error]} (release/remote-branch-sha! worktree-path branch nil)]
+  (let [{:keys [success? sha error]} (release/remote-branch-sha! worktree-path branch nil
+                                                                 git-dir/hooks-disabled-args)]
     (cond
       (not success?) {:error (str error)}
       sha            {:sha sha}
@@ -157,10 +161,9 @@
 (defn ^{:stratum 2} unpushable-commits
   "Nil when commit `sha` is one commit whose only parent is `base`, so a
    push of it carries nothing but `sha` on top of `base`. The parents are
-   read from the commit object (`git cat-file commit`, with replace refs
-   off as in every `git-out` call), which neither `.git/info/grafts` nor
-   the commit-graph file changes. Otherwise the commits from `base` to
-   `sha`, oldest first, or [sha] when git lists none."
+   read from the commit object (`git cat-file commit`), with objects
+   pinned as in every `git-out` call. Otherwise the commits from `base`
+   to `sha`, oldest first, or [sha] when git lists none."
   [worktree-path git-env base sha]
   (let [header  (some->> (git-out worktree-path git-env "cat-file" "commit" sha)
                          str/split-lines

@@ -49,9 +49,10 @@
    Every git command here but the one that finds the git dir
    (`index-paths`, which reads no object and runs no hook) runs with the
    hooks directory turned off (`git-dir/hooks-disabled-args`; `git add`
-   can run post-index-change); staging uses literal pathspecs, so a name with
-   glob characters stages only itself. The commit steps return dag
-   results."
+   can run post-index-change) and with objects pinned as the push reads them
+   (`release/pinned-object-args`), so HEAD's tree is the one the push
+   sends; staging uses literal pathspecs, so a name with glob
+   characters stages only itself. The commit steps return dag results."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -72,12 +73,17 @@
   [^Throwable t]
   (or (ex-message t) (str t)))
 
+(def ^{:stratum 0} fix-git-args
+  "Global git options for every call here: objects pinned as the push
+   reads them, then the fix path's hooks-disabled options."
+  (into release/pinned-object-args git-dir/hooks-disabled-args))
+
 (defn ^{:stratum 0} git-env
   "`environment` (a map) without the variables that bind git to a
-   repository, with GIT_INDEX_FILE set to `index` when given, for one git
-   call."
+   repository, plus `release/pinned-object-env`, with GIT_INDEX_FILE set
+   to `index` when given, for one git call."
   [environment index]
-  (cond-> (release/without-repository-env environment)
+  (cond-> (merge (release/without-repository-env environment) release/pinned-object-env)
     index (assoc "GIT_INDEX_FILE" (str index))))
 
 (defn ^{:stratum 0} discard-index!
@@ -124,23 +130,23 @@
          :lock  (str (io/file git-dir "index.lock"))}))))
 
 (defn ^{:stratum 1} git-exit
-  "Exit code of `git <hooks-disabled-args> <args>` in `worktree-path`,
-   with GIT_INDEX_FILE set to `index`."
+  "Exit code of `git <fix-git-args> <args>` in `worktree-path`, with
+   GIT_INDEX_FILE set to `index`."
   [worktree-path environment index args]
   (:exit (apply process/shell
                 {:dir (str worktree-path) :continue true :out :string :err :string
                  :env (git-env environment index)}
-                "git" (concat git-dir/hooks-disabled-args args))))
+                "git" (concat fix-git-args args))))
 
 (defn ^{:stratum 1} git-result
-  "`git <hooks-disabled-args> <args>` in `worktree-path`, with
-   GIT_INDEX_FILE set to `index` when given: dag/ok of its trimmed
-   stdout, or dag/err :git-failed with its trimmed stderr, redacted."
+  "`git <fix-git-args> <args>` in `worktree-path`, with GIT_INDEX_FILE
+   set to `index` when given: dag/ok of its trimmed stdout, or dag/err
+   :git-failed with its trimmed stderr, redacted."
   [worktree-path environment index & args]
   (let [r (apply process/shell
                  {:dir (str worktree-path) :continue true :out :string :err :string
                   :env (git-env environment index)}
-                 "git" (concat git-dir/hooks-disabled-args args))]
+                 "git" (concat fix-git-args args))]
     (if (zero? (:exit r))
       (dag/ok (str/trim (str (:out r))))
       (dag/err :git-failed (redaction/redact (str/trim (str (:err r))))))))
@@ -156,7 +162,7 @@
         r    (apply process/shell
                     {:dir (str worktree-path) :continue true :out :string :err :string
                      :env (git-env environment index)}
-                    "git" (concat git-dir/hooks-disabled-args ["--literal-pathspecs"] args))]
+                    "git" (concat fix-git-args ["--literal-pathspecs"] args))]
     (when-not (zero? (:exit r))
       (str path ": " (str/trim (str (:err r)))))))
 

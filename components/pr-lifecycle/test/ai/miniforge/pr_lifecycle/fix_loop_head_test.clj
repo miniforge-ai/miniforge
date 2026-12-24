@@ -634,12 +634,14 @@
     (let [dir (repo! {"README" "base\n"})
           remote (origin! dir)
           head (git! dir "rev-parse" "HEAD")
-          intrude #(run! (partial commit! dir) credential-commits)
+          intruders (atom nil)
+          intrude #(reset! intruders (mapv (partial commit! dir) credential-commits))
           graft #(write! dir ".git/info/grafts" (str (git! dir "rev-parse" "HEAD") " " head "\n"))
           hidden (before (after fix/commit-fix graft) intrude)]
       (try
         (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {#'fix/commit-fix hidden})]
           (is (= :fix-head-moved (:reason result)))
+          (is (= @intruders (take 2 (:commits result))) "the refusal names the commits the graft hides")
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 

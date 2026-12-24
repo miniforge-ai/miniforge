@@ -115,8 +115,10 @@
         (testing "a branch name starting with '-', which git would take, is refused"
           (is (not (:success? (git/push-commit! worktree fix "-x" nil nil))))
           (is (str/blank? (git! remote "for-each-ref" "refs/heads/-x"))))
-        (testing "a push that is not a fast-forward is rejected"
-          (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
+        (testing "a push that is not a fast-forward is rejected, with no graft hint in the error"
+          (let [rejected (git/push-commit! worktree init "fix/x" nil nil)]
+            (is (not (:success? rejected)))
+            (is (not (str/includes? (str (:error rejected)) "graft")))))
         (is (= fix (git! remote "rev-parse" "fix/x")))
         (testing "with push.followTags set, an annotated tag on the pushed history is not sent"
           (git! worktree "config" "push.followTags" "true")
