@@ -180,6 +180,23 @@
       (is (= {:tokens 5 :cost-usd 0.05M :usage-unavailable? true :cost-unavailable? true}
              (spend {:tokens 0 :cost-usd nil :usage-unavailable? true}))))))
 
+(deftest ^{:stratum 0} split-review-keeps-each-session-blocker-string-test
+  (testing "every split parsed: the merged review holds the blocker strings each session named"
+    (let [split (fn [review] {:parsed-content review :content "review" :tokens 1})
+          combined (r-combine/combine-normalized-review-results
+                    [(split {:review/decision :rejected :review/blocking-issues ["real blocker"]})
+                     (split {:review/decision :approved})])]
+      (is (= ["real blocker"] (get-in combined [:parsed-content :review/blocking-issues]))))))
+
+(deftest ^{:stratum 0} split-review-records-each-session-decision-test
+  (testing "every split parsed: the merged result holds each session's own decision"
+    (let [split (fn [review] {:parsed-content review :content "review" :tokens 1})
+          combined (r-combine/combine-normalized-review-results
+                    [(split {:review/decision :changes-requested})
+                     (split {})])]
+      (is (= :changes-requested (get-in combined [:parsed-content :review/decision])))
+      (is (= [:changes-requested nil] (:session-decisions combined))))))
+
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
   ;; the run's durable record is their in-session-order concatenation,
@@ -1101,6 +1118,35 @@
       (is (= :error (:status result)))
       (is (nil? (:output result)))
       (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
+
+(deftest ^{:stratum 2} test-reviewer-warnings-only-rejection-is-conditional-approval
+  (testing "given a rejection with warnings only → a conditional approval that keeps the warning, with no retry"
+    (let [warnings-only (pr-str {:review/decision :changes-requested
+                                 :review/issues [{:severity :warning
+                                                  :description "missing edge case"}]})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs [warnings-only])]
+      (is (= 1 llm-calls) "no enumeration retry")
+      (is (= :success (:status result)))
+      (is (= :conditionally-approved (get-in result [:output :review/decision])))
+      (is (empty? (get-in result [:output :review/blocking-issues])))
+      (is (= ["missing edge case"] (get-in result [:output :review/warnings]))))))
+
+(deftest ^{:stratum 2} test-reviewer-rejection-naming-a-blocker-string-stands
+  (testing "given a rejection with warnings that also names a blocker as a string → the rejection stands"
+    (let [string-blocker (pr-str {:review/decision :changes-requested
+                                  :review/issues [{:severity :warning
+                                                   :description "missing edge case"}]
+                                  :review/blocking-issues ["real blocker"]})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      [string-blocker string-blocker])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :changes-requested (get-in result [:output :review/decision]))))))
+
+(deftest ^{:stratum 2} test-reviewer-review-without-a-decision-is-not-approved
+  (testing "given two responses that give no decision → not a conditional approval"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs ["{}" "{}"])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :changes-requested (get-in result [:output :review/decision]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).

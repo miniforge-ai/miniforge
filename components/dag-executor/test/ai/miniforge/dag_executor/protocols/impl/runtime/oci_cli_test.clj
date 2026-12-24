@@ -953,6 +953,33 @@
       (is (= 1 (count (filter #{"--pids-limit"} args))))
       (is (= (str caller-pids-limit) (flag-value args "--pids-limit"))))))
 
+(deftest ^{:stratum 1} a-launch-attempt-labels-its-container-and-removes-only-that-test
+  (testing "given an attempt → its container carries the attempt label; without one → no label"
+    (is (= "ai.miniforge.launch-attempt=a-1"
+           (flag-value (capture-create-container-args (docker-descriptor) :attempt "a-1") "--label")))
+    (is (not-any? #{"--label"} (capture-create-container-args (docker-descriptor)))))
+  (let [calls (atom [])
+        removal (fn [responses]
+                  (reset! calls [])
+                  (with-redefs [oci-run/run-runtime-timed
+                                (fn [_timeout _descriptor & args]
+                                  (swap! calls conj (vec args))
+                                  (get responses (vec args) {:exit 0 :out "" :err ""}))]
+                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1") [:data :released?])))
+        listing ["ps" "-a" "-q" "--filter" "label=ai.miniforge.launch-attempt=a-1"]]
+    (testing "given the attempt's containers listed → each is removed by id, and released"
+      (is (true? (removal {listing {:exit 0 :out "id1\nid2\n" :err ""}})))
+      (is (= [listing ["rm" "-f" "id1"] ["rm" "-f" "id2"]] @calls)))
+    (testing "given none listed → released, and nothing removed"
+      (is (true? (removal {})))
+      (is (= [listing] @calls)))
+    (testing "given the list fails → not released, and nothing removed"
+      (is (false? (removal {listing {:exit 125 :out "" :err "no runtime"}})))
+      (is (= [listing] @calls)))
+    (testing "given a removal fails → not released"
+      (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
+                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
+
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
     (let [captured (atom nil)

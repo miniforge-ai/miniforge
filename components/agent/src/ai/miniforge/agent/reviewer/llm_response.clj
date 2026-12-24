@@ -40,7 +40,10 @@
      false `:rejected`.
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
-     the LLM once when a rejection lands without inline blockers"
+     the LLM once when a rejection lands without inline blockers
+   - `warnings-only-rejection?` — a rejection whose issues are all
+     warnings and nits is a conditional approval: only :blocking issues
+     block"
   (:require [ai.miniforge.agent.artifact-session :as artifact-session]
             [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
@@ -124,6 +127,27 @@
   (and (contains? issues/rejection-decisions llm-decision)
        (not (issues/review-has-blocking? llm-issues))
        (empty? gate-blocking)))
+
+(defn ^{:stratum 0} warnings-only-rejection?
+  "True when a review rejects although it grades every issue below
+   :blocking: LLM-DECISION is a rejection, LLM-ISSUES lists at least one
+   issue and none is :blocking, BLOCKING (the gates' blocking issues and
+   the review's :review/blocking-issues strings) is empty, and every
+   reviewer session gave a ReviewArtifact decision in DECISIONS. Only a
+   :blocking issue blocks, so such a review is a conditional approval; a
+   reviewer that wants a warning fixed grades it :blocking.
+
+   A rejection that lists no issue, or whose session gave no decision, is
+   not one: the enumeration retry asks for its blockers, and the
+   rejection stands if it names none."
+  [{:keys [llm-decision decisions llm-issues blocking]}]
+  (boolean
+   (and (contains? issues/rejection-decisions llm-decision)
+        (seq decisions)
+        (every? #(contains? issues/valid-decisions %) decisions)
+        (seq llm-issues)
+        (not (issues/review-has-blocking? llm-issues))
+        (empty? blocking))))
 
 (defn ^{:stratum 0} well-formed-recovery?
   "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
