@@ -117,6 +117,16 @@
   [[#"\^\{:stratum \d+\}[ \t]*" ""]
    [#"\^\{:stratum \d+ " "^{"]])
 
+(def ^{:stratum 0} ^:private source-tokens
+  "The tokens of Clojure source a stratum label can fall between: a string
+   or regex body, to its closing quote or, with none, the end of the text;
+   a line comment; a character literal; and a run of any other code, the
+   one kind that can hold metadata. A label holds no quote, backslash or
+   semicolon, so it is never split across two tokens. A string is matched
+   with possessive runs, not a repeated alternation, which the regex
+   engine would follow by recursion and overflow the stack on a long one."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"?|;[^\n]*|\\.?|[^\"\\;]+")
+
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
   [path]
@@ -259,14 +269,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} without-stratum-labels
-  "CONTENT with every stratum label removed (`stratum-labels`), wherever
-   the text occurs, strings and comments included, and each line kept at
-   its number, so that a form whose only change is its label reads as its
-   base copy. Nil for nil."
+  "CONTENT with every stratum label removed (`stratum-labels`) from its
+   code, and each line kept at its number, so that a form whose only change
+   is its label reads as its base copy. Strings, regex literals, comments
+   and character literals (`source-tokens`) keep their text: a label
+   written there is a value or a remark, and changing it is an edit. Nil
+   for nil."
   [content]
   (when content
-    (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
-            content stratum-labels)))
+    (apply str
+           (map (fn [token]
+                  (if (#{\" \; \\} (first token))
+                    token
+                    (reduce (fn [text [pattern replacement]] (str/replace text pattern replacement))
+                            token stratum-labels)))
+                (re-seq source-tokens content)))))
 
 (defn- ^{:stratum 1} unmatched-forms
   "FORMS the base cannot vouch for: every form whose :context and :text

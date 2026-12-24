@@ -133,6 +133,16 @@
       "a label first in a map with other keys")
   (is (= "{:stratum 2}" (edited-forms/without-stratum-labels "{:stratum 2}"))
       "a map that is not metadata keeps its :stratum")
+  (is (= "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"
+         (edited-forms/without-stratum-labels "(def m \"^{:stratum 0}\")\n(def r #\"^{:stratum 1}\") ; ^{:stratum 2}\n"))
+      "a label in a string, a regex literal or a comment is text, not metadata")
+  (is (= "(def q \\\") (defn z [] 3)"
+         (edited-forms/without-stratum-labels "(def q \\\") (defn ^{:stratum 1} z [] 3)"))
+      "a quote character literal opens no string")
+  (let [long-string (str "(def s \"" (str/join (repeat 20000 "a\\\"b")) "\")")]
+    (is (= (str long-string " (defn f [] 1)")
+           (edited-forms/without-stratum-labels (str long-string " (defn ^{:stratum 1} f [] 1)")))
+        "a long string is read without overflowing the stack"))
   (is (nil? (edited-forms/without-stratum-labels nil))))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -249,7 +249,12 @@
     (testing "a guard removed from a form as it is labelled: the call it guarded is edited"
       (let [base    (str base-content "\n(defn c\n  [x]\n  (when (ok? x)\n    (run! x)))\n")
             content (str base-content "\n(defn ^{:stratum 1} c\n  [x]\n  (run! x))\n")]
-        (is (not (:passed? (check (base-worktree base) {:content content} {:line 14 :current "(run! x))"}))))))))
+        (is (not (:passed? (check (base-worktree base) {:content content} {:line 14 :current "(run! x))"}))))))
+    (testing "a label written inside a string literal, changed: the literal's value is edited"
+      (let [base    (str base-content "\n(def message \"^{:stratum 0}\")\n")
+            content (str base-content "\n(def message \"^{:stratum 1}\")\n")]
+        (is (not (:passed? (check (base-worktree base) {:content content}
+                                  {:line 12 :current "(def message \"^{:stratum 1}\")"}))))))))
 
 (deftest ^{:stratum 2} a-finding-the-change-wrote-or-touched-blocks-test
   (testing "quoting the added line"

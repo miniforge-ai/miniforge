@@ -13,10 +13,12 @@ edits. A form the base holds with the same text is not edited, wherever the
 change moves it. A form whose stratum label changed did not match its base
 copy, so every judge finding inside it was in scope.
 
-The gate now compares forms with their stratum labels removed from both the
-changed file and its base. A form that only gained, lost or renumbered its
-label matches its base copy and is not edited, so a finding inside it is a
-warning. Any other change to the form keeps it edited.
+The gate now compares forms with their stratum labels removed from the code of
+both the changed file and its base. A form that only gained, lost or renumbered
+its label matches its base copy and is not edited, so a finding inside it is a
+warning. Any other change to the form keeps it edited, including a change to a
+label written inside a string, regex literal or comment: that text is a value or
+a remark, not metadata, so it is left as written.
 
 ## Motivation
 
@@ -40,7 +42,7 @@ keeps that case blocking, because removing the guard changes the form's text.
 
 | File | Change |
 |------|--------|
-| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. |
+| `components/gate/src/ai/miniforge/gate/edited_forms.clj` | `stratum-labels` patterns and `without-stratum-labels`, which removes a label alone (`^{:stratum 1}` and the space after it) and a label first in a map with other keys (`^{:stratum 1 :private true}`). Neither crosses a line, so line numbers stay put. `source-tokens` splits the source into strings and regex literals, line comments, character literals and other code, and labels are removed from the code alone. A string is matched with possessive runs, because a repeated alternation overflows the regex engine's stack on a long string. |
 | `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj` | `file-scope` computes the edited lines from the file and its base with labels removed. The placement text, touched lines and line count still come from the real file. Docstrings updated. |
 | `components/gate/test/ai/miniforge/gate/edited_forms_test.clj` | `without-stratum-labels-keeps-every-line-test`. |
 | `components/gate/test/ai/miniforge/gate/policy_pack_scope_test.clj` | `a-form-the-change-only-relabelled-is-not-edited-test`. |
@@ -55,14 +57,20 @@ keeps that case blocking, because removing the guard changes the form's text.
     or its header.
   - So does a label beside other metadata, renumbered as the form moves.
   - Blocking cases: a labelled and moved form whose body changed, a labelled
-    copy added while the original stays, and a guard removed from a form as it
-    is labelled.
-- The three warning cases fail with `scope.clj` from main. The two blocking
-  cases pass with either version.
+    copy added while the original stays, a guard removed from a form as it is
+    labelled, and a label written inside a string literal that the change
+    renumbered.
+- The three warning cases fail with `scope.clj` from main, and the blocking
+  cases pass with it.
 - `without-stratum-labels-keeps-every-line-test` checks both label shapes, a
-  `{:stratum 2}` map that is not metadata, and nil.
+  `{:stratum 2}` map that is not metadata, a label kept inside a string, a
+  regex literal and a comment, a label removed after a `\"` character
+  literal, a 20,000-escape string read without a stack overflow, and nil.
+- The string-literal blocking case and the strings-and-comments assertion fail
+  with this PR's first `edited_forms.clj`, which replaced labels across the
+  whole file.
 - `policy-pack-scope-test`, `edited-forms-test`, `policy-pack.placement-test`
-  and `git-change-test` pass: 71 tests, 204 assertions.
+  and `git-change-test` pass: 71 tests, 208 assertions.
 
 ## Deployment Plan
 
