@@ -52,8 +52,7 @@ Until provisioning finished, though, the run held its run-owner lock
 past its deadline. N11 §2.2 requires the capsule to enforce the task's
 timeout. The worktree is provisioned as part of acquiring that capsule.
 
-The coordinator split this from PR #3328 so that PR stays within its
-budget. This is the lower stratum, the dag-executor, and it stands
+This was split from PR #3328 so that PR stays within its budget. This is the lower stratum, the dag-executor, and it stands
 alone. PR #3328 already passes `:deadline-ms` for governed runs.
 
 ## Changes in Detail
@@ -73,6 +72,46 @@ the outer one was held, so removing it changes nothing.
 
 `deadline.clj` is a separate namespace so that `provision.clj` stays
 within three layers. With the helpers inside it, it had five.
+
+### Known limits
+
+A `git worktree add` still running at the deadline is killed: the
+process runner kills its process tree with SIGKILL, children first,
+then git itself, without waiting. What that leaves depends on whether
+git cleans up after its killed child before the kill reaches it. These
+cases were run against this branch's code, in a temporary repository
+with git 2.54.0. The checkout was made slow with a smudge filter that
+sleeps 6 s, and each deadline was 1.5 s ahead.
+
+1. The kill alone (`add-git` called on its own). The add exited 124.
+   Only the new branch was left: git had removed the new worktree's
+   directory and its `.git/worktrees/<name>` entry itself. The next
+   `create-worktree` with the same name, without a deadline, succeeded.
+2. The kill inside `create-worktree`. It returned `:timeout` after
+   1.6 s. The cleanup that follows a failed add (`rm -rf`,
+   `worktree prune`, `branch -D`, all unbounded) then deleted the
+   branch, and nothing was left. The next `create-worktree` with the
+   same name succeeded.
+3. Git killed before it cleans up. This was produced by killing only
+   the `git worktree add` process, so its checkout child ran to its
+   end. Left behind: the worktree directory, the branch, and the
+   `.git/worktrees/<name>` entry with git's `locked` file. The next
+   `create-worktree` with the same name is not recovered: after its
+   cleanup the entry and the branch were still there, and its last add,
+   the detached one, failed with git's "is a missing but locked
+   worktree". The result is `:worktree-create-failed`, and the entry
+   stays until someone runs `git worktree unlock` and
+   `git worktree prune`. The process runner kills the children first,
+   and in cases 1 and 2 git cleaned up before the kill reached it. Case
+   3 needs the kill to reach git first. The cleanup does not unlock the
+   entry, and this PR does not change that.
+4. A stale `refs/heads/<name>.lock`, made by hand, not by a kill. The
+   next `create-worktree` succeeded, but on the detached-HEAD fallback,
+   with no branch made, and the lock file stayed.
+
+A task's worktree name is `task-` and the first 8 characters of its
+task id, so a later attempt of the same task reuses the name. No
+`index.lock` was left in any of these cases.
 
 ## Testing Plan
 
