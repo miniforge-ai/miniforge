@@ -116,9 +116,22 @@ The integration tests took 371 to 586 ms.
 
 ## Deployment Plan
 
-None. A run that names its branch is unchanged. A governed run that
-names none, and whose repository the workflow could not resolve a
-default for, now clones the remote's default rather than "main".
+A run that names its branch is unchanged. A governed run that names
+none now clones the remote's default rather than "main".
+
+Merge order:
+
+1. PR #3361 merges first. With this PR's nil branch it fails closed
+   (`:merge-parent-invalid`), so nothing merges at the wrong base in
+   between.
+2. This PR then merges main and, in `bootstrap-workspace!`, passes
+   `merge-parents!` the branch the clone read back, the `:base-branch`
+   the result reports, in place of #3361's `(assoc env-config :branch
+   branch)`. That commit adds tests of a no-branch run with two parents:
+   the merge runs when the first parent is the remote's default, and the
+   refusal names the default branch when it is another.
+3. `fix/run-default-branch` merges after this PR: it takes a governed
+   run's branch from the `:base-branch` this PR reports.
 
 ## Related Issues/PRs
 
