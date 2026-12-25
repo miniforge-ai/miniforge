@@ -34,17 +34,22 @@ same name from another acquisition stays.
          most 30 s for the ready line on the sidecar's stdout.
 
       It returns the record `release!` takes, with the networks the capsule joins after its `run`. On a failure it
-      releases that record and returns the failure.
+      releases that record and returns the failure; a release that fails too goes under the failure's
+      `:cleanup` and into its message. On a throw, an interrupt included, it releases the record through
+      `resource-cleanup`'s `after-failure!` and the throw propagates. Both releases run with a pending interrupt
+      cleared, then restored: an interrupted runtime command returns a failure and leaves the flag set, and with
+      it set every later command would end at once.
    2. `stage-program!`: a new directory holding the listed classpath files under `src/` and the gateway's
       configuration as `config.edn`, mode 755 for directories and 644 for files, since the sidecar's user reads it
-      and nothing in it is secret. A file missing from the classpath is `:egress/gateway-program-missing`, with
-      nothing left behind.
+      and nothing in it is secret. A file missing from the classpath is `:egress/gateway-program-missing`, before
+      any directory exists. A throw while the directory is filled removes it and propagates.
    3. `release!`: reads the evidence lines from the sidecar's stdout, then removes the sidecar, found by its name
       and the ownership label together, and each network through `network/remove-network!`. Then it deletes the
       program directory. Every step runs even when one before it fails. A network still in use fails with
       `:egress/network-in-use`.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
-      argv holds no secret, so neither does the stderr.
+      argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
+      sidecar stopped; its output is not put in the message, which must hold no part of the credential.
 2. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network.
@@ -59,12 +64,18 @@ same name from another acquisition stays.
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
    3. A failed network create, `run` or delivery, and a gateway that never reports ready, each leave no sidecar
-      and no network.
-   4. A refused image, or a token the gate finds in the argv, runs no runtime command.
-   5. A record with another ownership id removes nothing. A network that cannot be removed fails release, and
+      and no network. A sidecar that stops fails after one state check.
+   4. An interrupt while `start!` waits for ready, and a step that throws, leave no sidecar, network or
+      directory, and the throw propagates, the interrupt flag with it. A `run` an interrupt ended (exit 130, the
+      flag left set, as the real helpers do) is still removed, since the fake ends every command while the flag
+      is set, and the flag is set again afterwards. A removal that fails after a failed start is reported under
+      `:cleanup` and in the message. A throw while the program directory is filled removes it.
+   5. A refused image, or a token the gate finds in the argv, runs no runtime command.
+   6. A record with another ownership id removes nothing. A network that cannot be removed fails release, and
       the sidecar and the directory still go.
-2. `network-test`: the options follow the keys, in order. 14 tests, 126 assertions with `gateway-sidecar-test`,
-   on the JVM.
+2. `network-test`: the options follow the keys, in order. 18 tests, 152 assertions with `gateway-sidecar-test`,
+   on the JVM. These mutants each failed the tests: no rollback on a throw, the rollback run with the flag set,
+   the rollback's failure dropped, no stop check, and no removal on a throw while staging.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
