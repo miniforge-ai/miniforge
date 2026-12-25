@@ -542,6 +542,25 @@
                :error {:message "x" :data {:code :curator/no-files-written}}
                :metrics {:duration-ms 0}})))))
 
+(deftest ^{:stratum 1} test-a-dag-task-s-files-are-the-files-loaded
+  (let [files (:files-in-scope dag-task-input)
+        scope ["docs/architecture/"]]
+    (testing "given a DAG task's input → its files"
+      (is (= files (impl-context/resolve-files-in-scope dag-task-input))))
+    (testing "given a spec run's reference files under :context as well →
+              those, as before"
+      (is (= ["README.md"] (impl-context/resolve-files-in-scope
+                            (assoc dag-task-input :context {:files-in-scope ["README.md"]})))))
+    (testing "given the task's files and an intent scope → the task's files"
+      (is (= files (impl-context/resolve-files-in-scope
+                    (assoc dag-task-input :intent {:scope scope})))))
+    (testing "given no task files, empty ones or a hand-written plan's scalar,
+              with an intent scope → the intent scope"
+      (doseq [task-files [nil [] :all "src/a.clj"]]
+        (is (= scope (impl-context/resolve-files-in-scope
+                      {:files-in-scope task-files :intent {:scope scope}}))
+            (pr-str task-files))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Interceptor Enter Tests
