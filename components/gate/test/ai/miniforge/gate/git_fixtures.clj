@@ -88,10 +88,11 @@
   "A local-run context: a worktree path, no executor."
   {:execution/worktree-path "/w"})
 
-(def ^{:stratum 0} git-failed
-  "`subprocess/run-bounded`'s result for a git that ran and exited 128, as
-   one outside a repository does."
-  {:outcome :exited :exit 128 :out "" :err ""})
+(defn ^{:stratum 0} exited
+  "`subprocess/run-bounded`'s result for a command that exited EXIT
+   printing OUT."
+  [exit out]
+  {:outcome :exited :exit exit :out out :err ""})
 
 (defn ^{:stratum 0} ended
   "`subprocess/run-bounded`'s result for a call that ended with OUTCOME
@@ -115,6 +116,11 @@
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} git-failed
+  "`subprocess/run-bounded`'s result for a git that ran and exited 128, as
+   one outside a repository does."
+  (exited 128 ""))
 
 (defn ^{:stratum 1} on-thread
   "[result flag] of (f) on another thread, its interrupt flag set first

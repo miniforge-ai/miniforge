@@ -20,7 +20,7 @@
    `subprocess/run-bounded` stubbed: a git read that ends without exiting
    denies with an error marked :check/unfinished, where a git that exits
    nonzero still gives the gate's skip."
-  (:require [ai.miniforge.gate.git-fixtures :refer [ended git-failed host-ctx]]
+  (:require [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx]]
             [ai.miniforge.gate.lint]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check]
@@ -37,7 +37,7 @@
   (fn [argv _opts]
     (if (some #{arg} argv)
       (ended :timed-out)
-      {:outcome :exited :exit 0 :out out :err ""})))
+      (exited 0 out))))
 
 (defn- ^{:stratum 0} unfinished-errors
   "[type marked?] for each error of RESULT when it denies, where marked?

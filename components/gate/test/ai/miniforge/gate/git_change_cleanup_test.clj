@@ -8,7 +8,7 @@
    verdict, and any ending but exit 0 is logged."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [ended host-ctx]]
+            [ai.miniforge.gate.git-fixtures :refer [ended exited host-ctx]]
             [ai.miniforge.gate.lint.base :as base]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.logging.interface :as log]
@@ -43,7 +43,7 @@
     (swap! seen conj [argv opts])
     (if (= "rm" (first argv))
       removal
-      {:outcome :exited :exit 0 :out dir :err ""})))
+      (exited 0 dir))))
 
 (defn- ^{:stratum 0} exporting-check
   "A gate check that uses the base export, then gives RESULT."
@@ -70,12 +70,12 @@
 
 (deftest ^{:stratum 2} test-a-cleanup-that-does-not-succeed-leaves-the-verdict
   (testing "given a check with findings whose export removal times out, exits nonzero or cannot start → the check's own result, and one cleanup-failed entry"
-    (doseq [removal [(ended :timed-out) {:outcome :exited :exit 1 :out "" :err "busy"} {:outcome :not-started}]]
+    (doseq [removal [(ended :timed-out) (exited 1 "") {:outcome :not-started}]]
       (let [[result entries] (checked-with-removal removal)]
         (is (= findings result) (pr-str removal))
         (is (= [:gate/cleanup-failed] (mapv :log/event entries)) (pr-str removal)))))
   (testing "given a removal that exits 0 → the check's own result, and nothing logged"
-    (let [[result entries] (checked-with-removal {:outcome :exited :exit 0 :out "" :err ""})]
+    (let [[result entries] (checked-with-removal (exited 0 ""))]
       (is (= findings result))
       (is (empty? entries)))))
 

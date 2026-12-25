@@ -26,7 +26,7 @@
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [ended git-failed host-ctx on-thread]]
+            [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx on-thread]]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.subprocess.interface :as subprocess]
@@ -39,9 +39,13 @@
   "A deadline no default has, so the tests see where it came from."
   4321)
 
-(def ^{:stratum 0} ^:private exited
+(def ^{:stratum 0} ^:private printed-host
   "A host result for a command that exited 0 printing \"host\"."
-  {:outcome :exited :exit 0 :out "host" :err ""})
+  (exited 0 "host"))
+
+(def ^{:stratum 0} ^:private printed-capsule
+  "A capsule result for a command that exited 0 printing \"capsule\"."
+  {:ok? true :data {:exit-code 0 :stdout "capsule"}})
 
 (defn- ^{:stratum 0} recording
   "A stand-in for `subprocess/run-bounded` that records [argv opts] in SEEN
@@ -106,9 +110,9 @@
   (testing "given a host call and a capsule call → each gets the configured deadline and its own options"
     (let [seen (atom [])]
       (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (recording seen exited)]
+                    subprocess/run-bounded (recording seen printed-host)]
         (is (= "host" (git-change/run (assoc host-ctx :execution/git-env {"A" "1"}) ["git" "status"])))
-        (is (= "capsule" (git-change/run (capsule seen {:ok? true :data {:exit-code 0 :stdout "capsule"}})
+        (is (= "capsule" (git-change/run (capsule seen printed-capsule)
                                          ["git" "status"]))))
       (is (= [[["git" "status"] {:timeout-ms configured-ms :dir "/w" :env {"A" "1"}}]
               {:timeout-ms configured-ms :workdir "/workspace"}]
@@ -127,7 +131,7 @@
 (deftest ^{:stratum 1} test-an-interrupted-thread-starts-nothing
   (testing "given an interrupted thread → nil, the flag still set, and nothing started"
     (let [seen (atom [])]
-      (with-redefs [subprocess/run-bounded (recording seen exited)]
+      (with-redefs [subprocess/run-bounded (recording seen printed-host)]
         (is (= [nil true] (on-thread true #(git-change/run host-ctx ["git" "status"]))))
         (is (= [nil true] (on-thread true #(git-change/run (capsule seen {:ok? true :data {:exit-code 0}})
                                                            ["git" "status"])))))
@@ -141,17 +145,17 @@
   (testing "given a git call of the stale-references gate, its context naming a checkout and an executor →
             git-change/run runs it on the host, in this process's directory"
     (let [seen (atom [])
-          ctx  (assoc (capsule (atom []) {:ok? true :data {:exit-code 0 :stdout "capsule"}})
+          ctx  (assoc (capsule (atom []) printed-capsule)
                       :execution/worktree-path "/elsewhere")]
       (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (recording seen exited)]
+                    subprocess/run-bounded (recording seen printed-host)]
         (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
 
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
     (testing "given every call exited, even nonzero, or could not start → the check's own result"
-      (doseq [result [exited git-failed {:outcome :not-started}]]
+      (doseq [result [printed-host git-failed {:outcome :not-started}]]
         (with-redefs [subprocess/run-bounded (constantly result)]
           (is (= {:passed? true} (closed {} host-ctx)) (pr-str result)))))
     (testing "given a host call ended by the deadline, the capture limit or an interrupt → denied, marked unfinished"
@@ -175,7 +179,7 @@
           (is (denied-unfinished? denial) (pr-str result))
           (is (true? flag)))))
     (testing "given an interrupted thread, or an executor's InterruptedException → denied, the flag still set"
-      (with-redefs [subprocess/run-bounded (constantly exited)]
+      (with-redefs [subprocess/run-bounded (constantly printed-host)]
         (let [[result flag] (on-thread true #(closed {} host-ctx))]
           (is (denied-unfinished? result))
           (is (true? flag))))

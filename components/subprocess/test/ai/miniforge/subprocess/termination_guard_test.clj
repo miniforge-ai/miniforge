@@ -164,7 +164,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-signalable-refuses-init-and-this-process
+(deftest ^{:stratum 1} test-init-and-this-process-are-never-signalable
   (testing "given pid 1, read as this process's oldest ancestor, or this JVM's own pid → not signalable"
     (is (false? (pid-guard/signalable? (oldest-ancestor-pid))))
     (is (false? (pid-guard/signalable? (.pid (ProcessHandle/current)))))))
