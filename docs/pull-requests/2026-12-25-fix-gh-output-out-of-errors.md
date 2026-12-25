@@ -30,7 +30,7 @@ error's code and message.
    location reads `[Source: REDACTED ...]`. The message still quotes the
    token the parser refused. For `[[{"body": X}]]` it begins
    `Unrecognized token 'X'`, so the message can carry review text too.
-3. The same parser message was the whole message of five `:json-parse-error`
+3. The same parser message was the whole message of six `:json-parse-error`
    errors, two of which reach a log, and of the lookup error of
    `pr-poller/poll-prs`, which #3341 added on main.
 
@@ -66,7 +66,11 @@ error's code and message.
    6. `pr-poller/poll-open-prs`, a `:json-parse-error` with the parser's
       message. It reaches `monitor-loop`'s `:loop/poll-prs-failed` warn,
       which logs the error whole, and the stderr line of
-      `mf pr review-monitor`, which prints the code and message.
+      `mf pr review-monitor`, which prints the code and message. The same
+      catch took a PR list that is JSON but whose items are not PRs, and
+      reported that as a parse failure. The list is now parsed whole, and
+      such a list carries `:poller/unusable-pr-list` and `{:bytes}`, coded
+      `:gh-output-unparseable`, as site 7 tells the two apart.
    7. `pr-poller/poll-prs`, from #3341 on main, merged into this branch: a
       PR lookup whose reply could not be read gave `:gh-output-unparseable`
       with the thrown exception's message and `{:pr-number}`. It has no
@@ -85,6 +89,10 @@ error's code and message.
          through resource-cleanup's `fatal-cause` and `propagate!`, which
          sets the interrupt flag again, so pr-lifecycle now depends on
          resource-cleanup.
+      4. A reply whose state is none of OPEN, CLOSED and MERGED quoted the
+         state in `:poller/unknown-pr-state`. The message now names only
+         the PR, and the data is `{:pr-number :bytes :found}`, with the
+         state's JSON type as `:found`.
    8. `github/graphql-query`, `github/reply-to-comment`,
       `github/post-review!` and
       `github-review-threads/parse-review-comment-root-id`, a
@@ -92,13 +100,20 @@ error's code and message.
       `reply-to-comment`'s error reaches `github-conversation`'s
       `:github/reply-failed` warn, which logs it whole. I did not trace
       every caller of the other three.
-   9. Sites 6 and 8 keep the `:json-parse-error` code and now carry the
+   9. `review-scheduler/existing-review-shas`, review pages that are not
+      JSON, a `:json-parse-error` with the parser's message (found in
+      review). Its one caller, `mf pr review-monitor`, treats any error as
+      no prior reviews and does not log it. It now carries the catalog
+      message and `{:bytes :line :column}`. JSON that cannot be read as a
+      review list (a number or a boolean) carries
+      `:review/unusable-review-list` and `{:bytes}`.
+   10. Sites 6, 8 and 9 keep the `:json-parse-error` code and now carry the
       catalog message and `{:bytes :line :column}`.
-   10. Left as they are: `merge/check-review-status` and
+   11. Left as they are: `merge/check-review-status` and
       `merge/check-branch-status` return `:raw output` in ok results.
       `merge-orchestration` reads the branch status's `:raw` to resolve
       conflicts, and neither result is logged.
-   11. `ci-checks/get-pr-status` also returns `{:raw output}` in an ok
+   12. `ci-checks/get-pr-status` also returns `{:raw output}` in an ok
       result. It has no caller outside its tests, so under no-dead-code
       (008) it should go. Its removal is a separate PR after this one.
 3. Logs. `pr-poller`'s `:poller/fetch-failed`, `ci-monitor`'s
@@ -146,13 +161,20 @@ error's code and message.
       `:gh-output-unparseable` with
       `{:pr-number 7 :bytes 34 :line 1 :column 12}`, and one whose JSON
       holds the marker as a title but is not a PR gives
-      `:poller/unusable-pr-reply` with `{:pr-number 7 :bytes}`. None of the
-      five errors contains the marker.
+      `:poller/unusable-pr-reply` with `{:pr-number 7 :bytes}`. Review
+      pages the parser refuses give `:json-parse-error` with
+      `{:bytes 34 :line 1 :column 12}` from `existing-review-shas`. None of
+      the six errors contains the marker.
    2. JSON of the wrong shape names where and what: a page that is an
       object (`{:page 1 :found "object"}`), a page item that is a string
       (`{:page 0 :item 0 :found "string"}`), reviews that are a string
       (`{:reviews "string"}`), and checks that are an object
-      (`{:found "object"}`). None of the errors contains the marker.
+      (`{:found "object"}`). A PR list whose one item holds the marker as
+      a title gives `:poller/unusable-pr-list` with `{:bytes}`. A PR
+      lookup whose state is the marker gives the catalog's unknown-state
+      message and `{:pr-number 7 :bytes :found "string"}`. Review output
+      `7` gives `:review/unusable-review-list` with `{:bytes 1}`. None of
+      the errors contains the marker.
    3. A poll whose comments the parser refuses writes one
       `:poller/fetch-failed` warn holding only `{:code :message}`. No
       captured log entry contains the marker.
@@ -165,14 +187,16 @@ error's code and message.
 2. `ci_monitor_test`'s unparseable-output test now expects
    `{:bytes 25 :line 1 :column 1}`. `pr_poller_test`'s poll-prs test, from
    #3341, now checks that an unreadable reply's data names PR 2 and holds
-   nothing but the PR number, the byte count and the position.
-3. Run through the shared JVM lock: the new namespace and 11 neighbours
-   (pr-reviews, review-poll, review-monitor, ci-monitor, ci-checks-gh,
-   pr-poller, monitor-state-persistence, fetch-actionable-comments-result,
-   responder, merge, and the CLI's pr-policy-respond), on this branch
-   with main merged. 170 tests, 553 assertions, 0 failures.
-   The new tests take under 1 ms each.
-4. Mutants, each written to disk, run, and restored. All 16 were killed:
+   nothing but the PR number, the byte count, the position and the type
+   found.
+3. Run through the shared JVM lock: the new namespace and 13 neighbours
+   (review-scheduler, responder-fix-diff, pr-reviews, review-poll,
+   review-monitor, ci-monitor, ci-checks-gh, pr-poller,
+   monitor-state-persistence, fetch-actionable-comments-result, responder,
+   merge, and the CLI's pr-policy-respond), on this branch with main
+   merged. 183 tests, 613 assertions, 0 failures. The new
+   tests take under 3 ms each.
+4. Mutants, each written to disk, run, and restored. All 21 were killed:
    1. `:raw output` and the parser's message put back in pr-reviews'
       parse failure.
    2. The parser's message alone put back there.
@@ -190,11 +214,17 @@ error's code and message.
    14. `poll-prs` throwing an interrupt without setting the flag again.
    15. A reply that is not a PR described as one that is not JSON.
    16. The lazy parse put back in `poll-prs`.
+   17. A PR list that is not of PRs described as one that is not JSON.
+   18. The unknown state's text put in its data.
+   19. The unknown state's type dropped.
+   20. The parser's message put back in `existing-review-shas`.
+   21. A review list that is not a list described as one that is not
+       JSON.
 5. After the mutants were restored, the same run had 0 failures.
 6. The runner replaced `babashka.process` `sh`, `shell` and `process`
    with a stand-in that answers any `gh` call with exit 1 and records it.
    The tests made 0 such calls.
-7. clj-kondo: 0 errors and 0 warnings on the 11 changed Clojure files.
+7. clj-kondo: 0 errors and 0 warnings on the 12 changed Clojure files.
    stratum-lint passes on them.
 
 ## Deployment Plan
@@ -209,14 +239,16 @@ an error.
    poller's log.
 2. #3360 (merged) and the fetch-pr-diff fix touch the same component but
    none of these files.
-3. A separate PR removes `ci-checks/get-pr-status` (item 11 above).
+3. A separate PR removes `ci-checks/get-pr-status` (item 12 above).
 4. #3341 added `pr-poller/poll-prs` (site 7) on main; main is merged into
    this branch.
 
 ## Checklist
 
-1. No error built from gh output carries the output.
-2. No parse error carries the JSON parser's message.
+1. No error built from what gh printed on stdout carries it, its PR
+   state included. A failed command's stderr stays its message (Changes
+   in Detail, item 4).
+2. No parse error of gh output carries the JSON parser's message.
 3. The three monitors log an error's code and message only.
 4. A marker in malformed output appears in neither the error nor the log.
 5. New Clojure files carry the Apache 2.0 header.

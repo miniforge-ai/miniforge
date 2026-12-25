@@ -99,7 +99,8 @@
           (let [result (poll {"1" (gh-pr 1 "OPEN") "2" pr} #{1 2})]
             (is (dag/err? result))
             (is (= 2 (get-in result [:error :data :pr-number])))
-            (is (empty? (dissoc (get-in result [:error :data]) :pr-number :bytes :line :column)))))))))
+            (is (empty? (dissoc (get-in result [:error :data])
+                                :pr-number :bytes :line :column :found)))))))))
 
 (deftest ^{:stratum 1} test-a-poll-reads-both-comment-lists-or-fails
   (let [watermarks (sut/empty-watermarks "acme/app")

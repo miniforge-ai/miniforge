@@ -27,11 +27,19 @@
 
   ;; pr-poller — gh's reply for a PR names no state, or one GitHub does not have
   :poller/unknown-pr-state
-  "gh reported state {state} for PR #{pr-number}; expected OPEN, CLOSED or MERGED"
+  "gh's reply for PR #{pr-number} has a state that is not OPEN, CLOSED or MERGED"
 
   ;; pr-poller — gh's reply for a PR is empty, or JSON without the fields a PR has
   :poller/unusable-pr-reply
   "gh's reply for PR #{pr-number} does not describe a PR"
+
+  ;; pr-poller — gh's PR list is JSON, but not a list of PRs
+  :poller/unusable-pr-list
+  "gh's PR list is not a list of PRs"
+
+  ;; review-scheduler — gh's review list is JSON, but not a list
+  :review/unusable-review-list
+  "gh's review list is not a list of reviews"
 
   ;; pr-poller — new comments found on a PR during a monitor poll
   :poller/new-comments

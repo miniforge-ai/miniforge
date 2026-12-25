@@ -29,6 +29,7 @@
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.review-monitor :as review-monitor]
+   [ai.miniforge.pr-lifecycle.review-scheduler :as review-scheduler]
    [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -99,6 +100,12 @@
         (is (= :json-parse-error (get-in result [:error :code])))
         (is (= (count not-json) (get-in result [:error :data :bytes])))
         (is (not (mentions-marker? result))))))
+  (testing "given a review list the parser refuses → a :json-parse-error naming size and position, without the text"
+    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
+      (let [result (review-scheduler/existing-review-shas "/wt" 7)]
+        (is (= :json-parse-error (get-in result [:error :code])))
+        (is (= {:bytes (count not-json) :line 1 :column 12} (get-in result [:error :data])))
+        (is (not (mentions-marker? result))))))
   (testing "given a PR lookup the parser refuses → an error naming the PR, size and position, without the text"
     (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
       (let [result (poller/poll-prs "/wt" [7])]
@@ -131,6 +138,30 @@
       (let [result (pr-reviews/fetch-pr-reviews "/wt" 7)]
         (is (= {:reviews "string"} (dissoc (get-in result [:error :data]) :bytes)))
         (is (not (mentions-marker? result))))))
+  (testing "given a PR list whose JSON is not of PRs → an error naming its size, without the text"
+    (let [listed (str "[{\"title\": \"" marker "\"}]")]
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out listed :err ""})]
+        (let [result (poller/poll-open-prs "/wt" "me")]
+          (is (= :gh-output-unparseable (get-in result [:error :code])))
+          (is (= (messages/system-t :poller/unusable-pr-list) (get-in result [:error :message])))
+          (is (= {:bytes (count listed)} (get-in result [:error :data])))
+          (is (not (mentions-marker? result)))))))
+  (testing "given a PR lookup whose state is none GitHub has → the state's type, without its text"
+    (let [reply (json/generate-string {:number 7 :url "https://github.com/acme/app/pull/7"
+                                       :title "T" :headRefName "b" :headRefOid "abc123"
+                                       :updatedAt "2026-12-01T00:00:00Z" :state marker})]
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out reply :err ""})]
+        (let [result (poller/poll-prs "/wt" [7])]
+          (is (= (messages/system-t :poller/unknown-pr-state {:pr-number 7})
+                 (get-in result [:error :message])))
+          (is (= {:pr-number 7 :bytes (count reply) :found "string"} (get-in result [:error :data])))
+          (is (not (mentions-marker? result)))))))
+  (testing "given review output that is JSON but not a list → an error naming its size"
+    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out "7" :err ""})]
+      (let [result (review-scheduler/existing-review-shas "/wt" 7)]
+        (is (= :gh-output-unparseable (get-in result [:error :code])))
+        (is (= (messages/system-t :review/unusable-review-list) (get-in result [:error :message])))
+        (is (= {:bytes 1} (get-in result [:error :data]))))))
   (testing "given checks output that is not an array → the type found"
     (let [result (ci-checks/parse-checks-json (str "{\"name\": \"" marker "\"}"))]
       (is (= {:found "object"} (dissoc (get-in result [:error :data]) :bytes)))

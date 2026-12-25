@@ -28,12 +28,15 @@
    Layer 2: review-needs predicate"
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import (java.io IOException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -89,7 +92,10 @@
 
    Uses `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`
    so the calling worktree's git remote provides the {owner}/{repo}
-   resolution."
+   resolution. Output that is not JSON gives a :json-parse-error with its
+   size and the parser's position, and JSON that cannot be read as a
+   review list gives :gh-output-unparseable with its size. Neither quotes
+   the output."
   [worktree-path pr-number]
   (let [endpoint (str "repos/{owner}/{repo}/pulls/" pr-number "/reviews")
         result   (run-gh ["gh" "api" endpoint "--paginate"] worktree-path)]
@@ -100,7 +106,7 @@
               ;; concat by replacing "][" with ",".
               joined (-> raw (str/replace #"\]\s*\[" ","))
               items  (if (str/blank? joined) []
-                       (json/parse-string joined true))
+                       (json/parse-string-strict joined true))
               shas   (into #{}
                            (comp
                             (filter (fn [r]
@@ -110,7 +116,10 @@
                            items)]
           (dag/ok shas))
         (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+          (if (instance? IOException e)
+            (gh-output/parse-failure (:output (:data result)) e :json-parse-error)
+            (gh-output/unreadable (:output (:data result))
+                                  (msg/system-t :review/unusable-review-list) {}))))
       result)))
 
 (defn ^{:stratum 1} fetch-pr-head!

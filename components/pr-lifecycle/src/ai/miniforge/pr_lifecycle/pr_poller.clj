@@ -67,10 +67,23 @@
                    (msg/system-t :monitor-state/invalid-watermarks {:path (str file)})
                    {:monitor-state/path (str file)}))
 
-(defn- ^{:stratum 0} unreadable-pr
-  "The error for a lookup of PR `pr-number` whose reply cannot be used."
-  [pr-number message]
-  (dag/err :gh-output-unparseable message {:pr-number pr-number}))
+(defn- ^{:stratum 0} unknown-state
+  "The error for PR `pr-number`'s reply `output`, whose `state` is none of
+   OPEN, CLOSED and MERGED. It names the state's JSON type, not its text,
+   since the reply is gh output."
+  [pr-number output state]
+  (gh-output/unreadable output
+                        (msg/system-t :poller/unknown-pr-state {:pr-number pr-number})
+                        {:pr-number pr-number :found (gh-output/json-type state)}))
+
+(defn- ^{:stratum 0} unreadable-list
+  "The error for the PR list `output`, which reading threw `e` on: a
+   :json-parse-error with the parser's position when it is not JSON, else
+   a list that is not of PRs. It describes the list without quoting it."
+  [output e]
+  (if (instance? IOException e)
+    (gh-output/parse-failure output e :json-parse-error)
+    (gh-output/unreadable output (msg/system-t :poller/unusable-pr-list) {})))
 
 (defn- ^{:stratum 0} unreadable-reply
   "The error for PR `pr-number`'s reply `output`, which reading threw
@@ -277,10 +290,10 @@
         (let [raw (:output (:data result))
               prs (if (str/blank? raw)
                     []
-                    (json/parse-string raw true))]
+                    (json/parse-string-strict raw true))]
           (dag/ok {:prs (into [] (map normalize-pr) prs)}))
         (catch Exception e
-          (gh-output/parse-failure (:output (:data result)) e :json-parse-error)))
+          (unreadable-list (:output (:data result)) e)))
       result)))
 
 (defn ^{:stratum 2} poll-prs
@@ -307,9 +320,7 @@
              (case state
                "OPEN"              (update-in polled [:data :prs] conj pr)
                ("CLOSED" "MERGED") polled
-               (reduced (unreadable-pr pr-number
-                                       (msg/system-t :poller/unknown-pr-state
-                                                     {:pr-number pr-number :state (pr-str state)})))))
+               (reduced (unknown-state pr-number (:output (:data result)) state))))
            (catch Object _
              (let [thrown (:throwable &throw-context)]
                (when-let [fatal (cleanup/fatal-cause thrown)] (cleanup/propagate! fatal))
