@@ -23,8 +23,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} enter-explore-uses-context-files-in-scope-test
-  (testing "explore reads files-in-scope from nested execution input context"
+(deftest ^{:stratum 0} test-explore-loads-the-files-in-scope-from-the-execution-input
+  (testing "given files in scope under the execution input's context and no phase
+            limits → explore loads them from the worktree with file-context's own
+            limits"
     (let [captured (atom nil)
           loaded-files [{:path "components/workflow/src/foo.clj"
                          :content "(ns ai.miniforge.workflow.foo)"}]]

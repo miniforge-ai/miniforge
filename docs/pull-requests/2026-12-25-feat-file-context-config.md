@@ -81,6 +81,11 @@ one set of limits.
 3. `explore_test`: with no limits in its phase config, explore passes no
    limits, with limits set it passes exactly those, and a limit set to nil
    is left out.
+   The existing test this PR changes is renamed
+   `test-explore-loads-the-files-in-scope-from-the-execution-input`, with a
+   "given … → …" description (testing/standards.mdc). After the rename the
+   explore tests pass: 2 tests, 6 assertions,
+   0 failures.
 4. Run through the shared JVM lock: the two new namespaces with the
    file-context and explore tests. 6 tests, 32 assertions,
    0 failures. The new brick tests take under 4 ms each.
