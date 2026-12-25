@@ -157,10 +157,14 @@
       base would run on the wrong commit with nothing to say so. A base
       that does not resolve fails here with no `git worktree add` run.
 
+   What a failed attempt left (a task branch, a directory, a worktree
+   entry) is removed before the next attempt starts or the error returns
+   (`remove-attempt!`). A task-branch ref's lock is left.
+
    DEADLINE-MS bounds resolving the base and each `git worktree add`
    (`deadline/git-by`). Once it has passed no attempt starts, and the error
    is :timeout, whose :cause is the last failed add's error, when an add
-   failed. What an attempt the deadline cut short left is removed first.
+   failed.
 
    An interrupt while resolving the base ends provisioning before any add
    or removal starts: :exec-interrupted, with the thread's flag kept, as
@@ -185,10 +189,9 @@
            git-error        nil]
       (cond
         (deadline/past? deadline-ms)
-        (do (when (pos? tried) (remove-attempt! repo-path worktree-path worktree-name))
-            (if git-error
-              (deadline/passed (:error (result/err :worktree-create-failed git-error)))
-              (deadline/passed)))
+        (if git-error
+          (deadline/passed (:error (result/err :worktree-create-failed git-error)))
+          (deadline/passed))
 
         (and (zero? tried) (.isInterrupted (Thread/currentThread)))
         (result/err :exec-interrupted (messages/t :worktree/base-interrupted {:branch branch}))
@@ -213,7 +216,7 @@
                                     #(remove-attempt! repo-path worktree-path worktree-name))
 
             :else
-            (do (when (zero? tried) (remove-attempt! repo-path worktree-path worktree-name))
+            (do (remove-attempt! repo-path worktree-path worktree-name)
                 (recur more (inc tried) (:err added)))))))))
 
 (defn- ^{:stratum 1} by-deadline

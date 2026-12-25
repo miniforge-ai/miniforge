@@ -165,6 +165,21 @@ lookup and the remote listing once the local lookup has left the thread
 interrupted. Otherwise each would start a git and kill it at once. The
 interrupt test expects the `--verify` base lookup as the only call.
 
+### A failed attempt leaves nothing behind
+
+A failed `git worktree add -b` can leave the task branch: git makes it
+before the checkout and keeps it when the checkout fails. When the
+repository's post-checkout hook fails after the checkout, it leaves the
+whole worktree: the branch, the directory and the worktree entry.
+Before, only the first attempt's leftovers were removed, so the second
+attempt's stayed. A local run returned its error with them in place,
+and a governed placeholder's detached add failed on the directory left
+at its path. Now `remove-attempt!` runs after every failed attempt,
+before the next one starts or the error returns. A task-branch ref's
+lock still stays, for `branch-failure` to name. Since a failed attempt
+is removed when it fails, the deadline check at the top of the loop no
+longer removes anything itself.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:
@@ -204,6 +219,13 @@ Run with a temporary `MINIFORGE_HOME`:
       only on origin: the task branch at origin's sha, recorded as
       `:remote-tracking`. A base named `--show-toplevel`:
       `:worktree-base-missing`, and no worktree.
+   6. A post-checkout hook that fails: `:worktree-create-failed`, and
+      no task branch, directory or worktree entry is left. A base whose
+      checkout fails, a commit with a 300-byte file name: no task
+      branch is left. A governed placeholder whose hook fails only on a
+      branch checkout: the detached fallback is made at the task's
+      path, and no task branch is left. Item 1's locked-ref test checks
+      that the lock stays.
 3. Mutants, each must be caught:
    1. `add-attempts` passing the base's name to `-b` when it does not
       resolve, as main does.
@@ -219,6 +241,8 @@ Run with a temporary `MINIFORGE_HOME`:
    8. Source mutants of `resolve-branch-sha`: the code before the fix
       (plain `rev-parse <branch>`, any non-blank output); the object id
       check removed; `--verify` removed.
+   9. Source mutant: the loop removing only the first failed attempt's
+      leftovers, as before. The three cases of item 2.6 must fail.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -266,6 +290,20 @@ Results, after the merge of PR #3352's head:
    `--end-of-options` flag, so the real-git test of a locked task ref
    fails too. The new component tests take 1 ms or less, and the new
    project test 1346 ms.
+8. After the interrupted-lookup fix and the removal of each failed
+   attempt: `worktree-test`, `worktree-base-fail-closed-test`,
+   `worktree-locked-entry-test` and `executor-test` ran 84 tests and 319
+   assertions, 0 failures and 0 errors. The source mutant of item 3.9,
+   over `worktree-base-fail-closed-test` and `worktree-test`, was caught
+   with 10 failures and 0 errors. The new real-git test takes 3603 ms.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 687 reportable lines, over the 600
+budget. Before the fixes below it counted 516. The rest are fixes for
+review threads on this PR's own code, with their tests: the base lookup
+read only as a commit, an interrupted lookup that starts no other git,
+and a failed attempt that leaves nothing behind.
 
 ## Deployment Plan
 
@@ -289,3 +327,5 @@ resolves its default instead of failing closed.
 3. Mutants that bring back the silent fallback and the branch name
    passed to `-b`.
 4. The behaviour change is stated above.
+5. What each failed attempt leaves is removed, with a real-git test
+   for each leftover.
