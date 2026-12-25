@@ -27,6 +27,8 @@ only Clojure and the JDK.
       the token. It refuses a value shorter than 16 bytes, blank or nil included, with `{:refusal
       :value-too-short}`: a blank value has no forms, and an empty pattern matches at every position, so the gateway
       must not start with it. `redact` replaces every form in a text, matched exactly, for bodies and header values.
+      It and `redact-name` read the redactor's keys by lookup, not `:keys` destructuring: clj-kondo 2026.10.20 checks a
+      destructured argument against each map `redactor` can return, its refusal included.
       `redact-name` matches the same forms without regard to ASCII case, for header names: HTTP/2 lowercases field
       names, so a name can carry a form lowercased. Forms that differ only in case, such as hex lower and upper,
       share one name key, with the first form's token replacement. The relay redacts only whole bodies and whole
@@ -54,7 +56,8 @@ only Clojure and the JDK.
    source directory, as `bb-miniforge-classpath-test` requires of every project brick.
 3. `tasks/test_runner.clj`, `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` also runs the gateway's
    tests under babashka, which is the runtime the sidecar uses. CI runs that task under the pinned babashka and
-   under bb.edn's minimum.
+   under bb.edn's minimum. The paths it adds to the classpath are `graalvm-test-paths`, which
+   `graalvm-task-test` reads for its expected classpath.
 
 ## Testing Plan
 
