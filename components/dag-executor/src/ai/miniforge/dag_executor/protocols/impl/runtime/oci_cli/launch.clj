@@ -62,11 +62,13 @@
    the :time-limit-ms left until then, or the given :time-limit-ms when
    that is earlier. Computed at launch, it keeps the capsule within the
    deadline however long acquisition took to get there (N11 §2.2).
-   ENV-CONFIG without a deadline is returned unchanged."
+   ENV-CONFIG without a deadline is returned unchanged, and a nil
+   :time-limit-ms counts as none."
   [env-config now-ms]
   (if-let [deadline (get env-config :deadline-ms)]
-    (let [left (- deadline now-ms)]
-      (assoc env-config :time-limit-ms (min left (get env-config :time-limit-ms left))))
+    (let [left  (- deadline now-ms)
+          limit (get env-config :time-limit-ms)]
+      (assoc env-config :time-limit-ms (if limit (min left limit) left)))
     env-config))
 
 (defn ^{:stratum 0} deadline-passed-result
@@ -78,6 +80,21 @@
               {:surface :acquire-environment! :deadline-ms (get env-config :deadline-ms)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} gate-before-deadline
+  "GATE-FN's result for a capsule launch, given ENV-CONFIG with the time
+   left at launch (`with-launch-time-limit`, the clock read with NOW-FN
+   just before GATE-FN runs). When ENV-CONFIG's deadline has passed by
+   then, or passes while GATE-FN runs and it passes the launch, nothing
+   launches (`deadline-passed-result`)."
+  [env-config now-fn gate-fn]
+  (let [now-ms (now-fn)]
+    (if (deadline-passed? env-config now-ms)
+      (deadline-passed-result env-config)
+      (let [gate (gate-fn (with-launch-time-limit env-config now-ms))]
+        (if (and (result/ok? gate) (deadline-passed? env-config (now-fn)))
+          (deadline-passed-result env-config)
+          gate)))))
 
 (defn ^{:stratum 1} build-launch-plan
   "Assemble the execution plan for a pending launch from what the launch site

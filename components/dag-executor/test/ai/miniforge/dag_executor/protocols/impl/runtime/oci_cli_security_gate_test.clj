@@ -95,9 +95,11 @@
 (deftest ^{:stratum 0} with-launch-time-limit-test
   (testing "a deadline becomes the time left at launch"
     (is (= 30000 (:time-limit-ms (oci-gate/with-launch-time-limit {:deadline-ms 100000} 70000)))))
-  (testing "a given limit that ends sooner is kept"
+  (testing "a given limit that ends sooner is kept, and a nil one is none"
     (is (= 5000 (:time-limit-ms (oci-gate/with-launch-time-limit
-                                 {:deadline-ms 100000 :time-limit-ms 5000} 70000)))))
+                                 {:deadline-ms 100000 :time-limit-ms 5000} 70000))))
+    (is (= 30000 (:time-limit-ms (oci-gate/with-launch-time-limit
+                                  {:deadline-ms 100000 :time-limit-ms nil} 70000)))))
   (testing "without a deadline env-config is unchanged, nil included"
     (is (= {:time-limit-ms 5000} (oci-gate/with-launch-time-limit {:time-limit-ms 5000} 70000)))
     (is (nil? (oci-gate/with-launch-time-limit nil 70000)))))
@@ -112,6 +114,19 @@
   "How far ahead of the launch a test deadline is: ten minutes, far longer
    than a stubbed acquire takes."
   600000)
+
+(deftest ^{:stratum 0} gate-before-deadline-test
+  (let [now (atom 70000)
+        cfg {:deadline-ms 100000}]
+    (testing "the gate sees the time left when it runs"
+      (is (= 30000 (:time-limit-ms (oci-gate/gate-before-deadline cfg (fn [] @now) identity)))))
+    (testing "a deadline that passes while the gate runs launches nothing"
+      (is (= :timeout (get-in (oci-gate/gate-before-deadline
+                               cfg (fn [] @now) (fn [c] (reset! now 100000) (result/ok c)))
+                              [:error :code]))))
+    (testing "a deadline passed before the gate runs skips it"
+      (is (= :timeout (get-in (oci-gate/gate-before-deadline cfg (fn [] @now) (fn [_] (throw (ex-info "ran" {}))))
+                              [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -437,9 +452,11 @@
                    :descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                    :image      "task-runner:latest"
                    :network    nil})
-        acquire  (fn [deadline-ms]
+        acquire  (fn [deadline-ms & [resolve-ms]]
                    (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                                 oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                                 oci-img/resolve-image-digest!  (fn [_ _]
+                                                                  (some-> resolve-ms Thread/sleep)
+                                                                  valid-digest)
                                  oci-img/image-env              (fn [_ _] {})
                                  oci-ctr/create-container       (fn [_d container-name _image _workdir
                                                                      _env _resources _network
@@ -460,7 +477,16 @@
             limit (:time-limit-ms plan)]
         (is (result/ok? r))
         (is (<= 1 limit deadline-lead-ms))
-        (is (= ["sleep" (str (quot (+ limit (dec one-second-ms)) one-second-ms))] (:command plan)))))))
+        (is (= ["sleep" (str (quot (+ limit (dec one-second-ms)) one-second-ms))] (:command plan)))))
+    (testing "the time left is read after the image resolves, as after a
+              pull, and a deadline that passes meanwhile launches nothing"
+      (reset! launched [])
+      (is (result/ok? (acquire (+ (System/currentTimeMillis) deadline-lead-ms) 30)))
+      (is (<= (:time-limit-ms (first @launched)) (- deadline-lead-ms 30)))
+      (reset! launched [])
+      (let [r (acquire (+ (System/currentTimeMillis) 10) 30)]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (empty? @launched))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
