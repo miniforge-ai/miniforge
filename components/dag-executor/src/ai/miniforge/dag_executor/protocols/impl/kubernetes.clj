@@ -36,6 +36,7 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-run-deadline :as run-deadline]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
@@ -212,12 +213,16 @@
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [_this task-id env-config]
-    (let [effective (settings/task-resources config (:resources env-config))
+    ;; A run's deadline bounds the Job, its creation, the wait for its pod
+    ;; and the pod's observation, each by the time left when it starts
+    ;; (N11 §2.2); past it no Job is created.
+    (let [left (run-deadline/ms-left env-config (run-deadline/now-ms))
+          effective (settings/task-resources config (:resources env-config))
           job-name (str job-prefix (subs (str task-id) 0 task-id-width))
           workdir (get env-config :workdir (resources/default-workdir))
           job-spec (build-job-spec job-name namespace image workdir
                                    (:env env-config)
-                                   (:data effective)
+                                   (some-> (:data effective) (run-deadline/bounded-resources left))
                                    task-id)
           context {:job-name job-name
                    :task-id task-id
@@ -225,15 +230,21 @@
                    :namespace namespace
                    :options env-config}]
       (cond
+        (and left (not (pos? left))) (run-deadline/passed-result env-config)
         (result/err? effective) effective
         (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
         :else
-        (acquisition/acquire! (partial creation/create! kubectl-path job-spec
-                                                     (:kubernetes/creation-request-timeout-ms config))
-                            (partial client/wait-for-pod-ready kubectl-path namespace job-name config)
+        (acquisition/acquire! #(creation/create! kubectl-path job-spec
+                                                 (:kubernetes/creation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config)))
+                            #(client/wait-for-pod-ready kubectl-path namespace job-name
+                                                        (run-deadline/step-config config env-config))
                             (constantly nil)
-                            (partial admission/retain! pod-cache context kubectl-path
-                                     (:kubernetes/pod-observation-request-timeout-ms config))))))
+                            (fn [created observed]
+                              (admission/retain! pod-cache context kubectl-path
+                                                 (:kubernetes/pod-observation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config))
+                                                 created observed))))))
 
   (execute! [_this environment-id command opts]
     (try+
