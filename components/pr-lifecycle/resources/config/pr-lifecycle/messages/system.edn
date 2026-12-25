@@ -77,6 +77,26 @@
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
 
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
+  :review/no-comments-list
+  "gh api returned no list of pages of comments"
+
+  ;; review-monitor — reviews, comments or the signed-in login unreadable
+  :review/poll-failed
+  "Could not read the PR's reviews, its comments or the signed-in login"
+
+  ;; review-monitor — a poll produced review or comment events
+  :review/events-generated
+  "Review events generated"
+
+  ;; review-monitor — the polling loop started
+  :review/monitor-started
+  "Review monitor started"
+
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading
   "Failed job logs:"
@@ -110,10 +130,12 @@
   "Fix committed but not pushed, and left in place: commit {sha} in {path} could not be shown to pass the fix gates as committed. {error}"
   :fix/push-failed
   "Fix committed but not pushed, and left in place: the push of commit {sha} from {path} failed: {error}"
+  :fix/objects-uncopied
+  "the push's own store could not be made, or the objects the push reads could not all be read, checked against their ids and copied into it, so git did not run"
   :fix/push-unknown
   "Fix committed and left in place, but the push of commit {sha} from {path} did not finish, so it may have reached origin or may still reach it: {error}"
   :fix/commit-unreadable
-  "git cannot read the files commit {sha} changes"
+  "the files commit {sha} changes, or base's copies of them, cannot be read, do not match their ids, or include an entry the fix check does not take (a submodule, a mode git does not write, or a name git does not write or that is not UTF-8)"
   :fix/stage-head-unreadable
   "git cannot read the commit HEAD names"
   :fix/index-uncompared

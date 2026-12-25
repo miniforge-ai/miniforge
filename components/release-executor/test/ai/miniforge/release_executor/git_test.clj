@@ -342,6 +342,16 @@
   (is (re-matches git/full-commit-id (apply str (repeat 64 "a"))))
   (is (not (re-matches git/full-commit-id (apply str (repeat 12 "a"))))))
 
+(deftest ^{:stratum 0} push-commit-needs-an-object-directory-test
+  (testing "a push of a commit with no object directory to read from is refused before git runs"
+    (let [calls (atom 0)]
+      (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) {:exit 0 :out "" :err ""})]
+        (doseq [store [nil {:objects (str (fs/path (fs/temp-dir) (str "absent-" (random-uuid))))}]]
+          (let [refused (git/push-commit! "/tmp/wt" (apply str (repeat 40 "a")) "fix/x" nil nil store (apply str (repeat 40 "b")))]
+            (is (not (:success? refused)))
+            (is (str/includes? (str (:error refused)) "is not a directory"))))
+        (is (zero? @calls))))))
+
 (deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"

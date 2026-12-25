@@ -27,8 +27,11 @@
    Calls that reach a remote (git fetch, git push, gh) go through
    `shell/run-bounded`: a deadline, empty stdin, and prompts disabled, so a
    stalled connection or a credential prompt fails the call instead of
-   blocking the release phase. Local git calls use process/shell directly."
+   blocking the release phase. So does the push's config listing
+   (`config-hooks-failure`), which a FIFO in the config can block. Other
+   local git calls use process/shell directly."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
@@ -106,6 +109,45 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
+(def ^{:stratum 0} pinned-object-args
+  "Global git options under which git reads the object stored under an
+   id, not a replacement, and a walk from it reaches only the parents its
+   commits record: replace refs (`refs/replace/`), the commit-graph file
+   (which also records each commit's root tree) and pack bitmaps off, and
+   git's grafts-deprecation advice off, which git prints whenever it reads
+   a graft file, /dev/null included. Used with `pinned-object-env` for the
+   fix's push and the fix loop's object reads, so both see one set of
+   objects. `cat-file` and `pack-objects` do not check stored content
+   against its id."
+  ["--no-replace-objects" "-c" "core.commitGraph=false" "-c" "pack.useBitmaps=false"
+   "-c" "advice.graftFileDeprecated=false"])
+
+(def ^{:stratum 0} pinned-object-env
+  "The environment half of `pinned-object-args`: GIT_GRAFT_FILE=/dev/null,
+   so `.git/info/grafts` gives no commit another parent."
+  {"GIT_GRAFT_FILE" "/dev/null"})
+
+(def ^{:stratum 0} store-args
+  "Global git options for a push that reads objects only from the store
+   `store-env` names: no lazy fetch of a missing object from a promisor
+   remote, in git and in the processes it starts. A git that does not
+   know the option refuses to run."
+  ["--no-lazy-fetch"])
+
+(defn- ^{:stratum 0} store-env
+  "The environment under which git, and every process it starts, reads
+   and writes objects only in `store`'s :objects directory
+   (GIT_OBJECT_DIRECTORY) and, when :shallow names a file, treats the
+   commits it lists as having no parents (GIT_SHALLOW_FILE), in place of
+   the repository's own shallow file. Git then reads the alternates
+   :objects' own info/alternates lists, and none from this process:
+   `shell/run-bounded` drops the GIT_ALTERNATE_OBJECT_DIRECTORIES it
+   inherits. Git clears both variables for a git it runs on a local
+   remote."
+  [{:keys [objects shallow]}]
+  (cond-> {"GIT_OBJECT_DIRECTORY" (str objects)}
+    shallow (assoc "GIT_SHALLOW_FILE" (str shallow))))
+
 (defn- ^{:stratum 0} commit-refspec
   "Refspec pushing commit `sha` to the remote branch `branch`. Git
    matches a push source against local ref names before it reads it as an
@@ -114,20 +156,24 @@
   [sha branch]
   (str sha "^{commit}:refs/heads/" branch))
 
+(defn- ^{:stratum 0} lease-arg
+  "The push option that makes git refuse a push to the remote branch
+   `branch` unless the remote reports it at commit `expected`."
+  [branch expected]
+  (str "--force-with-lease=refs/heads/" branch ":" expected))
+
 (def ^{:stratum 0} full-commit-id
   "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
    64 (SHA-256)."
   #"[0-9a-f]{40}|[0-9a-f]{64}")
 
-(defn- ^{:stratum 0} ls-remote-sha
-  "The commit `git ls-remote` printed for exactly refs/heads/`branch`, or
-   nil. ls-remote matches its pattern against the tail of each ref, so it
-   also prints a ref such as refs/heads/x/refs/heads/`branch`, which sorts
-   first."
-  [out branch]
-  (some (fn [line] (let [[sha ref] (str/split line #"\t")]
-                     (when (= ref (str "refs/heads/" branch)) (not-empty sha))))
-        (str/split-lines out)))
+(def ^{:stratum 0} config-list-timeout-ms
+  "Deadline for `config-hooks-failure`'s listing of the repository's
+   config. The listing is local, but the config, or a file it includes,
+   can be a FIFO no process writes, and git waits on it with no end. A
+   listing takes milliseconds; 30 seconds leaves room for a loaded
+   machine and still ends a blocked read."
+  (* 30 1000))
 
 (defn- ^{:stratum 0} timeout-data
   "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
@@ -305,6 +351,31 @@
       (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
       :else (result/shell-failure (str "Failed to check out branch: " (get checkout :err ""))
                                   {:branch nil}))))
+
+(defn- ^{:stratum 0} repository-hook-keys
+  "The keys in `git config --list --show-scope --name-only -z` output
+   `out` that set up a hook in the repository's own config: the local and
+   worktree scopes, files they include counted, which a process that
+   writes the repository can change, unlike the user's global or system
+   config or the command line. A hook is defined (git 2.54 and later) by
+   hook.<name>.command, its program, and hook.<name>.event, the events it
+   runs on; hook.<name>.enabled can turn one back on, and the nameless
+   hook.command and hook.event count too. core.hooksPath does not turn
+   these off."
+  [out]
+  (let [repository-scopes #{"local" "worktree"}
+        hook-key          #"(?s)hook\.(?:.*\.)?(?:command|event|enabled)"]
+    (into []
+          (comp (filter (comp repository-scopes first))
+                (map second)
+                (filter (partial re-matches hook-key)))
+          (partition 2 (str/split (str out) #"\u0000")))))
+
+(defn- ^{:stratum 0} validate-store
+  "Nil when `store`'s :objects names a directory, else a shell-failure."
+  [{:keys [objects]}]
+  (when-not (and objects (fs/directory? (str objects)))
+    (result/shell-failure (msg/t :push/no-object-dir {:dir (pr-str objects)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -604,11 +675,11 @@
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
 
 (defn ^{:stratum 1} remote-branch-sha!
-  "The commit origin's `branch` points at, via `git ls-remote` on the host:
-   {:success? true :sha sha-or-nil} (nil: no such branch), or a failure
-   when the remote did not answer. Only the exact ref is read
-   (`ls-remote-sha`)."
-  [worktree-path branch github-token]
+  "The commit origin's `branch` points at, via `git <git-args> ls-remote`
+   on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
+   or a failure when the remote did not answer. Only the exact ref is read
+   (`dag/ls-remote-sha`)."
+  [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
    (let [fetch  (exec! worktree-path ["git" "remote" "get-url" "origin"])
@@ -619,10 +690,10 @@
                   (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes)))))
        (result/shell-failure (msg/t :push/probe-destination-differs))
        (try
-         (let [r (shell/run-bounded ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
-                                    (gh-shell-opts worktree-path github-token))]
+         (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+               r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
-             (result/shell-success {:sha (ls-remote-sha (get r :out "") branch)})
+             (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))
@@ -642,6 +713,38 @@
          (result/shell-failure (get r :err "") (timeout-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
+
+(defn ^{:stratum 1} config-hooks-failure
+  "Nil when the repository's own config sets no hook key
+   (`repository-hook-keys`), else a shell-failure naming the keys. A
+   failure too when `git <git-args> config --list` fails, cannot start,
+   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
+   or is interrupted, so a hook cannot be ruled out. An interrupt sets the
+   thread's interrupt flag again and leaves the listing's git running, as
+   run-bounded does. No failure carries :timed-out? or :interrupted?: on a
+   push result those keys say the push may have reached origin, and this
+   refusal comes before any push. A hook the config defines can run
+   whatever core.hooksPath says, during a push as well
+   (reference-transaction, when the push updates the remote-tracking ref)."
+  [worktree-path git-args]
+  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
+    (try
+      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
+            found  (repository-hook-keys (:out listed))]
+        (cond
+          (:timed-out? listed)
+          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
+
+          (not= 0 (:exit listed))
+          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+
+          (seq found)
+          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        (result/shell-failure (msg/t :push/config-interrupted)))
+      (catch Exception e
+        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -678,28 +781,54 @@
 
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
-   --no-replace-objects push --no-follow-tags --recurse-submodules=no
-   origin <sha>^{commit}:refs/heads/<branch>`): the remote gets that
-   commit and the history its objects name, whatever a local ref names by
-   then. Replace refs are off, as in the fix gates' reads, so no
-   replacement can turn the id into another object. No tag is sent, even
-   with push.followTags set: a tag the gates did not read, its annotation
-   included. Submodule recursion is off, so push.recurseSubmodules=only
-   cannot skip this push and still succeed.
-   A plain push, never forced: git refuses it unless it fast-forwards
-   the remote branch; one deleted meanwhile is created again. `sha` must
-   be a full commit id. Token handling as push-branch!.
+   <pinned-object-args> <store-args> push --no-verify --no-signed
+   --no-follow-tags --recurse-submodules=no
+   --force-with-lease=refs/heads/<branch>:<expected> origin
+   <sha>^{commit}:refs/heads/<branch>`, with `pinned-object-env` and
+   `store-env`): the remote gets that commit and the history its objects
+   name, whatever a local ref names by then. `store` is {:objects
+   :shallow}. Git reads objects only from the :objects directory, and a
+   push that needs one it lacks fails: nothing is read from the
+   repository's own store unless :objects is that store. Refused when
+   :objects is not a directory. No replace ref, graft, commit-graph file
+   or pack bitmap can turn the id into another object or add objects the
+   commit does not reach. No tag is sent, even with push.followTags set:
+   a tag the gates did not read, its annotation included. Submodule
+   recursion is off, so push.recurseSubmodules=only cannot skip this push
+   and still succeed. Refused while the repository's own config sets a
+   hook key, or when git cannot list that config: the listing fails,
+   takes over `config-list-timeout-ms` or is interrupted
+   (`config-hooks-failure`). A hook the config defines can run whatever
+   core.hooksPath says.
+   `--no-verify` keeps a pre-push hook from running even when `git-args`
+   leave the hooks directory on; it also skips a pre-push hook the user's
+   global or system config defines.
+   `--no-signed` keeps push.gpgSign from running the signing program.
+   The push carries a lease on `expected` (`lease-arg`): git refuses it
+   (\"stale info\") unless origin reports the branch at that commit, so a
+   branch moved or deleted meanwhile is refused; a branch already at
+   `sha` is reported up to date and left alone. At `expected` the lease
+   turns off git's own fast-forward checks: git replaces the branch even
+   when `sha` does not descend from `expected`, or when the store lacks
+   `expected` (a plain push's \"fetch first\"). The caller pushes only a
+   commit whose one parent is `expected`. Git reads parents only down to
+   the commits :shallow lists. `sha` and `expected` must be full commit
+   ids. Token handling as push-branch!.
    Returns {:success? bool :error string}"
-  [worktree-path sha branch-name github-token git-args]
-  (let [push-git-args (conj (vec git-args) "--no-replace-objects")]
+  [worktree-path sha branch-name github-token git-args store expected]
+  (let [push-git-args (into (vec git-args) (concat pinned-object-args store-args))]
     (or
      (validate-safe-branch-name branch-name)
      (validate-commit-sha sha)
+     (validate-commit-sha expected)
+     (validate-store store)
+     (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
       worktree-path github-token
-      #(raw-push! worktree-path ["--no-follow-tags" "--recurse-submodules=no" "origin"
-                                (commit-refspec sha branch-name)]
-                  github-token % push-git-args)))))
+      #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
+                                 "--recurse-submodules=no" (lease-arg branch-name expected)
+                                 "origin" (commit-refspec sha branch-name)]
+                  github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting

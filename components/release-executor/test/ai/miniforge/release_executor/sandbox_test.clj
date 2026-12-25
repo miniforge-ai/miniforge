@@ -147,6 +147,13 @@
       (sandbox/remote-branch-sha! exec "env-1" "feat/test" {:workdir "/repo"})
       (is (= ["/repo" "/repo" "/repo"] @seen)))))
 
+;; ============================================================================
+;; remote-branch-sha! tests
+;; ============================================================================
+(def ^{:stratum 0} ^:private origin-url-response
+  "What the get-url checks of `remote-branch-sha!` read: one origin URL."
+  {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} create-pr-lookups-run-where-gh-runs-test
@@ -286,6 +293,25 @@
              @calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "a decoy ref listed before the branch: the branch's own sha"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout (str "decoy\trefs/heads/a/refs/heads/main\n"
+                                                          "real\trefs/heads/main\n")}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (= "real" (:sha r)))))
+  (testing "only a decoy ref: the branch does not exist"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout "decoy\trefs/heads/a/refs/heads/main\n"}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (nil? (:sha r))))))
 
 ;; ============================================================================
 ;; check-gh-auth! tests
