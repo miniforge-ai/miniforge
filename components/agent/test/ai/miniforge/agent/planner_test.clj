@@ -28,6 +28,7 @@
    [ai.miniforge.agent.planner.session :as planner-session]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.context-budget :as context-budget]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
@@ -679,6 +680,24 @@
 (defn- ^{:stratum 0} codex-pin-file [content]
   {:path ".miniforge/codex-consider.md" :content content :keep-inline? true})
 
+(defn- ^{:stratum 0} invoke-over-budget
+  "Invoke a planner whose budget comes back over the window, `shed?` or
+   not. Returns [result reserve-passed llm-called?]."
+  [shed?]
+  (let [reserve (atom nil)
+        called? (atom false)
+        client {:type :fake}
+        agent (planner/create-planner {:llm-backend client})]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                  llm/client-model (constantly "codellama-34b")
+                  planner-budget/assemble-within-budget
+                  (fn [_spec _files _system _model r]
+                    (reset! reserve r)
+                    {:user-prompt "p" :shed? shed? :over-after-shed? true
+                     :est-full 9 :est-final 8 :window 5})
+                  artifact-session/with-session (fn [& _] (reset! called? true) {})]
+      [(core/invoke agent {:llm-backend client} {:description "Plan this"}) @reserve @called?])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Validation tests
@@ -876,8 +895,8 @@
   (testing "an older prompt resource without an inline cap preserves window-fit behavior"
     (let [prompt-data @(var-get #'planner-prompt/planner-prompt-data)]
       (with-redefs-fn
-        {#'planner-prompt/planner-prompt-data
-         (delay (dissoc prompt-data :prompt/max-inline-window-fraction))}
+        {#'planner-prompt/planner-window
+         (context-budget/window-config (dissoc prompt-data :prompt/max-inline-window-fraction))}
         #(let [r (assemble-within-budget "do the thing" [(big-file 40000)]
                                          "system" "codellama-34b" 0)]
            (is (< (:est-full r) (:effective-window r)))
@@ -958,6 +977,17 @@
                                     "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (true? (:over-after-shed? r))))))
+
+(deftest ^{:stratum 1} test-an-over-budget-plan-bails-with-planner-edns-reserve-in-catalog-text
+  (testing "given a prompt over the window after shedding → no model call, the catalog's message, planner.edn's reserve"
+    (let [[result reserve called?] (invoke-over-budget true)]
+      (is (= 50000 reserve))
+      (is (= (msg/t :planner/context-overflow-after-shed) (get-in result [:error :message])))
+      (is (true? (get-in result [:error :data :context-overflow])))
+      (is (false? called?))))
+  (testing "given a prompt over the window with nothing to shed → the other catalog message"
+    (let [[result] (invoke-over-budget false)]
+      (is (= (msg/t :planner/context-overflow-nothing-to-shed) (get-in result [:error :message]))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -22,6 +22,8 @@
   (:require
    [ai.miniforge.agent.context-budget :as sut]
    [ai.miniforge.agent.messages :as msg]
+   [ai.miniforge.agent.planner.prompt :as planner-prompt]
+   [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
    [ai.miniforge.event-stream.interface :as es]
    [clojure.test :refer [deftest is testing]]))
 
@@ -56,6 +58,12 @@
     (is (thrown? Exception (sut/window-config {:prompt/context-window-reserve-tokens -1})))
     (is (thrown? Exception (sut/window-config {:prompt/max-inline-window-fraction 1.5})))
     (is (thrown? Exception (sut/window-config {:prompt/max-inline-window-fraction "0.5"})))))
+
+(deftest ^{:stratum 0} test-the-roles-read-their-shipped-window-settings
+  (testing "given planner.edn → its reserve and its 0.5 inline cap"
+    (is (= {:reserve 50000 :max-inline-fraction 0.5} planner-prompt/planner-window)))
+  (testing "given reviewer.edn, which sets no inline cap → its reserve and 1.0"
+    (is (= {:reserve 50000 :max-inline-fraction 1.0} reviewer-prompts/reviewer-window))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
