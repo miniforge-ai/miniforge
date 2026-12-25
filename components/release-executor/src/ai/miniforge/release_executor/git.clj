@@ -31,7 +31,8 @@
    which a FIFO in the config can block: the push's config listing
    (`config-hooks-failure`) and `remote-branch-sha!`'s `git remote
    get-url` calls (`bounded-exec!`). Other local git calls use
-   process/shell directly."
+   process/shell through `shell/shell-unless-interrupted`, which starts
+   nothing on an interrupted thread."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
@@ -41,7 +42,6 @@
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
-   [babashka.process :as process]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -193,18 +193,19 @@
    there is no command-injection surface even if an argument carries
    untrusted data. Returns {:success? bool :output string :error string}.
    An interrupt comes back as a failure with :interrupted? true and the
-   thread's interrupt flag set again, so the caller can stop.
+   thread's interrupt flag set, so the caller can stop; on a thread already
+   interrupted nothing starts (`shell/shell-unless-interrupted`).
    For ad-hoc git commands (rev-parse, diff --name-only, add, amend)."
   [worktree-path args]
   (try
-    (let [r (apply process/shell
+    (let [r (apply shell/shell-unless-interrupted
                    {:dir (str worktree-path) :out :string :err :string :continue true
                     :env (shell/local-git-env)}
                    args)]
       (if (zero? (:exit r))
         (result/shell-success {:output (str/trim (get r :out ""))})
         (result/shell-failure (str/trim (get r :err ""))
-                              {:output (str/trim (get r :out ""))})))
+                              (merge {:output (str/trim (get r :out ""))} (select-keys r [:interrupted?])))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
@@ -219,7 +220,7 @@
     (let [git-args (if (= file-paths :all)
                      ["git" "add" "."]
                      (into ["git" "add"] (map str file-paths)))
-          r (apply process/shell
+          r (apply shell/shell-unless-interrupted
                    {:dir (str worktree-path)
                     :out :string
                     :err :string
@@ -238,7 +239,7 @@
    Returns {:additions N :deletions N :files N} or nil on error."
   [worktree-path]
   (try
-    (let [r (process/shell
+    (let [r (shell/shell-unless-interrupted
              {:dir (str worktree-path) :out :string :err :string :continue true
               :env (shell/local-git-env)}
              "git" "diff" "--cached" "--numstat")]
@@ -260,7 +261,7 @@
    Returns {:added N :removed N} or nil on error."
   [worktree-path]
   (try
-    (let [r (process/shell
+    (let [r (shell/shell-unless-interrupted
              {:dir (str worktree-path) :out :string :err :string :continue true
               :env (shell/local-git-env)}
              "git" "diff" "--cached" "-U0")]
@@ -283,9 +284,9 @@
   (try
     (let [opts     {:dir (str worktree-path) :out :string :err :string :continue true
                     :env (shell/local-git-env)}
-          commit-r (process/shell opts "git" "commit" "-m" (redaction/redact commit-message))]
+          commit-r (shell/shell-unless-interrupted opts "git" "commit" "-m" (redaction/redact commit-message))]
       (if (zero? (:exit commit-r))
-        (let [sha-r (process/shell opts "git" "rev-parse" "HEAD")]
+        (let [sha-r (shell/shell-unless-interrupted opts "git" "rev-parse" "HEAD")]
           (if (zero? (:exit sha-r))
             (result/shell-success {:commit-sha (str/trim (get sha-r :out ""))
                                    :output (get commit-r :out "")})
@@ -340,12 +341,12 @@
    Fails when the branch is missing (the create failed for another reason)
    or does not contain HEAD (it holds other work)."
   [dir-opts branch-name base-branch create-error]
-  (let [exists?  (zero? (:exit (process/shell dir-opts "git" "rev-parse" "--verify" "--quiet"
-                                              (str "refs/heads/" branch-name))))
+  (let [exists?  (zero? (:exit (shell/shell-unless-interrupted dir-opts "git" "rev-parse" "--verify" "--quiet"
+                                                               (str "refs/heads/" branch-name))))
         holds?   (and exists?
-                      (zero? (:exit (process/shell dir-opts "git" "merge-base" "--is-ancestor"
-                                                   "HEAD" branch-name))))
-        checkout (when holds? (process/shell dir-opts "git" "checkout" branch-name))]
+                      (zero? (:exit (shell/shell-unless-interrupted dir-opts "git" "merge-base" "--is-ancestor"
+                                                                    "HEAD" branch-name))))
+        checkout (when holds? (shell/shell-unless-interrupted dir-opts "git" "checkout" branch-name))]
     (cond
       (not exists?) (result/shell-failure (str "Failed to create branch: " create-error)
                                           {:branch nil})
@@ -458,8 +459,8 @@
    (try
     (let [dir-opts {:dir (str worktree-path) :out :string :err :string :continue true
                     :env (shell/local-git-env)}
-          default-branch-r (process/shell dir-opts
-                                          "git" "symbolic-ref" "refs/remotes/origin/HEAD")
+          default-branch-r (shell/shell-unless-interrupted dir-opts
+                                                           "git" "symbolic-ref" "refs/remotes/origin/HEAD")
           default-branch (if (zero? (:exit default-branch-r))
                            (-> (get default-branch-r :out "")
                                str/trim
@@ -470,13 +471,16 @@
           ;; against current tips (sandbox/create-branch! fetches too).
           ;; Best-effort: a fetch failure (offline worktree) degrades to a
           ;; possibly-stale base rather than aborting the release.
-          _ (shell/run-bounded ["git" "fetch" "origin" default-branch]
-                               (gh-shell-opts worktree-path nil))
-          checkout-r (process/shell dir-opts
-                                    "git" "checkout" "-b" branch-name)]
-      (if (zero? (:exit checkout-r))
-        (result/shell-success {:branch branch-name :base-branch default-branch})
-        (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
+          fetch-r (shell/run-bounded ["git" "fetch" "origin" default-branch]
+                                     (gh-shell-opts worktree-path nil))
+          ;; An interrupt does not degrade: a checkout started on the
+          ;; interrupted thread would run on unwatched.
+          checkout-r (when-not (:interrupted? fetch-r)
+                       (shell/shell-unless-interrupted dir-opts "git" "checkout" "-b" branch-name))]
+      (cond
+        (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (stop-data fetch-r)))
+        (zero? (:exit checkout-r)) (result/shell-success {:branch branch-name :base-branch default-branch})
+        :else                      (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:branch nil})))))
 
@@ -505,7 +509,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "rev-list" "--count" "--right-only"
@@ -523,7 +527,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "diff" (str "origin/" base-branch "...HEAD") "--numstat")]
@@ -545,7 +549,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "diff" (str "origin/" base-branch "...HEAD") "-U0")]
@@ -740,6 +744,19 @@
       (catch Exception e
         (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
 
+(defn- ^{:stratum 1} ls-remote-branch-sha!
+  "The commit origin's `branch` points at, from `git <git-args> ls-remote`
+   on the host (`dag/ls-remote-sha`), or a failure."
+  [worktree-path branch github-token git-args]
+  (try
+    (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+          r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
+      (if (zero? (:exit r))
+        (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
+        (result/shell-failure (get r :err "") (stop-data r))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} remote-branch-sha!
@@ -772,14 +789,7 @@
        (result/shell-failure (msg/t :push/probe-destination-differs))
 
        :else
-       (try
-         (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
-               r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
-           (if (zero? (:exit r))
-             (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
-             (result/shell-failure (get r :err "") (stop-data r))))
-         (catch Exception e
-           (result/shell-failure (.getMessage e))))))))
+       (ls-remote-branch-sha! worktree-path branch github-token git-args)))))
 
 (defn ^{:stratum 2} edit-pr-body!
   "Update the body of an existing PR using gh CLI on the host. Secrets in
