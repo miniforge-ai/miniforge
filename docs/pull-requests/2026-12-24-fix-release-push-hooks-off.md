@@ -20,8 +20,25 @@ Now `sandbox.commands/exec!` adds `core.hooksPath=/dev/null` to every
 command that asks for git credentials, whether or not one resolves. The
 entry is one more `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, numbered
 after any the command's env already holds (`git-env/hook-free-env`), so
-the push retry's token entries keep their place. The OCI executor
-numbers them after the container's own (`with-git-credentials`).
+the push retry's token entries keep their place. With an env of nil,
+as a fetch with no token has, the entry is index 0 and the count 1.
+
+The OCI executor (`with-git-credentials`) keeps the command's entries
+beside its own. With a resolved credential, the credential's entries
+come first and the command's follow, renumbered after them
+(`combine-git-env`). With none, the command's entries are numbered after
+the container's. Either way the command's index 0 is moved, not
+overwritten. Two of main's dag-executor tests check this with a command
+entry at index 0, the place `hook-free-env` puts its entry in an env
+with none:
+
+1. `execute-git-credentials-keeps-callers-git-config-test`
+   (`oci_cli_test.clj`): with a credential, the command's entry is kept
+   and is last, and the credential's `core.hooksPath` entry is there
+   too.
+2. `test-a-commands-own-git-config-follows-the-containers`
+   (`oci_cli_safe_workdir_test.clj`): with no credential, the command's
+   entries move to indexes 1 and 2, after the container's one entry.
 
 ## Motivation
 
@@ -127,7 +144,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    which `exec!` never adds the entry. For the guard: the clojure
    image's base recorded at git 2.54.0, no base recorded, and the
    version check never reporting config hooks.
-7. clj-kondo reports nothing on the changed files, and
+7. The two dag-executor tests named in the overview are main's and this
+   PR does not change their code; CI runs them.
+8. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 Results: the 17 namespaces and the project test ran 332 tests and 1081
