@@ -70,28 +70,43 @@
       (is (signalable? (.toHandle child))))))
 
 (deftest ^{:stratum 0} interrupted-thread-starts-nothing-test
-  (testing "a thread already interrupted gets InterruptedException naming the command before any start: a program that does not exist is never tried, and the flag is clear"
+  (testing "a thread already interrupted gets the interrupt back as data naming the command, before any start: a program that does not exist is never tried, and the flag stays set"
     (let [dir     (fs/create-temp-dir {:prefix "shell-interrupted-"})
           program (str (fs/path dir "no-such-program"))]
       (try
         (.interrupt (Thread/currentThread))
         ;; Read the flag before any assertion: `is` clears a pending interrupt.
-        (let [thrown (try (shell/run-bounded [program "-x"] {}) nil
-                          (catch Exception e e))
-              flag?  (Thread/interrupted)]
-          (is (instance? InterruptedException thrown) "a start would have thrown IOException")
-          (is (str/includes? (str (ex-message thrown)) (str program " -x was not started")))
-          (is (not flag?)))
+        (let [r     (shell/run-bounded [program "-x"] {})
+              flag? (Thread/interrupted)]
+          (is flag?)
+          (is (:interrupted? r) "a start would have thrown IOException")
+          (is (= shell/interrupted-exit-code (:exit r)))
+          (is (= "" (:out r)))
+          (is (str/includes? (:err r) (str program " -x was not started")))
+          (is (= [:unavailable :anomalies.release-executor/interrupted]
+                 (mapv (:anomaly r) [:anomaly/type :anomaly/subtype]))))
         (finally (fs/delete-tree dir)))))
   (testing "a git command is named by its subcommand, past git's global options"
     (.interrupt (Thread/currentThread))
-    (let [thrown (try (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
-                                          "-c" "core.commitGraph=false" "-C" "/nonexistent"
-                                          "cat-file" "--batch" "--buffer"] {})
-                      nil
-                      (catch InterruptedException e e))]
+    (let [r (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
+                                "-c" "core.commitGraph=false" "-C" "/nonexistent"
+                                "cat-file" "--batch" "--buffer"] {})]
       (Thread/interrupted)
-      (is (str/starts-with? (str (ex-message thrown)) "git cat-file --batch was not started")))))
+      (is (str/starts-with? (:err r) "git cat-file --batch was not started")))))
+
+(deftest ^{:stratum 0} an-interrupt-ends-the-wait-for-the-readers-test
+  (testing "an interrupt while release-readers! waits cancels the readers, sets the flag again and returns false instead of throwing"
+    (let [child   (.start (ProcessBuilder. ^java.util.List ["true"]))
+          _       (.waitFor child)
+          readers (vec (repeatedly 3 #(future (Thread/sleep 60000))))
+          release #'shell/release-readers!]
+      (.interrupt (Thread/currentThread))
+      ;; Read the flag before any assertion: `is` clears a pending interrupt.
+      (let [done? (release {:proc child :out (readers 1) :err (readers 2)} (readers 0))
+            flag? (Thread/interrupted)]
+        (is (false? done?))
+        (is flag?)
+        (is (every? future-cancelled? readers))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

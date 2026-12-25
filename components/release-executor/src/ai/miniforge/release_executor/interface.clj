@@ -104,11 +104,17 @@
   "Run argv `args` with a deadline, prompts off and empty stdin by default
    (`ai.miniforge.release-executor.shell/run-bounded`): {:exit :out :err},
    or, once the deadline killed the process and its descendants, exit 124
-   with :timed-out? true. An interrupt kills them too, then throws
-   InterruptedException with the thread's interrupt flag clear, as the
-   JDK's blocking calls do. Args: [args opts]; opts :dir :env :extra-env
-   :in :out :timeout-ms :no-trace?."
+   with :timed-out? true. An interrupt kills them too, and a thread already
+   interrupted starts nothing: either way exit `interrupted-exit-code` with
+   :interrupted? true and an :anomaly, the thread's interrupt flag set. It
+   throws only when the process cannot start. Args: [args opts]; opts :dir
+   :env :extra-env :in :out :timeout-ms :no-trace?."
   shell/run-bounded)
+
+(def ^{:stratum 0} interrupted-exit-code
+  "`run-bounded`'s :exit for a call an interrupt ended or kept from
+   starting."
+  shell/interrupted-exit-code)
 
 (def ^{:stratum 0} pinned-object-args
   "Global git options that pin what an object id names and what a walk
@@ -153,7 +159,7 @@
    failure when origin cannot be asked or its fetch and push URLs differ.
    Reading those URLs is local and has a deadline: a read past it fails
    with :timed-out?, an interrupted one with :interrupted? and the
-   thread's interrupt flag set again."
+   thread's interrupt flag set."
   git/remote-branch-sha!)
 
 (def ^{:stratum 0} create-pr!

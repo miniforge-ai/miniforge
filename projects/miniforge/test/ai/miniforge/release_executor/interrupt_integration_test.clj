@@ -18,9 +18,10 @@
 (ns ai.miniforge.release-executor.interrupt-integration-test
   "An interrupt on the release path: shell/run-bounded interrupted while
    it waits kills the process it started and that process's descendants,
-   then throws; remote-branch-sha! interrupted fails and keeps the
-   thread's interrupt flag set. Project tests: they wait for real
-   processes to start and end, and build a repository."
+   releases the output readers, and returns the interrupt as data with the
+   thread's interrupt flag set; remote-branch-sha! interrupted fails and
+   keeps the flag set. Project tests: they wait for real processes to
+   start and end, and build a repository."
   (:require
    [ai.miniforge.git-repo-fixtures :refer [git!]]
    [ai.miniforge.release-executor.git :as git]
@@ -83,7 +84,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} an-interrupt-kills-the-command-and-its-children-test
-  (testing "an interrupt while run-bounded waits kills the shell it started and the sleep that shell started, then throws InterruptedException naming the command, the flag clear"
+  (testing "an interrupt while run-bounded waits kills the shell it started and the sleep that shell started, then returns the interrupt as data naming the command, the flag set"
     (let [dir       (fs/create-temp-dir {:prefix "shell-interrupt-"})
           shell-pid (str (fs/path dir "shell.pid"))
           sleep-pid (str (fs/path dir "sleep.pid"))
@@ -91,11 +92,9 @@
           outcome   (promise)
           runner    (Thread. ^Runnable
                      (fn []
-                       (deliver outcome
-                                (try (shell/run-bounded ["sh" "-c" script] {:timeout-ms 60000})
-                                     (catch InterruptedException e
-                                       ;; Read before anything else can clear it.
-                                       {:thrown e :flag? (.isInterrupted (Thread/currentThread))})))))]
+                       (let [r (shell/run-bounded ["sh" "-c" script] {:timeout-ms 60000})]
+                         ;; Read before anything else can clear it.
+                         (deliver outcome {:r r :flag? (.isInterrupted (Thread/currentThread))}))))]
       (try
         (.start runner)
         (let [sh    (handle-from shell-pid 5000)
@@ -107,10 +106,12 @@
                          (= (.pid sh) (parent-pid sleep)))]
           (is ours? "the pids read are the sh this test started and its sleep")
           (when ours? (.interrupt runner))
-          (let [{:keys [thrown flag?]} (deref outcome 10000 nil)]
-            (is (instance? InterruptedException thrown))
-            (is (str/includes? (str (ex-message thrown)) "sh -c"))
-            (is (false? flag?))
+          (let [{:keys [r flag?]} (deref outcome 10000 nil)]
+            (is (:interrupted? r))
+            (is (= shell/interrupted-exit-code (:exit r)))
+            (is (str/starts-with? (str (:err r)) "sh -c "))
+            (is (str/includes? (str (:err r)) "was interrupted"))
+            (is (true? flag?))
             (is (and sh (gone-within? sh 3000)) "the shell is killed")
             (is (and sleep (gone-within? sleep 3000)) "the sleep it started is killed")))
         (finally (fs/delete-tree dir))))))
