@@ -75,21 +75,6 @@
   "Alias of `commands/count-test-defs`."
   commands/count-test-defs)
 
-(defn ^{:stratum 0} track-operation
-  "Update metrics for a completed file operation."
-  [metrics {:keys [action path]} op-result]
-  (if (result/succeeded? op-result)
-    (case action
-      :create (update metrics :created inc)
-      :modify (update metrics :modified inc)
-      :delete (update metrics :deleted inc)
-      metrics)
-    (update metrics :errors conj
-           {:type :file-operation-failed
-            :message (:error op-result)
-            :file path
-            :action action})))
-
 (defn ^{:stratum 0} remote-branch-sha!
   "The commit origin's `branch` points at, via `git ls-remote` in the
    sandbox: {:success? true :sha sha-or-nil} (nil: no such branch), or the
@@ -231,14 +216,6 @@
                    "echo '" encoded "' | base64 -d > '" path "'")]
       (commands/exec! executor env-id cmd))))
 
-(defn ^{:stratum 0} delete-file!
-  "Delete a file inside the sandbox container.
-   Returns a shell failure result if `path` is unsafe."
-  [executor env-id path]
-  (if-let [invalid (commands/validate-safe-container-path path)]
-    invalid
-    (commands/exec! executor env-id (str "rm -f '" path "'"))))
-
 (defn ^{:stratum 0} push-branch!
   "Push branch to origin inside the sandbox container.
    Optional opts supports :env for credential injection.
@@ -354,22 +331,6 @@
                    (result/shell-failure (:error r) (merge {:pr-url nil :pr-number nil}
                                                            (select-keys r [:timed-out? :interrupted?])))))))))))
 
-(defn ^{:stratum 1} metrics->result
-  "Convert operation metrics to a final result, staging files if no errors."
-  [executor env-id written-paths {:keys [created modified deleted errors]}]
-  (let [file-metrics {:files-written created
-                      :files-modified modified
-                      :files-deleted deleted}]
-    (if (seq errors)
-      {:success? false :errors errors :metrics file-metrics}
-      (let [stage-r (stage-files! executor env-id written-paths)]
-        (if (result/succeeded? stage-r)
-          {:success? true
-           :metrics (assoc file-metrics :total-operations (+ created modified deleted))}
-          {:success? false
-           :errors [{:type :git-stage-failed :message (:error stage-r)}]
-           :metrics file-metrics})))))
-
 (defn ^{:stratum 1} create-branch!
   "Create a new git branch inside the sandbox container, off the current
    HEAD (so phase-boundary commits already on the task branch carry
@@ -391,28 +352,3 @@
         (if-not (result/succeeded? fetch-r)
           (result/shell-failure (str "Failed to fetch: " (:error fetch-r)) {:branch nil})
           (try-checkout-branch executor env-id branch-name default-branch))))))
-
-;; File batch operations (mirrors files.clj write-and-stage-files!)
-(defn ^{:stratum 1} apply-file-operation!
-  "Apply a single file operation (create, modify, delete) in the sandbox."
-  [executor env-id {:keys [action path content]}]
-  (case action
-    :create (write-file! executor env-id path content)
-    :modify (write-file! executor env-id path content)
-    :delete (delete-file! executor env-id path)
-    (result/shell-failure (str "Unknown action: " action))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} write-and-stage-files!
-  "Write code artifact files into the sandbox and stage them.
-   Returns result map matching files/write-and-stage-files! contract."
-  [executor env-id code-artifacts]
-  (let [all-files (mapcat :code/files code-artifacts)
-        metrics (reduce
-                 (fn [m file-op]
-                   (let [r (apply-file-operation! executor env-id file-op)]
-                     (track-operation m file-op r)))
-                 {:created 0 :modified 0 :deleted 0 :errors []}
-                 all-files)]
-    (metrics->result executor env-id (map :path all-files) metrics)))
