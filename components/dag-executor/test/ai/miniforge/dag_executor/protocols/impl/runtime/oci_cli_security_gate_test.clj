@@ -24,6 +24,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.execution-plan :as execution-plan]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
@@ -110,7 +111,16 @@
     (let [r (gate-check-without-image-env rootless-descriptor "img" base-env (fn [_ _] nil))]
       (is (result/err? r))
       (is (= :security-policy-violation (get-in r [:error :code])))
-      (is (contains? (err-rules r) :std/runtime-require-image-digest-pin)))))
+      (is (contains? (err-rules r) :std/runtime-require-image-digest-pin))))
+  (testing "its message names the image and says to pull it or give it by
+            digest, since an image given by tag is never pulled"
+    (let [message (get-in (gate-check-without-image-env rootless-descriptor "docker.io/library/alpine:3.19"
+                                                        base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/image-not-local {:image "docker.io/library/alpine:3.19"}) message))
+      (is (str/includes? message "docker.io/library/alpine:3.19"))
+      (is (str/includes? message "never pulled"))
+      (is (str/includes? message "@sha256:")))))
 
 (deftest ^{:stratum 1} unpinned-digest-hard-stops-test
   (testing "a tag / non-sha256 digest is a hard-stop"

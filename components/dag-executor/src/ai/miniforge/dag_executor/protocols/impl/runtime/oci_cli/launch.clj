@@ -105,6 +105,8 @@
    non-rootless runtime in OSS), or `result/err :security-policy-violation`
    with the findings on a hard-stop. A nil digest fails closed (hard-stop),
    since a plan with no pinned digest cannot satisfy require-image-digest-pin.
+   Its message (`:oci/image-not-local`) tells the operator to pull the image
+   or give it by digest, since an image given by tag is never pulled.
 
    A passing result also carries the checked `:launch-plan`;
    `acquire-environment!` creates the container FROM that plan — its digest as
@@ -130,6 +132,11 @@
         decision        (plan-security/check-plan-security plan descriptor security-config)
         bad-names       (filter refused-env-name? (keys (:env plan)))]
     (cond
+      (nil? digest)
+      (result/err :security-policy-violation
+                  (messages/t :oci/image-not-local {:image image})
+                  {:security/findings (:security/findings decision)})
+
       (response/anomaly-map? decision)
       (result/err :security-policy-violation
                   (:anomaly/message decision)

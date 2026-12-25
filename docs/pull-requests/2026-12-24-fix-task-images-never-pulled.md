@@ -44,8 +44,12 @@ Task images are built locally and must never be pulled. Before this change two p
    line for it in the header. The spelling was checked against `podman run --help` (Podman 5.8.2), `docker run
    --help` (Docker client 29.4.0) and nerdctl's command reference, which all document `--pull=never`. There is no
    branch on `:runtime/kind`.
-5. `runtime/messages/en-US.edn`: `:oci/image-not-built`.
-6. Tests:
+5. `runtime/messages/en-US.edn`: `:oci/image-not-built`, and `:oci/image-not-local` for the refusal below.
+6. `oci_cli/launch.clj`: when no digest resolves, `security-gate-check` refuses with `:oci/image-not-local`. It says
+   the image is not local, that an image given by tag is never pulled, and to pull it first or give it by digest. The
+   refusal was "Execution plan violates a hard-stop capsule-isolation policy". The code
+   (`:security-policy-violation`) and the findings are unchanged.
+7. Tests:
    1. `oci_cli_image_test`: no task image missing locally is pulled; a task image pinned by digest is not pulled; a
       missing digest-pinned remote image is pulled and a missing tag reference is not; `digest-pinned?`;
       `ensure-task-image!` builds a missing task image, skips a present one and leaves other images alone, without
@@ -55,9 +59,11 @@ Task images are built locally and must never be pulled. Before this change two p
       `resolve-image-digest-pulls-only-a-missing-image-test`.
    2. `oci_cli_test`: `create-container-never-pulls-test`: the run argv of every runtime in the registry starts
       `run -d --pull=never`.
-   3. `registry_test`: every runtime declares `:no-pull` in its own `:flags`, not by fallback to Docker's. The
+   3. `oci_cli_security_gate_test`: the nil-digest refusal carries the `:oci/image-not-local` text, which names the
+      image and says how to get it.
+   4. `registry_test`: every runtime declares `:no-pull` in its own `:flags`, not by fallback to Docker's. The
       fallback test's comment no longer says `:nerdctl` has empty `:flags`.
-7. `projects/miniforge/test/.../executor_test.clj` (its own commit, first): the Docker lifecycle tests that acquire a
+8. `projects/miniforge/test/.../executor_test.clj` (its own commit, first): the Docker lifecycle tests that acquire a
    capsule used `alpine:latest`. With tags no longer pulled they would skip as "Docker not available" on a runner
    that lacks the image. They now acquire from Alpine pinned by digest, the base `Dockerfile.task-runner` pins, which
    is still pulled. `docker-available?` takes the image as an argument so the file keeps its three layers. The tests
@@ -67,8 +73,8 @@ Task images are built locally and must never be pulled. Before this change two p
 
 A missing image whose reference is a tag, such as images.edn's `:default` (`docker.io/library/alpine:latest`) or an
 executor `:image` given by tag, is no longer pulled. The security gate then stops the launch, since no digest
-resolves for it. Pull such an image first, or reference it by digest. Governed runs use the clojure task image unless
-an executor config names another image, so they are not affected.
+resolves for it, with the `:oci/image-not-local` message. Pull such an image first, or reference it by digest.
+Governed runs use the clojure task image unless an executor config names another image, so they are not affected.
 
 `projects/miniforge/e2e/.../sandbox_e2e_test.clj` acquires `alpine:latest` in two tests, so they now need that image
 present locally. The e2e suite runs by hand, not in CI. It is not changed here: the file has no layer markers, and
@@ -90,8 +96,13 @@ staging it makes the pre-commit stratum autofix relabel the whole file.
 
 ## Deployment Plan
 
-No configuration change. A host that runs a capsule from a remote image given by tag must pull that image itself
-first, or pin it by digest.
+No configuration change. Operators should know of one behavior change:
+
+1. A capsule image that is not a task image, configured by tag and not present locally, was pulled before. It is
+   not pulled now, and the acquire is refused with a message that names the image and says to pull it first or give
+   it by digest (`<repo>@sha256:<digest>`). An image given by digest is still pulled when missing.
+2. Task images are built from their bundled Dockerfiles when missing, as before. A failed build now ends the acquire
+   with `:image-not-built` instead of falling back to a pull.
 
 ## Related Issues/PRs
 
