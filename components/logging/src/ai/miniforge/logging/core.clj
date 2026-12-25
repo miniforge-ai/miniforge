@@ -193,14 +193,20 @@
     config))
 
 (defn ^{:stratum 1} default-output-fn
-  "Default output function that prints EDN to *out*."
+  "Default output function: prints the entry as EDN on stderr, so a
+   command's stdout carries only its result (N5 §8.1). It binds `*out*`
+   to `*err*` itself, so a line logged from a thread that has no binding
+   of its own, such as a raw `Thread`, goes to stderr as well."
   [entry]
-  (println (format-edn entry)))
+  (binding [*out* *err*]
+    (println (format-edn entry))))
 
 (defn ^{:stratum 1} human-output-fn
-  "Human-readable output function."
+  "Human-readable output function: prints on stderr, as
+   `default-output-fn` does."
   [entry]
-  (println (format-human entry)))
+  (binding [*out* *err*]
+    (println (format-human entry))))
 
 (defn ^{:stratum 1} rotate-log-if-needed
   "Rotate log file if it exceeds size threshold.
@@ -266,7 +272,7 @@
    configurable sinks from user configuration.
 
    Example:
-     ;; Simple stdout logger
+     ;; Simple stderr logger
      (create-logger {:output :human})
 
      ;; Logger with configurable sinks
