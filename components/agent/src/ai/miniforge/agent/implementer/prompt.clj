@@ -21,6 +21,7 @@
    verify, gate-failure, gate-warning, prior-attempt and phase-handoff
    sections, the user prompt, and the submission-retry prompt."
   (:require
+   [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -175,6 +176,14 @@
        (keep #(when (string? %) (not-empty (str/trim %))))
        seq))
 
+(defn ^{:stratum 0} format-existing-files-shed
+  "The shed path's existing-files section (N12 §5): the files listed by
+   path, action and size under the same heading, their bodies left for
+   `context_read`."
+  [files]
+  (when-let [manifest (context-budget/format-manifest files)]
+    (str "\n\n## " (messages/t :prompt/existing-files-section-title) "\n\n" manifest)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-existing-files
@@ -184,6 +193,12 @@
     (str "\n\n## " (messages/t :prompt/existing-files-section-title) "\n\n"
          (messages/t :prompt/existing-files-header) "\n"
          (->> files (map format-file-block) (str/join "\n")))))
+
+(def ^{:stratum 1} implementer-window
+  "The implementer's context-window reserve and inline cap from
+   implementer.edn, checked against `context-budget/WindowConfig` when this
+   namespace loads."
+  (context-budget/window-config @implementer-prompt-data))
 
 (defn ^{:stratum 1} build-effective-system-prompt
   "Append behavior addendum to the base system prompt."
@@ -269,12 +284,16 @@
 
 ;; LLM invocation helpers
 (defn ^{:stratum 2} build-user-prompt
-  "Build the user prompt for the implementer."
-  [task-text input]
-  (str (messages/t :prompt/implement-task-prefix) "\n\n"
-       task-text
-       (format-repo-map (:task/repo-map input))
-       (format-existing-files (:task/existing-files input))
-       "\n\n" (messages/t :prompt/output-instruction)
-       "\n\n" (messages/t :prompt/already-impl-instruction) "\n"
-       (messages/t :prompt/already-impl-template)))
+  "Build the user prompt for the implementer, with the existing files'
+   bodies inlined, or listed by `format-files` (for the shed path,
+   `format-existing-files-shed`)."
+  ([task-text input]
+   (build-user-prompt task-text input format-existing-files))
+  ([task-text input format-files]
+   (str (messages/t :prompt/implement-task-prefix) "\n\n"
+        task-text
+        (format-repo-map (:task/repo-map input))
+        (format-files (:task/existing-files input))
+        "\n\n" (messages/t :prompt/output-instruction)
+        "\n\n" (messages/t :prompt/already-impl-instruction) "\n"
+        (messages/t :prompt/already-impl-template))))

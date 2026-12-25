@@ -1,0 +1,68 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.implementer.budget
+  "Fits the implementer's user prompt into the model's context window
+   (N12 §5), shedding the inlined bodies of existing files to a manifest
+   when needed, and the error for a prompt that does not fit even then."
+  (:require
+   [ai.miniforge.agent.context-budget :as context-budget]
+   [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+   [ai.miniforge.agent.messages :as msg]
+   [ai.miniforge.response.interface :as response]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} assemble-within-budget
+  "Assemble the implementer's user prompt for `task-text` and `input`
+   within `model`'s context window, with implementer.edn's reserve and
+   inline cap. When the prompt reaches the cap or overflows the window,
+   the existing files' bodies shed to a manifest; the session's context
+   cache still serves them through `context_read`. Returns
+   `context-budget/assemble-within-budget`'s map; its :file-count is the
+   number of existing files."
+  [task-text input effective-system model]
+  (context-budget/assemble-within-budget
+   {:effective-system    effective-system
+    :model               model
+    :reserve             (:reserve impl-prompt/implementer-window)
+    :max-inline-fraction (:max-inline-fraction impl-prompt/implementer-window)
+    :build-full          #(impl-prompt/build-user-prompt task-text input)
+    :build-shed          #(impl-prompt/build-user-prompt
+                           task-text input impl-prompt/format-existing-files-shed)
+    :shed-count          (count (:task/existing-files input))}))
+
+(defn ^{:stratum 0} overflow-error
+  "The error for a prompt `budget` found over the window even after any
+   shed, returned before any request is sent (N12 §5.4). It carries
+   :context-overflow with the estimate and the window, and
+   :implementer/wrote-nothing?, so the phase's curator does not promote
+   the task's tree, which holds only earlier rounds' files."
+  [budget]
+  (response/error
+   (msg/t (if (:shed? budget)
+            :implementer/context-overflow-after-shed
+            :implementer/context-overflow-nothing-to-shed))
+   {:data {:context-overflow true
+           :estimated-tokens (:est-final budget)
+           :context-window (:window budget)
+           :implementer/wrote-nothing? true}}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (assemble-within-budget "Add a login form" {:task/existing-files []} "system" "codellama-34b")
+  :leave-this-here)

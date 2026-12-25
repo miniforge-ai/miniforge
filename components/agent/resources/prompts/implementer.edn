@@ -24,6 +24,19 @@
  {:max-total-ms                1800000
   :min-activity-interval-ms    5000}
 
+ ;; N12 §5 budget for the user prompt, as the planner and reviewer have.
+ ;; Headroom kept below the model's context window for the agent CLI's own
+ ;; system prompt, tool schemas and host plugins, which the estimate does
+ ;; not count.
+ :prompt/context-window-reserve-tokens 50000
+
+ ;; Ceiling on the inlined bodies of existing files, as a fraction of the
+ ;; effective window. Above it the bodies shed to a manifest and stay
+ ;; readable through context_read, so a prompt that only just fits does not
+ ;; leave the turn too little room to finish (the planner's 2026-07-21
+ ;; dogfood).
+ :prompt/max-inline-window-fraction 0.5
+
  :prompt/system
  "You are an Implementation Agent for an autonomous software development team.
 
