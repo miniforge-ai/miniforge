@@ -49,8 +49,8 @@ Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, 
    carry the sidecar's own.
 3. §9: the evidence key `:evidence/model-gateway-unavailable`.
 4. Conformance: N11D2.EG.49 for the marker.
-5. Test Obligations 47 (unreadable logs) and 48 (one outcome per event at the bound, whatever the split and the
-   terminator).
+5. Test Obligations 47 (unreadable logs; readable ones give the lines only when whole) and 48 (one outcome per
+   event at the bound, whatever the split and the terminator).
 6. The date.
 7. Annex A:
    1. The header: the annex records the code on main, and a PR that changes a recorded behavior updates its

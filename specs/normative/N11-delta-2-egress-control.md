@@ -1622,7 +1622,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 47. At release, a sidecar whose logs cannot be read, because `logs` fails, times out or passes the runner's
     capture limit, is removed with its networks, and the evidence is `:evidence/model-gateway-unavailable` with
     the reason and no `:evidence/model-gateway`. So is the evidence of a release for which no sidecar holds the
-    record's ownership id. The reason holds none of the runtime's stderr. Readable logs give the request lines.
+    record's ownership id. The reason holds none of the runtime's stderr. Readable logs give the request lines
+    only when they are whole (§5.8.10): readable logs without the drained line, or whose drained line's count
+    differs from the request lines read, give the marker, as Test Obligation 49 checks.
 48. One server-sent event of exactly 1 MiB without its line terminators, and one a byte larger, each sent in
     reads split at points across it, every point among its line terminators included, with LF and with CRLF
     terminators, give one outcome per event: the first reaches the client whole and the second ends the stream
