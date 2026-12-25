@@ -36,18 +36,21 @@
 
 (defn ^{:stratum 2} stop!
   "Terminate the snapshotted descendants and direct child, leaf first. Graceful
-   and forced waits each have a fixed deadline; interrupts never reset either."
-  [child grace-ms]
-  (let [handles (targets child)
-        graceful-until (deadline/after-ms grace-ms)
-        forced-until (+ graceful-until (* grace-ms deadline/nanos-per-ms))
-        interrupted (volatile! (Thread/interrupted))]
-    (try+
-      (signal! false handles)
-      (await-exit! child graceful-until interrupted)
-      (signal! true handles)
-      (await-exit! child forced-until interrupted)
-      (finally (when @interrupted (.interrupt (Thread/currentThread)))))))
+   and forced waits each have a fixed deadline; interrupts never reset either.
+   GRACE-MS is the wait after SIGTERM, and FORCED-MS, GRACE-MS when not
+   given, the wait after SIGKILL."
+  ([child grace-ms] (stop! child grace-ms grace-ms))
+  ([child grace-ms forced-ms]
+   (let [handles (targets child)
+         graceful-until (deadline/after-ms grace-ms)
+         forced-until (+ graceful-until (* forced-ms deadline/nanos-per-ms))
+         interrupted (volatile! (Thread/interrupted))]
+     (try+
+       (signal! false handles)
+       (await-exit! child graceful-until interrupted)
+       (signal! true handles)
+       (await-exit! child forced-until interrupted)
+       (finally (when @interrupted (.interrupt (Thread/currentThread))))))))
 
 (comment
   (let [child (.start (ProcessBuilder. ["java" "-version"]))

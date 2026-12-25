@@ -116,12 +116,15 @@
   "After a runtime process exits: wait for its `drain-stream` handles to
    finish, until `deadline-ns` when one is given (`settle-drains!`, which
    stops any still open then), else to end-of-stream. True when every
-   drain finished, so the output is whole."
-  [drains deadline-ns]
-  (if deadline-ns
-    (runtime-process/settle-drains! drains deadline-ns)
-    (do (doseq [{f :future} drains] @f)
-        true)))
+   drain finished, so the output is whole. With STRICT?, the reads end at
+   the deadline, with no least wait after the exit."
+  ([drains deadline-ns] (await-output! drains deadline-ns false))
+  ([drains deadline-ns strict?]
+   (cond
+     (nil? deadline-ns) (do (doseq [{f :future} drains] @f)
+                            true)
+     strict?            (runtime-process/settle-drains! drains deadline-ns 0)
+     :else              (runtime-process/settle-drains! drains deadline-ns))))
 
 (defn ^{:stratum 0} start-stdin!
   "Write `stdin-bytes` to `process` and close its stdin, or hold it open
@@ -155,22 +158,33 @@
    The deadline covers reading stdout and stderr to end-of-stream as well
    (`await-output!`): a child the CLI left holding either open cannot hold
    the call past it, and the call times out rather than return output that
-   may be incomplete (`image-env` reads the image's ENV from it)."
-  [timeout-ms descriptor & args]
+   may be incomplete (`image-env` reads the image's ENV from it).
+
+   BOUND is `timeout-ms`, or {:timeout-ms n :strict? true} for a timed
+   call that must end at its deadline. Its reads stop at the deadline, not
+   up to `graceful-shutdown-ms` past an exit near it, and the wait after
+   SIGTERM is at most what is left (`destroy-process-tree-by!`), so one
+   stopped at the deadline is sent SIGKILL at once. Worktree provisioning
+   uses it, since it holds the worktree lock (`worktree/deadline`)."
+  [bound descriptor & args]
   (try
-    (let [pb       (ProcessBuilder. (into-array String (apply runtime-cmd descriptor args)))
+    (let [{:keys [timeout-ms strict?]} (if (map? bound) bound {:timeout-ms bound})
+          pb       (ProcessBuilder. (into-array String (apply runtime-cmd descriptor args)))
           timed?   (and timeout-ms (pos? timeout-ms))
           deadline (when timed? (+ (System/nanoTime) (* timeout-ms 1000000)))
+          kill!    (if (and strict? deadline)
+                     (partial runtime-process/destroy-process-tree-by! deadline)
+                     runtime-process/destroy-process-tree!)
           process  (.start pb)
           drains   (stopping-drains process)]
       (try
         (let [completed? (and (if timed?
                                 (.waitFor process timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
                                 (do (.waitFor process) true))
-                              (await-output! drains deadline))]
+                              (await-output! drains deadline strict?))]
           (if-not completed?
             (do
-              (runtime-process/destroy-process-tree! process)
+              (kill! process)
               (run! runtime-process/cancel-drain! drains)
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
@@ -179,7 +193,7 @@
                :err  (messages/t :oci/command-timeout {:ms timeout-ms})})
             (exited-text-result process drains)))
         (catch InterruptedException e
-          (runtime-process/destroy-process-tree! process)
+          (kill! process)
           (run! runtime-process/cancel-drain! drains)
           (.interrupt (Thread/currentThread))
           {:exit 130 :err (or (ex-message e) (messages/t :oci/command-interrupted)) :out ""})))
