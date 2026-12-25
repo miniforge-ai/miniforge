@@ -80,6 +80,15 @@
     (and (:docker registry-config) (seq runtime-config))
     (update :docker merge runtime-config)))
 
+(defn ^{:stratum 0} with-probe-deadline
+  "Give the registry's :docker slot DEADLINE-MS, a governed run's
+   deadline or nil, so the runtime probes that pick and check its capsule
+   runtime end by then (N11 §2.2)."
+  [registry-config deadline-ms]
+  (cond-> registry-config
+    (and deadline-ms (:docker registry-config))
+    (assoc-in [:docker :deadline-ms] deadline-ms)))
+
 (defn ^{:stratum 0} select-capsule-executor
   "Select executor for mode; rejects worktree fallback in governed mode (N11 §7.4)."
   [registry mode {:keys [select-exec executor-type]}]
@@ -532,8 +541,9 @@
         acquired
         (try+
           (let [fns      (dag-executor-fns)
-                config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                              runtime-config)
+                config   (-> (registry-config-for-mode mode executor-config)
+                             (with-runtime-config runtime-config)
+                             (with-probe-deadline (when (= :governed mode) deadline-ms)))
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)

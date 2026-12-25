@@ -9,6 +9,7 @@
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag-exec]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.boundary.environment-ownership :as ownership]
    [ai.miniforge.workflow.checkpoint-store-records :as checkpoint-records]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
@@ -21,6 +22,8 @@
    [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [ai.miniforge.workflow.runner-environment :as environment]
+   [ai.miniforge.workflow.runner-execution-boundary :as execution-boundary]
+   [ai.miniforge.workflow.runner-loop :as pipeline-loop]
    [ai.miniforge.workflow.runner-outcome :as outcome]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [ai.miniforge.workflow.runner-preparation :as preparation]
@@ -141,16 +144,23 @@
   (is (= limit-seconds (time-limit/limit-seconds run-limit))))
 
 (deftest ^{:stratum 2} governed-env-config-carries-the-limit-test
-  (testing "the env-config the capsule executor receives has the deadline"
-    (let [seen (atom nil)
-          fns  {:create-registry (constantly :registry)
-                :select-exec     (constantly ::capsule)
-                :executor-type   (constantly :docker)}]
+  (testing "the env-config the capsule executor receives has the deadline,
+            and so does the registry config its runtime probes read"
+    (let [seen     (atom nil)
+          registry (atom nil)
+          fns      {:create-registry (fn [config] (reset! registry config) :registry)
+                    :select-exec     (constantly ::capsule)
+                    :executor-type   (constantly :docker)}]
       (with-redefs [environment/dag-executor-fns (constantly fns)
                     governed/acquire! (fn [_ _ _ env-config _] (reset! seen env-config) {:executor ::capsule})]
         (environment/acquire-execution-environment! :wf {:execution-mode :governed
                                                          :deadline-ms    (+ start-ms configured-limit-ms)}))
-      (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen))))))
+      (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen)))
+      (is (= (+ start-ms configured-limit-ms) (get-in @registry [:docker :deadline-ms])))))
+  (testing "a local run's registry has no :docker slot to give it"
+    (is (= {:worktree {}} (environment/with-probe-deadline {:worktree {}} 5))))
+  (testing "no deadline leaves the config as it is"
+    (is (= {:docker {:image "i"}} (environment/with-probe-deadline {:docker {:image "i"}} nil)))))
 
 (deftest ^{:stratum 2} the-context-carries-the-run-limit-test
   (let [built (preparation/build-initial-context
@@ -329,6 +339,29 @@
             "both are the resumed run")
         (is (nil? (:execution/time-limit unlimited)) "a local resume with no limit has none")
         (is (= configured-limit-ms (get-in inherited [:execution/time-limit :time-limit-ms])))))))
+
+(deftest ^{:stratum 2} a-throw-after-the-deadline-is-the-runs-timeout-test
+  (let [crash (fn [now control-state throwable]
+                (with-redefs [clock/now-ms (constantly now)
+                              pipeline-loop/execute-pipeline-loop (fn [& _] (throw throwable))]
+                  (execution-boundary/execute-with-exception-handling
+                   [] (test-context run-limit) {} control-state 10 (volatile! nil))))
+        past   (inc (:deadline-ms run-limit))
+        thrown (ex-info "on-phase-complete failed" {})]
+    (testing "past the deadline: the run's timeout, the exception kept as its cause"
+      (let [r (crash past (live-control-state) thrown)]
+        (is (= :failed (:execution/status r)))
+        (is (= [:pipeline-exception :pipeline-timeout] (mapv :type (:execution/errors r))))
+        (is (= :pipeline-exception (get-in (timeout-error r) [:data :timeout/cause])))
+        (is (= :anomalies.executor/timeout (response/last-anomaly (:execution/response-chain r))))))
+    (testing "before the deadline: the exception, as before"
+      (is (= [:pipeline-exception]
+             (mapv :type (:execution/errors (crash start-ms (live-control-state) thrown))))))
+    (testing "a stopped run is not turned into a timeout"
+      (is (= [:pipeline-exception]
+             (mapv :type (:execution/errors (crash past (atom {:stopped true}) thrown))))))
+    (testing "a fatal error past the deadline still propagates"
+      (is (thrown? OutOfMemoryError (crash past (live-control-state) (OutOfMemoryError. "test")))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.runner-time-limit-test))

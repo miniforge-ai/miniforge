@@ -4,8 +4,9 @@
 (ns ai.miniforge.workflow.acquisition-deadline-test
   "A governed run whose deadline passes while its capsule is acquired, run
    through `run-pipeline`: it is returned failed with its timeout (N11
-   §2.2), starts no phase, and frees its owner lock; and a resume whose
-   deadline passed first keeps its checkpoint. Here, not in the workflow
+   §2.2), starts no phase, and frees its owner lock; a resume whose
+   deadline passed first keeps its checkpoint; and a phase callback that
+   throws after the deadline gives the timeout. Here, not in the workflow
    component, because a whole run takes over 100 ms."
   (:require
    [ai.miniforge.clock.interface :as clock]
@@ -87,6 +88,28 @@
          (is (= results (select-keys (:phase-results stored) (keys results))))
          (is (= [artifact] (get-in stored [:machine-snapshot :execution/artifacts])))
          (is (= acting (get-in stored [:machine-snapshot :execution/acting]))))))))
+
+(deftest ^{:stratum 1} a-callback-throwing-after-the-deadline-gives-the-timeout-test
+  (testing "an :on-phase-complete that throws once the deadline has passed
+            fails the run with its timeout, the exception kept as its
+            cause"
+    (let [now    (atom start-ms)
+          limit  {:time-limit-ms 1000 :deadline-ms (+ start-ms 1000)}
+          result (with-redefs [clock/now-ms (fn [] @now)]
+                   (runner/run-pipeline {:workflow/id :callback-deadline
+                                         :workflow/version "1.0.0"
+                                         :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                                        {:task "x"}
+                                        {:skip-environment?     true
+                                         :skip-lifecycle-events true
+                                         :run-time-limit        limit
+                                         :on-phase-complete     (fn [& _]
+                                                                  (reset! now (+ start-ms 2000))
+                                                                  (throw (ex-info "callback failed" {})))}))]
+      (is (= :failed (:execution/status result)))
+      (is (= :pipeline-exception (get-in (timeout-error result) [:data :timeout/cause])))
+      (is (some #(= :pipeline-exception (:type %)) (:execution/errors result)))
+      (is (= :anomalies.executor/timeout (response/last-anomaly (:execution/response-chain result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
