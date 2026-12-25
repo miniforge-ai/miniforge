@@ -40,7 +40,8 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       EG.1–EG.3: it belongs to the sidecar, which dials only its upstream. Records the Podman measurements
       behind each choice, including Podman's exit-125 refusal of a named network with `--network=none` and a
       netavark bridge-name reuse that leaves a new network without egress, which the executor avoids by naming
-      its bridges.
+      its bridges. The gateway network's default route gets a higher metric (Podman `--opt metric=200`), so the
+      capsule's default route stays on the default network.
    4. §5.8.3–§5.8.4: a 256-bit token per acquisition, never logged; `NO_PROXY` and `no_proxy` merged to include the
       gateway, so a proxy variable in the capsule does not divert its gateway traffic; the value and token reach the
       sidecar on stdin into a capped `noexec` owner-only tmpfs only, never argv, env or an env file, which `inspect`
@@ -90,11 +91,13 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       sidecar on that network and an `isolate=strict` one.
    3. Podman's refusal of `--network <name>` with `--network=none` (exit 125), the reach of a capsule on the
       default network plus a gateway network, and the bridge-name reuse after an `--internal` network.
-   4. babashka 1.13.231 in the clojure task image: http-kit streaming and reason phrases, joined duplicate
+   4. Two default routes of equal metric on a container with a second routed network, by `run` or by
+      `network connect`, and the default network's route winning once the second network has metric 200.
+   5. babashka 1.13.231 in the clojure task image: http-kit streaming and reason phrases, joined duplicate
       headers, one listener, verified TLS, ready time and memory. Its aarch64 build is glibc-linked and fails on
       alpine.
-   5. Release asset names and sha256 values from babashka's release metadata.
-   6. The gateway's ready time and memory, measured with the gateway program on the gateway image.
+   6. Release asset names and sha256 values from babashka's release metadata.
+   7. The gateway's ready time and memory, measured with the gateway program on the gateway image.
 
 ## Deployment Plan
 

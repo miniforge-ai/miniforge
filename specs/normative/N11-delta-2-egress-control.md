@@ -510,10 +510,11 @@ the `:restricted` shape below with the baseline list added.
 
 1. At acquisition the executor creates one gateway network for the capsule. It is a routed network that no
    container outside it can reach, created by the registry's `:network-modes/isolated` vector (§8.2). For
-   Podman that is `network create --opt isolate=strict`.
+   Podman that is `network create --opt isolate=strict`. The network's default route has a higher metric than
+   the default network's, from the registry's route-metric vector (Podman `--opt metric=200`).
 2. The capsule attaches to the default network first, as today, and then to the gateway network. Its default
-   route stays on the default network. The sidecar attaches to the gateway network only, and its upstream calls
-   leave through it.
+   route stays on the default network, because the gateway network's route has the higher metric. The sidecar
+   attaches to the gateway network only, and its upstream calls leave through it.
 3. The gateway listens on one TCP port (8790) for plain HTTP/1.1. It opens no other listener: no debug, JMX
    or attach port. The gateway network's only other member is the capsule, so only the capsule can reach it.
    This meets §2.2 item 4.
@@ -564,6 +565,10 @@ Measured on Podman 5.8 with netavark, rootful on macOS:
    one is removed can get the same bridge name, and its first containers then have no egress, for as long as
    any container keeps the bridge up. The executor therefore names every bridge it creates itself (§8.2), from
    the ownership id, so no runtime-allocated name is ever an internal bridge's.
+9. A container on the default network and a second routed network gets a default route on each, both with
+   metric 100, whether the second is attached at `run` or by `network connect`. Which one carries traffic then
+   depends on route order. With `--opt metric=200` on the second network, the default network's route is the
+   one used, and a container on that network alone still reaches outside hosts through its metric 200 route.
 
 #### 5.8.3 Token
 
@@ -938,14 +943,14 @@ outside what was measured; running Test Obligation 31 on that host is the check,
 
 ### 8.2 Flag Dialect
 
-The CLI argument vectors for creating, attaching, and removing a network are `:flags` entries keyed by
-capability. A runtime whose syntax differs (for example, one that takes several `--network` flags at `run`
-while another needs a separate `network connect`) declares its own vector. The vectors that set the ownership
-label at creation and read it before removal (§2.3) are `:flags` entries too, and so is the option that names a
-network's bridge (Podman's `--interface-name`), which the executor gives every network it creates, from the
-ownership id (§5.8.2). A network removal vector MUST NOT carry an option that detaches or removes containers
-(§2.3). The executor composes argv from the entry and
-contains no per-kind `case`.
+The CLI argument vectors for creating, attaching, and removing a network are `:flags` entries keyed by capability. A
+runtime whose syntax differs (for example, one that takes several `--network` flags at `run` while another needs a
+separate `network connect`) declares its own vector. The vectors that set the ownership label at creation and read
+it before removal (§2.3) are `:flags` entries too, and so are the option that names a network's bridge (Podman's
+`--interface-name`), which the executor gives every network it creates, from the ownership id (§5.8.2), and the
+option that raises the gateway network's route metric (§5.8.2). A network removal vector MUST NOT carry an option
+that detaches or removes containers (§2.3). The executor composes argv from the entry and contains no per-kind
+`case`.
 
 ### 8.3 Images
 
@@ -1470,8 +1475,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 31. On each runtime that advertises `:network-modes/isolated`, for a `:standard` gateway capsule: a container on
     the default network and one on another isolated network each fail to connect to the gateway's port, while a
     control connection from the capsule succeeds. The capsule resolves the sidecar's name and an outside name,
-    and reaches an outside host and the host as a capsule on the default network alone does. Every network the
-    executor created has the bridge name it chose (§8.2).
+    and reaches an outside host and the host as a capsule on the default network alone does. The capsule's
+    lowest-metric default route is on the default network. Every network the executor created has the bridge
+    name it chose (§8.2).
 32. After a gateway acquisition with a visibly fake value, `inspect` of the sidecar and of the capsule, the
     sidecar's `/proc/1/cmdline` and `/proc/1/environ`, and the capsule's env contain no 8-byte substring of the
     value. The tmpfs delivery file is gone once the gateway reports ready.
