@@ -29,6 +29,7 @@
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -129,11 +130,12 @@
 (defn- ^{:stratum 0} handle-comment
   "The result of CLASSIFIED's handler. Anything it throws is logged and
    counts as a failed attempt, so the batch's other comments still get
-   theirs."
+   theirs. An interrupt or a JVM Error is thrown on."
   [monitor {:pr/keys [number] :as pr-info} classified]
   (try+
     (handlers/route-comment monitor pr-info classified)
     (catch Object _
+      (some-> (cleanup/fatal-cause (:throwable &throw-context)) cleanup/propagate!)
       (when-let [logger (get-in @monitor [:config :logger])]
         (log/error logger :pr-monitor :handler/threw
                    {:message (msg/system-t :handler/threw {:pr-number number})

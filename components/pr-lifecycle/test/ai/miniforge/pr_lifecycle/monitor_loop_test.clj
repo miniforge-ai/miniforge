@@ -285,6 +285,19 @@
           (testing "→ the error is logged with its PR"
             (is (= [{:pr-number 98 :error "no reply"}] (map :data errors)))))))))
 
+(deftest ^{:stratum 1} an-interrupt-or-a-jvm-error-ends-the-loop-test
+  (doseq [fatal [(InterruptedException. "stop") (AssertionError. "broken")]]
+    (testing (str "given a handler's exception caused by " fatal " → it leaves
+                   the loop, and an interrupt is set on the thread again")
+      (with-redefs [poller/poll-open-prs (let [polls (atom [[fake-pr]])]
+                                           (fn [& _] (dag/ok {:prs (ffirst (swap-vals! polls rest))})))
+                    poller/poll-pr-for-new-comments
+                    (fn [& _] (dag/ok {:new-comments [(change-request 1)] :watermarks {}}))
+                    poller/save-watermarks! identity
+                    handlers/route-comment (fn [& _] (throw (ex-info "handler" {} fatal)))]
+        (let [left (try (sut/run-monitor-loop (make-test-monitor) "bot") (catch Throwable t t))]
+          (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left])))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; ---------------------------------------------------------------------------

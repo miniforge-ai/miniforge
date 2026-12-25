@@ -26,6 +26,7 @@
    [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -71,7 +72,8 @@
 (defn- ^{:stratum 0} run-pr-cycle!
   "Run one cycle for PR, and log why its budget stopped it when it did.
    Anything thrown in the cycle is logged and ends only this cycle: the
-   loop goes on to the other PRs, and polls this one again next time."
+   loop goes on to the other PRs, and polls this one again next time. An
+   interrupt or a JVM Error ends the loop."
   [monitor logger {:pr/keys [number] :as pr}]
   (try+
     (let [{:keys [stopped? stop-reason]} (mlc/run-cycle monitor pr)]
@@ -80,6 +82,7 @@
                   {:message (msg/system-t :loop/pr-budget-stopped
                                           {:pr-number number :reason stop-reason})})))
     (catch Object _
+      (some-> (cleanup/fatal-cause (:throwable &throw-context)) cleanup/propagate!)
       (when logger
         (log/error logger :pr-monitor :loop/cycle-error
                    {:message (msg/system-t :loop/cycle-error {})
