@@ -85,7 +85,8 @@
                                               :method (:method classification)}))))
 
 (defn- ^{:stratum 0} persist-poll-state!
-  "Save WATERMARKS, then move the monitor past NEW-COMMENTS. Returns what
+  "Save WATERMARKS, then move the monitor to the merged ones saved, so it is
+   past NEW-COMMENTS and what other monitors handled. Returns what
    `poller/save-watermarks!` did; on its anomaly the monitor stays put."
   [monitor pr-number watermarks new-comments]
   (let [logger (get-in @monitor [:config :logger])
@@ -96,7 +97,7 @@
                   {:message (:anomaly/message saved)
                    :data {:pr-number pr-number}}))
       (do
-        (swap! monitor assoc :watermarks watermarks)
+        (swap! monitor assoc :watermarks saved)
         (swap! monitor update-in [:evidence :comments-received] + (count new-comments))
         (state/emit! monitor
                      (mevents/poll-completed pr-number

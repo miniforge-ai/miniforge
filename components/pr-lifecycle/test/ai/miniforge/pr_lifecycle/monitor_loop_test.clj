@@ -157,7 +157,7 @@
                   (mk 3 "carol" "COLLABORATOR" "Why is this function public?")]]
     (with-redefs [poller/poll-pr-for-new-comments
                   (fn [& _] (dag/ok {:new-comments comments :watermarks {}}))
-                  poller/save-watermarks! (constantly nil)
+                  poller/save-watermarks! identity
                   handlers/route-comment
                   (fn [_ _ classified]
                     (swap! routed conj (get-in classified [:comment :comment/id]))
@@ -185,7 +185,7 @@
                                         (fn [& _]
                                           (dag/ok {:new-comments [(change-request 1) (change-request 2)]
                                                    :watermarks   {}}))
-                                        poller/save-watermarks! (constantly nil)
+                                        poller/save-watermarks! identity
                                         handlers/route-comment
                                         (fn [_ _ classified]
                                           (let [id (get-in classified [:comment :comment/id])]
@@ -205,7 +205,7 @@
           saved   (atom [])]
       (with-redefs [poller/poll-pr-for-new-comments
                     (fn [& _] (dag/ok {:new-comments [(change-request 1)] :watermarks {:moved true}}))
-                    poller/save-watermarks!     #(swap! saved conj %)
+                    poller/save-watermarks!     #(do (swap! saved conj %) %)
                     classifier/classify-comments (fn [& _] (throw (ex-info "no category" {})))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no category" (sut/run-cycle monitor fake-pr))))
       (is (= [{} []] [(:watermarks @monitor) @saved])))))
@@ -216,7 +216,7 @@
   [monitor poll-open-prs-fn]
   (with-redefs [poller/poll-open-prs             poll-open-prs-fn
                 poller/poll-pr-for-new-comments  no-new-comments
-                poller/save-watermarks!          (constantly nil)]
+                poller/save-watermarks!          identity]
     (sut/run-monitor-loop monitor "bot")))
 
 (defn- ^{:stratum 1} run-with-stubs-pr-numbers
@@ -229,7 +229,7 @@
                 poller/poll-open-prs             (fn [& _]
                                                    (throw (ex-info "poll-open-prs must not be called when :pr-numbers is set" {})))
                 poller/poll-pr-for-new-comments  no-new-comments
-                poller/save-watermarks!          (constantly nil)]
+                poller/save-watermarks!          identity]
     (sut/run-monitor-loop monitor "bot")))
 
 ;; ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@
                                                       (reset! poll-prs-called true)
                                                       (dag/ok {:prs []}))
                     poller/poll-pr-for-new-comments  no-new-comments
-                    poller/save-watermarks!          (constantly nil)]
+                    poller/save-watermarks!          identity]
         (sut/run-monitor-loop monitor "bot"))
       (is (true? @poll-open-called)
           "poll-open-prs must be called when :pr-numbers is absent")
@@ -271,7 +271,7 @@
                         (if (= 98 pr-number)
                           (throw!)
                           (no-new-comments worktree-path pr-number watermarks logger)))
-                      poller/save-watermarks! (constantly nil)]
+                      poller/save-watermarks! identity]
           (sut/run-monitor-loop monitor "bot"))
         (let [emitted (:events @bus)
               of-type (fn [event-type] (filter #(= event-type (:event/type %)) emitted))

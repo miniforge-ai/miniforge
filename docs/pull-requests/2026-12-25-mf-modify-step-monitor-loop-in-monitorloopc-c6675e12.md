@@ -44,18 +44,24 @@ loop needs a way to be told which PRs are its own.
    handler pushes commits and posts replies, and must not run twice for one comment.
    For the same reason nothing is handled when the save fails: the cycle reports the
    error, and the next poll reads the comments again.
-6. The `CycleResult` schema check on the cycle's own result is gone. The loop
+6. After a save the monitor keeps the merged positions the save returns, not the
+   ones it sent. Those include PRs another monitor of the same repository has read,
+   so it does not handle that monitor's comments a second time.
+7. The `CycleResult` schema check on the cycle's own result is gone. The loop
    builds that map itself, so the check could only fail on a bug in the function
    that ran it.
-7. Three log messages move to `system.edn`, and item 4 adds one.
+8. Three log messages move to `system.edn`, and item 4 adds one.
 
 Miniforge wrote this change in a dogfood run. Its version had dropped the handler
 in item 3, so an exception in one PR's cycle would have ended the monitor without
-its `loop-stopped` event. Review put it back and added the test. Items 4 and 5 fix
+its `loop-stopped` event. Review put it back and added the test. Items 4 to 6 fix
 errors main has as well, found in review.
 
-One limit, which main has too: if the process is killed while it handles a PR's
-comments, the ones it had not reached are not read again.
+Two limits, which main has too:
+
+1. If the process is killed while it handles a PR's comments, the ones it had not
+   reached are not read again.
+2. Two monitors that read the same PR at the same moment can both handle a comment.
 
 ## Testing Plan
 
@@ -73,9 +79,11 @@ comments, the ones it had not reached are not read again.
    5. Given a batch that cannot be classified, nothing is saved.
    6. Given a save that fails, no comment is handled and the cycle reports it; when the
       next save lands, the comment is handled once.
+   7. Given two monitors of one repository, the one that saved last does not see the
+      other's handled comments as new.
 2. The tests for the monitor loop, its handlers and the poller pass under Babashka.
    CI runs them on the JVM.
-3. Fifteen deliberate breakages of the loop and the cycle each fail a test.
+3. Seventeen deliberate breakages of the loop and the cycle each fail a test.
 
 ## Deployment Plan
 

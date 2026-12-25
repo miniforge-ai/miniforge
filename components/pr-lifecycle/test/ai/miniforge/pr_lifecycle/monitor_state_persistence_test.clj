@@ -126,6 +126,8 @@
         on-pr-2        [(review-comment 2 "2026-10-02T00:00:00Z")]]
     (run-cycle-with first-monitor 1 on-pr-1)
     (run-cycle-with second-monitor 2 on-pr-2)
+    (testing "the monitor that saved last has seen what the other handled"
+      (is (= 0 (:new-comments (first (run-cycle-with second-monitor 1 on-pr-1))))))
     (testing "a restarted monitor has seen the comments both monitors handled"
       (let [restarted (monitor-for "acme/app")]
         (is (= 0 (:new-comments (first (run-cycle-with restarted 1 on-pr-1)))))
