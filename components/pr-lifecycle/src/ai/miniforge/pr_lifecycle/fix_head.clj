@@ -35,9 +35,12 @@
    read HEAD afresh would take it as its base and push it unread.
    Git runs in the worktree with the environment the fix loop gives it."
   (:require
+   [ai.miniforge.pr-lifecycle.fix-objects :as fix-objects]
+   [ai.miniforge.pr-lifecycle.git-object :as git-object]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -73,44 +76,105 @@
       sha            {:sha sha}
       :else          {:error (messages/system-t :fix/no-remote-branch {:branch branch})})))
 
-(def ^{:stratum 0} file-modes
-  "The tree entry modes of a file: regular, executable and symbolic link."
-  #{"100644" "100755" "120000"})
+(defn ^{:stratum 0} committed-file
+  "{:file :base-text} for one blob entry {:path :oid :base} of
+   `fix-objects/tree-changes`: :file a `:code/files` entry holding the
+   text of blob :oid, :base-text the text of blob :base (nil when there
+   is no :base). Both are read and checked (`fix-objects/blob-text`).
+   Nil when either cannot be."
+  [worktree-path git-env {:keys [path oid base]}]
+  (let [content   (fix-objects/blob-text worktree-path git-env oid)
+        base-text (when base (fix-objects/blob-text worktree-path git-env base))]
+    (when (and content (or (nil? base) base-text))
+      {:file      {:path path :content content :action :modify}
+       :base-text base-text})))
 
-(defn ^{:stratum 0} raw-entry
-  "{:path :mode :oid} of one `git diff-tree -z --raw` record: `header`
-   (`:<old-mode> <new-mode> <old-id> <new-id> <status>`) and `path`;
-   :mode and :oid are its new side's."
-  [[header path]]
-  (let [[_old-mode new-mode _old-id new-id] (str/split (subs header 1) #" ")]
-    {:path path
-     :mode new-mode
-     :oid  new-id}))
+(defn ^{:stratum 0} push-objects
+  "The objects, as [type id], that a push of commit `sha` on commit `base`
+   reads, with base listed as shallow: both commits, and each tree and
+   blob `entries` (`fix-objects/tree-changes`) names on either side."
+  [sha base entries]
+  (->> (concat [[git-object/commit-type-name sha] [git-object/commit-type-name base]]
+               (for [entry entries
+                     id    [(:oid entry) (:base entry)]
+                     :when id]
+                 [(:type entry) id]))
+       distinct
+       vec))
+
+(defn ^{:stratum 0} write-store!
+  "Fill `dir`, a new directory, as the store a push of a commit on
+   `base` reads: checked copies of `objects` ([type id], `push-objects`)
+   in <dir>/objects (`fix-objects/copy-object!`), and <dir>/shallow
+   listing `base`, so that git reads no parent of base. Returns
+   {:objects :shallow}, the store `release/push-commit!` takes; nil when
+   a write or a copy fails."
+  [dir worktree-path git-env base objects]
+  (let [store {:objects (str (fs/path dir "objects")) :shallow (str (fs/path dir "shallow"))}]
+    (when (and (try+ (fs/create-dirs (:objects store))
+                     (spit (:shallow store) (str base "\n"))
+                     true
+                     (catch Exception _ nil))
+               (every? (partial fix-objects/copy-object! worktree-path git-env (:objects store)) objects))
+      store)))
+
+(defn ^{:stratum 0} base-texts
+  "The path of each of `files`, `committed-file` results, mapped to its
+   :base-text, for those that have one."
+  [files]
+  (into {} (for [{:keys [file base-text]} files
+                 :when base-text]
+             [(:path file) base-text])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} commit-changes
+  "{:entries :objects} for commit `sha` against commit `base`, both read
+   and checked (`fix-objects/read-commit`): :entries what
+   `fix-objects/tree-changes` lists from base's tree to sha's, :objects
+   what a push of `sha` reads (`push-objects`). Nil when a commit or a
+   tree cannot be read and checked."
+  [worktree-path git-env base sha]
+  (let [base-tree (:tree (fix-objects/read-commit worktree-path git-env base))
+        fix-tree  (:tree (fix-objects/read-commit worktree-path git-env sha))
+        entries   (when (and base-tree fix-tree)
+                    (fix-objects/tree-changes worktree-path git-env base-tree fix-tree ""))]
+    (when entries
+      {:entries entries
+       :objects (push-objects sha base entries)})))
 
 (defn ^{:stratum 1} git-output
   "`git-out`, trimmed."
   [worktree-path git-env & args]
   (some-> (apply git-out worktree-path git-env args) str/trim))
 
-(defn ^{:stratum 1} committed-file
-  "A commit's tree entry `path` -> `oid`, as a `:code/files` entry
-   holding that object's content. :content is nil when git cannot read
-   the object, when `mode` is not a file's (`file-modes`; a gitlink can
-   name a blob), or when the object is not a blob: `cat-file blob` would
-   read the blob an annotated tag points at, while the push sends the
-   tag."
-  [worktree-path git-env {:keys [path mode oid]}]
-  (let [blob?   (and (contains? file-modes mode)
-                     (= "blob" (some-> (git-out worktree-path git-env "cat-file" "-t" oid) str/trim)))
-        content (when blob?
-                  (git-out worktree-path git-env "cat-file" "blob" oid))]
-    {:path    path
-     :content content
-     :action  :modify}))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} commit-files
+  "{:files :base-texts :objects} for commit `sha` against `base`. :files
+   are the files it adds or changes, as `:code/files` entries holding the
+   committed content, which is what the branch holds on origin after a
+   push of `sha`, for the fix gates to read. :base-texts maps each of
+   their paths that `base` holds a file at to that file's text, for the
+   gates to measure from. :objects are what a push of `sha` reads, as
+   [type id] (`push-objects`), for the push's own object directory.
+   Every commit, tree and blob is read and checked by `fix-objects`, and
+   the trees are compared there (`fix-objects/tree-changes`), not by git:
+   git would show the bytes a process that writes the git dir stored
+   under an id, so a forged blob could show the gates a clean file the
+   push sends with a credential, or a base that already holds the
+   credential. Each entry is read by the id its tree names, so two
+   entries of one name are both read; a changed gitlink makes the commit
+   unreadable. Deleted files are left out. Nil when an object cannot be
+   read and checked."
+  [worktree-path git-env base sha]
+  (let [{:keys [entries objects]} (commit-changes worktree-path git-env base sha)
+        blobs (filter (comp #{git-object/blob-type-name} :type) entries)
+        files (mapv (partial committed-file worktree-path git-env) blobs)]
+    (when (and entries (every? some? files))
+      {:files      (mapv :file files)
+       :base-texts (base-texts files)
+       :objects    objects})))
 
 (defn ^{:stratum 2} state
   "{:head :ref :branch}: the commit HEAD names, the ref HEAD names
@@ -140,35 +204,14 @@
                  vec)
         [])))
 
-(defn ^{:stratum 2} commit-files
-  "The files commit `sha` adds or changes against `base`, as `:code/files`
-   entries holding the committed content: what a push of `sha` sends, for
-   the fix gates to read. Each entry is read by the object id the tree
-   names (`diff-tree --raw`), not looked up by path: a lookup can land on
-   another entry of the same name, as when a tree holds two or, on macOS,
-   two Unicode forms of one name. Every gitlink is listed
-   (`--ignore-submodules=none`), whatever a .gitmodules says, and makes
-   the commit unreadable. Deleted files are left out. Nil when git cannot
-   read one of them."
-  [worktree-path git-env base sha]
-  (when-let [out (git-out worktree-path git-env "diff-tree" "-r" "-z" "--raw" "--no-renames"
-                          "--ignore-submodules=none" "--diff-filter=d" base sha)]
-    (let [files (mapv (comp (partial committed-file worktree-path git-env) raw-entry)
-                      (partition 2 (str/split out #"\u0000")))]
-      (when (every? :content files)
-        files))))
-
 (defn ^{:stratum 2} unpushable-commits
   "Nil when commit `sha` is one commit whose only parent is `base`, so a
    push of it carries nothing but `sha` on top of `base`. The parents are
-   read from the commit object (`git cat-file commit`), with objects
-   pinned as in every `git-out` call. Otherwise the commits from `base`
-   to `sha`, oldest first, or [sha] when git lists none."
+   read from the commit object's own bytes, checked against its id
+   (`fix-objects/read-commit`). Otherwise the commits from `base` to
+   `sha`, oldest first, or [sha] when git lists none."
   [worktree-path git-env base sha]
-  (let [header  (some->> (git-out worktree-path git-env "cat-file" "commit" sha)
-                         str/split-lines
-                         (take-while seq))
-        parents (keep #(second (re-matches #"parent (\S+)" %)) header)]
+  (let [parents (:parents (fix-objects/read-commit worktree-path git-env sha))]
     (when-not (= [base] parents)
       (or (some->> (git-output worktree-path git-env "rev-list" "--reverse" (str base ".." sha))
                    str/split-lines

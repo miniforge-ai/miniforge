@@ -31,6 +31,7 @@
    (`config-hooks-failure`), which a FIFO in the config can block. Other
    local git calls use process/shell directly."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
@@ -126,6 +127,27 @@
    so `.git/info/grafts` gives no commit another parent."
   {"GIT_GRAFT_FILE" "/dev/null"})
 
+(def ^{:stratum 0} store-args
+  "Global git options for a push that reads objects only from the store
+   `store-env` names: no lazy fetch of a missing object from a promisor
+   remote, in git and in the processes it starts. A git that does not
+   know the option refuses to run."
+  ["--no-lazy-fetch"])
+
+(defn- ^{:stratum 0} store-env
+  "The environment under which git, and every process it starts, reads
+   and writes objects only in `store`'s :objects directory
+   (GIT_OBJECT_DIRECTORY) and, when :shallow names a file, treats the
+   commits it lists as having no parents (GIT_SHALLOW_FILE), in place of
+   the repository's own shallow file. Git then reads the alternates
+   :objects' own info/alternates lists, and none from this process:
+   `shell/run-bounded` drops the GIT_ALTERNATE_OBJECT_DIRECTORIES it
+   inherits. Git clears both variables for a git it runs on a local
+   remote."
+  [{:keys [objects shallow]}]
+  (cond-> {"GIT_OBJECT_DIRECTORY" (str objects)}
+    shallow (assoc "GIT_SHALLOW_FILE" (str shallow))))
+
 (defn- ^{:stratum 0} commit-refspec
   "Refspec pushing commit `sha` to the remote branch `branch`. Git
    matches a push source against local ref names before it reads it as an
@@ -138,16 +160,6 @@
   "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
    64 (SHA-256)."
   #"[0-9a-f]{40}|[0-9a-f]{64}")
-
-(defn- ^{:stratum 0} ls-remote-sha
-  "The commit `git ls-remote` printed for exactly refs/heads/`branch`, or
-   nil. ls-remote matches its pattern against the tail of each ref, so it
-   also prints a ref such as refs/heads/x/refs/heads/`branch`, which sorts
-   first."
-  [out branch]
-  (some (fn [line] (let [[sha ref] (str/split line #"\t")]
-                     (when (= ref (str "refs/heads/" branch)) (not-empty sha))))
-        (str/split-lines out)))
 
 (def ^{:stratum 0} config-list-timeout-ms
   "Deadline for `config-hooks-failure`'s listing of the repository's
@@ -352,6 +364,12 @@
                 (map second)
                 (filter (partial re-matches hook-key)))
           (partition 2 (str/split (str out) #"\u0000")))))
+
+(defn- ^{:stratum 0} validate-store
+  "Nil when `store`'s :objects names a directory, else a shell-failure."
+  [{:keys [objects]}]
+  (when-not (and objects (fs/directory? (str objects)))
+    (result/shell-failure (msg/t :push/no-object-dir {:dir (pr-str objects)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -654,7 +672,7 @@
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
-   (`ls-remote-sha`)."
+   (`dag/ls-remote-sha`)."
   [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
@@ -669,7 +687,7 @@
          (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
                r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
-             (result/shell-success {:sha (ls-remote-sha (get r :out "") branch)})
+             (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))
@@ -757,10 +775,16 @@
 
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
-   <pinned-object-args> push --no-verify --no-signed --no-follow-tags
-   --recurse-submodules=no origin <sha>^{commit}:refs/heads/<branch>`, with
-   `pinned-object-env`): the remote gets that commit and the history its
-   objects name, whatever a local ref names by then. No replace ref,
+   <pinned-object-args> <store-args> push --no-verify --no-signed
+   --no-follow-tags --recurse-submodules=no origin
+   <sha>^{commit}:refs/heads/<branch>`, with `pinned-object-env` and
+   `store-env`): the remote gets that commit and the history its objects
+   name, whatever a local ref names by then. `store` is {:objects
+   :shallow}. Git reads objects only from the :objects directory, and a
+   push that needs one it lacks fails: nothing is read from the
+   repository's own store unless :objects is that store. A remote branch
+   at a commit the directory lacks is refused as not known here (\"fetch
+   first\"). Refused when :objects is not a directory. No replace ref,
    graft, commit-graph file or pack bitmap can turn the id into another
    object or add objects the commit does not reach. No tag is sent, even
    with push.followTags set: a tag the gates did not read, its annotation
@@ -774,21 +798,25 @@
    leave the hooks directory on; it also skips a pre-push hook the user's
    global or system config defines.
    `--no-signed` keeps push.gpgSign from running the signing program.
-   A plain push, never forced: git refuses it unless it fast-forwards
-   the remote branch; one deleted meanwhile is created again. `sha` must
-   be a full commit id. Token handling as push-branch!.
+   A plain push, never forced: git refuses it unless it fast-forwards the
+   remote branch, reading parents only down to the commits :shallow
+   lists. One deleted meanwhile is created again only when origin can
+   take the push from the directory's objects alone, as when another of
+   its branches is at base. `sha` must be a full commit id. Token
+   handling as push-branch!.
    Returns {:success? bool :error string}"
-  [worktree-path sha branch-name github-token git-args]
-  (let [push-git-args (into (vec git-args) pinned-object-args)]
+  [worktree-path sha branch-name github-token git-args store]
+  (let [push-git-args (into (vec git-args) (concat pinned-object-args store-args))]
     (or
      (validate-safe-branch-name branch-name)
      (validate-commit-sha sha)
+     (validate-store store)
      (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
       worktree-path github-token
       #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
                                  "--recurse-submodules=no" "origin" (commit-refspec sha branch-name)]
-                  github-token (merge % pinned-object-env) push-git-args)))))
+                  github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting

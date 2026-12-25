@@ -33,6 +33,15 @@
    tip of."
   "fix/x")
 
+(def ^{:stratum 0} sha1-format
+  "The object format of a repository whose ids are SHA-1's, git's
+   default."
+  "sha1")
+
+(def ^{:stratum 0} sha256-format
+  "The object format of a repository whose ids are SHA-256's."
+  "sha256")
+
 (defn ^{:stratum 0} git!
   "Run git in `dir` with the hooks directory off (`core.hooksPath=/dev/null`)
    and the environment the fix path's git starts from
@@ -41,6 +50,12 @@
   [dir & args]
   (let [opts {:dir (str dir) :env (release/local-git-env)}]
     (str/trim (str (:out (apply process/sh opts "git" "-c" "core.hooksPath=/dev/null" args))))))
+
+(defn ^{:stratum 0} own-store
+  "The store `release/push-commit!` takes for a push that reads the own
+   object directory of the repository whose worktree is `worktree`."
+  [worktree]
+  {:objects (str (fs/path worktree ".git" "objects"))})
 
 (defn ^{:stratum 0} marker-script!
   "Write an executable script at `path` that creates `marker` and exits 1:
@@ -52,20 +67,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} repo!
-  "A repository at `dir` with `files` (name to content) in one commit
-   whose message is init, and commit and tag signing off. Returns `dir`
-   as a string."
-  [dir files]
-  (fs/create-dirs dir)
-  (git! dir "init" "-q")
-  (doseq [[k v] {"user.email" "t@example.com" "user.name" "t"
-                 "commit.gpgsign" "false" "tag.gpgsign" "false"}]
-    (git! dir "config" k v))
-  (doseq [[file content] files]
-    (spit (str (fs/path dir file)) content))
-  (apply git! dir "add" (keys files))
-  (git! dir "commit" "-q" "-m" "init")
-  (str dir))
+  "A repository at `dir` in `object-format` (`sha1-format` unless given)
+   with `files` (path to content) in one commit whose message is init,
+   and commit and tag signing off. Returns `dir` as a string."
+  ([dir files] (repo! dir files sha1-format))
+  ([dir files object-format]
+   (fs/create-dirs dir)
+   (git! dir "init" "-q" (str "--object-format=" object-format))
+   (doseq [[k v] {"user.email" "t@example.com" "user.name" "t"
+                  "commit.gpgsign" "false" "tag.gpgsign" "false"}]
+     (git! dir "config" k v))
+   (doseq [[file content] files]
+     (fs/create-dirs (fs/parent (fs/path dir file)))
+     (spit (str (fs/path dir file)) content))
+   (apply git! dir "add" (keys files))
+   (git! dir "commit" "-q" "-m" "init")
+   (str dir)))
 
 (defn ^{:stratum 1} commit-text!
   "Write `text` to a.txt in `worktree`, commit it, and return the commit."

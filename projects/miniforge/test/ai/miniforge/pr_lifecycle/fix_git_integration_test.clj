@@ -28,6 +28,7 @@
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -56,7 +57,10 @@
         (is (:error (fix-head/remote-tip worktree branch)))
         (is (not (fs/exists? marker)) "the tip the fix loop pins first")
         (fs/delete-if-exists marker)
-        (is (dag/err? (fix/push-fix worktree (git! worktree "rev-parse" "HEAD") branch)))
+        (let [head (git! worktree "rev-parse" "HEAD")
+              env  (release/local-git-env)
+              push (fix/push-fix worktree env head head branch (:objects (fix-head/commit-files worktree env head head)))]
+          (is (str/includes? (str (:anomaly/message (dag/unwrap-anomaly push))) "not allowed")))
         (is (not (fs/exists? marker)) "the fix's push")
         (finally (fs/delete-tree base))))))
 

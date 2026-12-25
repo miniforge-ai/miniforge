@@ -43,6 +43,55 @@
    something else."
   ["(defn p []" "  (println \"...\")" "  (println \"added\"))"])
 
+(def ^{:stratum 0} ^:private catalog-lines
+  "An EDN catalog whose one top-level map holds the whole file: entries on
+   line 2, line 3, lines 4-5 and line 6, the one on lines 4-5 a string that
+   runs onto line 5 past an escaped quote."
+  ["{:messages"
+   " {:a/one \"First message, a long one\""
+   "  :a/two \"Second\""
+   "  :a/three \"Say \\\"hi\\\""
+   "   to all\""
+   "  :a/four \"Fourth\"}}"])
+
+(def ^{:stratum 0} ^:private char-lines
+  "EDN data whose first entry's value is the character literal for a
+   double quote, with an entry added on line 3 between two alike ones."
+  ["{:quote \\\""
+   " :old \"done\""
+   " :changed \"added\""
+   " :new \"done\"}"])
+
+(def ^{:stratum 0} ^:private comment-lines
+  "EDN data whose first line ends in a `#!` comment holding a double
+   quote, with an entry added on line 3 between two alike ones."
+  ["{:a 1 #! say \"x"
+   " :old \"done\""
+   " :changed \"added\""
+   " :new \"done\"}"])
+
+(def ^{:stratum 0} ^:private nested-lines
+  "EDN data whose first entry's value is a vector holding a vector, the
+   inner one closing on line 2 and the outer on line 4."
+  ["{:a [\"prefix\""
+   " [\"near\"]"
+   " \"unchanged\""
+   " \"changed\"]"
+   " :b \"base\"}"])
+
+(def ^{:stratum 0} ^:private long-lines
+  "EDN data whose first entry holds an 8,000-character string."
+  [(str "{:a/long \"" (apply str (repeat 8000 "x")) "\"") " :a/two \"Second\"}"])
+
+(def ^{:stratum 0} ^:private long-quote
+  "A quote of the first entry of `long-lines`, cut short inside its
+   string."
+  (str ":a/long \"" (apply str (repeat 8000 "x")) "...\""))
+
+(def ^{:stratum 0} ^:private data-file
+  "A path read as EDN data, so that its entries are known."
+  "messages.edn")
+
 (def ^{:stratum 0} ^:private source-file
   "A path read as Clojure source, so that a quote's top-level form is
    known."
@@ -128,6 +177,28 @@
                 "(defn y []" "  (try (f)" "    (g)" "    (catch Exception e" "      nil)))"]]
       (is (= [[2 3] [2 4] [7 10]]
              (placement/quote-spans file {:file source-file :current "(try (f) ...\n(catch Exception e"})))))
+  (testing "in EDN data, an ellipsis inside a string: on to the end of the entry holding the quote's end"
+    (is (= [[2 2]] (placement/quote-spans catalog-lines {:file data-file :current ":a/one \"First message, a ...\""})))
+    (is (= [[4 5]] (placement/quote-spans catalog-lines {:file data-file :current ":a/three \"Say ...\""}))
+        "the quote's end matched at an escaped quote: the entry holds the rest of the string")
+    (is (= [[2 6]] (placement/quote-spans catalog-lines {:file data-file :current ":a/one ... :a/two"}))
+        "an ellipsis outside the strings: on to the end of the top-level form")
+    (is (= [[2 6]] (placement/quote-spans catalog-lines {:file data-file :current ":a/one \"First ...\" ... :a/two"}))
+        "one ellipsis inside a string and one outside: on to the end of the top-level form")
+    (is (= [[2 6]] (placement/quote-spans catalog-lines {:file source-file :current ":a/one \"First message, a ...\""}))
+        "in Clojure source: on to the end of the top-level form")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\\" ... \"done\""}))
+        "a character literal for a double quote opens no string, so the ellipsis is outside one")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\... \"done\""}))
+        "a backslash before an ellipsis leaves the ellipsis outside the strings")
+    (is (= [[1 4]] (placement/quote-spans char-lines {:file data-file :current ":quote \\… \"done\""}))
+        "the same, with an ellipsis character")
+    (is (= [[1 4]] (placement/quote-spans comment-lines {:file data-file :current "#! say \"x ... \"done\""}))
+        "a double quote in a `#!` comment opens no string, so the ellipsis is outside one")
+    (is (= [[1 1]] (placement/quote-spans long-lines {:file data-file :current long-quote}))
+        "a string thousands of characters long is read whole")
+    (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
+        "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"
     (let [reads (atom 0)]
       (with-redefs [edited-forms/form-spans (fn [& _] (swap! reads inc) [])]

@@ -33,7 +33,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree-impl]
    [ai.miniforge.dag-executor.protocols.impl.worktree.registry :as worktree-registry]
-   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]))
+   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]
+   [ai.miniforge.dag-executor.workspace :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,6 +69,21 @@
   "Extract data from an ok result; for an error, a :fault anomaly carrying
    its message, code and data."
   result/unwrap-anomaly)
+
+;; Workspace primitives
+(def ^{:stratum 0} ls-remote-sha
+  "Parse `git ls-remote` stdout and return the SHA for exactly
+   `refs/heads/<branch>`, or nil when no such line exists.
+
+   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
+   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
+   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
+   ignored, and so is an exact line with an empty sha. Empty or nil output
+   returns nil.
+
+   Example:
+     (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""
+  workspace/ls-remote-sha)
 
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
