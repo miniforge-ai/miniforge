@@ -58,6 +58,7 @@ returns.
 | `llm/.../llm_client/http_wire.clj` | New `transport-error`, used by `parse-provider-response` and `parse-ollama-response`: a transport anomaly is still the `http_error` failure, and a cancelled request's anomaly (`:reason :cancelled`) is kept as its `:anomaly`. |
 | `llm/resources/config/llm/messages/en-US.edn` | `:http.system/run-cancelled`. |
 | `projects/miniforge/test/.../llm/http_backend_cancel_integration_test.clj` (new) | The held-body test, through `http-post-request` and through `http-complete`. |
+| `llm/test/.../http_providers_test.clj`, `llm_anomaly_shape_test.clj` | Their `http/post` stubs return what the timed deref takes. |
 
 ### Review fixes
 
@@ -77,6 +78,21 @@ Copilot's review of 69aa1b547:
    only after the server has sent its partial reply, and the test checks
    the call is still waiting then. The server is released at the end
    instead of sleeping 30 s.
+
+Copilot's review of 504adf9eb:
+
+1. Thread 5056337462: two `http/post` stubs did not take the timed
+   deref (`deref` with a timeout, `IBlockingDeref`). The idle-timeout
+   test's stub returned a `delay`, and the throwing stub implemented
+   only `IDeref`. Both calls threw `ClassCastException`, which
+   `http-post-request` caught as a transport failure, and the tests
+   still passed because they checked only the request options or the
+   anomaly's type. The idle-timeout stub now returns a delivered
+   promise, as http-kit does, and the test checks the response comes
+   back. The throwing stub also implements `IBlockingDeref`, and the
+   test checks the anomaly carries the stub's exception message. Both
+   tests are renamed `test-<behavior>`, with `given → outcome` testing
+   strings, since their assertions changed.
 
 ### Known limits
 
@@ -132,6 +148,14 @@ After the review fixes: `http-backend-cancel-integration-test` and
 and 0 errors. The re-wrapping mutant failed 4 assertions, the
 `:anomaly` checks for both backends. The two project tests take 257 ms
 and 519 ms. The other llm namespaces were not rerun; CI runs them.
+
+After the stub fixes: `http-providers-test` and `llm-anomaly-shape-test`
+ran 41 tests and 233 assertions, with 0 failures and 0 errors. Each
+mutant was caught: the idle-timeout stub back to a `delay`, 1 failed and
+0 erred; the throwing stub back to `IDeref` only, 1 failed and 0 erred;
+the caught exception replaced in the anomaly, 1 failed and 0 erred; a
+successful response turned into an anomaly, 1 failed and 0 erred.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
 
 ## Deployment Plan
 

@@ -87,18 +87,20 @@
    [:ollama {:message {:content "a"} :done_reason "length"} "max_tokens"]])
 
 ;; Transport
-(deftest ^{:stratum 0} http-post-request-idle-timeout-test
-  (testing "a provider call may idle for the configured window — these calls
-            are non-streaming, so a long completion sends nothing until it
-            is done and would be cut at http-kit's 60 s default"
-    (let [captured (atom nil)]
-      (with-redefs [http/post (fn [_url opts]
-                                (reset! captured opts)
-                                (delay {:status 200 :body "{}"}))]
-        (impl/http-post-request "http://llm-test.invalid/" {} {:q 1}))
+(deftest ^{:stratum 0} test-a-provider-call-may-idle-for-the-configured-window
+  (testing "given a provider call, non-streaming, so a long completion sends
+            nothing until it is done → the configured idle window, not
+            http-kit's 60 s default, the connect timeout's default, and the
+            transport's response returned"
+    (let [captured (atom nil)
+          reply    {:status 200 :body "{}"}
+          returned (with-redefs [http/post (fn [_url opts]
+                                             (reset! captured opts)
+                                             (doto (promise) (deliver reply)))]
+                     (impl/http-post-request "http://llm-test.invalid/" {} {:q 1}))]
       (is (= 600000 (:idle-timeout @captured)))
-      (is (not (contains? @captured :timeout))
-          "the connect timeout keeps its default; only the idle window is widened"))))
+      (is (not (contains? @captured :timeout)))
+      (is (= reply returned)))))
 
 ;; Request-body builders
 (deftest ^{:stratum 0} anthropic-request-body-test
