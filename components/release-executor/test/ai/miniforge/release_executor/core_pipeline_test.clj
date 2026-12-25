@@ -510,6 +510,25 @@
           (is (str/starts-with? @seen-path "docs/pull-requests/")
               "doc lands under docs/pull-requests/ relative to the container workdir"))))))
 
+(deftest ^{:stratum 0} pr-doc-force-pushes-run-with-hooks-off-test
+  (testing "step-write-pr-doc's and step-generate-pr-doc's force pushes in the
+            sandbox ask for git credentials and run with hooks off, keeping
+            the token"
+    (doseq [step [sut/step-write-pr-doc sut/step-generate-pr-doc]]
+      (let [calls (atom [])
+            exec  (reify dag/TaskExecutor
+                    (execute! [_ _env-id command opts]
+                      (swap! calls conj [(str command) opts])
+                      (dag/ok {:exit-code 0 :stdout "" :stderr ""})))]
+        (step {:create-pr? true :executor exec :environment-id "env-1" :branch "mf/feature"
+               :github-token "tok" :release-meta {:release/pr-title "feat: add thing"}})
+        (is (= [[true {"GH_TOKEN" "tok" "GIT_CONFIG_COUNT" "1"
+                       "GIT_CONFIG_KEY_0" "core.hooksPath" "GIT_CONFIG_VALUE_0" "/dev/null"}]]
+               (keep (fn [[cmd opts]] (when (str/includes? cmd "--force-with-lease")
+                                        [(:git-credentials? opts) (:env opts)]))
+                     @calls))
+            (str step))))))
+
 ;; ============================================================================
 ;; format-files-changed
 ;; ============================================================================

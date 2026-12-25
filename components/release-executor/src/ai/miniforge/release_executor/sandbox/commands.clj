@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.result :as result]
+   [ai.miniforge.release-executor.sandbox.git-env :as git-env]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -46,11 +47,16 @@
    when it was interrupted (exit 130, or the executor's :exec-interrupted):
    either way it may have taken effect.
    Optional opts map is merged with {:capture-output? true} and
-   forwarded to the executor (supports :env, :timeout-ms, :workdir)."
+   forwarded to the executor (supports :env, :timeout-ms, :workdir,
+   :git-credentials?). A command that asks for :git-credentials?, every
+   release push, fetch and ls-remote, runs with hooks off
+   (`git-env/hook-free-env`), whether or not the executor resolves a
+   credential for it."
   ([executor env-id command] (exec! executor env-id command {}))
   ([executor env-id command opts]
    (let [r (dag/executor-execute! executor env-id command
-                                  (merge {:capture-output? true} opts))]
+                                  (cond-> (merge {:capture-output? true} opts)
+                                    (:git-credentials? opts) (update :env git-env/hook-free-env)))]
      (if (dag/ok? r)
        (let [{:keys [exit-code stdout stderr]} (:data r)]
          (if (zero? exit-code)

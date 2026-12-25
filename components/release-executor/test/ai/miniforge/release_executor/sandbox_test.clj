@@ -27,7 +27,8 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
-   [ai.miniforge.release-executor.sandbox.commands :as commands]))
+   [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.sandbox.git-env :as git-env]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -189,6 +190,37 @@
              [(get env "GIT_CONFIG_KEY_1") (get env "GIT_CONFIG_VALUE_1")]))
       (is (= ["url.https://github.com/.insteadOf" "git@github.com:"]
              [(get env "GIT_CONFIG_KEY_2") (get env "GIT_CONFIG_VALUE_2")])))))
+
+(deftest ^{:stratum 1} credentialed-commands-run-with-hooks-off-test
+  (let [hooks-off  {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "core.hooksPath" "GIT_CONFIG_VALUE_0" "/dev/null"}
+        env-of     (fn [calls needle] (keep (fn [[cmd o]] (when (clojure.string/includes? cmd needle) (:env o))) @calls))]
+    (testing "both pushes of push-branch! asking for git credentials run with
+              hooks off; the retry's entry comes after the token's"
+      (let [calls (atom [])]
+        (sandbox/push-branch! (push-recording-executor "git@github.com:o/r.git" calls) "env-1" "feat/x"
+                              {:env {"GH_TOKEN" "tok"} :git-credentials? true})
+        (let [[first-push retry] (env-of calls "git push")]
+          (is (= (assoc hooks-off "GH_TOKEN" "tok") first-push))
+          (is (= ["4" "core.hooksPath" "/dev/null"]
+                 [(get retry "GIT_CONFIG_COUNT") (get retry "GIT_CONFIG_KEY_3") (get retry "GIT_CONFIG_VALUE_3")])))))
+    (testing "a credentialed fetch and ls-remote, with no token, run with hooks off"
+      (let [calls (atom [])
+            exec  (push-recording-executor "https://github.com/o/r.git" calls)]
+        (sandbox/fetch-branch! exec "env-1" "parent/branch")
+        (sandbox/remote-branch-sha! exec "env-1" "feat/x" {})
+        (is (= [hooks-off] (env-of calls "git fetch")))
+        (is (= [hooks-off] (env-of calls "ls-remote")))))
+    (testing "a command that asks for no credential gets no hooks entry"
+      (let [calls (atom [])]
+        (sandbox/push-branch! (push-recording-executor "https://evil.example/x.git" calls) "env-1" "feat/x"
+                              {:env {"GH_TOKEN" "tok"}})
+        (is (= [{"GH_TOKEN" "tok"}] (env-of calls "git push")))))
+    (testing "hook-free-env numbers its entry after the ones the env holds"
+      (is (= {"GIT_CONFIG_COUNT" "3" "GIT_CONFIG_KEY_0" "a" "GIT_CONFIG_VALUE_0" "1"
+              "GIT_CONFIG_KEY_1" "b" "GIT_CONFIG_VALUE_1" "2"
+              "GIT_CONFIG_KEY_2" "core.hooksPath" "GIT_CONFIG_VALUE_2" "/dev/null"}
+             (git-env/hook-free-env {"GIT_CONFIG_COUNT" "2" "GIT_CONFIG_KEY_0" "a" "GIT_CONFIG_VALUE_0" "1"
+                                     "GIT_CONFIG_KEY_1" "b" "GIT_CONFIG_VALUE_1" "2"}))))))
 
 (deftest ^{:stratum 1} push-branch-token-retry-is-github-only-test
   (testing "an origin on another host, which untrusted code may have set, gets
