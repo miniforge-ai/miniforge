@@ -447,12 +447,41 @@
                   ["Feature is implemented" "Tests pass"])]
       (is (:valid? result))))
 
+  (testing "given a criterion written as a map → a function it names is required too"
+    (is (not (:valid? (planner-plan/validate-already-satisfied
+                       {:plan/status :already-satisfied
+                        :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
+                       [{:criterion "`missing-fn` exists"}])))))
+
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                   nil)]
       (is (:valid? result)))))
+
+(deftest ^{:stratum 0} the-planner-is-shown-and-held-to-the-acceptance-criteria-test
+  (testing "given a task with criteria → the prompt has them, and a claim that
+            the work is done is refused when its evidence does not name the
+            function a criterion names"
+    (let [prompt (atom nil)
+          claim {:plan/status :already-satisfied
+                 :plan/evidence [{:requirement "r" :satisfied-by "a.clj" :proof "other-fn"}]}]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                    planner-session/invoke-planner-session
+                    (fn [_session _client user-prompt & _]
+                      (reset! prompt user-prompt)
+                      {:success true :content (pr-str claim)})
+                    artifact-session/with-session
+                    (fn [_context body-fn]
+                      {:llm-result (body-fn {}) :artifact claim :worktree-artifacts {}})]
+        (let [result (core/invoke (planner/create-planner {})
+                                  {:llm-backend {:type :fake}}
+                                  {:task/type :plan
+                                   :task/description "d"
+                                   :task/acceptance-criteria ["`wanted-fn` exists"]})]
+          (is (str/includes? @prompt "`wanted-fn` exists"))
+          (is (str/includes? (str (:error result)) "claim rejected")))))))
 
 (deftest ^{:stratum 0} task-dependency-order-test
   (testing "returns tasks in dependency order"

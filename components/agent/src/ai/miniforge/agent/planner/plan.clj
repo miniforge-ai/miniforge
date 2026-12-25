@@ -19,6 +19,7 @@
   "The planner's output: the plan schema, reading a plan from the LLM
    response, its validation and repair, and task ordering."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -127,15 +128,16 @@
    - Acceptance criteria reference specific function names that
      don't appear in any evidence :proof or :satisfied-by fields"
   [plan acceptance-criteria]
-  (let [evidence (get plan :plan/evidence [])]
+  (let [evidence (get plan :plan/evidence [])
+        required (criteria/items acceptance-criteria)]
     (cond
       (empty? evidence)
       {:valid? false :reason "No evidence provided for already-satisfied claim"}
 
-      (and (seq acceptance-criteria)
+      (and required
            (let [proofs (str/join " " (map #(str (:proof %) " " (:satisfied-by %)) evidence))
                  ;; Extract function-like names from acceptance criteria
-                 fn-names (->> acceptance-criteria
+                 fn-names (->> required
                                (mapcat #(re-seq #"`([a-z][a-z0-9-]*!?)`" %))
                                (map second)
                                (remove #{"true" "false" "nil"})

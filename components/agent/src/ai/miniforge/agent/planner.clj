@@ -261,9 +261,8 @@
                     (let [plan-final (planner-plan/finalize-plan plan-or-anom)]
                       ;; Check for already-satisfied response
                       (if (= :already-satisfied (:plan/status plan-final))
-                        (let [criteria (get input :spec/acceptance-criteria
-                                           (get input :acceptance-criteria []))
-                              validation (planner-plan/validate-already-satisfied plan-final criteria)]
+                        (let [validation (planner-plan/validate-already-satisfied
+                                          plan-final (:task/acceptance-criteria input))]
                           (if (:valid? validation)
                             (let [output {:plan/id (random-uuid)
                                           :plan/name "already-satisfied"

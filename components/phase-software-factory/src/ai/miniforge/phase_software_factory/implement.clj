@@ -32,6 +32,7 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
    [ai.miniforge.phase-software-factory.run-control :as run-control]
+   [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
@@ -107,19 +108,17 @@
         iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
         task-paths (:files-in-scope input)
-        criteria (:task/acceptance-criteria input)
+        criteria (task-criteria/from-input input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; (its spec's scope when the task lists none) and acceptance
-               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
-               ;; to the same files. A non-empty collection
-               ;; (or, for criteria, a lone string) is passed as given: the
-               ;; implementer prompt cleans both before rendering them. A
-               ;; hand-written plan's scalar, such as a keyword, is not
-               ;; passed on; `seq` would throw on it.
+               ;; (its spec's scope when the task lists none); review scopes
+               ;; to the same files. A non-empty collection is passed as
+               ;; given: the implementer prompt cleans it. A hand-written
+               ;; plan's scalar, such as a keyword, is not passed on; `seq`
+               ;; would throw on it.
                (and (coll? task-paths) (seq task-paths))
                (assoc :task/files-in-scope task-paths)
-               (and (or (string? criteria) (coll? criteria)) (seq criteria))
+               criteria
                (assoc :task/acceptance-criteria criteria)
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
