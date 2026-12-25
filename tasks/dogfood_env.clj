@@ -100,6 +100,12 @@
     (keyword (str value))
     value))
 
+(defn- ^{:stratum 0} settings-backend
+  [{:keys [env-backend user-config backend-config]}]
+  (or (some-> env-backend keyword)
+      (get-in user-config [:llm :backend])
+      (get-in backend-config [:backend/defaults :current])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} gh-authenticated? []
@@ -113,17 +119,19 @@
 
 (defn ^{:stratum 1} select-backend
   "The backend a run uses, in the order `miniforge run` chooses one: the
-   spec's own `:spec/llm-backend`, then `env-backend` (the value of
+   run's `--backend` flag (`flag-backend`), then the spec's own
+   `:spec/llm-backend`, then `env-backend` (the value of
    MINIFORGE_LLM_BACKEND), then the user config's `[:llm :backend]`, then
    the shipped default in `backend-config`. The spec's value is taken as
    written, since a run refuses a spec whose backend is not a keyword; the
-   others are read with `backend-keyword`, as the CLI reads them."
-  [{:keys [spec env-backend user-config backend-config]}]
-  (or (:spec/llm-backend spec)
-      (backend-keyword
-       (or (some-> env-backend keyword)
-           (get-in user-config [:llm :backend])
-           (get-in backend-config [:backend/defaults :current])))))
+   others are read with `backend-keyword`, as the CLI reads them. A flag
+   value that is not a name, such as `true` for a flag with no value, is
+   kept, so the check fails instead of falling back."
+  [{:keys [flag-backend spec] :as sources}]
+  (cond
+    (some? flag-backend) (backend-keyword flag-backend)
+    (:spec/llm-backend spec) (:spec/llm-backend spec)
+    :else (backend-keyword (settings-backend sources))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -150,11 +158,13 @@
 
 (defn ^{:stratum 2} run-backend
   "The backend `miniforge run <spec-path>` would use: `select-backend` over
-   the EDN spec at `spec-path`, MINIFORGE_LLM_BACKEND and the user config. A
-   workflow definition's own `:llm-backend`, which a run reads before the
-   spec's, is not read here."
-  [backend-config spec-path]
-  (select-backend {:spec (read-edn-file spec-path)
+   `flag-backend` (the run's `--backend` value, or nil), the EDN spec at
+   `spec-path`, MINIFORGE_LLM_BACKEND and the user config. A workflow
+   definition's own `:llm-backend`, which a run reads after the flag and
+   before the spec, is not read here."
+  [backend-config spec-path flag-backend]
+  (select-backend {:flag-backend flag-backend
+                   :spec (read-edn-file spec-path)
                    :env-backend (System/getenv "MINIFORGE_LLM_BACKEND")
                    :user-config (read-edn-file (str (miniforge-home) "/config.edn"))
                    :backend-config backend-config}))

@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns dogfood-command
-  "The spec `bb dogfood` runs when none is given, which spec path its
-   arguments name, and the shell quoting of the command it prints."
+  "How `bb dogfood` reads its arguments: the spec path, which falls back
+   to a default, and the run flags it passes to `bb miniforge run`. Also
+   the command line it runs and the shell quoting of the one it prints."
   (:require
+   [babashka.cli :as cli]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,10 +42,33 @@
   [s]
   (str "'" (str/replace s "'" "'\\''") "'"))
 
+(def ^{:stratum 0} ^:private backend-flag-spec
+  "The `--backend` entry of `miniforge run`'s option spec, without its
+   `:coerce :keyword`. Coercing makes a flag with no value throw; read
+   this way it is `true`, which names no backend, so the check fails as
+   the run would."
+  {:backend {:alias :b}})
+
+(defn ^{:stratum 0} run-command
+  "The `bb miniforge run` command line for `spec-path` and `run-flags`,
+   with `quote-arg` applied to each argument after `run`."
+  [quote-arg spec-path run-flags]
+  (into ["bb" "miniforge" "run"] (map quote-arg) (cons spec-path run-flags)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} resolve-spec-path
-  "The spec path the task arguments name: the first argument, or
-   `default-spec-path` when there is none."
+(defn ^{:stratum 1} split-args
+  "The task arguments as `{:spec-path ... :run-flags [...]}`: the first
+   argument is the spec path, or `default-spec-path` when there is none,
+   and every argument after it is a flag for `miniforge run`, kept in
+   order."
   [args]
-  (or (first args) default-spec-path))
+  {:spec-path (or (first args) default-spec-path)
+   :run-flags (vec (rest args))})
+
+(defn ^{:stratum 1} flag-backend
+  "The value of the `--backend` (or `-b`) flag in `run-flags`, or nil when
+   there is none. Parsed with `backend-flag-spec`: a name is a string, or a
+   keyword when written `:name`, and a flag with no value is `true`."
+  [run-flags]
+  (:backend (cli/parse-opts run-flags {:spec backend-flag-spec})))
