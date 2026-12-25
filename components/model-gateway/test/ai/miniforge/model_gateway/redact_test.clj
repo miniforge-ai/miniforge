@@ -35,6 +35,11 @@
 
 (def ^{:stratum 1} r (redact/redactor fake-value fake-token))
 
+(deftest ^{:stratum 1} test-a-blank-or-short-value-gets-no-redactor
+  (doseq [v [nil "" "   " "sk-short" (subs fake-value 0 (dec redact/min-value-bytes))]]
+    (is (= {:refusal :value-too-short} (redact/redactor v fake-token)) (pr-str v)))
+  (is (:pattern (redact/redactor (subs fake-value 0 redact/min-value-bytes) fake-token))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-every-form-is-replaced-by-the-token-form

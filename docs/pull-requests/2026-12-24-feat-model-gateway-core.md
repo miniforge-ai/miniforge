@@ -23,11 +23,13 @@ only Clojure and the JDK.
 
 1. `components/model-gateway`, new:
    1. `redact`: the forms §5.8.8 matches (raw, hex in both cases, base64 standard and URL-safe, whole with and
-      without padding and aligned at three offsets). `redactor` pairs each form of the value with the same form
-      of the token. `redact` replaces every form in a text. The relay redacts only whole bodies and whole
-      server-sent events (§5.8.7 item 4), so no form is split across the text it redacts and no hold-back is
-      needed. An earlier commit in this PR had a streaming hold-back, `step`; the last redaction commit removes
-      it, since whole-event relaying leaves it without a caller.
+      without padding and aligned at three offsets). `redactor` pairs each form of the value with the same form of
+      the token. It refuses a value shorter than 16 bytes, blank or nil included, with `{:refusal
+      :value-too-short}`: a blank value has no forms, and an empty pattern matches at every position, so the gateway
+      must not start with it. `redact` replaces every form in a text. The relay redacts only whole bodies and whole
+      server-sent events (§5.8.7 item 4), so no form is split across the text it redacts and no hold-back is needed.
+      An earlier commit in this PR had a streaming hold-back, `step`; the last redaction commit removes it, since
+      whole-event relaying leaves it without a caller.
    2. `request`: `check` accepts a route that declares `:local`, such as Claude Code's credential-less
       `HEAD /api/hello`, before any other check; the gateway answers it itself. For every other request it
       refuses, in order, anything but the exact client-header token or a non-blank other
@@ -52,7 +54,8 @@ only Clojure and the JDK.
 
 1. The four test namespaces pass under babashka 1.12.217 and on the JVM.
 2. Redaction: every form replaced by the token's form; a base64 echo with 0 to 3 leading bytes, decoded after
-   redaction, no longer holds the value's middle; hex in both cases. The split-across-chunks case moves to the
+   redaction, no longer holds the value's middle; hex in both cases; a nil, blank, 8-byte or 15-byte value gets
+   no redactor and a 16-byte one does. The split-across-chunks case moves to the
    server PR's relay tests, where the chunks are.
 3. Requests: Test Obligations 27 and 28, the header list of obligation 29, the `:local` cases of obligation 44
    (no credential needed for the probe, an upstream route without a token refused, no exemption without
