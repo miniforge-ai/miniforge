@@ -50,7 +50,7 @@
             exec-in-container inspect-container remove-attempt-containers remove-container stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
+    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
@@ -115,25 +115,27 @@
     (acquire-by-deadline
       env-config default-acquisition-timeout-ms (System/currentTimeMillis)
       (fn []
-        ;; Lazy image build: ensure the image exists locally before creating the container.
-        ;; Looks up image in task-runner-images by name; builds from bundled Dockerfile if missing.
-        (when-not (image-exists? descriptor image)
-          (when-let [image-key (->> task-runner-images
-                                    (some (fn [[k v]] (when (= image (:image v)) k))))]
-            (ensure-image! descriptor image-key)))
+        ;; Lazy image build: a task image missing locally is built from its
+        ;; bundled Dockerfile and never pulled, so a failed build ends the
+        ;; acquire (`ensure-task-image!`).
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        ;; The digest is resolved first, pulling the image when it is
-        ;; missing, so the time left before a run's deadline is read after
-        ;; it and the capsule stops by that deadline. With none left, at
-        ;; that read or after the gate, nothing launches.
-        (let [digest (resolve-image-digest! descriptor image)
+        ;; The image is built, and its digest resolved, first (resolving
+        ;; pulls only a digest-pinned image that is not a task image), so
+        ;; the time left before a run's deadline is read after both and the
+        ;; capsule stops by that deadline. With none left, at that read or
+        ;; after the gate, nothing launches.
+        (let [built (ensure-task-image! descriptor image)
+              digest (when (result/ok? built) (resolve-image-digest! descriptor image))
               session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (gate-before-deadline
-                           session-config #(System/currentTimeMillis)
-                           #(security-gate-check descriptor image % (constantly digest) image-env))]
+              gate-result (result/and-then
+                           built
+                           (fn [_]
+                             (gate-before-deadline
+                              session-config #(System/currentTimeMillis)
+                              #(security-gate-check descriptor image % (constantly digest) image-env))))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)

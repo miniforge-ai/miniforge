@@ -363,6 +363,9 @@
    With `attempt`, the container carries it as its `attempt-label`, so
    `remove-attempt-containers` can find a container a failed launch left.
 
+   The run passes the runtime's `:no-pull` flag (registry): a missing image
+   fails the run instead of being pulled.
+
    Returns {:container-id string :container-name string} on success."
   [descriptor container-name image workdir env-map resources network
    & {:keys [execution-plan attempt]}]
@@ -386,6 +389,7 @@
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
         cmd-args      (concat ["run" "-d"
+                               (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
                                "-w" workdir]
                               (when attempt
