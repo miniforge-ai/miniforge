@@ -85,8 +85,9 @@
         (finally (fs/delete-tree dir)))))
   (testing "a git command is named by its subcommand, past git's global options"
     (.interrupt (Thread/currentThread))
-    (let [thrown (try (shell/run-bounded ["git" "--no-replace-objects" "-c" "core.commitGraph=false"
-                                          "-C" "/nonexistent" "cat-file" "--batch" "--buffer"] {})
+    (let [thrown (try (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
+                                          "-c" "core.commitGraph=false" "-C" "/nonexistent"
+                                          "cat-file" "--batch" "--buffer"] {})
                       nil
                       (catch InterruptedException e e))]
       (Thread/interrupted)

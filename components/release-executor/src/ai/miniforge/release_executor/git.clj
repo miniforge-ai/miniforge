@@ -27,7 +27,7 @@
    Calls that reach a remote (git fetch, git push, gh) go through
    `shell/run-bounded`: a deadline, empty stdin, and prompts disabled, so a
    stalled connection or a credential prompt fails the call instead of
-   blocking the release phase. So do the local calls that read config,
+   blocking the release phase. So do two local calls that read config,
    which a FIFO in the config can block: the push's config listing
    (`config-hooks-failure`) and `remote-branch-sha!`'s `git remote
    get-url` calls (`bounded-exec!`). Other local git calls use

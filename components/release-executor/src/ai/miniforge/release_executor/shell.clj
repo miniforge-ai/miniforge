@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.shell
   "Deadline-bounded runner for the host-mode release calls that talk to a
-   remote: git fetch, git push, and gh; for the local git calls that read
+   remote: git fetch, git push, and gh; for two local git calls that read
    config (the push's config listing, `git remote get-url`), which a FIFO
    in the config can block; and, through the interface, for the fix path's
    local git calls (pr-lifecycle's `bounded-git`).
@@ -124,16 +124,17 @@
 (defn- ^{:stratum 0} command-label
   "The program and its next two argv words (\"git push -u\", \"gh pr
    create\"), for messages. For git the two words follow its global
-   options (-c and -C with their values, and any other word starting with
-   -), so the label names the subcommand (\"git cat-file --batch\"). Later
+   options (those taking a value with it, and any other word starting
+   with -), so the label names the subcommand (\"git cat-file --batch\"). Later
    words can carry a PR body, so they are left out."
   [[program & more]]
   (let [words (if (= "git" program)
                 (loop [[word & others :as all] more]
                   (cond
-                    (#{"-c" "-C"} word)                    (recur (rest others))
-                    (and word (str/starts-with? word "-")) (recur others)
-                    :else                                  all))
+                    (#{"-c" "-C" "--git-dir" "--work-tree" "--namespace" "--config-env" "--attr-source"} word)
+                    (recur (rest others))
+                    (and word (str/starts-with? (str word) "-")) (recur others)
+                    :else                                         all))
                 more)]
     (str/join " " (cons program (take 2 words)))))
 
