@@ -321,7 +321,14 @@
           "run back to the start of its form"))
     (testing "punctuation after a quoted word ends the word"
       (is (= [[2 2]] (placement/quote-spans ["(defn f" "  \"Uses the default.\"" "  [] 1)"]
-                                            {:file source-file :current "Uses the default"}))))))
+                                            {:file source-file :current "Uses the default"}))))
+    (testing "the reader's quote and var-quote are not part of the symbol after them"
+      (is (= [[1 1] [2 2]] (placement/quote-spans ["(defn f [] 'foo)" "(defn g [] #'foo)"]
+                                                  {:file source-file :current "foo)"})))
+      (is (= 1 (placement/placed-line ["(defn f [] 'foo)" "(def x 1)"] {:line 2 :current "foo)"}))))
+    (testing "a `.` inside a name is part of it, and so is the second colon of `::`"
+      (is (= [[2 2]] (placement/quote-spans ["(try.foo x)" "(try y)"] {:file source-file :current "(try"})))
+      (is (= [[2 2]] (placement/quote-spans ["{::u/k 1}" "{:u/k 2}"] {:file source-file :current ":u/k"}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

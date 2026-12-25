@@ -27,7 +27,18 @@
     (is (= [6] (token-edge/whole-occurrences "(try+ (try (f))" "(try" #{:start :end})))
     (is (= [4] (token-edge/whole-occurrences "x-y y" "y" #{:start :end})))
     (is (= [4] (token-edge/whole-occurrences "the default." "default" #{:start :end}))
-        "a full stop ends a word"))
+        "a full stop ends a word")
+    (is (= [0] (token-edge/whole-occurrences "Note: the value" "Note" #{:start :end}))
+        "so does a colon before a space"))
+  (testing "a `.` inside a name is part of it, and so is the second colon of `::`"
+    (is (= [12] (token-edge/whole-occurrences "(try.foo x) (try y)" "(try" #{:start :end})))
+    (is (= [25] (token-edge/whole-occurrences "(clojure.string/join x) (string/join y)" "string/join" #{:start :end})))
+    (is (= [9] (token-edge/whole-occurrences "{::u/k 1 :u/k 2}" ":u/k" #{:start :end}))))
+  (testing "the reader's quote and var-quote are not part of the symbol after them"
+    (is (= [4] (token-edge/whole-occurrences "(f 'foo)" "foo)" #{:start :end})))
+    (is (= [5] (token-edge/whole-occurrences "(f #'foo)" "foo)" #{:start :end})))
+    (is (empty? (token-edge/whole-occurrences "(f x'foo)" "foo)" #{:start :end}))
+        "a quote inside a symbol is the symbol's"))
   (testing "an end EDGES leaves out may stop anywhere"
     (is (= [0 6] (token-edge/whole-occurrences "(try+ (try (f))" "(try" #{:start})))
     (is (= [2 4] (token-edge/whole-occurrences "x-y y" "y" #{:end}))))

@@ -18,22 +18,31 @@
 (ns ai.miniforge.gate.policy-pack.token-edge
   "Where a text holds part of an LLM judge's quote whole: not stopping
    inside a longer token. A quote that ends where the judge ended it names
-   that token, so `(try` is not a quote of `(try+` or of
+   that token, so `(try` is not a quote of `(try+`, of `(try.foo` or of
    `(try-self-healing-on-failure e)`. An end the judge cut with an
    ellipsis may stop anywhere."
   (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} token-char?
-  "True when character C can continue a symbol or keyword: a letter, a
-   digit, or punctuation a Clojure symbol holds inside it or at its end, as
-   `+` in `try+`, `-` in `try-self-healing`, `?` in `valid?` and `#` in
-   `x#`. The `.`, `:`, `,` and `;` that end prose are left out, so a quote
-   of a docstring's words still matches before its full stop. False for
-   nil, the character before a text's start or past its end."
+(def ^:private ^{:stratum 0} token
+  "A token a quote's written end may not fall inside: a keyword's `:` or
+   `::`, or a name, the letters, digits and punctuation of a symbol,
+   keyword name or number, as `+` in `try+`, `-` in `try-self-healing`,
+   `?` in `valid?`, `'` in `x'` and `#` in `x#`. A `.` or `:` is inside a
+   name only before more of it, as in `clojure.string`, `a:b` and `1.5`,
+   so the full stop or colon that ends prose ends it. The colons are a
+   token of their own, so `p/x` is whole in `:p/x`, but `:u/k` starts
+   inside the `::` of `::u/k`. A `'` or `#` does not start a name: in
+   `'foo` and `#'foo` they are the reader's."
+  #"::?|[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*")
+
+(defn- ^{:stratum 0} run-char?
+  "True when character C can be part of a `token`: a letter, a digit, or
+   punctuation a token holds, `.` and `:` included. False for nil, the
+   character before a text's start or past its end."
   [c]
-  (boolean (some->> c str (re-matches #"[\p{L}\p{N}*+!?'<>=/$%&|_#-]"))))
+  (boolean (some->> c str (re-matches #"[\p{L}\p{N}*+!?'<>=/$%&|_#.:-]"))))
 
 (defn- ^{:stratum 0} occurrences
   "Each index from offset FROM on at which TEXT holds PART, in order,
@@ -44,24 +53,43 @@
     (range from (inc (count text)))
     (take-while some? (iterate #(some->> % inc (str/index-of text part)) (str/index-of text part from)))))
 
+(defn- ^{:stratum 0} edge-offsets
+  "The offsets of a text at which PART, held there at offset AT, has the
+   ends EDGES names: AT for :start, just past PART for :end. None for an
+   empty PART, which has no end."
+  [part edges at]
+  (when (seq part)
+    (cond-> []
+      (contains? edges :start) (conj at)
+      (contains? edges :end)   (conj (+ at (count part))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} runs-on?
-  "True when PART, held in TEXT at index AT, has an end that EDGES names
-   running on into a longer token: PART's character at that end and TEXT's
-   character beyond it both continue a token (`token-char?`)."
-  [text part edges at]
-  (or (and (contains? edges :start) (token-char? (first part)) (token-char? (get text (dec at))))
-      (and (contains? edges :end) (token-char? (last part)) (token-char? (get text (+ at (count part)))))))
+(defn- ^{:stratum 1} inside-token?
+  "True when offset P of TEXT falls inside a `token`, after its start and
+   before its end. Only the run of characters around P that a token can
+   hold (`run-char?`) is read, since no token reaches past it."
+  [text p]
+  (let [from    (loop [i p] (if (run-char? (get text (dec i))) (recur (dec i)) i))
+        to      (loop [i p] (if (run-char? (get text i)) (recur (inc i)) i))
+        at      (- p from)
+        matcher (re-matcher token (subs text from to))]
+    (loop []
+      (cond
+        (not (.find matcher))    false
+        (<= at (.start matcher)) false
+        (< at (.end matcher))    true
+        :else                    (recur)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} whole-occurrences
   "Each index from offset FROM (0 unless given) at which TEXT holds PART
-   (`occurrences`) whose ends that EDGES names do not run on into a longer
-   token of TEXT (`runs-on?`). EDGES is a set of :start and :end, the ends
-   of PART the judge wrote rather than cut with an ellipsis. With no EDGES,
-   every index from FROM at which TEXT holds PART."
+   (`occurrences`) with no end that EDGES names inside a token of TEXT
+   (`edge-offsets`, `inside-token?`). EDGES is a set of :start and :end,
+   the ends of PART the judge wrote rather than cut with an ellipsis. With
+   no EDGES, every index from FROM at which TEXT holds PART."
   ([text part edges] (whole-occurrences text part edges 0))
   ([text part edges from]
-   (remove #(runs-on? text part edges %) (occurrences text part from))))
+   (remove #(some (partial inside-token? text) (edge-offsets part edges %))
+           (occurrences text part from))))

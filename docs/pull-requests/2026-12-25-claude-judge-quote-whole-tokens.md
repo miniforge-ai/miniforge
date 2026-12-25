@@ -20,9 +20,9 @@ edited a form holding `(try+`, a finding that quoted `(try` on a function the
 change had not edited counted as a quote of the change, and it blocked.
 
 A place now holds a quote only where each end the judge wrote stops at a
-token boundary. An end stops there when the quote's character at it, or the
-file's character beyond it, does not continue a symbol or keyword. An end the
-judge cut with an ellipsis may still stop inside a token, as before.
+token boundary: not inside one of the file's tokens, a symbol, keyword name
+or number, or a keyword's `:` or `::`. An end the judge cut with an ellipsis
+may still stop inside a token, as before.
 
 ## Motivation
 
@@ -40,10 +40,10 @@ only moved.
 
 | File | Change |
 |------|--------|
-| `gate/policy_pack/token_edge.clj` | New namespace. `whole-occurrences` gives each index, from an offset, at which a text holds a part, dropping those where an end named in a set of edges (`:start`, `:end`) runs on into a longer token (`runs-on?`). A token character is a letter, a digit, or `* + ! ? ' < > = / $ % & \| _ # -`. The `.`, `:`, `,` and `;` that end prose are left out, so a quote of a docstring's words still matches before its full stop. `occurrences` moved here from `placement.clj`; for an empty part it now gives each index up to the text's length instead of a sequence that never ends. |
+| `gate/policy_pack/token_edge.clj` | New namespace. `whole-occurrences` gives each index, from an offset, at which a text holds a part, dropping those where an end named in a set of edges (`:start`, `:end`) falls inside a token of the text (`inside-token?`). A token is a keyword's `:` or `::`, or a name: letters, digits and `* + ! ? ' < > = / $ % & \| _ # -`, with a `.` or `:` inside it only before more of it. So `(try` is not held in `(try.foo`, `string/join` is not held in `clojure.string/join` and `:u/k` is not held in `::u/k`, while `p/x` is held in `:p/x` and a word still matches before a full stop or a colon that ends prose. A `'` or `#` does not start a name, so `foo` is whole in `'foo` and `#'foo`. Only the run of token characters around an end is read. `occurrences` moved here from `placement.clj`; for an empty part it now gives each index up to the text's length instead of a sequence that never ends. |
 | `gate/policy_pack/placement.clj` | `holds?` and `end-of-parts` match through `whole-occurrences`. `written-ends` gives the ends of a quote the judge wrote from its two cuts. `quote-edges` gives each quote line's written ends, `:start` unless it starts with a leading elision and `:end` unless it ends with a trailing one, and `line-runs` holds each line with its own ends. `quote-spans` passes the quote's outer written ends to `regions`. In a quote split at ellipses, only the first part's start and the last part's end can be written. `placed-line` holds the quote's first line with the ends `first-line-ends` gives: no end where the line was cut. `end-of-parts` now searches from its offset instead of from the text's start. |
-| `gate/policy_pack/placement_test.clj` | `(try` is held only at a plain `(try`, and a finding cited at `(try+` moves to it. The same applies to a start the judge wrote and to each line of a quote held across lines. An end cut with an ellipsis still matches inside a token, and a word before a full stop still matches. One existing assertion loses a place: a quote starting at the word `one` no longer matches the `one` inside `done`. |
-| `gate/policy_pack/token_edge_test.clj` | `whole-occurrences` on each edge, from an offset, and for an empty part. |
+| `gate/policy_pack/placement_test.clj` | `(try` is held only at a plain `(try`, and a finding cited at `(try+` moves to it. The same applies to a start the judge wrote and to each line of a quote held across lines. An end cut with an ellipsis still matches inside a token, and a word before a full stop still matches. A symbol after the reader's quote or var-quote is held, and a `.` or `:` between token characters is part of the token. One existing assertion loses a place: a quote starting at the word `one` no longer matches the `one` inside `done`. |
+| `gate/policy_pack/token_edge_test.clj` | `whole-occurrences` on each edge, from an offset, and for an empty part; with a `.` or `:` inside a token, before a colon that ends prose, and after the reader's quote and var-quote. |
 | `gate/policy_pack_scope_test.clj` | A form the change only labelled and moved, quoted at its `(try` beside an edited form holding `(try+`, warns. The same quote cited in the edited form blocks. |
 
 One behaviour change is wider than the case above. A quote whose end the judge
@@ -63,11 +63,14 @@ The public functions of `placement.clj` keep their arguments.
   places, the finding stayed at `(try+`, `y+ (f)` and the two-line quote ending
   in `(try` matched. The assertions for an elided end, for a word before a
   full stop, and for the two-line quote ending in `(try+` pass on main too.
+  So do those for a symbol after `'` or `#'`, since main matches substrings;
+  they guard the token check against reading the reader's prefix as part of
+  the symbol. Those for `(try.foo` and `::u/k` fail on main.
 - On main's `placement.clj`, the new `policy_pack_scope_test` test fails:
   the finding on the relabelled form blocks, because `(try` also matched
   the edited `(try+` line, and no warning is reported. The case cited in
   the edited form blocks on main and on this branch.
-- The gate brick's 34 test namespaces pass: 388 tests, 1694 assertions.
+- The gate brick's 34 test namespaces pass: 388 tests, 1705 assertions.
 
 ## Deployment Plan
 
