@@ -220,6 +220,14 @@
              (:reason (first (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
                                      :body (chunks-stream ["not gzip"] false)})))))))))
 
+(deftest ^{:stratum 2} test-a-204-and-a-304-are-sent-with-no-body-and-no-length
+  (doseq [[status headers] [[204 {"content-length" ["0"]}]
+                            [304 {"etag" ["\"v1\""] "cache-control" ["max-age=60"] "content-length" ["12"]}]]]
+    (let [[out [[r close?]]] (relay (ctx {:status status :headers headers :body (chunks-stream [] false)}))]
+      (is (= {:status status :reason nil} out))
+      (is (= [status nil true] [(:status r) (:body r) close?]) "a nil body, so http-kit writes no length")
+      (is (= (dissoc headers "content-length") (:headers r)) "the validators stay and the length goes"))))
+
 (deftest ^{:stratum 2} test-upstream-failures-get-the-gateways-own-502
   (is (= {:status 502 :reason :upstream-unavailable}
          (first (relay (ctx (fn [_] (throw (IOException. "upstream text that must not be quoted"))))))))

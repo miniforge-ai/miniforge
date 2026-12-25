@@ -37,6 +37,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} bodyless-statuses
+  "Statuses sent with no body and so no `Content-Length` (RFC 9110 §8.6,
+   N11-delta-2 §5.8.7 item 7). http-kit omits the length only for a nil
+   body; babashka 1.12's adds `Content-Length: 0` to an empty `204`."
+  #{204 304})
+
 (defn ^{:stratum 0} gateway-response
   "The gateway's own response for `reason`: `status`, the reason in
    `X-Miniforge-Egress-Refused`, and catalog text that quotes no upstream."
@@ -95,7 +101,8 @@
   "Reads `resp`'s body to its end, decodes it and redacts it. Returns
    `[response reason]`: the whole response to send, or a `502` and its
    reason when the body is cut short, too large or undecodable. Nothing
-   of a refused body is sent."
+   of a refused body is sent. A `bodyless-statuses` response gets a nil
+   body, and keeps its other headers, a `304`'s validators included."
   [{:keys [redactor max-body]} {:keys [status headers body]} coding]
   (let [raw   (try (read-capped body max-body) (catch IOException _ ::interrupted))
         plain (when (bytes? raw)
@@ -108,7 +115,8 @@
       :else
       [{:status  status
         :headers (response/relayed-headers redactor headers)
-        :body    (redact/latin1->bytes (redact/redact redactor (redact/bytes->latin1 plain)))}
+        :body    (when-not (bodyless-statuses status)
+                   (redact/latin1->bytes (redact/redact redactor (redact/bytes->latin1 plain))))}
        nil])))
 
 (defn ^{:stratum 1} streamed!

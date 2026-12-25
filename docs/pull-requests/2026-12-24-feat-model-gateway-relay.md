@@ -35,7 +35,10 @@ never looks complete, and a refused or failed response carries none of the upstr
       before reading the body.
    3. `buffered`: any other response is read to its end, up to `:max-body`, decoded from gzip or deflate, and
       redacted, then sent whole. A body cut short, too large or undecodable gets the gateway's own `502` and
-      none of the body, because http-kit cannot abort a body once its headers are out.
+      none of the body, because http-kit cannot abort a body once its headers are out. A `204` or `304` is sent
+      with a nil body and its other headers, a `304`'s validators included (§5.8.7 item 7). Measured with curl:
+      http-kit in babashka 1.12.217 adds `Content-Length: 0` to a `204` whose body is an empty array, and
+      1.13.231's, the gateway image's, writes no length for either status with a nil body.
    4. `relay!`: picks between them by `response/plan`, refuses what the plan refuses with `502`, answers an
       unreachable upstream with `502`, and returns the status and reason for the request's evidence line.
    5. `gateway-response`: the gateway's own response, with the reason in `X-Miniforge-Egress-Refused` and
@@ -58,7 +61,8 @@ never looks complete, and a refused or failed response carries none of the upstr
    whose LF comes in the next read; a capsule gone before the head is sent ends the relay with no body read.
 3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt
    gzip body refused. An unreachable upstream and a `206` get the gateway's own `502`. The upstream request
-   carries the capsule's path, query and body; a query holding the token goes upstream unchanged.
+   carries the capsule's path, query and body; a query holding the token goes upstream unchanged. A `204` and a
+   `304` with `ETag` and `Cache-Control` go out with a nil body, no `Content-Length` and both headers.
 4. Request shape, measured: Claude Code 2.1.332, the version the task image pins, sends
    `POST /v1/messages?beta=true` with the token in `Authorization: Bearer`, so routes match the path alone and
    the query is forwarded. Its other headers (`anthropic-beta`, `anthropic-version`, `x-stainless-*`,
