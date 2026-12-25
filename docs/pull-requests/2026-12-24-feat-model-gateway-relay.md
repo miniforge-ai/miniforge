@@ -27,17 +27,18 @@ never looks complete, and a refused or failed response carries none of the upstr
    2. `streamed!`: a `text/event-stream` response goes out in whole events. The relay holds the current
       event's bytes until the blank line that ends it (CRLF, LF or CR line ends), up to the context's
       `:max-event`, then redacts the event and sends it as one chunk. A CR at the end of a read ends its line at
-      once, as an SSE parser reads it, so an event ending in CR is sent without waiting for the next read. The LF
-      that may follow it in the next read completes that CRLF: it is sent with the next event but not counted
-      against that event's bound. Events
+      once, as an SSE parser reads it, so an event ending in CR is sent without waiting for the next read. Line
+      ends that open an event, such as an extra blank line between events or the LF completing a CR already
+      sent, are sent with that event but not counted against its bound. Events
       are measured in order: the whole events before one past the bound are sent, and then the stream is
       interrupted. A cut upstream, an event past the bound, or a body that ends cleanly inside an event drops
       the partial event and ends the response with the context's interrupted event. A stream that ends after a
       whole event ends cleanly. If the response head cannot be sent, the capsule has gone and the relay stops
       before reading the body.
    3. `buffered`: any other response is read to its end, up to `:max-body`, decoded from gzip or deflate, and
-      redacted, then sent whole. A body cut short, too large or undecodable gets the gateway's own `502` and
-      none of the body, because http-kit cannot abort a body once its headers are out.
+      redacted, then sent whole. The decoding stream is closed when the read ends, the cap included. A body cut
+      short, too large or undecodable gets the gateway's own `502` and none of the body, because http-kit cannot
+      abort a body once its headers are out.
    4. `bodyless`: a `204` or `304` is sent with a nil body and its other headers, a `304`'s validators included
       (§5.8.7 item 7). Its body is not read, and its content coding and media type do not matter: a `304` can
       name a coding it does not apply. Measured with curl: http-kit in babashka 1.12.217 adds `Content-Length:
@@ -51,7 +52,8 @@ never looks complete, and a refused or failed response carries none of the upstr
 2. `messages` and `config/model-gateway/messages/en-US.edn`: the gateway's catalog, loaded through the shared
    `messages` component. `program-files` lists the catalog and the two `messages` component files, so the
    sidecar has them; the interface test now reads `ns` forms from `.clj` entries only.
-3. `deps.edn` files: the component gains `resources` and the `messages` dependency.
+3. `deps.edn` files: the component gains `resources` and the `messages` dependency. `bb.edn`'s `miniforge` task
+   lists `components/model-gateway/resources` beside its `src`.
 4. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the relay tests under babashka.
 
 ## Testing Plan
@@ -64,14 +66,16 @@ never looks complete, and a refused or failed response carries none of the upstr
    each line ending ends an event; every redaction form split across two chunks reaches the client as the
    token's form; an event reaches the client before the relay reads the next chunk, ending in LF, CR, or a CR
    whose LF comes in the next read; that LF, in its own read or with the next event's start, is not counted
-   against a 9-byte bound that the next 9-byte event fits, and a 10-byte event after it still interrupts; a
-   capsule gone before the head is sent ends the relay with no body read.
-3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt
-   gzip body refused. An unreachable upstream and a `206` get the gateway's own `502`. The upstream request
-   carries the capsule's path, query and body; a query holding the token goes upstream unchanged. A `204` and a
-   `304` with `ETag` and `Cache-Control` go out with a nil body, no `Content-Length` and both headers. A `304`
-   naming `gzip` or the unsupported `br`, or `text/event-stream`, is sent the same way in one send, its
-   validators kept and its coding dropped, with a body that throws if read.
+   against a 9-byte bound that the next 9-byte event fits, and a 10-byte event after it still interrupts; the
+   same holds for extra blank lines between events, a blank line at the stream's start, and a CRLF that opens
+   an event split across reads; a capsule gone before the head is sent ends the relay with no body read.
+3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt gzip
+   body refused. The decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
+   `206` get the gateway's own `502`. The upstream request carries the capsule's path, query and body; a query
+   holding the token goes upstream unchanged. A `204` and a `304` with `ETag` and `Cache-Control` go out with a nil
+   body, no `Content-Length` and both headers. A `304` naming `gzip` or the unsupported `br`, or
+   `text/event-stream`, is sent the same way in one send, its validators kept and its coding dropped, with a body
+   that throws if read.
 4. Request shape, measured: Claude Code 2.1.332, the version the task image pins, sends
    `POST /v1/messages?beta=true` with the token in `Authorization: Bearer`, so routes match the path alone and
    the query is forwarded. Its other headers (`anthropic-beta`, `anthropic-version`, `x-stainless-*`,

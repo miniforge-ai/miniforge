@@ -166,6 +166,20 @@
       (is (= :upstream-interrupted
              (:reason (first (streamed-text small ["data:a\r\r" "\ndata:bbb\r\r"] false))))))))
 
+(deftest ^{:stratum 2} test-blank-lines-between-events-are-not-counted-against-the-next-event
+  (let [small #(assoc (ctx %) :max-event 9)]
+    (doseq [chunks [["data:a\n\n\n" "data:bb\n\n"]
+                    ["data:a\n\n\n\ndata:bb\n\n"]
+                    ["data:\r\n\r\n\r\n" "\r\ndata:bb\n\n"]
+                    ["\n\ndata:bb\n\n"]
+                    ["data:\r\n\r\n\r\n" "data:bb\n" "\n"]]]
+      (let [[out body] (streamed-text small chunks false)]
+        (is (nil? (:reason out)) (pr-str chunks))
+        (is (= (str/join chunks) body) (pr-str chunks))))
+    (testing "the bound still holds for the event after them"
+      (is (= :upstream-interrupted
+             (:reason (first (streamed-text small ["data:a\n\n\n" "data:bbb\n\n"] false))))))))
+
 (deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
   (let [r (redact/redactor value fixture/token)]
     (doseq [v (remove nil? (redact/forms (.getBytes ^String value "UTF-8")))
@@ -229,6 +243,24 @@
       (is (= :response-undecodable
              (:reason (first (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
                                      :body (chunks-stream ["not gzip"] false)})))))))))
+
+(deftest ^{:stratum 2} test-a-decoded-body-closes-its-decoder
+  (doseq [[label max-body reason] [["read whole" 4096 nil] ["over the cap" 2 :response-too-large]]]
+    (let [closed  (atom false)
+          decoder (fn [_coding _b]
+                    (let [in (java.io.ByteArrayInputStream. (.getBytes "decoded"))]
+                      (proxy [InputStream] []
+                        (read
+                          ([] (.read in))
+                          ([^bytes buf] (.read in buf))
+                          ([^bytes buf off len] (.read in buf off len)))
+                        (close [] (reset! closed true)))))]
+      (with-redefs-fn {#'relay/decoding-stream decoder}
+        #(let [[out] (relay (assoc (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
+                                         :body (chunks-stream ["x"] false)})
+                                   :max-body max-body))]
+           (is (= reason (:reason out)) label)))
+      (is @closed label))))
 
 (deftest ^{:stratum 2} test-a-204-and-a-304-are-sent-with-no-body-and-no-length
   (doseq [[status headers] [[204 {"content-length" ["0"]}]
