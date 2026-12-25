@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 4i of 26 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has `release/run-bounded`
+PR 4i of 27 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has `release/run-bounded`
 kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's base is PR 4f's branch,
 so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and an interface export, and
 the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and `policy-eval.git-dir`) now run under
@@ -160,7 +160,7 @@ credentials or the remote.
 
 ## Related Issues/PRs
 
-Part of a stack of 26 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+Part of a stack of 27 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
 The code comes from PR #2263's last head, with review fixes added. This is PR 4i, stacked on PR 4f (#3303); PR 4h,
 stacked on this one, bounds the gates' git and the gh calls.
 
@@ -187,21 +187,23 @@ stacked on this one, bounds the gates' git and the gh calls.
 12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed (#3298, merged).
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
     base (#3300, merged).
-14. PR 4f, `fix/pr-fix-bounded-git`: run-bounded kills its child on an interrupt and returns the interrupt as data
+14. PR 4f0, `fix/event-sink-interrupted-write`: an event published on an interrupted thread keeps its file
+    (#3349).
+15. PR 4f, `fix/pr-fix-bounded-git`: run-bounded kills its child on an interrupt and returns the interrupt as data
     (#3303).
-15. PR 4i, `fix/pr-fix-git-deadline`: the fix path's local git calls run with a deadline (this PR).
-16. PR 4h, `fix/pr-fix-bounded-gates`: the gates' git and pr-lifecycle's gh calls run with a deadline.
-17. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-18. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-19. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
-20. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
+16. PR 4i, `fix/pr-fix-git-deadline`: the fix path's local git calls run with a deadline (this PR).
+17. PR 4h, `fix/pr-fix-bounded-gates`: the gates' git and pr-lifecycle's gh calls run with a deadline.
+18. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+19. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+20. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the push.
+21. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before a later session, the gates, staging,
     the commit and the gates' read of it.
-21. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-22. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-23. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-24. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-25. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-26. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+22. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+23. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+24. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+25. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+26. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+27. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 
