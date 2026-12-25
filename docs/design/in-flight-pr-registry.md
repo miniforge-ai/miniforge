@@ -1,0 +1,154 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+# In-flight PR, branch and task-claim registry
+
+Status: **proposed, not scheduled.** Written 2026-05-22 as a work spec and never merged. Rewritten 2026-12-24 against
+main. No code exists for it. When it is scheduled, its milestones become work specs. The specs cited are in
+`specs/normative/`.
+
+## Problem
+
+Runs cannot see each other's in-flight work. On 2026-05-21 and 05-22 the planner fanned one root cause, a false
+ERROR/WARN in artifact-session reporting, into sibling PRs with overlapping fixes: #954, #956, #957, #958 and #962.
+Concurrent sessions fixing the same finding is the same gap one level up.
+
+Producers of branches and PRs have no shared, durable registry that they write as they go and that others read. The
+closest primitive is the per-run branch registry (`dag-executor` `branch_registry.clj`). The DAG loop
+(`ai.miniforge.workflow.dag-loop/execute-dag-loop`) fills it only after a batch completes. Sibling tasks in one batch
+cannot see each other's claims while they run, and separate runs cannot see each other at all. GitHub is the only
+durable record of what is open, but nothing at run time asks it, and it holds no intent metadata.
+
+The same gap leaves work stranded: a run that dies mid-task leaves its task orphaned. A claim that times out would let
+recovery find it, within the limits N2-delta §11 sets (below).
+
+## What main has today
+
+1. **Per-run branch registry.** `execute-dag-loop` creates one per run and registers each batch's persisted branches
+   after the batch. It does not span runs.
+2. **Release idempotency per run.** `ai.miniforge.release-executor.effects` runs the push and PR creation as effect
+   transactions, keyed on the run's lineage, the task, the subject and the attempt. A record left mid-effect is
+   reconciled by asking the remote. `step-create-branch` reuses the run's own branch, and PR creation reuses the open
+   PR for the head branch (`find-pr!`). One run's retry or resume cannot open a second PR. Two runs with the same
+   intent still open two.
+3. **Resume skips finished DAG tasks.** `workflow-resume` restores the completed task ids
+   (`restored-completed-dag-tasks`), and the DAG loop starts from them as `:pre-completed-ids`. This works within one
+   run and does not ask what other runs landed.
+4. **One owner per run.** `ai.miniforge.workflow.run-owner-lock` holds an OS file lock on the run id for the run's
+   lifetime, so a resume or launcher retry cannot run the same run twice. It keys on run id, not intent.
+5. **Open-PR discovery.** `pr-sync` `fetch-github-prs` and `fetch-open-github-prs` list a repo's PRs through `gh`.
+   Only the TUI uses them (`tui-views`), not the planner or release.
+6. **Planner.** `ai.miniforge.agent.planner.plan/parse-plan-response` parses the plan. No step consults open PRs or
+   other runs.
+7. **Snowflake ids.** `ai.miniforge.event-stream.snowflake` generates time-sortable event ids: 41-bit milliseconds,
+   a 10-bit worker id leased under `~/.miniforge/events/.workers/`, and a 12-bit sequence. It carries no spec id or
+   intent hash.
+8. **N2-delta.** §10 forbids a resumed run from repeating a completed phase's side effects, such as commits and PRs.
+   §11 makes recovery after a full stop a new run with operator authorization. The old runtime must be fenced and its
+   effects reconciled before any new effect. Re-acquiring another run's work, as below, must stay inside those rules.
+
+## Design
+
+A read-through, write-through registry in a new `pr-registry` component mediates PR and branch state between runs and
+the Git host. It also serves as a claim system that prevents duplicate sibling PRs.
+
+Cache layers:
+
+1. **L1, in process, per run.** An atom held by the DAG loop, next to today's branch registry. Siblings see each
+   other's claims and facts at once. Never durable: every claim write goes through L2 first.
+2. **L2, Datalevin, per repo, across processes.** The source of truth for in-flight claims. Its ACID transactions
+   resolve conflicts: the first claim to commit wins, and a later writer yields. The May text proposed the knowledge
+   store's Datalevin instance, but the knowledge store does not use Datalevin, then or now. Datalevin backs the artifact
+   store (`artifact` `datalevin_store.clj`, JVM only) and `pipeline-pack-store`, and the `datalevin` component wraps
+   it. L2 needs its own database or one of those.
+3. **L3, GitHub or GitLab.** Authoritative for landed PRs. Read through on an L2 miss or a stale entry, bounded by a
+   TTL: 30 s for hot intents, 5 min for cold.
+
+Identity: a task-level snowflake that encodes spec id, intent hash and a counter, and is time-sortable, collision-safe
+and decodable. The event-stream generator above has the time-sortable layout and the worker lease, but not the intent
+fields. Extend it, or reuse its lease.
+
+Claim FSM:
+
+```text
+nil ──claim──▶ :claimed ──start──▶ :working ──complete──▶ :finished
+                 │                    │
+               TTL│                   ├──abort──▶ :failed
+                 ▼                    │              │
+            (cleared,                 └──liveness────┴──▶ (cleared,
+             re-acquirable                signal lost      checkpoint
+             from checkpoint)             via heuristics    recoverable)
+```
+
+The planner issues one claim per DAG task at fan-out. `:claimed` has a short TTL (default 5 min), covering only the gap
+until work starts. A `:working` claim holds until `:finished`, `:failed`, or a lost liveness signal. Liveness is
+pluggable through `:claim/heartbeat-source`. V1 uses existing stall signals: the agent stream watchdog
+(`ai.miniforge.agent.stream-watchdog`), the progress monitors (`ai.miniforge.agent.meta.progress-monitor`,
+`ai.miniforge.llm.progress-monitor`), and the run owner lock, which the OS releases when its process dies. The May text
+named a workflow-runner `kill-workflow` signal, which main does not have.
+
+Write-through reuses the artifact-session promotion channel (container, worktree, MCP), not a parallel pipeline.
+Release submits a release-claim artifact. The registry observes it, writes the branch and PR through the release
+executor, records the fact, and settles the claim. The PR fact lands in the same effect transaction as the creation, so
+no PR exists without an L2 fact.
+
+Conflict at claim time: the first committed L2 transaction wins. The loser becomes a "wait for PR #N" task downstream
+of the winner, or is dropped when redundant. Snowflake order is informational, not the arbiter.
+
+Intent-hash dedup: each task carries a hash of its normalized intent. The planner and release call `lookup-by-intent`
+and `lookup-by-branch` before they create work.
+
+Cross-process notify: registry transitions are event-stream events. Its file sink writes transit files named by
+snowflake under `~/.miniforge/events/`, which the TUI and dashboard read. The dashboard WebSocket can carry them with
+lower latency, and the event-stream `fleet` sink covers off-box observers. No GitHub webhooks in V1.
+
+## Milestones
+
+1. **M1, observation only.** Component `pr-registry` with the snowflake generator, the L2 schema (mutable until the
+   first full dogfood run, then frozen), and read-only `lookup-by-intent` and `lookup-by-branch`. On an L2 miss they
+   read through to GitHub with `pr-sync` `fetch-github-prs`. No consumer yields yet.
+2. **M2, claims and write-through.** A `:claim` artifact, promoted like the phase artifacts
+   (`ai.miniforge.agent.artifact-session`; the promotion message templates now live in `artifact-session.parsing`).
+   The claim FSM in `ai.miniforge.pr-registry.claim`, with `:claim/id`, `:claim/spec-id`, `:claim/intent-hash`,
+   `:claim/state`, `:claim/workflow-id`, `:claim/task-id`, timestamps, `:claim/expires-at`, `:claim/heartbeat-source`,
+   and the branch and PR number when known. The release executor's `create-pr!` (`release-executor` `sandbox.clj` and
+   `git.clj`) records the PR fact inside its effect transaction. The DAG loop's L1 atom mirrors L2 for the run.
+3. **M3, dedup consumers.** The planner, after `parse-plan-response`, replaces a task whose intent has a winning claim
+   with a "wait for PR #N" marker, or drops it when the open PR covers it. Release, in `step-create-branch`, yields
+   with a typed anomaly on a duplicate branch or intent, so the DAG can re-target the task. Resume
+   (`ai.miniforge.workflow-resume.core/reconstruct-context`) asks the registry what landed during the pause and marks
+   those tasks superseded.
+4. **M4, coalescing, opt-in.** When two open PRs share an intent hash and their diffs overlap past a threshold, a
+   `:coalesce-prs` workflow builds one PR from the better parts of each, closes both as superseded, and carries over
+   unresolved review threads. A human triggers it until the selector is trusted. The May text had a PR shepherd raise
+   candidates. Main has no PR shepherd; the nearest code is `pr-lifecycle` (its controller and PR poller) and the
+   `:pr-monitor` event types.
+5. **M5, notify.** Every registry transition is an event-stream event, as above. TUI and dashboard subscribers need
+   no new wiring.
+
+## Constraints
+
+1. L1 is per run and never durable. Every claim write commits to L2 before L1 mirrors it.
+2. L2 is the source of truth for in-flight claims. The Git host is the source of truth for landed PRs.
+3. L2 transactions resolve conflicts. No separate first-write-wins shim.
+4. A lost liveness signal clears a claim but authorizes nothing. Recovering a `:working` claim's checkpoint follows
+   N2-delta §11: a new run, operator authorization, the old runtime fenced, and its effects reconciled.
+5. Write-through reuses the artifact-session promotion channel and the release effect transactions.
+6. M1 changes no behaviour, so the read path can be dogfooded first.
+7. Tests simulate concurrent runs: the first L2 transaction wins, and the loser yields without a retry storm.
+
+## Acceptance criteria
+
+1. M1: `lookup-by-intent` finds an open PR by read-through, and a miss fills L2 transactionally.
+2. M1: snowflake ids sort by time, decode to spec id, intent hash and counter, and stay unique across 10⁴ concurrent
+   generations.
+3. M2: of two simultaneous claims on one intent, exactly one commits and the other yields.
+4. M2: no PR exists on the host without an L2 fact from the same effect transaction.
+5. M3: a duplicate-intent task becomes a marker naming the existing PR, visible in the plan artifact. Release yields on
+   a duplicate with a typed anomaly. Resume marks tasks whose intent landed as superseded.
+6. M4: two matching open PRs are flagged, and the opt-in coalescer produces one PR and closes both.
+7. M5: registry transitions appear in the event stream, and the TUI and dashboard show them without code changes.
+8. A run killed while `:working` leaves a claim that expires and can be recovered under N2-delta §11.
+9. Two concurrent dogfood runs on one intent: one opens a PR, and the other yields with telemetry.
