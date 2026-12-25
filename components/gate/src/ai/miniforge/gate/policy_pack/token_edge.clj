@@ -27,18 +27,20 @@
 
 (def ^:private ^{:stratum 0} token
   "A token a quote's written end may not fall inside: a keyword's `:` or
-   `::`, a run of dots such as `..`, or a name. A name is an optional `.`,
-   as in `.getName`, then the letters, digits and punctuation of a symbol,
-   keyword name or number, as `+` in `try+`, `-` in `try-self-healing`,
-   `?` in `valid?`, `'` in `x'` and `#` in `x#`. A `.` or `:` is inside a
-   name only before more of it, as in `clojure.string`, `a:b` and `1.5`,
-   so the full stop or colon that ends prose ends it. The colons are a
-   token of their own, so `p/x` is whole in `:p/x`, but `:u/k` starts
-   inside the `::` of `::u/k`. A `'` or `#` does not start a name: in
-   `'foo` and `#'foo` they are the reader's. A name's repetition is
-   possessive, so a long run matches without the regex engine recursing
-   once per character."
-  #"::?|\.?[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*+|\.+")
+   `::`, a number, a run of dots such as `..`, or a name. A number is a
+   digit after an optional sign, then letters, digits and punctuation up
+   to a `'`, `#` or `%`, where the reader ends it, or a `:`, which no
+   number holds, so `1'foo` is `1` and then `'foo`. A name is an optional `.`, as in `.getName`, then the
+   letters, digits and punctuation of a symbol or keyword name, as `+` in
+   `try+`, `-` in `try-self-healing`, `?` in `valid?`, `'` in `x'` and `#`
+   in `x#`. A `.` is inside a number or name, and a `:` inside a name,
+   only before more of it, as in `1.5`, `clojure.string` and `a:b`, so
+   the full stop or colon that ends prose ends it. The colons are a token
+   of their own, so `p/x` is whole in `:p/x`, but `:u/k` starts inside
+   the `::` of `::u/k`. A `'` or `#` does not start a name: in `'foo` and
+   `#'foo` they are the reader's. Each repetition is possessive, so a long
+   run matches without the regex engine recursing once per character."
+  #"::?|[+-]?\d(?:[\p{L}\p{N}*+!?<>=/$&|_-]|\.(?=[\p{L}\p{N}*+!?<>=/$&|_-]))*+|\.?[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*+|\.+")
 
 (defn- ^{:stratum 0} run-char?
   "True when character C can be part of a `token`: a letter, a digit, or
@@ -56,6 +58,11 @@
   "The characters a name may go on with but not start with: before a name
    they are the reader's, as `'` in `'foo` and `#'` in `#'foo`."
   #{\' \#})
+
+(def ^:private ^{:stratum 0} number-ends
+  "The characters a name may go on with but a number ends at, as the
+   reader ends it: `1'foo` is `1` and then `'foo`."
+  #{\' \# \%})
 
 (defn- ^{:stratum 0} occurrences
   "Each index from offset FROM on at which TEXT holds PART, in order,
@@ -82,19 +89,23 @@
   "True when offset P of TEXT falls inside a `token`, after its start and
    before its end. A character before P that can start a name, a
    `run-char?` neither among the `joiners` nor the `reader-marks`, is
-   always in one, so the characters from P decide it: P is inside when
-   that name goes on past P. Otherwise only the run of characters around
+   always in a name or number, and either goes on past P through a
+   character neither among the `joiners` nor the `number-ends`, or
+   through a `.` before one. Otherwise only the run of characters around
    P that a token can hold is read, since no token reaches past it."
   [text p]
   (let [name-char? #(and (run-char? %) (not (contains? joiners %)))
-        prev       (get text (dec p))]
+        goes-on?   #(and (name-char? %) (not (contains? number-ends %)))
+        prev       (get text (dec p))
+        c          (get text p)]
     (cond
-      (not (run-char? prev))
+      (not (and (run-char? prev) (run-char? c)))
       false
 
-      (and (name-char? prev) (not (contains? reader-marks prev)))
-      (let [c (get text p)]
-        (or (name-char? c) (and (contains? joiners c) (name-char? (get text (inc p))))))
+      (and (name-char? prev)
+           (not (contains? reader-marks prev))
+           (or (goes-on? c) (and (= \. c) (goes-on? (get text (inc p))))))
+      true
 
       :else
       (let [from    (loop [i p] (if (run-char? (get text (dec i))) (recur (dec i)) i))

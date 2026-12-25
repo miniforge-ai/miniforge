@@ -39,6 +39,9 @@
     (is (= [5] (token-edge/whole-occurrences "(f #'foo)" "foo)" #{:start :end})))
     (is (empty? (token-edge/whole-occurrences "(f x'foo)" "foo)" #{:start :end}))
         "a quote inside a symbol is the symbol's"))
+  (testing "a number ends at a reader quote, as the reader ends it"
+    (is (= [6] (token-edge/whole-occurrences "(f [1'foo])" "foo]" #{:start :end})))
+    (is (= [7] (token-edge/whole-occurrences "(f [+1'foo])" "foo]" #{:start :end}))))
   (testing "a run of dots is a token, and so is a name after one dot"
     (is (= [9] (token-edge/whole-occurrences "(.. x y) (. x y)" "(." #{:start :end})))
     (is (= [14] (token-edge/whole-occurrences "(.getName f) (getName g)" "getName" #{:start :end}))))

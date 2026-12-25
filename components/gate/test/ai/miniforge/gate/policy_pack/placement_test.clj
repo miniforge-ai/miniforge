@@ -325,7 +325,9 @@
     (testing "the reader's quote and var-quote are not part of the symbol after them"
       (is (= [[1 1] [2 2]] (placement/quote-spans ["(defn f [] 'foo)" "(defn g [] #'foo)"]
                                                   {:file source-file :current "foo)"})))
-      (is (= 1 (placement/placed-line ["(defn f [] 'foo)" "(def x 1)"] {:line 2 :current "foo)"}))))
+      (is (= 1 (placement/placed-line ["(defn f [] 'foo)" "(def x 1)"] {:line 2 :current "foo)"})))
+      (is (= [[1 1]] (placement/quote-spans ["(defn f [] [1'foo])" "(defn g [] [x'foo])"]
+                                            {:file source-file :current "foo])"}))))
     (testing "a `.` inside a name is part of it, and so are a run of dots and the second colon of `::`"
       (is (= [[2 2]] (placement/quote-spans ["(try.foo x)" "(try y)"] {:file source-file :current "(try"})))
       (is (= [[2 2]] (placement/quote-spans ["(.. x y)" "(. x y)"] {:file source-file :current "(."})))
