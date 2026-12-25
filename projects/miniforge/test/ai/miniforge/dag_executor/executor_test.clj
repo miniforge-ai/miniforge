@@ -30,10 +30,16 @@
 ;; ============================================================================
 ;; Test helpers
 ;; ============================================================================
+(def ^{:stratum 0} test-image
+  "The image the Docker tests acquire capsules from: a remote image that is
+   pulled only when given by digest."
+  "docker.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1")
+
 (defn ^{:stratum 0} docker-available?
-  "Check if Docker is available for testing."
-  []
-  (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+  "Check if Docker is available for testing, by acquiring a capsule from
+   `image`."
+  [image]
+  (let [exec (executor/create-docker-executor {:image image})
         result (executor/available? exec)]
     (and (result/ok? result)
          (:available? (:data result))
@@ -150,7 +156,7 @@
 (defmacro ^{:stratum 1} when-docker
   "Execute body only if Docker is available, otherwise skip with message."
   [& body]
-  `(if (docker-available?)
+  `(if (docker-available? test-image)
      (do ~@body)
      (println "  SKIPPED: Docker not available")))
 
@@ -166,7 +172,7 @@
 (deftest ^{:stratum 2} docker-executor-lifecycle-test
   (testing "Docker executor full lifecycle"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
 
         (testing "acquire environment creates container"
@@ -209,7 +215,7 @@
 (deftest ^{:stratum 2} docker-executor-file-operations-test
   (testing "Docker executor file copy operations"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)
             temp-file (java.io.File/createTempFile "test" ".txt")
             temp-out (java.io.File/createTempFile "test-out" ".txt")]
@@ -258,7 +264,7 @@
 (deftest ^{:stratum 2} docker-executor-with-environment-test
   (testing "with-environment helper manages lifecycle"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)
             result (executor/with-environment exec task-id {}
                      (fn [env]
@@ -271,7 +277,7 @@
 (deftest ^{:stratum 2} docker-executor-env-vars-test
   (testing "Docker executor passes environment variables"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         (executor/with-environment exec task-id
           {:env {:MY_VAR "my_value"
@@ -286,7 +292,7 @@
 (deftest ^{:stratum 2} docker-executor-workdir-test
   (testing "Docker executor respects working directory"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         (executor/with-environment exec task-id
           {:workdir "/tmp"}
@@ -298,7 +304,7 @@
 (deftest ^{:stratum 2} docker-executor-resource-limits-test
   (testing "Docker executor applies resource limits"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         ;; Just verify container starts with limits - actual enforcement is Docker's job
         (executor/with-environment exec task-id
@@ -343,7 +349,7 @@
 (deftest ^{:stratum 2} docker-executor-invalid-command-test
   (testing "Docker executor handles command failures"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         (executor/with-environment exec task-id {}
           (fn [env]
@@ -355,7 +361,7 @@
 (deftest ^{:stratum 2} docker-executor-copy-nonexistent-test
   (testing "Docker executor handles copy of nonexistent file"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         (executor/with-environment exec task-id {}
           (fn [env]
@@ -370,7 +376,7 @@
 (deftest ^{:stratum 2} docker-executor-concurrent-test
   (testing "Docker executor handles concurrent environments"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
+      (let [exec (executor/create-docker-executor {:image test-image})
             task-ids [(random-uuid) (random-uuid) (random-uuid)]
             results (atom [])
             ;; Start 3 containers concurrently
@@ -402,7 +408,7 @@
 ;; ============================================================================
 (comment
   ;; Quick REPL test for Docker
-  (def exec (executor/create-docker-executor {:image "alpine:latest"}))
+  (def exec (executor/create-docker-executor {:image test-image}))
   (executor/available? exec)
 
   ;; Test lifecycle
