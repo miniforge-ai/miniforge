@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-loop-test
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-loop :as sut]
@@ -25,6 +26,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+;; Pure data, constants, simple-unit tests, and stubs whose implementations
+;; call nothing internal to this namespace (computed stratum 0).
 (deftest ^{:stratum 0} actionable-comments-test
   (testing "change requests and questions are routed, approvals are not"
     (let [classified {:change-requests [{:comment {:id 1}}]
@@ -41,8 +44,6 @@
       (is (true? (:stopped? result)))
       (is (= :time-budget-exhausted (:stop-reason result))))))
 
-;; ---------------------------------------------------------------------------
-;; Loop lifecycle event emission tests
 ;; ---------------------------------------------------------------------------
 ;; A minimal fake PR info that satisfies run-cycle's expectations.
 (def ^{:stratum 0} ^:private fake-pr
@@ -89,6 +90,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;; Stubs for the poll-open-prs (author) path
 (defn- ^{:stratum 1} no-prs
   "poll-open-prs stub that always returns an empty PR list."
   [_worktree-path _author]
@@ -126,17 +128,21 @@
         (ok {:prs []})))))
 
 (defn- ^{:stratum 1} poll-prs-error-then-empty
-  "Returns a poll-prs stub that fails once then returns empty on subsequent calls."
+  "Returns a poll-prs stub that fails once then returns empty on subsequent calls.
+   Uses dag/err — the same constructor as production poller code — so the shape
+   stays stable across refactors."
   []
   (let [call-count (atom 0)]
     (fn [_worktree-path _pr-numbers]
       (if (zero? @call-count)
         (do (swap! call-count inc)
-            {:ok? false :error {:code :gh-command-failed :message "network error"}})
+            (dag/err :gh-command-failed "network error"))
         (ok {:prs []})))))
 
+;; Unit tests that call layer-0 helpers, and run-with-stubs orchestration
+;; helpers (themselves calling layer-0 stubs). Computed stratum 1.
 ;; ---------------------------------------------------------------------------
-;; (4) Manual stop reason (unit-level, no loop needed)
+;; Manual stop reason (unit-level, no loop needed)
 (deftest ^{:stratum 1} manual-stop-reason-test
   (testing "stop-monitor-loop sets :running? false and :stop-reason :manual-stop"
     (let [monitor (make-test-monitor {})]
@@ -205,7 +211,7 @@
     (sut/run-monitor-loop monitor "bot")))
 
 ;; ---------------------------------------------------------------------------
-;; (9) Without pr-numbers: poll-open-prs is called (smoke test)
+;; Without :pr-numbers config: poll-open-prs is called (smoke test)
 (deftest ^{:stratum 2} pr-numbers-absent-uses-poll-open-prs-test
   (testing "without :pr-numbers config, poll-open-prs is called and poll-prs is not"
     (let [poll-open-called (atom false)
@@ -227,6 +233,7 @@
 
 ;------------------------------------------------------------------------------ Layer 3
 
+;; Integration tests that call layer-1 run-with-stubs* helpers. Computed stratum 2.
 ;; ---------------------------------------------------------------------------
 ;; (1) Loop start emission
 (deftest ^{:stratum 3} loop-started-event-emitted-test
@@ -314,12 +321,12 @@
     (let [pr-numbers      #{42 99}
           poll-prs-calls  (atom 0)
           monitor         (make-test-monitor {:pr-numbers pr-numbers})]
-      ;; run-with-stubs-pr-numbers throws if poll-open-prs is called.
+      ;; run-with-stubs-pr-numbers throws if poll-open-prs is accidentally called.
       (run-with-stubs-pr-numbers
        monitor
-       (fn [_worktree-path nums]
+       (fn [_worktree-path _nums]
          (swap! poll-prs-calls inc)
-         (if (zero? (dec @poll-prs-calls))
+         (if (= 1 @poll-prs-calls)
            ;; First call: return fake-pr so at least one cycle runs.
            (ok {:prs [fake-pr]})
            ;; Subsequent calls: empty to let the loop stop cleanly.

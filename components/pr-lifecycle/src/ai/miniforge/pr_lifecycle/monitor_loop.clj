@@ -21,6 +21,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -345,7 +346,7 @@
     (state/emit! monitor (mevents/loop-stopped nil (get @monitor :stop-reason :completed)))
     (when logger
       (log/info logger :pr-monitor :loop/stopped
-                {:message "PR monitor loop stopped"
+                {:message (msg/system-t :loop/stopped {})
                  :data {:cycles (:cycles @monitor)}}))
     (let [evidence (:evidence @monitor)]
       (merge evidence

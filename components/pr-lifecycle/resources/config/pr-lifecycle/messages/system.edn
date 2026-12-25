@@ -29,6 +29,10 @@
   :poller/new-comments
   "{count} new comment(s) on PR #{pr-number}"
 
+  ;; monitor-loop — the loop finished and exited (all paths: no-open-prs, manual stop, completed)
+  :loop/stopped
+  "PR monitor loop stopped"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
