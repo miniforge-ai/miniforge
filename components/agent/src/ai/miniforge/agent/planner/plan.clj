@@ -137,10 +137,12 @@
       (and required
            (let [evidenced (->> evidence
                                 (mapcat (juxt :proof :satisfied-by))
-                                ;; A dot inside a name is part of it, so a file
-                                ;; name is not evidence of a function. An
+                                ;; What stands before a slash is a namespace or
+                                ;; a folder, not a function. A dot inside a name
+                                ;; is part of it, so neither is a file name. An
                                 ;; apostrophe ends a name, as in "f's value".
-                                (mapcat #(re-seq #"[\w*+!?<>=-]+(?:\.[\w*+!?<>=-]+)*" (str %)))
+                                (mapcat #(re-seq #"(?:[\w.*+!?<>=-]+/)*+([\w*+!?<>=-]+(?:\.[\w*+!?<>=-]+)*)" (str %)))
+                                (map second)
                                 set)
                  ;; Function names in backticks, without their namespace:
                  ;; evidence often names the file instead.
