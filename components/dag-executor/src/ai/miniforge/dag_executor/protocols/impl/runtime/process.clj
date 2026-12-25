@@ -104,9 +104,11 @@
 (defn ^{:stratum 1} destroy-process-tree!
   "Signal snapshotted descendants and the owned direct child, leaf first.
    Defer cancellation through forced termination and bounded exit waits,
-   then restore the interrupt flag."
-  [^Process process]
-  (shutdown/stop! process graceful-shutdown-ms))
+   then restore the interrupt flag. GRACE-MS, `graceful-shutdown-ms` by
+   default, is the wait for an exit after each signal."
+  ([^Process process] (destroy-process-tree! process graceful-shutdown-ms))
+  ([^Process process grace-ms]
+   (shutdown/stop! process grace-ms)))
 
 (comment
   (let [capture (drain-stream (java.io.ByteArrayInputStream. (byte-array 0)) {})]
