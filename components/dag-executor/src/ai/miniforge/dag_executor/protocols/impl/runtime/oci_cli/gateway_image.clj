@@ -35,7 +35,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.io ByteArrayOutputStream File)
    (java.nio.file Files)
@@ -136,8 +137,9 @@
    again. The build runs on its own thread, one per key at a time, and an
    acquisition waits on it at most `wait-ms`: past that it fails with
    `:egress/gateway-image-building`, and the build goes on, keeping its id
-   for a later acquisition. A failed build is not kept, so the next
-   acquisition builds again."
+   for a later acquisition. A failed build, one that throws included, is
+   `:egress/gateway-image-failed` and is not kept, so the next acquisition
+   builds again."
   [descriptor wait-ms]
   (if-let [dockerfile (resource-bytes (images/dockerfile :gateway))]
     (let [k    [(descriptor/kind descriptor) (descriptor/executable descriptor) (sha256-hex dockerfile)]
@@ -148,10 +150,13 @@
                         (swap! built-ids #(cond-> % (= kept (get % k)) (dissoc k)))
                         (or (get @builds k)
                             (let [f (future
-                                      (try
+                                      (try+
                                         (let [r (build! descriptor dockerfile)]
                                           (when (result/ok? r) (swap! built-ids assoc k (get-in r [:data :image])))
                                           r)
+                                        (catch Object _
+                                          (let [t (:throwable &throw-context)]
+                                            (failed (or (ex-message t) (.getName (class t))))))
                                         (finally (locking builds (swap! builds dissoc k)))))]
                               (swap! builds assoc k f)
                               f)))

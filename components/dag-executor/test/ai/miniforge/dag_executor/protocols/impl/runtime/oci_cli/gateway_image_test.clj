@@ -132,6 +132,18 @@
         (ensure! podman)
         (is (= 2 (count @calls)) "the next acquisition builds again")))))
 
+(deftest ^{:stratum 1} test-a-build-that-throws-is-refused-and-not-kept
+  (let [starts (atom 0)]
+    (with-redefs [process/run-runtime-timed (fn [& _]
+                                              (swap! starts inc)
+                                              (throw (java.io.IOException. "FAKE cannot start the runtime")))]
+      (let [r (ensure! podman)]
+        (is (= :egress/gateway-image-failed (get-in r [:error :code])))
+        (is (str/includes? (get-in r [:error :message]) "FAKE cannot start the runtime")))
+      (is (empty? @gateway-image/builds))
+      (ensure! podman)
+      (is (= 2 @starts) "the next acquisition builds again"))))
+
 (deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
   (is (= (instructions :clojure "FROM") (instructions :gateway "FROM")))
   (is (= (filter #(str/starts-with? % "ARG BB_") (instructions :clojure "ARG"))
