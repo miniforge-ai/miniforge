@@ -143,12 +143,38 @@ Copilot's fourth review found two more:
    deadline reaches env-config (thread 5054461228). The auto-probe tries
    Podman, then Docker, and `select-executor` probes the winner again,
    so about 15 s per acquisition. `with-probe-deadline` now puts a
-   governed run's deadline in the registry's `:docker` config. The probe
-   PR, `fix/runtime-probe-deadline`, off main, makes the probes honour it: each probe's timeout is cut to
+   governed run's deadline in the registry's `:docker` config. PR #3364,
+   off main, makes the probes honour it: each probe's timeout is cut to
    the time left, and none runs after the deadline. It is a
    dag-executor change. `descriptor.clj` and `selector.clj` were over
    stratum-lint's layer limit on main, so any change to them needs a
    namespace split, which is why it is its own PR.
+
+Copilot's fifth review, an overview with no inline threads, raised two
+concerns:
+
+1. A run that completes with warnings as its deadline passes was
+   reported as a timeout failure. A DAG phase that could not combine an
+   earlier attempt's task output (`execution-dag/record-combined-unavailable`)
+   sets `:execution/completed-with-warnings?`, and once the last phase
+   completes, `ctx/sync-machine-projections` gives the run the status
+   `:completed-with-warnings`. `execute-single-iteration` counted only
+   `:completed` as complete, so a deadline that passed during that phase
+   sent the run to `handle-pipeline-timeout`, and the completed run ended
+   `:failed`. It now counts both statuses as complete.
+   `phase/succeeded?` does not fit: it reads `:completed` only. The same
+   check decides whether a stop during the phase is recorded. On main, a
+   stop during a phase that completes the run with warnings added a
+   `:dashboard-stop` error to the completed run;
+   `ctx/transition-to-cancelled` kept its status. It now records nothing,
+   as for a run completed without warnings. The timeout case is this
+   PR's; the stop case was on main.
+2. `environment/require-start!` throws `:anomalies.executor/acquisition-failed`
+   on a pinned-start mismatch, so the run throws rather than returning a
+   failed result. That is main's behaviour: main's `runner-preparation`
+   calls it unguarded, and `acquire-environment`'s docstring says
+   explicit acquisition refusals throw in either mode. This PR only skips
+   the check when acquisition timed out, and changes nothing here.
 
 Fixed in the stacked PRs:
 
@@ -163,17 +189,36 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 778 reportable lines against #3332, over the 600-line
-budget. The third review's four fixes, each with its test, added 113,
-and the fourth review's two fixes added 84. 442 of the 778 are tests,
-326 of them in `runner-time-limit-test`. The parts that stand alone are
-already split out: the worktree executor as PR #3352, and the runtime
-probes as `fix/runtime-probe-deadline`. What remains is one change, the
-runner's time limit, and its review fixes: splitting further would
-separate a fix from the test that pins it, or the limit from the code
-that enforces it.
+This PR is 811 reportable lines against PR #3332, over the 600-line
+budget. Since the split, four sets of commits added to it:
 
-MINIFORGE_PR_BUDGET_OVERRIDE: six review fixes and their tests
+1. The fourth review, 100 lines: the crash path in
+   `runner-execution-boundary`, with its `runner-time-limit-test` cases,
+   and `runner-environment/with-probe-deadline`, with its
+   `acquisition-deadline-test` case.
+2. The third review, 121 lines: the retry backoff bound, the
+   checkpointed limit and the resume's state, with their tests.
+3. The CI fix, 17 lines: the project test no longer loads a brick test
+   namespace.
+4. The fifth review, 26 lines: a run completed with warnings stays
+   completed, with its `runner-time-limit-test` cases.
+
+474 of the 811 are tests, 341 of them in `runner-time-limit-test`.
+
+The parts that stand alone are already split out: the worktree
+executor as PR #3352, and the runtime probes as PR #3364. The rest
+cannot move. None of it can go to PR #3332: it is workflow code, and
+it uses this PR's `runner-time-limit` and
+`outcome/handle-pipeline-timeout`. The crash path is this PR's own
+timeout path: when a capsule's keep-alive ends at the deadline, the
+phase's exec throws, and without it the run reports
+`:pipeline-exception`, not its timeout. The third review's fixes
+correct this PR's limit logic, and belong with the code they fix.
+Only `with-probe-deadline`, about 35 lines, could go to a new stacked
+PR, which would leave this one about 35 lines smaller and add a PR and a
+re-merge of PRs #3338 and #3339.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: seven review fixes and their tests, each kept with the code it fixes
 
 ## Changes in Detail
 
@@ -255,7 +300,7 @@ This PR alone bounds a single run. Read with it: #3338 and #3339.
    executor honour it. PR #3352 does. Without it, provisioning
    runs to its end, and the run then times out.
 5. The runtime probes get the deadline in their config, but only
-   `fix/runtime-probe-deadline` makes them honour it. Without it, each probe keeps its 5 s.
+   PR #3364 makes them honour it. Without it, each probe keeps its 5 s.
 6. A run that throws is failed on the context its pipeline loop started
    from, not the last iteration's, as before this PR. That holds for the
    timeout from item 1 of the fourth review too.
@@ -284,10 +329,11 @@ deadline check found these, which this PR leaves as they are:
    fails) is not bounded. It runs no hook and uses no network.
 
 The other gaps the sweep found are fixed in the PRs that own the code:
-the runtime probes (`fix/runtime-probe-deadline`), worktree provisioning (PR #3352), DAG
-tasks' test-run slot, host merge git and HTTP backend calls (#3338),
-the `mf run --sandbox` image build (#3339), and the Kubernetes capsule's
-deadline (its own PR off main, not yet open).
+the runtime probes (PR #3364), worktree provisioning (PR #3352), DAG
+tasks' test-run slot and host merge git (PR #3338), the `mf run
+--sandbox` image build (PR #3339), the HTTP backend's wait for a reply
+(`fix/llm-http-cancel`, off main), and the Kubernetes capsule's
+deadline (`fix/kubernetes-run-deadline`, off main).
 
 Main has no limit at all today, so this PR alone is an improvement for
 nested runs too: the parent's capsule and its phases are bounded.
@@ -303,8 +349,9 @@ Run with a temporary `MINIFORGE_HOME`:
    no phase after the deadline, a deadline passed during a phase
    (including the LLM cancel check), a paused run past its deadline, a
    capsule refused after the deadline, an acquisition failure after the
-   deadline, a completed run, stop over timeout, and a local run with no
-   deadline. Also: a retry backoff cut to the time left, a governed
+   deadline, a run completed (with or without warnings) as the deadline
+   passes, a stop during a phase that completes the run with warnings,
+   stop over timeout, and a local run with no deadline. Also: a retry backoff cut to the time left, a governed
    run's host worktree given the deadline, and a checkpoint that records
    the limit while a resume takes its own. Also: the registry config
    carries the deadline, and a pipeline that throws after the deadline
@@ -334,7 +381,9 @@ Run with a temporary `MINIFORGE_HOME`:
    mutants also run: `initial-context` back on `create-context`, the
    host worktree's config without `:deadline-ms`, the backoff without
    the cut, `crashed` without the timeout branch, and `crashed` turning
-   a stopped run's throw into a timeout. Each must be caught.
+   a stopped run's throw into a timeout. A sixth, for the fifth review,
+   puts back `(= :completed ...)` as the only complete status. Each must
+   be caught.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -363,6 +412,13 @@ so it loads no brick test namespace. Run as CI runs it,
 3134083dc ran 1125 tests, and this PR's at c5df67302 ran 1127, two of
 them with errors.
 
+After the fifth review's fix: `runner-time-limit-test`,
+`runner-iteration-test`, `runner-iteration-control-test`,
+`stop-signal-test` and `acquisition-deadline-test`, 44 tests and 140
+assertions, 0 failures, 0 errors. The changed and new time-limit tests
+take 3 ms or less. The source mutant that puts back `(= :completed ...)`
+fails 3 assertions.
+
 No test starts a real capsule.
 
 ## Deployment Plan
@@ -383,7 +439,7 @@ can merge before or after them.
    `mf run --sandbox` capsule gets the run's deadline.
 4. PR #3352 (`fix/worktree-provision-deadline`), off main: the worktree
    executor ends provisioning by the deadline this PR passes it.
-5. `fix/runtime-probe-deadline`, off main, opened after this push: the runtime
+5. PR #3364 (`fix/runtime-probe-deadline`), off main: the runtime
    probes end by the deadline this PR puts in the registry config.
 6. PR #506, closed unmerged: the earlier attempt on
    `feat/n11-artifact-export-timeout`.

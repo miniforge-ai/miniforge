@@ -203,13 +203,29 @@
           (is (some? (timeout-error result))))))))
 
 (deftest ^{:stratum 2} a-run-completed-at-the-deadline-stays-completed-test
-  (let [now (atom start-ms)]
+  (doseq [status [:completed :completed-with-warnings]]
+    (testing (str "a run whose last phase ends " status " as the deadline passes")
+      (let [now (atom start-ms)]
+        (with-redefs [clock/now-ms (fn [] @now)
+                      phase-step/execute-phase (fn [_ context _ _]
+                                                 (reset! now (:deadline-ms run-limit))
+                                                 (assoc context :execution/status status))]
+          (let [result (iterate-once (test-context run-limit))]
+            (is (= status (:execution/status result)))
+            (is (nil? (timeout-error result)))))))))
+
+(deftest ^{:stratum 2} a-stop-in-a-phase-that-completes-the-run-with-warnings-is-not-recorded-test
+  (let [now           (atom start-ms)
+        control-state (live-control-state)]
     (with-redefs [clock/now-ms (fn [] @now)
                   phase-step/execute-phase (fn [_ context _ _]
+                                             (swap! control-state assoc :stopped true)
                                              (reset! now (:deadline-ms run-limit))
-                                             (assoc context :execution/status :completed))]
-      (let [result (iterate-once (test-context run-limit))]
-        (is (= :completed (:execution/status result)))
+                                             (assoc context :execution/status :completed-with-warnings))]
+      (let [result (iterate-once (test-context run-limit) control-state)]
+        (is (= :completed-with-warnings (:execution/status result)))
+        (is (not-any? #(= :dashboard-stop (:type %)) (:execution/errors result))
+            "the phase completed the run, so neither the stop nor the timeout is recorded")
         (is (nil? (timeout-error result)))))))
 
 (deftest ^{:stratum 2} a-stop-wins-over-a-passed-deadline-test
