@@ -60,14 +60,18 @@
 ;; RUN-LIMIT, a governed run's :run-time-limit, makes the capsule stop
 ;; itself by the run's deadline (N11 §2.2): the executor gives it the time
 ;; left as it launches, and with none left the run's timeout is thrown. nil
-;; leaves it running until release.
+;; leaves it running until release. The deadline is read first, so no
+;; runtime is probed after it. With one, the image is not built here: the
+;; OCI executor builds a missing image as it acquires the capsule, under
+;; the same deadline.
 (defn ^{:stratum 0} prepare-sandbox [spec enriched-spec run-limit]
-  (let [prep-result (dag/prepare-runtime-executor!
-                     (runtime-env/selection-config {:image-type :clojure}))]
+  (let [deadline    (workflow/capsule-deadline-ms run-limit)
+        prep-result (dag/prepare-runtime-executor!
+                     (cond-> (runtime-env/selection-config {:image-type :clojure})
+                       deadline (assoc :ensure-image? false :deadline-ms deadline)))]
     (if-not (dag/ok? prep-result)
       prep-result
       (let [executor   (:executor (dag/unwrap prep-result))
-            deadline   (workflow/capsule-deadline-ms run-limit)
             env-config (cond-> {:repo-url (clone-target/infer-repo-url spec enriched-spec)
                                 :branch (clone-target/infer-branch spec enriched-spec)}
                          deadline (assoc :deadline-ms deadline))
@@ -80,16 +84,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Composes Layer 0.
+;; Composes Layer 0. A sandbox that fails after the run's deadline gives
+;; the run's timeout as :execution/timed-out-before-start, so the run fails
+;; with its timeout and starts no phase, as a governed run whose own
+;; acquisition times out does. Any other failure is a :sandbox-error.
 (defn ^{:stratum 1} setup-sandbox-context [base-context sandbox? spec enriched-spec quiet]
   (if-not sandbox?
     [base-context nil]
     (do
       (when-not quiet
         (println (display/colorize :yellow "🐳 Setting up sandbox container...")))
-      (let [result (prepare-sandbox spec enriched-spec (get base-context :run-time-limit))]
-        (if-not (dag/ok? result)
+      (let [run-limit        (get base-context :run-time-limit)
+            [result thrown]  (workflow/call-before-deadline
+                              run-limit #(prepare-sandbox spec enriched-spec run-limit))
+            timeout          (or thrown
+                                 (when-not (dag/ok? result)
+                                   (workflow/acquisition-timeout run-limit result)))]
+        (cond
+          timeout
+          [(assoc base-context :execution/timed-out-before-start timeout) nil]
+
+          (not (dag/ok? result))
           [(assoc base-context :sandbox-error result) nil]
+
+          :else
           (let [{:keys [executor environment-id sandbox-workdir]} (dag/unwrap result)]
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))

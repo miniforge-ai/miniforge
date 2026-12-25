@@ -56,14 +56,18 @@
    none left, or when acquisition fails after the deadline, nothing is
    acquired and opts' carry the run's timeout as
    :execution/timed-out-before-start (`outcome/call-before-deadline`):
-   the run then fails with it and starts no phase."
+   the run then fails with it and starts no phase. A caller that acquired
+   the capsule itself (`mf run --sandbox`) passes its own timeout there,
+   and nothing is acquired."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
-  (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
+  (if (or (:skip-environment? opts)
+          (and (:executor opts) (:environment-id opts))
+          (:execution/timed-out-before-start opts))
     [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))]
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           run-limit (get opts :run-time-limit)

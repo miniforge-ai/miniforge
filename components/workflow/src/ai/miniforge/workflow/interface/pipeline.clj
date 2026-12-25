@@ -60,6 +60,19 @@
    :anomalies.executor/timeout when the deadline has passed."
   outcome/capsule-deadline-ms)
 
+(def ^{:stratum 0} call-before-deadline
+  "[(f) nil] for F, a capsule acquisition run before the run has a
+   context, or [nil timeout] when the run's deadline passed before or
+   during it: F threw the run's timeout, or threw another anomaly after
+   the deadline. Args: [run-limit f]."
+  outcome/call-before-deadline)
+
+(def ^{:stratum 0} acquisition-timeout
+  "The run's timeout for a capsule acquisition that returned an error
+   result after the deadline of this :run-time-limit, nil before it. Args:
+   [run-limit failure]."
+  outcome/acquisition-timeout)
+
 (def ^{:stratum 0} cancelled?
   "True for a run result that ended :cancelled (N2 2.2)."
   context/cancelled?)

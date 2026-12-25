@@ -278,6 +278,21 @@
    deadline has passed."
   pipeline/capsule-deadline-ms)
 
+(def ^{:stratum 0} call-before-deadline
+  "[(f) nil] for F, a capsule acquisition a caller runs before the run
+   starts, or [nil timeout] when the run's deadline passed before or
+   during it. Args: [run-limit f]. Pass a timeout to `run-pipeline` as
+   :execution/timed-out-before-start: the run then fails with it and
+   starts no phase."
+  pipeline/call-before-deadline)
+
+(def ^{:stratum 0} acquisition-timeout
+  "The run's timeout for a capsule acquisition that returned an error
+   result after the deadline of RUN-LIMIT, nil before it. Args: [run-limit
+   failure]. Passed to `run-pipeline` as :execution/timed-out-before-start
+   like `call-before-deadline`'s."
+  pipeline/acquisition-timeout)
+
 (def ^{:stratum 0} build-pipeline
   "Build the interceptor pipeline from a workflow config. Args: [workflow].
    Returns a vector of phase interceptors."

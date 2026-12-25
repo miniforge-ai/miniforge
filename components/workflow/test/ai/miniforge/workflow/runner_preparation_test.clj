@@ -7,7 +7,7 @@
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +49,19 @@
             (is (= acquired (first (invoke))))
             (is (thrown? Exception (invoke))))
           (is (= (if (and acquired (not accepted?)) [[:fixture :fixture]] []) @released)))))))
+
+(deftest ^{:stratum 0} test-a-callers-timeout-acquires-nothing
+  (testing "given opts that carry a caller's timeout → no capsule is
+            acquired, and the run fails with that timeout"
+    (let [calls   (atom 0)
+          timeout {:anomaly/category :anomalies.executor/timeout}]
+      (with-redefs [environment/acquire-execution-environment! (fn [& _] (swap! calls inc) nil)]
+        (let [[acquired opts] (preparation/acquire-environment
+                               {:workflow/id :test} {}
+                               {:execution-mode :governed :execution/timed-out-before-start timeout})]
+          (is (nil? acquired))
+          (is (= timeout (:execution/timed-out-before-start opts)) "the run fails with the caller's timeout")
+          (is (zero? @calls) "a caller that timed out acquiring its capsule gets no other"))))))
 
 (defn- ^{:stratum 0} counting-client
   "A claude client whose exec functions count their calls in `calls` and

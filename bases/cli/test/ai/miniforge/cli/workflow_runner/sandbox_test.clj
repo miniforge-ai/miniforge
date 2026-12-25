@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.cli.workflow-runner.sandbox :as sut]
    [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as clone-target]
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag]
    [clojure.test :refer [deftest is testing]]))
 
@@ -49,3 +50,54 @@
           (let [deadline (+ (System/currentTimeMillis) 60000)]
             (sut/setup-sandbox-context {:run-time-limit {:deadline-ms deadline}} true {} {} true)
             (is (= deadline (:deadline-ms @acquired)))))))))
+
+(def ^{:stratum 0} ^:private start-ms
+  "The epoch millisecond the test clock reads when a run starts."
+  1000000)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} setup-at
+  "`setup-sandbox-context` for a run whose 1 s limit started at
+   `start-ms`, with the clock at NOW-MS and ACQUIRE as the capsule's
+   acquisition. Returns [context prepared], PREPARED the config each
+   `prepare-runtime-executor!` call got."
+  [now-ms acquire]
+  (let [prepared (atom [])
+        now      (atom now-ms)]
+    (with-redefs [clock/now-ms                  (fn [] @now)
+                  dag/prepare-runtime-executor! (fn [config] (swap! prepared conj config) (dag/ok {:executor :executor}))
+                  dag/acquire-environment!      (fn [_ _ env-config] (acquire now env-config))
+                  clone-target/infer-repo-url   (fn [_ _] "https://github.com/o/r.git")
+                  clone-target/infer-branch     (fn [_ _] "main")]
+      [(first (sut/setup-sandbox-context {:run-time-limit {:time-limit-ms 1000 :deadline-ms (+ start-ms 1000)}}
+                                         true {} {} true))
+       @prepared])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-sandbox-past-the-deadline-gives-the-runs-timeout
+  (testing "given a deadline → no image is built before the capsule's
+            acquisition, which builds a missing one by the deadline, and
+            runtime selection gets the deadline"
+    (let [[_ prepared] (setup-at start-ms (fn [_ _] (dag/ok {:environment-id "env-1"})))]
+      (is (= [false (+ start-ms 1000)] ((juxt :ensure-image? :deadline-ms) (first prepared))))))
+  (testing "given a deadline passed before setup → nothing is probed, and
+            the run carries its timeout"
+    (let [[context prepared] (setup-at (+ start-ms 2000) (fn [_ _] (dag/ok {:environment-id "env-1"})))]
+      (is (empty? prepared))
+      (is (= :anomalies.executor/timeout
+             (:anomaly/category (:execution/timed-out-before-start context))))
+      (is (nil? (:sandbox-error context)))))
+  (testing "given an acquisition that fails after the deadline → the run's
+            timeout, with the acquisition's error code as its cause"
+    (let [[context] (setup-at start-ms (fn [now _]
+                                         (reset! now (+ start-ms 2000))
+                                         (dag/err :timeout "deadline")))]
+      (is (= :timeout (:timeout/cause (:execution/timed-out-before-start context))))
+      (is (nil? (:sandbox-error context)))))
+  (testing "given an acquisition that fails before the deadline → a
+            sandbox error"
+    (let [[context] (setup-at start-ms (fn [_ _] (dag/err :acquire-failed "no")))]
+      (is (= :acquire-failed (get-in context [:sandbox-error :error :code])))
+      (is (nil? (:execution/timed-out-before-start context))))))
