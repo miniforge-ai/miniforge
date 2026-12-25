@@ -75,12 +75,18 @@ and an upgrade with a changed Dockerfile builds the new image.
 2. On Podman 5.8.2, through the real executor in one process, with both runtime entry points (`run-runtime` and
    `run-runtime-process`) recording each `build`, `pull` and `run`: two acquisitions from the local `task-runner`.
    Both were ok, in 1383 ms and 1193 ms on a loaded host, and each ran `echo` in its capsule. One build and no pull
-   ran, so the second acquisition reused the first one's id. Both run
-   argvs began `run -d --pull=never` and named the built id, `sha256:ff7eb324…`, which is also the local tag's id.
+   ran, so the second acquisition reused the first one's id. Both run argvs began `run -d --pull=never` and named
+   the built id, `sha256:ff7eb324…`, which is also the local tag's id.
 3. Cached builds, measured before this change on Podman 5.8.2 with `--pull=never --network=none --iidfile` and no
    tag change, while the host ran four other JVM jobs: `task-runner` 1.75 s and 1.20 s, `task-runner-clojure`
    2.57 s and 1.38 s. Each `--iidfile` held the id of the existing local tag.
-4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+4. Build cache, on Podman 5.8.2 (server 5.8.3), from local images only: an image that was saved, removed with its
+   intermediates and loaded again, as a pull would leave it, was not used as a cache source by a build of the same
+   Dockerfile, with one RUN step or two (0 "Using cache" lines, a new id). A control build with its intermediates
+   kept hit the cache. On Docker, the legacy builder's local cache skips images not built locally, and BuildKit
+   uses an image as cache only through `--cache-from`, which `build-image!` does not pass. The ids and sources are
+   in the PR's comments.
+5. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
 
 ## Deployment Plan
@@ -93,6 +99,12 @@ No configuration change. Operators should know of these behavior changes:
    does a host with an image built from an older Dockerfile. The build runs inside the acquisition timeout
    (`:acquisition-timeout-ms`, default 120 s), as the build of a missing task image already did.
 3. A pulled image under a task image's name is no longer run. It stays on the host, untouched.
+
+### Known Limits
+
+1. That a build does not take a pulled image as cache was measured on Podman 5.8.x only, and read from the source
+   for Docker's legacy builder and BuildKit. It was not measured on nerdctl or BuildKit on containerd, or on Podman
+   versions other than 5.8.x.
 
 ## Related Issues/PRs
 
