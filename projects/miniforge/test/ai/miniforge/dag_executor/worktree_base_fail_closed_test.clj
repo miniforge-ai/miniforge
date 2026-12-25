@@ -68,26 +68,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-local-worktree-fails-closed-test
+(deftest ^{:stratum 1} test-a-local-worktree-fails-closed
   (fs/with-temp-dir [root {}]
-    (testing "a base branch that does not exist: the error names it and no
-              worktree is made"
+    (testing "given a base branch that does not exist → an error naming it, and
+              no worktree is made"
       (let [{:keys [result path repo]} (provisioned (fs/path root "a") "no-such-base" {} (fn [_]))]
         (is (= :worktree-base-missing (get-in result [:error :code])))
         (is (str/includes? (get-in result [:error :message]) "no-such-base"))
         (is (not (fs/exists? path)))
         (is (= "" (git! repo "branch" "--list" "task-demo")))))
-    (testing "a locked task-branch ref: the error names the lock, which stays"
+    (testing "given a locked task-branch ref → an error naming the lock, which stays"
       (let [{:keys [result repo]} (provisioned (fs/path root "b") "HEAD~1" {} lock-task-ref!)
             lock (str (fs/path repo ".git" "refs" "heads" "task-demo.lock"))]
         (is (= :worktree-branch-locked (get-in result [:error :code])) (pr-str (:error result)))
         (is (str/includes? (get-in result [:error :message]) "refs/heads/task-demo.lock"))
         (is (fs/exists? lock))))))
 
-(deftest ^{:stratum 1} a-governed-placeholder-records-its-fallback-test
+(deftest ^{:stratum 1} test-a-governed-placeholder-records-its-fallback
   (fs/with-temp-dir [root {}]
-    (testing "a governed placeholder at a missing base is made at the host's
-              HEAD, with :base-sha nil and its :fallback"
+    (testing "given a governed placeholder at a missing base → it is made at the
+              host's HEAD, with :base-sha nil and its :fallback"
       (let [{:keys [result host-head path]} (provisioned (fs/path root "a") "no-such-base"
                                                          {:detached-fallback? true} (fn [_]))]
         (is (:ok? result) (pr-str (:error result)))
@@ -97,13 +97,14 @@
         (is (= host-head (git! path "rev-parse" "HEAD")))
         (is (= "" (git! path "branch" "--show-current")) "a detached HEAD, no task branch")))))
 
-(deftest ^{:stratum 1} a-base-only-origin-has-is-used-at-origins-sha-test
+(deftest ^{:stratum 1} test-a-base-only-origin-has-is-used-at-origins-sha
   (fs/with-temp-dir [root {}]
     (let [{:keys [clone develop-sha]} (clone-with-remote-only! root "origin")]
       (doseq [[task opts] [["task-local" {}] ["task-governed" {:detached-fallback? true}]]
               :let [result (provision/create-worktree (str (fs/path root "worktrees")) clone task "develop" opts)
                     path   (str (fs/path root "worktrees" task))]]
-        (testing (str task ": the task branch at origin/develop, not a local develop")
+        (testing (str "given " task " and a develop only origin has → the task branch at
+                       origin/develop, not a local develop")
           (is (:ok? result) (pr-str (:error result)))
           (is (= {:base-sha develop-sha :base-source :remote-tracking}
                  (select-keys (:data result) [:base-sha :base-source])))
@@ -112,16 +113,18 @@
           (is (= develop-sha (git! path "rev-parse" "HEAD")))))
       (is (= "" (git! clone "branch" "--list" "develop")) "no local branch of the base's name"))))
 
-(deftest ^{:stratum 1} a-repo-with-no-origin-fails-closed-naming-its-remotes-test
+(deftest ^{:stratum 1} test-a-repo-with-no-origin-fails-closed-naming-its-remotes
   (fs/with-temp-dir [root {}]
-    (let [{:keys [clone]} (clone-with-remote-only! root "upstream")
-          result          (provision/create-worktree (str (fs/path root "worktrees")) clone "task-demo" "develop" {})]
-      (is (= :worktree-base-missing (get-in result [:error :code])))
-      (is (= ["upstream"] (get-in result [:error :data :remotes])))
-      (is (str/includes? (get-in result [:error :message]) "upstream"))
-      (is (not (fs/exists? (fs/path root "worktrees" "task-demo"))))
-      (is (= "" (git! clone "branch" "--list" "develop")))
-      (is (= "" (git! clone "branch" "--list" "task-demo"))))))
+    (testing "given a repo whose only remote is upstream → an error naming it, and
+              no worktree or branch is made"
+      (let [{:keys [clone]} (clone-with-remote-only! root "upstream")
+            result          (provision/create-worktree (str (fs/path root "worktrees")) clone "task-demo" "develop" {})]
+        (is (= :worktree-base-missing (get-in result [:error :code])))
+        (is (= ["upstream"] (get-in result [:error :data :remotes])))
+        (is (str/includes? (get-in result [:error :message]) "upstream"))
+        (is (not (fs/exists? (fs/path root "worktrees" "task-demo"))))
+        (is (= "" (git! clone "branch" "--list" "develop")))
+        (is (= "" (git! clone "branch" "--list" "task-demo")))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.dag-executor.worktree-base-fail-closed-test))

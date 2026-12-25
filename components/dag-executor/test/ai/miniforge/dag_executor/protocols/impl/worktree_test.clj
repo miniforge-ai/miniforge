@@ -214,8 +214,8 @@
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "develop" {}) @git-calls])))
 
-(deftest ^{:stratum 0} create-worktree-returns-error-when-all-attempts-fail-test
-  (testing "a governed placeholder returns err when -b retry and --detach all fail"
+(deftest ^{:stratum 0} test-a-governed-placeholder-fails-when-every-add-fails
+  (testing "given a governed placeholder whose -b retry and --detach adds all fail → :worktree-create-failed"
     (with-redefs [worktree/run-git
                   (fn [& args]
                     (if (some #{"add"} args)
@@ -992,7 +992,7 @@
           "the failed add is the timeout's cause")
       (is (= (concat [["rev-parse" "main"] ["worktree" "add"]] removal [["worktree" "add"]] removal)
              calls))))
-  (testing "during a governed placeholder's detached add: what it left is removed"
+  (testing "given a deadline during a governed placeholder's detached add → what it left is removed"
     (let [adds      (atom 0)
           [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 3 (swap! adds inc))))
                                  {["worktree" "add"] 128} {:detached-fallback? true})]
@@ -1015,15 +1015,15 @@
       (is (deadline-error? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
 
-(deftest ^{:stratum 1} create-worktree-fails-closed-when-both-branch-attempts-fail-test
-  (testing "a base that resolves neither here nor on origin: the error
-            names it, and no `git worktree add` runs"
+(deftest ^{:stratum 1} test-a-worktree-fails-closed-when-both-branch-attempts-fail
+  (testing "given a base that resolves neither here nor on origin → an error
+            naming it, and no `git worktree add` runs"
     (let [[r calls] (add-b-failing {} "fatal: invalid reference: main" nil "/tmp/repo/.git")]
       (is (= :worktree-base-missing (get-in r [:error :code])))
       (is (= (messages/t :worktree/base-missing {:branch "main" :repo "/tmp/repo"})
              (get-in r [:error :message])))
       (is (not-any? #(some #{"add"} %) calls))))
-  (testing "the task branch's ref is locked: the error names the lock file,
+  (testing "given a locked task-branch ref → an error naming the lock file,
             which is left in place"
     (let [dir  (str (java.nio.file.Files/createTempDirectory "wt-lock" (make-array java.nio.file.attribute.FileAttribute 0)))
           lock (doto (java.io.File. dir "refs/heads/task-abc.lock") (-> .getParentFile .mkdirs) (.createNewFile))]
@@ -1035,17 +1035,17 @@
           (is (not-any? #(some #{"--detach"} %) calls)))
         (finally
           (run! #(.delete ^java.io.File %) (reverse (file-seq (java.io.File. dir))))))))
-  (testing "any other failure to make the task branch: the error names the
-            task branch, the base and git's error"
+  (testing "given any other failure to make the task branch → an error naming
+            the task branch, the base and git's error"
     (let [[r calls] (add-b-failing {} "fatal: a branch named 'task-abc' already exists" a-sha "/nonexistent/.git")]
       (is (= :worktree-create-failed (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "already exists"))
       (is (not-any? #(some #{"--detach"} %) calls)))))
 
-(deftest ^{:stratum 1} a-governed-placeholder-falls-back-and-says-so-test
-  (testing "a governed run's placeholder still falls back to a detached
-            HEAD, with :base-sha nil and a :fallback record naming the base"
-    (testing "after both task-branch attempts failed: git's error is the reason"
+(deftest ^{:stratum 1} test-a-governed-placeholder-falls-back-and-says-so
+  (testing "given a governed run's placeholder → it still falls back to a
+            detached HEAD, with :base-sha nil and a :fallback record naming the base"
+    (testing "given both task-branch attempts failed → git's error is the reason"
       (let [[r calls] (add-b-failing {:detached-fallback? true} "fatal: cannot lock ref" a-sha "/tmp/repo/.git")]
         (is (result/ok? r))
         (is (nil? (get-in r [:data :base-sha])) "it is not at the base")
@@ -1053,8 +1053,8 @@
                (get-in r [:data :fallback])))
         (is (= 2 (count (filter #(some #{"-b"} %) calls))))
         (is (some #(some #{"--detach"} %) calls))))
-    (testing "a base that does not resolve: no task-branch attempt, and the
-              reason is the missing base"
+    (testing "given a base that does not resolve → no task-branch attempt, and
+              the reason is the missing base"
       (let [[r calls] (add-b-failing {:detached-fallback? true} "unused" nil "/tmp/repo/.git")]
         (is (result/ok? r))
         (is (= {:kind :detached-head :base-ref "main"
@@ -1063,19 +1063,19 @@
         (is (not-any? #(some #{"-b"} %) calls) "a name, not a sha, is never passed to -b")
         (is (= 1 (count (filter #(some #{"add"} %) calls))))))))
 
-(deftest ^{:stratum 1} a-base-only-origin-has-is-made-at-origins-sha-test
-  (testing "the base as given first"
+(deftest ^{:stratum 1} test-a-base-only-origin-has-is-made-at-origins-sha
+  (testing "given a base that resolves as given → its sha, recorded as :local"
     (let [[r calls] (resolving {"develop" a-sha} ["origin"])]
       (is (= {:base-sha a-sha :base-source :local} (select-keys (:data r) [:base-sha :base-source])))
       (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
-  (testing "a name only origin has: its remote-tracking ref's sha, recorded
-            as :remote-tracking"
+  (testing "given a name only origin has → its remote-tracking ref's sha,
+            recorded as :remote-tracking"
     (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" a-sha} ["origin"])]
       (is (= {:base-sha a-sha :base-source :remote-tracking :base-ref "develop"}
              (select-keys (:data r) [:base-sha :base-source :base-ref])))
       (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
-  (testing "no origin: no other remote is guessed, and the error names the
-            remotes there are"
+  (testing "given no origin → no other remote is guessed, and the error names
+            the remotes there are"
     (let [[r calls] (resolving {"refs/remotes/upstream/develop^{commit}" a-sha} ["upstream" "fork"])]
       (is (= :worktree-base-missing (get-in r [:error :code])))
       (is (= ["upstream" "fork"] (get-in r [:error :data :remotes])))

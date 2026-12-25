@@ -163,6 +163,12 @@ Run with a temporary `MINIFORGE_HOME`:
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
+The tests this PR adds, or whose assertions or `testing` text it
+changes, follow the testing standard: `test-<behavior>` names and
+"given … → …" strings. About 15 tests in `worktree-test` change only by
+wrapping their git mock in `git-mock/with-base`, which answers the new
+base lookup; they keep their names.
+
 Results, after the merge of PR #3352's head:
 
 1. `worktree-test`, `worktree-lifecycle-test`,
@@ -181,6 +187,9 @@ Results, after the merge of PR #3352's head:
    four project tests take 605 ms to 1545 ms; each makes repositories
    and runs git.
 5. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
+6. After the test renames, `worktree-test` and
+   `worktree-base-fail-closed-test` ran 52 tests and 192 assertions,
+   0 failures and 0 errors.
 
 ## Deployment Plan
 
