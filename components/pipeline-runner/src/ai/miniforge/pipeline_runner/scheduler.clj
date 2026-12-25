@@ -22,6 +22,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
             [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
+            [ai.miniforge.pipeline-runner.recovery :refer [rejections-not-lifted]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -84,7 +85,9 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
+        inputs    (-> (collect-inputs stage-def stage-map stage-outputs stage-runs)
+                      (update :quality/rejections into
+                              (rejections-not-lifted context stage-map stage-def stage-outputs)))
         result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 

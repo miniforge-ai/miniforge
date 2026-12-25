@@ -45,3 +45,10 @@
      record, in the records' order. Returns {:publish/receipts [receipt ...]}
      with exactly one receipt per record id (see
      ai.miniforge.connector.receipt/Receipt), or a canonical anomaly map."))
+
+(defprotocol ^{:stratum 0} WholeOutputSink
+  "What a sink implements when its every publish writes an output complete in
+   itself, whatever the publish mode."
+  (whole-output? [this]
+    "True. A run that goes on from an earlier one then gives the sink all its
+     records again: an output of only the open ones would lose the rest."))

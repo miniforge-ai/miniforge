@@ -25,10 +25,12 @@
             [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
+            [ai.miniforge.pipeline-runner.recovery :as recovery]
             [ai.miniforge.pipeline-runner.scheduler
              :refer [skip-remaining-tasks! step-pipeline]]
             [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.schema.interface :as schema])
+            [ai.miniforge.schema.interface :as schema]
+            [clojure.string :as str])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,13 +44,20 @@
   "{:pipeline-run/record-outcomes [...]} for a run of a pipeline that
    declares `record-id`. Without a declaration a record has no name that
    holds from one stage to the next, so there is nothing to report. A stage
-   whose spawning failed has no output, and its run names what it read."
-  [record-id {:keys [stages stage-outputs stage-runs]}]
+   whose spawning failed has no output, and its run names what it read. A
+   run that goes on from `earlier` also says so, under
+   :pipeline-run/recovers."
+  [record-id earlier connectors {:keys [stages stage-outputs stage-runs] :as dag-result}]
   (when record-id
-    (let [ids (into (update-vals stage-outputs (partial record-ids record-id))
-                    (map (juxt :stage/id :stage/read-ids))
-                    (filter :stage/read-ids stage-runs))]
-      {:pipeline-run/record-outcomes (record-outcomes stages ids stage-runs)})))
+    (let [ids      (into (update-vals stage-outputs (partial record-ids record-id))
+                         (map (juxt :stage/id :stage/read-ids))
+                         (filter :stage/read-ids stage-runs))
+          outcomes (record-outcomes stages ids stage-runs)]
+      (if earlier
+        {:pipeline-run/recovers        (:pipeline-run/id earlier)
+         :pipeline-run/record-outcomes (recovery/outcomes-after
+                                        (:pipeline-run/record-outcomes earlier) connectors dag-result outcomes)}
+        {:pipeline-run/record-outcomes outcomes}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
   "Loop over the DAG until all stages reach a terminal state.
@@ -95,8 +104,10 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed; a run that left records out, as its publication
-   policy allows, ends :partial."
+   stage ends :failed, as does one that leaves open what a publish stage of
+   the run it recovers did not deliver, or, under :require-complete, a
+   record no stage of that run finished with; a run that left records out,
+   as its publication policy allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -113,14 +124,22 @@
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors dag-context)
-        outcomes     (outcomes-by-record record-id dag-result)
+        outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
+        left-open    (when-not failed?
+                       (seq (publication/left-open policy (:pipeline-run/record-outcomes outcomes))))
+        unprocessed  (when-not failed?
+                       (publication/unprocessed policy (:pipeline-run/record-outcomes outcomes)))
         status       (cond
-                       cancelled? :cancelled
-                       failed?    :failed
-                       :else      (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
-        message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
+                       cancelled?                         :cancelled
+                       (or failed? left-open unprocessed) :failed
+                       :else (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
+        error        (cond
+                       cancelled?  (msg/t :run/stage-cancelled {:name (:stage/name stopped)})
+                       failed?     (msg/t :run/stage-failed {:name (:stage/name stopped)})
+                       left-open   (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
+                       unprocessed (msg/t :run/records-left-unprocessed {:count unprocessed}))
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
                              :pipeline-run/stage-runs        stage-runs
@@ -128,10 +147,8 @@
                              :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
                              :pipeline-run/completed-at      (Instant/now)}
                             outcomes)]
-    (if failed?
-      (schema/failure :pipeline-run
-                      (msg/t message-key {:name (:stage/name stopped)})
-                      {:pipeline-run final-run})
+    (if error
+      (schema/failure :pipeline-run error {:pipeline-run final-run})
       (schema/success :pipeline-run final-run))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -153,15 +170,24 @@
    Under :pipeline/publication it says whether a run may leave records out;
    see `publication`.
 
+   A run goes on from an earlier one of the same pipeline when the context
+   has that run, with its id, pipeline id, version and record outcomes,
+   under :pipeline-run/recovers; see `recovery`. One that cannot is refused
+   before preflight.
+
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)
      :spawn-fns   — map of keyword → (fn [records config] -> [spawn-request ...])"
   [pipeline-def connectors context]
   (let [validation (pipeline/validate-pipeline pipeline-def)
-        checked    (when (:success? validation)
+        earlier    (:pipeline-run/recovers context)
+        refused    (when (and earlier (:success? validation))
+                     (recovery/problem pipeline-def earlier))
+        checked    (when (and (:success? validation) (nil? refused))
                      (preflight/check pipeline-def connectors context))]
     (cond
       (not (:success? validation)) (schema/failure-with-errors :pipeline-run (:errors validation))
+      refused                      (schema/failure :pipeline-run refused)
       (schema/failed? checked)     checked
       :else                        (run-preflighted-pipeline pipeline-def connectors context))))
 

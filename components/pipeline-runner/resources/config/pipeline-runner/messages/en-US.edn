@@ -25,6 +25,14 @@
   "Stage {name}: {count} record(s) have no value for the pipeline's record id, {field}"
   :run/record-id-repeated
   "Stage {name}: {count} value(s) of the pipeline's record id, {field}, name more than one record"
+  :run/recovery-needs-record-id     "Run {run} cannot be recovered: the pipeline declares no :pipeline/record-id, so its records cannot be told apart"
+  :run/recovery-of-another-pipeline "Run {run} cannot be recovered: it ran another pipeline, or another version of this one"
+  :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
+  :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
+  :run/deliveries-left-open
+  "The run it recovers left records undelivered at publish stages that this run does not have: {stages}"
+  :run/records-left-unprocessed
+  "The run it recovers left {count} record(s) that no stage finished with, and this run did not read them again"
   :run/nothing-left-to-publish
   "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
   :run/publication-refused
