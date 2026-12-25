@@ -38,6 +38,7 @@ this path.
 | `sandbox_test.clj` | New `credentialed-commands-run-with-hooks-off-test`. |
 | `core_pipeline_test.clj` | New `pr-doc-force-pushes-run-with-hooks-off-test`. |
 | `hook_free_env_integration_test.clj` (new, project test) | A real `git push` with the env runs no hook. |
+| `image_git_version_test.clj` (new) | A guard on the git of each task image a release push runs in, read from its Dockerfile's base. |
 
 The change is in `exec!` rather than at each push because the force
 pushes are in `release_executor/core.clj`, which is over the stratum
@@ -74,9 +75,25 @@ Nothing found relies on a capsule push running repository hooks.
    so no release push runs there. In git 2.53.0, `pre-push` and
    `reference-transaction` hooks defined that way did not run on a
    push; in git 2.54.0 on the host they ran, with
-   `core.hooksPath=/dev/null` set too. An image with git 2.54 or later
-   would need more than this setting. The host push already refuses a
-   repository config that defines such a hook (`config-hooks-failure`).
+   `core.hooksPath=/dev/null` set too. Git 2.54 has no setting that
+   turns off every hook defined in config: its `git-config` and
+   `git-hook` documentation list only `hook.<name>.command`,
+   `hook.<name>.event` and `hook.<name>.enabled`, which is per name.
+   `push --no-verify` skips `pre-push` only, and the release does not
+   use it. The host push refuses a repository config that defines such
+   a hook (`config-hooks-failure`).
+
+   `image-git-version-test` guards this. For each task-runner image it
+   reads the Dockerfile's last `FROM` and looks the base up in a table
+   of the git each base gave, measured with `git --version` in an image
+   built from it. A base's distribution release fixes the git version
+   its package manager installs, so a rebuild on the same base keeps
+   it. The test fails when a base is not in the table, so a changed
+   base must be measured, and when a recorded version is 2.54 or later.
+   That failure names the two ways to close the gap:
+   `hook.<name>.enabled=false` for each name the workspace's config
+   defines, or a refusal like `config-hooks-failure`. It reads the pins
+   rather than running the images because CI builds no task image.
 3. A command that asks for no git credential gets no entry. Every
    capsule push in the release asks for one.
 
@@ -100,11 +117,17 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    repository's `core.hooksPath` names, a push without the env runs the
    pre-push hook and is stopped by it. With the env, alone or after an
    entry of the env's own, no hook runs and the push lands.
-4. All 17 release-executor test namespaces.
-5. Mutants, each must be caught: `hook-free-env` numbering from 0,
+4. `each-push-image-runs-git-before-config-hooks-test` (new): both task
+   images' bases are in the table, and their git is before 2.54. The
+   version check reads "2.53.0" as before 2.54 and "2.54.0" and "3.0.0"
+   as not.
+5. All 17 release-executor test namespaces.
+6. Mutants, each must be caught: `hook-free-env` numbering from 0,
    `hook-free-env` returning the env unchanged, and a source mutant in
-   which `exec!` never adds the entry.
-6. clj-kondo reports nothing on the changed files, and
+   which `exec!` never adds the entry. For the guard: the clojure
+   image's base recorded at git 2.54.0, no base recorded, and the
+   version check never reporting config hooks.
+7. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 Results: the 17 namespaces and the project test ran 332 tests and 1081
