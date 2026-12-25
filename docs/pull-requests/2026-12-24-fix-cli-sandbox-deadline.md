@@ -71,10 +71,12 @@ Run with a temporary `MINIFORGE_HOME`:
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Result on this branch, the whole chain: 49 namespaces, the ones #3328
-and #3338 list, ran 470 tests and 1554 assertions, with 0 failures
-and 0 errors. All 9 mutants of the chain were caught, this one
-included. The sandbox test case takes under 10 ms.
+Result on this branch, the whole chain after the merges with #3332 and
+main's #3326: 50 namespaces, the ones #3328 and #3338 list, ran 494
+tests and 1784 assertions, with 0 failures and 0 errors. All 13 mutants
+of the chain were caught: three of #3332's, for the acquisition bound;
+the six of #3328; the three of #3338 not already in the list of #3328;
+and this one. The sandbox test case takes under 10 ms.
 
 ## Deployment Plan
 
