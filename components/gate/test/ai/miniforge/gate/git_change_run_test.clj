@@ -69,6 +69,11 @@
   "The exit an executor gives a command it stopped at its deadline."
   124)
 
+(def ^{:stratum 0} ^:private pod-lookup-timed-out
+  "What the Kubernetes executor gives when the pod lookup runs out of the
+   call's time, before any command runs."
+  {:ok? false :timed-out? true :error {:code :pod-timeout :message "lookup deadline"}})
+
 (def ^{:stratum 0} ^:private executor-interrupt-exit
   "The exit the OCI executor gives a command an interrupt ended."
   130)
@@ -116,9 +121,8 @@
       (with-redefs [subprocess/run-bounded (constantly result)]
         (is (nil? (git-change/run host-ctx ["git" "status"])) (pr-str result)))))
   (testing "given a capsule result the executor marks timed out, whatever its exit → nil"
-    (doseq [result [{:ok? true :timed-out? true :data {:exit-code 0 :stdout "x"}}
-                    {:ok? true :data {:exit-code 0 :stdout "x" :timed-out? true}}]]
-      (is (nil? (git-change/run (capsule (atom []) result) ["git" "status"])) (pr-str result)))))
+    (is (nil? (git-change/run (capsule (atom []) {:ok? true :timed-out? true :data {:exit-code 0 :stdout "x"}})
+                              ["git" "status"])))))
 
 (deftest ^{:stratum 1} test-an-interrupted-thread-starts-nothing
   (testing "given an interrupted thread → nil, the flag still set, and nothing started"
@@ -159,8 +163,9 @@
                     subprocess/run-bounded (constantly (ended :timed-out))]
         (is (str/includes? (-> (closed {} host-ctx) :errors first :message)
                            (messages/t :git-change/timed-out {:timeout-ms configured-ms})))))
-    (testing "given a capsule call the executor marks timed out, or stops at its output limit → denied"
+    (testing "given a capsule call the executor marks timed out, its pod lookup included, or stops at its output limit → denied"
       (doseq [result [{:ok? true :timed-out? true :data {:exit-code executor-timeout-exit}}
+                      pod-lookup-timed-out
                       {:ok? true :output-limit? true :data {:exit-code subprocess/output-limit-exit-code :stdout ""}}]]
         (is (denied-unfinished? (closed {} (capsule (atom []) result))) (pr-str result))))
     (testing "given a capsule call an interrupt ended, as the OCI or worktree executor reports it → denied, the flag still set"

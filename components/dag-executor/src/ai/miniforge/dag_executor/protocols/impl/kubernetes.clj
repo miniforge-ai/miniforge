@@ -151,6 +151,14 @@
 ;; ============================================================================
 ;; Kubernetes Operations
 ;; ============================================================================
+(defn- ^{:stratum 0} marked-lookup
+  "POD-RESULT, `client/get-pod-for-job`'s result, with `:timed-out? true`
+   when the lookup ran out of the call's time (`:pod-timeout`), as the
+   other executors mark a call that did."
+  [pod-result]
+  (cond-> pod-result
+    (= :pod-timeout (get-in pod-result [:error :code])) (assoc :timed-out? true)))
+
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
@@ -248,7 +256,7 @@
               (let [pod-name (:pod-name (:data pod-result))]
                 (swap! pod-cache assoc environment-id pod-name)
                 (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
-              pod-result))))
+              (marked-lookup pod-result)))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 

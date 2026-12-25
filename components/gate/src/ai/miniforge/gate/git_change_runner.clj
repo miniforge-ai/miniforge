@@ -36,9 +36,10 @@
     (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd))))
 
 (defn- ^{:stratum 0} timed-out?
-  "True when the executor marks R timed out, at the top or in :data."
+  "True when the executor marks R timed out. Every executor marks it at
+   the top level."
   [r]
-  (boolean (or (get r :timed-out?) (get-in r [:data :timed-out?]))))
+  (boolean (get r :timed-out?)))
 
 (defn- ^{:stratum 0} capsule-exit
   "R's exit code, or 0 or 1 from :ok? when the executor gives none."
@@ -65,9 +66,13 @@
 (defn- ^{:stratum 1} in-capsule
   "ARGV's result through CTX's :execution/execute-fn under TIMEOUT-MS, in
    `subprocess/run-bounded`'s terms: {:outcome :exited :exit :out}, or an
-   ending that is not an exit. The executors mark a timeout (`:timed-out?`)
-   and their output limit (`:output-limit?`); they report an interrupt as a
-   result with the thread's flag set again (exit 130 or an error)."
+   ending that is not an exit. Every executor marks a timeout
+   (`:timed-out?`), Kubernetes' pod lookup included, and reports an
+   interrupt as a result with the thread's flag set again (exit 130 or an
+   error). The OCI and Kubernetes executors mark their output limit
+   (`:output-limit?`). The worktree executor cuts its output short and
+   keeps the exit instead, and governed runs, the only ones with an
+   executor here, refuse it."
   [ctx argv timeout-ms]
   (let [execute! (get ctx :execution/execute-fn)
         r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
