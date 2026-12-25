@@ -6,6 +6,9 @@
 
 # feat(pr-lifecycle): the PR monitor can watch a given set of PRs
 
+**Branch:** `mf/modify-step-monitor-loop-in-monitorloopc-c6675e12`
+**Base:** `main`
+
 ## Overview
 
 With `:pr-numbers` in its config, the PR monitor loop watches only the PRs with
@@ -91,13 +94,13 @@ None. Nothing sets `:pr-numbers` yet, so the loop behaves as it did.
 
 ## Related Issues/PRs
 
-1. [#3341](https://github.com/miniforge-ai/miniforge/pull/3341) adds `poll-prs`.
-   This PR is based on its branch and merges after it.
+1. [#3341](https://github.com/miniforge-ai/miniforge/pull/3341) adds `poll-prs`
+   and is merged.
 2. The spec is `work/observe-own-prs.spec.edn`. Its last part, the observe phase, is
    not in this PR.
 
 ## Checklist
 
 - [x] Tests cover the new behavior
-- [x] No behavior change without `:pr-numbers`, other than the error handling in items 3 to 5
+- [x] No behavior change without `:pr-numbers`, other than the error handling in items 3 to 6
 - [x] Each source file has at most three layers

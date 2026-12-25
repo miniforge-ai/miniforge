@@ -31,7 +31,8 @@ bb dogfood work/worktree-persistence-scratch-branch.spec.edn
 ```
 
 If no spec path is provided, `bb dogfood` uses the current default in
-`tasks/dogfood_command.clj`.
+`tasks/dogfood_command.clj`. Run flags come after a spec path, so give one
+to pass any.
 
 ## Prerequisites
 
@@ -43,8 +44,11 @@ bb dogfood:check work/worktree-persistence-scratch-branch.spec.edn
 
 Required:
 
-- OpenCode CLI. Provider API keys for dogfood agent runs are configured
-  through OpenCode, not read directly by Miniforge.
+- The backend the run uses, and its CLI when it needs one. That is OpenCode
+  unless the spec, `MINIFORGE_LLM_BACKEND`, the user config or a `--backend`
+  run flag picks another. A workflow definition's `:llm-backend` also picks
+  one, and the check does not read it. Provider API keys for OpenCode runs
+  are configured through OpenCode, not read directly by Miniforge.
 - GitHub auth. Either set `GITHUB_TOKEN` or authenticate `gh`.
 - A clean tracked working tree. Untracked local files are allowed, but staged
   or unstaged tracked changes must be handled before a dogfood run.
@@ -75,8 +79,19 @@ bb dogfood work/worktree-persistence-scratch-branch.spec.edn
 `bb dogfood` is a thin development wrapper around:
 
 ```bash
-bb miniforge run <spec-path>
+bb miniforge run <spec-path> [run-flags...]
 ```
+
+Arguments after the spec path go to `bb miniforge run` unchanged, so any
+`run` flag works through the wrapper:
+
+```bash
+bb dogfood work/worktree-persistence-scratch-branch.spec.edn --no-pr --backend claude
+```
+
+`bb dogfood:check` and `bb dogfood:dry-run` take the same arguments. A
+`--backend` flag is the backend the check checks, and the dry run shows every
+flag in the command it prints.
 
 When `gh` is authenticated but `GITHUB_TOKEN` is not exported, the wrapper
 passes `GITHUB_TOKEN=$(gh auth token)` into the Miniforge process.

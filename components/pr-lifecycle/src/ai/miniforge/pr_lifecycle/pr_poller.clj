@@ -64,6 +64,11 @@
                    (msg/system-t :monitor-state/invalid-watermarks {:path (str file)})
                    {:monitor-state/path (str file)}))
 
+(defn- ^{:stratum 0} unreadable-pr
+  "The error for a lookup of PR `pr-number` whose reply cannot be used."
+  [pr-number message]
+  (dag/err :gh-output-unparseable message {:pr-number pr-number}))
+
 ;; GitHub CLI helpers
 (defn- ^{:stratum 0} run-gh
   "Run a gh CLI command and return DAG result.
@@ -279,13 +284,16 @@
          (reduced result)
          (try+
            (let [reply (json/parse-string (:output (:data result)) true)
-                 pr    (normalize-pr reply)]
-             (cond-> polled
-               (= "OPEN" (:state reply)) (update-in [:data :prs] conj pr)))
+                 pr    (normalize-pr reply)
+                 state (:state reply)]
+             (case state
+               "OPEN"              (update-in polled [:data :prs] conj pr)
+               ("CLOSED" "MERGED") polled
+               (reduced (unreadable-pr pr-number
+                                       (msg/system-t :poller/unknown-pr-state
+                                                     {:pr-number pr-number :state (pr-str state)})))))
            (catch Object _
-             (reduced (dag/err :gh-output-unparseable
-                               (ex-message (:throwable &throw-context))
-                               {:pr-number pr-number})))))))
+             (reduced (unreadable-pr pr-number (ex-message (:throwable &throw-context)))))))))
    (dag/ok {:prs []})
    pr-numbers))
 

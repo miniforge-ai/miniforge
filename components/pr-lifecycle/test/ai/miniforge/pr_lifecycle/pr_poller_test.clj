@@ -89,9 +89,12 @@
       (is (= (dag/err :gh-command-failed "no PR 2")
              (poll {"1" (gh-pr 1 "OPEN")} #{1 2}))))
     (testing "given a reply that cannot be read → an error naming the PR, not a closed PR"
-      (doseq [[reply pr] {"not JSON"       "<html>"
-                          "blank"          ""
-                          "missing a field" (dissoc (gh-pr 2 "OPEN") :url)}]
+      (doseq [[reply pr] {"not JSON"          "<html>"
+                          "blank"             ""
+                          "missing a field"   (dissoc (gh-pr 2 "OPEN") :url)
+                          "missing the state" (dissoc (gh-pr 2 "OPEN") :state)
+                          "a null state"      (gh-pr 2 nil)
+                          "an unknown state"  (gh-pr 2 "DRAFT")}]
         (testing reply
           (let [result (poll {"1" (gh-pr 1 "OPEN") "2" pr} #{1 2})]
             (is (dag/err? result))
