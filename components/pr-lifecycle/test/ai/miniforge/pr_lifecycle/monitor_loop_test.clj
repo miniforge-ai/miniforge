@@ -21,6 +21,7 @@
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-loop :as sut]
+   [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [clojure.test :refer [deftest is testing]]))
 
@@ -28,6 +29,11 @@
 
 ;; Pure data, constants, simple-unit tests, and stubs whose implementations
 ;; call nothing internal to this namespace (computed stratum 0).
+;;
+;; Note: stubs return inline success/failure maps rather than delegating
+;; through a local `ok` helper.  That keeps every stub at computed stratum 0
+;; (no internal calls) so the layer count stays at {0, 1, 2} — three distinct
+;; computed strata — which satisfies the SL003 max-3-layer constraint.
 (deftest ^{:stratum 0} actionable-comments-test
   (testing "change requests and questions are routed, approvals are not"
     (let [classified {:change-requests [{:comment {:id 1}}]
@@ -35,11 +41,11 @@
                       :approvals [{:comment {:id 3}}]}]
       (is (= [1 2]
              (mapv #(get-in % [:comment :id])
-                   (#'sut/actionable-comments classified)))))))
+                   (mlc/actionable-comments classified)))))))
 
 (deftest ^{:stratum 0} time-budget-stop-result-test
   (testing "time budget exhaustion yields a stopped cycle result"
-    (let [result (#'sut/time-budget-stop-result 42)]
+    (let [result (mlc/time-budget-stop-result 42)]
       (is (= 0 (:processed result)))
       (is (true? (:stopped? result)))
       (is (= :time-budget-exhausted (:stop-reason result))))))
@@ -53,11 +59,6 @@
    :pr/branch  "feat/test"
    :pr/sha     "abc123"
    :pr/updated-at "2026-06-15T00:00:00Z"})
-
-(defn- ^{:stratum 0} ok
-  "Wrap data in a result map that dag/err? treats as success."
-  [data]
-  {:ok? true :data data})
 
 (defn- ^{:stratum 0} make-test-monitor
   "Build a monitor atom directly, bypassing classpath config and disk I/O.
@@ -88,46 +89,26 @@
                   :fixes-pushed       []
                   :questions-answered []}})))
 
-;------------------------------------------------------------------------------ Layer 1
-
-;; Stubs for the poll-open-prs (author) path
-(defn- ^{:stratum 1} no-prs
+;; Stubs for the poll-open-prs (author) path.
+;; All return inline maps — no call to an internal `ok` helper —
+;; keeping computed stratum at 0.
+(defn- ^{:stratum 0} no-prs
   "poll-open-prs stub that always returns an empty PR list."
   [_worktree-path _author]
-  (ok {:prs []}))
+  {:ok? true :data {:prs []}})
 
-(defn- ^{:stratum 1} one-pr-then-empty
-  "Returns a poll-open-prs stub that yields [fake-pr] for n-iters calls, then empty."
-  [n-iters]
-  (let [call-count (atom 0)]
-    (fn [_worktree-path _author]
-      (if (< @call-count n-iters)
-        (do (swap! call-count inc)
-            (ok {:prs [fake-pr]}))
-        (ok {:prs []})))))
-
-(defn- ^{:stratum 1} no-new-comments
+(defn- ^{:stratum 0} no-new-comments
   "poll-pr-for-new-comments stub: no new comments, empty watermarks."
   [_worktree-path _pr-number _watermarks _logger]
-  (ok {:new-comments [] :watermarks {}}))
+  {:ok? true :data {:new-comments [] :watermarks {}}})
 
 ;; Stubs for the poll-prs (pr-numbers) path
-(defn- ^{:stratum 1} poll-prs-no-prs
+(defn- ^{:stratum 0} poll-prs-no-prs
   "poll-prs stub that always returns an empty PR list."
   [_worktree-path _pr-numbers]
-  (ok {:prs []}))
+  {:ok? true :data {:prs []}})
 
-(defn- ^{:stratum 1} poll-prs-one-then-empty
-  "Returns a poll-prs stub that yields [fake-pr] for n-iters calls, then empty."
-  [n-iters]
-  (let [call-count (atom 0)]
-    (fn [_worktree-path _pr-numbers]
-      (if (< @call-count n-iters)
-        (do (swap! call-count inc)
-            (ok {:prs [fake-pr]}))
-        (ok {:prs []})))))
-
-(defn- ^{:stratum 1} poll-prs-error-then-empty
+(defn- ^{:stratum 0} poll-prs-error-then-empty
   "Returns a poll-prs stub that fails once then returns empty on subsequent calls.
    Uses dag/err — the same constructor as production poller code — so the shape
    stays stable across refactors."
@@ -137,7 +118,29 @@
       (if (zero? @call-count)
         (do (swap! call-count inc)
             (dag/err :gh-command-failed "network error"))
-        (ok {:prs []})))))
+        {:ok? true :data {:prs []}}))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} one-pr-then-empty
+  "Returns a poll-open-prs stub that yields [fake-pr] for n-iters calls, then empty."
+  [n-iters]
+  (let [call-count (atom 0)]
+    (fn [_worktree-path _author]
+      (if (< @call-count n-iters)
+        (do (swap! call-count inc)
+            {:ok? true :data {:prs [fake-pr]}})
+        {:ok? true :data {:prs []}}))))
+
+(defn- ^{:stratum 1} poll-prs-one-then-empty
+  "Returns a poll-prs stub that yields [fake-pr] for n-iters calls, then empty."
+  [n-iters]
+  (let [call-count (atom 0)]
+    (fn [_worktree-path _pr-numbers]
+      (if (< @call-count n-iters)
+        (do (swap! call-count inc)
+            {:ok? true :data {:prs [fake-pr]}})
+        {:ok? true :data {:prs []}}))))
 
 ;; Unit tests that call layer-0 helpers, and run-with-stubs orchestration
 ;; helpers (themselves calling layer-0 stubs). Computed stratum 1.
@@ -168,7 +171,7 @@
                   (mk 2 "alice" "MEMBER" "Please fix the null check")
                   (mk 3 "carol" "COLLABORATOR" "Why is this function public?")]]
     (with-redefs [poller/poll-pr-for-new-comments
-                  (fn [& _] (ok {:new-comments comments :watermarks {}}))
+                  (fn [& _] {:ok? true :data {:new-comments comments :watermarks {}}})
                   poller/save-watermarks! (constantly nil)
                   handlers/route-comment
                   (fn [_ _ classified]
@@ -186,9 +189,7 @@
           (is (= :untrusted (get categories 1)))
           (is (= 1 (get-in result [:classified-stats :untrusted]))))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} run-with-stubs
+(defn- ^{:stratum 1} run-with-stubs
   "Run run-monitor-loop inside with-redefs that replace all I/O-touching poller
    functions.  poll-open-prs-fn controls which PRs each iteration sees."
   [monitor poll-open-prs-fn]
@@ -197,7 +198,7 @@
                 poller/save-watermarks!          (constantly nil)]
     (sut/run-monitor-loop monitor "bot")))
 
-(defn- ^{:stratum 2} run-with-stubs-pr-numbers
+(defn- ^{:stratum 1} run-with-stubs-pr-numbers
   "Run run-monitor-loop inside with-redefs that stub poll-prs instead of
    poll-open-prs. poll-prs-fn controls which PRs each iteration sees.
    poll-open-prs is stubbed to an error-throwing sentinel so a mis-routing
@@ -211,18 +212,19 @@
     (sut/run-monitor-loop monitor "bot")))
 
 ;; ---------------------------------------------------------------------------
-;; Without :pr-numbers config: poll-open-prs is called (smoke test)
-(deftest ^{:stratum 2} pr-numbers-absent-uses-poll-open-prs-test
+;; Without :pr-numbers config: poll-open-prs is called (smoke test).
+;; Computed stratum 1 (calls make-test-monitor and no-new-comments at s0).
+(deftest ^{:stratum 1} pr-numbers-absent-uses-poll-open-prs-test
   (testing "without :pr-numbers config, poll-open-prs is called and poll-prs is not"
     (let [poll-open-called (atom false)
           poll-prs-called  (atom false)
           monitor          (make-test-monitor {})]   ; no :pr-numbers key
       (with-redefs [poller/poll-open-prs            (fn [& _]
                                                       (reset! poll-open-called true)
-                                                      (ok {:prs []}))
+                                                      {:ok? true :data {:prs []}})
                     poller/poll-prs                  (fn [& _]
                                                       (reset! poll-prs-called true)
-                                                      (ok {:prs []}))
+                                                      {:ok? true :data {:prs []}})
                     poller/poll-pr-for-new-comments  no-new-comments
                     poller/save-watermarks!          (constantly nil)]
         (sut/run-monitor-loop monitor "bot"))
@@ -231,12 +233,13 @@
       (is (false? @poll-prs-called)
           "poll-prs must NOT be called when :pr-numbers is absent"))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
-;; Integration tests that call layer-1 run-with-stubs* helpers. Computed stratum 2.
+;; Integration tests that call layer-1 run-with-stubs* helpers.
+;; Computed stratum 2.
 ;; ---------------------------------------------------------------------------
 ;; (1) Loop start emission
-(deftest ^{:stratum 3} loop-started-event-emitted-test
+(deftest ^{:stratum 2} loop-started-event-emitted-test
   (testing "run-monitor-loop emits :pr-monitor/loop-started on entry before polling"
     (let [bus     (events/create-event-bus)
           monitor (make-test-monitor {:event-bus bus})]
@@ -254,7 +257,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; (2) Per-iteration heartbeat
-(deftest ^{:stratum 3} cycle-completed-heartbeat-test
+(deftest ^{:stratum 2} cycle-completed-heartbeat-test
   (testing "finalize-loop-iteration! emits :pr-monitor/cycle-completed per iteration"
     (let [n-iters 3
           bus     (events/create-event-bus)
@@ -276,7 +279,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; (3) Loop stop emission
-(deftest ^{:stratum 3} loop-stopped-event-emitted-test
+(deftest ^{:stratum 2} loop-stopped-event-emitted-test
   (testing "run-monitor-loop emits :pr-monitor/loop-stopped when no open PRs found"
     (let [bus     (events/create-event-bus)
           monitor (make-test-monitor {:event-bus bus})]
@@ -292,7 +295,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; (5) Event ordering
-(deftest ^{:stratum 3} event-ordering-test
+(deftest ^{:stratum 2} event-ordering-test
   (testing "loop-started precedes any cycle-completed; loop-stopped is last"
     (let [n-iters 2
           bus     (events/create-event-bus)
@@ -316,7 +319,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; (6) pr-numbers dispatch: poll-prs called, poll-open-prs not called
-(deftest ^{:stratum 3} pr-numbers-present-uses-poll-prs-test
+(deftest ^{:stratum 2} pr-numbers-present-uses-poll-prs-test
   (testing "with :pr-numbers config, poll-prs is called instead of poll-open-prs"
     (let [pr-numbers      #{42 99}
           poll-prs-calls  (atom 0)
@@ -328,15 +331,15 @@
          (swap! poll-prs-calls inc)
          (if (= 1 @poll-prs-calls)
            ;; First call: return fake-pr so at least one cycle runs.
-           (ok {:prs [fake-pr]})
+           {:ok? true :data {:prs [fake-pr]}}
            ;; Subsequent calls: empty to let the loop stop cleanly.
-           (ok {:prs []}))))
+           {:ok? true :data {:prs []}})))
       (is (pos? @poll-prs-calls)
           "poll-prs must be called at least once"))))
 
 ;; ---------------------------------------------------------------------------
 ;; (7) pr-numbers dispatch: empty poll stops with :no-open-prs
-(deftest ^{:stratum 3} pr-numbers-empty-result-stops-loop-test
+(deftest ^{:stratum 2} pr-numbers-empty-result-stops-loop-test
   (testing "with :pr-numbers and an empty poll result, loop stops with :no-open-prs"
     (let [bus     (events/create-event-bus)
           monitor (make-test-monitor {:pr-numbers #{101 102} :event-bus bus})]
@@ -354,7 +357,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; (8) pr-numbers dispatch: poll error triggers retry
-(deftest ^{:stratum 3} pr-numbers-poll-error-retries-test
+(deftest ^{:stratum 2} pr-numbers-poll-error-retries-test
   (testing "with :pr-numbers and a poll error, the loop retries before stopping"
     (let [monitor          (make-test-monitor {:pr-numbers #{55}})
           stub             (poll-prs-error-then-empty)

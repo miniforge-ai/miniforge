@@ -16,18 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-loop
-  "PR monitor loop orchestration."
+  "PR monitor loop orchestration.
+
+   Cycle machinery (CycleResult, run-cycle, classify/route helpers) lives in
+   monitor-loop-cycle; this namespace contains only the loop driver (3 layers)."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
-   [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.messages :as msg]
-   [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
-   [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
+   [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
-   [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [ai.miniforge.schema.interface :as schema]))
+   [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,86 +40,16 @@
 ;; workflow stream under ~/.miniforge/events — callers (e.g. the observe phase)
 ;; must pass the workflow bus for these events to be durable. The wiring here is
 ;; correct regardless of which bus is supplied.
-;; API compatibility + schemas
 (def ^{:stratum 0} create-monitor
   "Compatibility alias for monitor creation."
   state/create-monitor)
 
-(def ^{:stratum 0} CycleResult
-  [:map
-   [:processed nat-int?]
-   [:results [:vector any?]]
-   [:new-comments nat-int?]
-   [:stopped? {:optional true} :boolean]
-   [:stop-reason {:optional true} keyword?]
-   [:error {:optional true} any?]
-   [:classified-stats {:optional true} map?]])
+(def ^{:stratum 0} run-cycle
+  "Run one poll → classify → route cycle for a single PR.
+   Delegates to monitor-loop-cycle/run-cycle; re-exported here for callers
+   (including tests) that import monitor-loop directly."
+  mlc/run-cycle)
 
-(defn- ^{:stratum 0} validate!
-  [result-schema value]
-  (schema/validate result-schema value))
-
-(defn- ^{:stratum 0} emit-time-budget-stop!
-  [monitor pr-number pr-budget]
-  (let [summary (budget/budget-summary pr-budget)]
-    (state/emit! monitor (mevents/budget-exhausted pr-number
-                                                   (assoc summary :exhausted-by :time-limit)))
-    (state/emit! monitor (mevents/escalated pr-number :time-limit
-                                            {:budget-summary summary}))))
-
-(defn- ^{:stratum 0} classify-comments
-  "Classify `new-comments`. `trusted-authors` (logins) are acted on even
-   without an OWNER, MEMBER or COLLABORATOR association; see
-   `classifier/classify-comment`."
-  [new-comments generate-fn self-author trusted-authors]
-  (if (seq new-comments)
-    (classifier/classify-comments new-comments
-                                  :generate-fn generate-fn
-                                  :self-author self-author
-                                  :trusted-authors trusted-authors)
-    {:change-requests []
-     :questions []
-     :approvals []
-     :bot-comments []
-     :untrusted []
-     :noise []
-     :all []
-     :stats {:total 0
-             :change-requests 0
-             :questions 0
-             :approvals 0
-             :bot-comments 0
-             :untrusted 0
-             :noise 0}}))
-
-(defn- ^{:stratum 0} actionable-comments
-  [classified]
-  (concat (:change-requests classified)
-          (:questions classified)))
-
-(defn- ^{:stratum 0} emit-classification-events!
-  [monitor pr-number classified]
-  (doseq [classification (:all classified)]
-    (state/emit! monitor
-                 (mevents/comment-received pr-number
-                                           (:comment classification)))
-    (state/emit! monitor
-                 (mevents/comment-classified pr-number
-                                             (:comment classification)
-                                             {:category (:category classification)
-                                              :confidence (:confidence classification)
-                                              :method (:method classification)}))))
-
-(defn- ^{:stratum 0} persist-poll-state!
-  [monitor pr-number watermarks new-comments]
-  (swap! monitor assoc :watermarks watermarks)
-  (poller/save-watermarks! watermarks)
-  (swap! monitor update-in [:evidence :comments-received] + (count new-comments))
-  (state/emit! monitor
-               (mevents/poll-completed pr-number
-                                       {:new-comment-count (count new-comments)})))
-
-;; Loop lifecycle
 (defn- ^{:stratum 0} retry-after-poll-error!
   "Log a failed open-PR poll and wait one interval. Returns true: retry."
   [logger poll-interval-ms pr-result]
@@ -188,93 +118,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Single cycle helpers
-(defn- ^{:stratum 1} cycle-result
-  [result]
-  (validate! CycleResult result))
-
-(defn- ^{:stratum 1} route-actionable-comments
-  [monitor pr-info classified]
-  (into [] (map #(handlers/route-comment monitor pr-info %))
-        (actionable-comments classified)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} time-budget-stop-result
-  [_pr-number]
-  (cycle-result {:processed 0
-                 :results []
-                 :new-comments 0
-                 :stopped? true
-                 :stop-reason :time-budget-exhausted}))
-
-(defn- ^{:stratum 2} poll-error-result
-  [poll-result]
-  (cycle-result {:processed 0
-                 :results []
-                 :new-comments 0
-                 :error (:error poll-result)}))
-
-(defn- ^{:stratum 2} completed-cycle-result
-  [new-comments classified results]
-  (let [classified-stats (:stats classified)]
-    (cycle-result {:processed (count results)
-                   :results results
-                   :new-comments (count new-comments)
-                   :classified-stats classified-stats})))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} run-cycle
-  "Run one poll → classify → route cycle for a single PR.
-
-   Reads `:trusted-authors` from the monitor config: logins whose comments
-   are acted on even without an OWNER, MEMBER or COLLABORATOR author
-   association (a bot account, say). Everyone else without one is
-   classified `:untrusted` and never routed."
-  [monitor pr-info]
-  (let [{:keys [worktree-path self-author generate-fn logger trusted-authors]} (:config @monitor)
-        pr-number  (:pr/number pr-info)
-        watermarks (:watermarks @monitor)
-        pr-budget  (state/get-or-create-budget monitor pr-number)]
-    (if (budget/time-budget-exhausted? pr-budget)
-      (do
-        (emit-time-budget-stop! monitor pr-number pr-budget)
-        (time-budget-stop-result pr-number))
-      (let [poll-result (poller/poll-pr-for-new-comments
-                         worktree-path pr-number watermarks logger)]
-        (if (dag/err? poll-result)
-          (poll-error-result poll-result)
-          (let [{:keys [new-comments watermarks]} (:data poll-result)
-                _          (persist-poll-state! monitor pr-number watermarks new-comments)
-                classified (classify-comments new-comments generate-fn self-author
-                                              trusted-authors)
-                _          (emit-classification-events! monitor pr-number classified)
-                results    (route-actionable-comments monitor pr-info classified)]
-            (state/emit! monitor
-                         (mevents/cycle-completed pr-number
-                                                  {:new-comments (count new-comments)
-                                                   :classified-stats (:stats classified)
-                                                   :actions-taken (count results)}))
-            (completed-cycle-result new-comments classified results)))))))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn- ^{:stratum 4} run-pr-cycle!
-  [monitor logger pr]
-  (when (:running? @monitor)
-    (try
-      (log-cycle-stop logger pr (run-cycle monitor pr))
-      (catch Exception e
-        (when logger
-          (log/error logger :pr-monitor :loop/cycle-error
-                     {:message "Error in monitor cycle"
-                      :data {:pr-number (:pr/number pr)
-                             :error (.getMessage e)}}))))))
-
-;------------------------------------------------------------------------------ Layer 5
-
-(defn- ^{:stratum 5} step-monitor-loop!
+(defn- ^{:stratum 1} step-monitor-loop!
   "Poll PRs once and run a cycle for each. Returns true when the loop
    should poll again.
 
@@ -287,7 +131,7 @@
 
    In both cases: a failed poll goes to retry-after-poll-error!, an empty
    :prs result stops the loop via stop-when-no-open-prs!, and a non-empty
-   :prs result runs run-pr-cycle! for each PR then finalize-loop-iteration!
+   :prs result runs a cycle for each PR then finalize-loop-iteration!
    and continue-loop!."
   [monitor author]
   (let [{:keys [poll-interval-ms logger worktree-path pr-numbers]} (:config @monitor)]
@@ -309,27 +153,27 @@
           (let [prs       (:prs (:data pr-result))
                 processed (reduce (fn [n pr]
                                     (if (:running? @monitor)
-                                      (do (run-pr-cycle! monitor logger pr) (inc n))
+                                      (do
+                                        ;; Inlined from run-pr-cycle! to stay
+                                        ;; within the 3-layer SL003 budget.
+                                        (when (:running? @monitor)
+                                          (try
+                                            (log-cycle-stop logger pr (run-cycle monitor pr))
+                                            (catch Exception e
+                                              (when logger
+                                                (log/error logger :pr-monitor :loop/cycle-error
+                                                           {:message "Error in monitor cycle"
+                                                            :data {:pr-number (:pr/number pr)
+                                                                   :error (.getMessage e)}})))))
+                                        (inc n))
                                       (reduced n)))
                                   0 prs)]
             (finalize-loop-iteration! monitor processed)
             (continue-loop! monitor poll-interval-ms)))))))
 
-;------------------------------------------------------------------------------ Layer 6
+;------------------------------------------------------------------------------ Layer 2
 
-(defn- ^{:stratum 6} run-steps!
-  "Repeat `step-monitor-loop!` with `recur` until it says to stop. The
-   step functions used to call each other instead, adding stack frames
-   on every poll until a long-running monitor died with
-   StackOverflowError."
-  [monitor author]
-  (loop []
-    (when (step-monitor-loop! monitor author)
-      (recur))))
-
-;------------------------------------------------------------------------------ Layer 7
-
-(defn ^{:stratum 7} run-monitor-loop
+(defn ^{:stratum 2} run-monitor-loop
   "Run the PR monitor loop continuously until stopped.
 
    Emits loop-started on entry and loop-stopped on exit (covering all exit
@@ -342,7 +186,12 @@
     (swap! monitor assoc :running? true :started-at (java.util.Date.) :stop-reason nil)
     (state/log-loop-start! monitor author)
     (state/emit! monitor (mevents/loop-started nil (:config @monitor)))
-    (run-steps! monitor author)
+    ;; Inline of run-steps!: repeat step-monitor-loop! with recur until it
+    ;; returns falsy. The named-loop form avoids stack growth (the original
+    ;; recursive step-chain would overflow on long-running monitors).
+    (loop []
+      (when (step-monitor-loop! monitor author)
+        (recur)))
     (state/emit! monitor (mevents/loop-stopped nil (get @monitor :stop-reason :completed)))
     (when logger
       (log/info logger :pr-monitor :loop/stopped
