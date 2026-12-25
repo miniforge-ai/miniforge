@@ -38,8 +38,8 @@ gateway refuses.
    bad file fails at startup and never mid-run.
 3. The message `:backends.system/invalid` in the llm catalog.
 
-`:drain-ms` is not in the schema yet. It reaches backends.edn with the gateway drain PR, stacked on #3348, which adds its
-schema entry, with its default, if this PR lands first.
+`:drain-ms` is not in the schema yet. It reaches backends.edn with #3376, the gateway drain PR stacked on #3348,
+which adds its schema entry, with its default, if this PR lands first.
 
 ## Testing Plan
 
@@ -49,7 +49,9 @@ schema entry, with its default, if this PR lands first.
       upper-case header name, a HEAD route that is not local, a local answer other than 204, a provider selector
       that is not a variable name, and a backend key that is not a keyword.
    3. Loading a file with an `http://` upstream throws `:anomalies/incorrect` with `:backends/path`
-      `[:claude :gateway :upstream]` and the path in its message.
+      `[:claude :gateway :upstream]` and the path in its message. The test redefines `io/resource` for
+      `llm/backends.edn` only, so the llm message catalog, a delay that loads through `io/resource`, still loads
+      its own file whichever test forces it first.
    4. The existing gateway declaration tests and the llm interface tests pass.
 2. Mutants, each failing the tests: no check at load, an open `:gateway` map, no HEAD check, and an upstream
    regex that allows `http://`.
@@ -62,7 +64,7 @@ startup and names the value.
 ## Related Issues/PRs
 
 1. #3311: the `:claude` backend's `:gateway` map, which this schema covers.
-2. The gateway drain PR, stacked on #3348, which adds `:drain-ms` and its schema entry.
+2. #3376, the gateway drain PR, stacked on #3348, which adds `:drain-ms` and its schema entry.
 3. N11-delta-2 §5.8.1: the declaration's fields.
 
 ## Checklist
