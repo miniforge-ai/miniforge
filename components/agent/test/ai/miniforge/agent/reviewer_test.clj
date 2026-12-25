@@ -26,6 +26,7 @@
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as r-artifact]
    [ai.miniforge.agent.reviewer.combine :as r-combine]
+   [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
    [ai.miniforge.agent.reviewer.session :as r-session]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.logging.interface :as log]
@@ -1007,6 +1008,23 @@
       (is (true? (:shed? reserved)) "reserve pushes it past the effective window")
       (is (false? (:reserve-clamped? reserved)))
       (is (= (- window reserve) (:effective-window reserved)))))
+
+  (testing "given reviewer.edn's inline cap set to 0.5 → a prompt that fits the
+            window but passes half of it sheds, and the budget reports that cap"
+    (with-redefs [llm/context-window-for-model-id (fn [_] 200)
+                  llm/prompt-size-telemetry (fn [_ user]
+                                              {:estimated-input-tokens
+                                               (if (str/includes? user "xxxxxxxxxx") 150 20)})]
+      (let [input (review-input (code-artifact 1 100))
+            shipped (assemble-review-within-budget input "system" "a-model" 0)
+            capped (with-redefs [reviewer-prompts/reviewer-window
+                                 {:reserve 0 :max-inline-fraction 0.5}]
+                     (assemble-review-within-budget input "system" "a-model" 0))]
+        (is (false? (:shed? shipped)) "the shipped cap of 1.0 keeps a prompt under the window")
+        (is (= 200 (:inline-cap shipped)))
+        (is (true? (:shed? capped)))
+        (is (false? (:over-after-shed? capped)))
+        (is (= 100 (:inline-cap capped))))))
 
   (testing "no inlined file bodies (empty :code/files) + a huge description →
             irreducible overflow, no shed"

@@ -104,11 +104,17 @@ two inline English bail messages move to the agent catalog.
    with the catalog's message for each case, and the budget gets
    planner.edn's reserve of 50,000. One existing test now redefines
    `planner-window` instead of the prompt data.
-4. Run through the shared JVM lock: the two new namespaces with
+4. `reviewer_test`, added in review: with `reviewer-window`'s cap set to
+   0.5, a prompt over half the window but under it sheds and the budget
+   reports a cap of 100 for a 200-token window. With the shipped 1.0 the
+   same prompt is not shed and the cap is 200.
+5. Run through the shared JVM lock: the two new namespaces with
    context-budget, planner, reviewer, reviewer.prompts, reviewer.window and
    reviewer.addendum tests. 91 tests, 546 assertions, 0 failures. The new
-   brick tests take under 2 ms each.
-5. Mutants, each written to disk, run, and restored. All 10 were killed:
+   brick tests take under 2 ms each. The reviewer case ran with the
+   reviewer and context-budget-roles tests: 51 tests, 239
+   assertions, 0 failures; its deftest takes under 50 ms.
+6. Mutants, each written to disk, run, and restored. All 11 were killed:
    1. `window-config` ignoring the prompt data.
    2. `window-config` not checking it.
    3. The manifest dropping a file's action.
@@ -120,9 +126,10 @@ two inline English bail messages move to the agent catalog.
    9. The reviewer's manifest dropping `unknown` for a file without an
       action.
    10. The planner's two bail messages swapped.
-6. After the mutants were restored, the same run had 0 failures. No test
-   ran `gh`.
-7. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
+   11. The reviewer's budget given 1.0 instead of its configured cap.
+7. After the mutants were restored, each run had 0 failures. No test ran
+   `gh`.
+8. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
 
 ## Deployment Plan
