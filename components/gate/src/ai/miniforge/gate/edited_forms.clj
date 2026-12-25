@@ -341,7 +341,7 @@
   [path]
   (contains? form-extensions (file-extension path)))
 
-(defn- ^{:stratum 1} data-file?
+(defn ^{:stratum 1} data-file?
   "True when PATH is EDN data, whose maps and vectors are split into their
    entries and elements."
   [path]
