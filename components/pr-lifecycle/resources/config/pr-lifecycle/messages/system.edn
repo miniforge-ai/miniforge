@@ -185,4 +185,10 @@
   :fix/head-reflog
   "commit: fix loop"
   :fix/head-not-recorded
-  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"}}
+  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"
+
+  ;; checked-push — a commit refused, or not pushed
+  :checked-push/unexpected-parents
+  "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"
+  :checked-push/left-in-place
+  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"}}
