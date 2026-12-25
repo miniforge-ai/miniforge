@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]))
 
@@ -71,10 +72,12 @@
         stderr (if reason
                  (messages/t (get failure-messages reason :kubernetes/exec-failed) params)
                  (:err reply))]
-    (result/ok {:exit-code (:exit reply)
-                :stdout (:out reply)
-                :stderr stderr
-                :duration-ms duration-ms})))
+    (runtime-process/mark-ending
+     (result/ok {:exit-code (:exit reply)
+                 :stdout (:out reply)
+                 :stderr stderr
+                 :duration-ms duration-ms})
+     reply)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

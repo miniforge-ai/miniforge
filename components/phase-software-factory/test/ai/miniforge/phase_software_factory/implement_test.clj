@@ -1237,6 +1237,11 @@
                       (assoc dag-task-input :task/acceptance-criteria criterion))
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given a run with no DAG tasks → the prompt shows the spec's criteria"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :acceptance-criteria]
+                        ["The spec's criterion"])
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) "- The spec's criterion"))))
   (testing "given an input with neither, empty ones (a DAG task's default
             criteria are []), or a hand-written plan's scalars → neither
             key, and no throw"
