@@ -5,10 +5,9 @@
   "The wall-clock limit of a governed run. N11 §2.2 requires a capsule to
    enforce its task's timeout and stop itself when it expires. The runner
    computes the limit and its deadline before it acquires the capsule,
-   gives the limit to the capsule, which stops itself once the limit has
-   passed, and fails the run when the deadline passes. Runs it starts,
-   such as DAG tasks, inherit the deadline. A local run has no limit of
-   its own."
+   gives the deadline to the capsule, which stops itself by then, and
+   fails the run when the deadline passes. A run whose opts already carry
+   an earlier deadline keeps it. A local run has no limit of its own."
   (:require [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.workflow.runner-defaults :as defaults]))
 

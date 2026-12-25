@@ -52,16 +52,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} await-resume!
-  "Block while the control state is paused and not stopped. A cancel sets
-   :stopped without clearing :paused, so :stopped is re-read on every poll:
-   a run paused and then cancelled leaves the wait and takes the stop path
-   instead of waiting for a resume that may never come."
-  [control-state]
+  "Block while the control state is paused and not stopped, and CONTEXT's
+   deadline has not passed. A cancel sets :stopped without clearing
+   :paused, so :stopped is re-read on every poll: a run paused and then
+   cancelled leaves the wait and takes the stop path instead of waiting
+   for a resume that may never come. A run whose deadline passes while
+   paused leaves it too, and takes the timeout path."
+  [control-state context]
   (when (:paused @control-state)
     (log/debug runner-logger :system :workflow/execution-paused
                {:message (messages/t :status/paused)})
     (while (let [{:keys [paused stopped]} @control-state]
-             (and paused (not stopped)))
+             (and paused (not stopped) (not (time-limit/deadline-passed? context))))
       (Thread/sleep (defaults/pause-poll-interval-ms)))))
 
 (defn- ^{:stratum 1} check-stopped
@@ -84,7 +86,7 @@
    starts no phase, and one whose deadline passes during a phase fails
    with a timeout unless the phase completed the run."
   [pipeline context callbacks control-state]
-  (await-resume! control-state)
+  (await-resume! control-state context)
   (let [stopped-before (check-stopped control-state)
         skip-phase?   (or (some? stopped-before) (time-limit/deadline-passed? context))
         phase-context (if skip-phase?

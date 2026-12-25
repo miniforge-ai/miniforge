@@ -4,29 +4,43 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(workflow): a governed run stops at its time limit
+# fix(workflow): a governed run stops at its deadline
 
 ## Overview
 
 N11 §2.2 (Capsule Boundaries, **Time**) says a capsule MUST enforce the
 task timeout from the runtime specification and MUST stop itself when
 the timeout expires. On main, a governed run in the default OCI capsule
-(Podman, Docker or nerdctl) has no wall-clock bound. This PR adds one:
+(Podman, Docker or nerdctl) has no wall-clock bound. This PR adds one
+for a single run: the run started by `run-pipeline` and the capsule it
+acquires. Nested runs, a DAG task's sub-workflow among them, are bounded
+in the stacked PR PR_THREE, and the capsule that `mf run --sandbox`
+acquires before the run in PR_FOUR (see Known limits). This PR is
+stacked on #3332, which makes the OCI capsule stop itself by a deadline
+it is given.
 
-1. Before it acquires the capsule, the runner computes the run's limit:
-   the workflow's `[:workflow/config :max-total-time-seconds]`, else the
-   new runner default `:governed-time-limit-seconds`, 3600. That is
-   N11 §5.3's default `:resources/timeout-seconds`. The deadline is the
-   start time plus the limit.
-2. The capsule gets the limit as env-config `:time-limit-ms`. Its main
-   process becomes `sleep <limit in seconds>` instead of `sleep infinity`.
-   When that exits, the container stops and every command in it ends.
+1. Before it acquires the capsule, the runner computes the run's
+   deadline: the start time plus the workflow's
+   `[:workflow/config :max-total-time-seconds]`, else the new runner
+   default `:governed-time-limit-seconds`, 3600. That is N11 §5.3's
+   default `:resources/timeout-seconds`. An earlier deadline already in
+   the run's opts is kept.
+2. The capsule is given the deadline as env-config `:deadline-ms`. Its
+   executor turns it into the time left as the capsule launches
+   (#3332). If the deadline has already passed, nothing is acquired and
+   the run fails with its timeout (step 4).
 3. The runner checks the deadline before and after each phase, and a
-   phase's LLM calls treat it like a cancel. Once the deadline passes,
-   the run fails. Its execution errors end with a `:pipeline-timeout`
-   error, which carries a `:timeout` anomaly and the catalog text
+   phase's LLM calls treat it like a cancel. A paused run leaves its
+   pause wait when the deadline passes. Once the deadline passes, the run
+   fails. Its execution errors end with a `:pipeline-timeout` error,
+   which carries a `:timeout` anomaly and the catalog text
    `:status/pipeline-timeout`. Its response chain records an
    `:anomalies.executor/timeout` failure.
+4. A deadline that passes before or during acquisition fails the run the
+   same way: `run-pipeline` returns it `:failed` with the
+   `:pipeline-timeout` error and the response-chain entry, and no phase
+   starts. An acquisition that failed after the deadline is named in the
+   error's `:timeout/cause`. Acquisition cleanup is unchanged.
 
 Local runs are unchanged.
 
@@ -48,42 +62,57 @@ What main had, checked on `github/main` at eaecd0414:
 3. The OCI capsule's main process was `sleep infinity`
    (`launch/build-launch-plan`). The container lived until the run
    released it.
-4. `container/create-container` set `--stop-timeout` from a plan's
-   `:time-limit-ms`, but no production code set `:time-limit-ms`. That
-   flag is also not a lifetime. It is the wait between SIGTERM and
-   SIGKILL when something stops the container.
-5. The remaining bounds are per call: `execute!` 5 minutes, copy and
+4. The remaining bounds are per call: `execute!` 5 minutes, copy and
    release 2 minutes, and the agent CLI's `:max-total-ms` (30 minutes
    for the implementer). A run of many phases has no total bound.
-6. The Kubernetes executor sets its Job's `activeDeadlineSeconds` from
+5. The Kubernetes executor sets its Job's `activeDeadlineSeconds` from
    `:resources/timeout-seconds` (default 3600). That executor is opt-in.
+
+### Review fixes
+
+Copilot's first review and a security review found gaps in the first
+version of this PR. Fixed here:
+
+1. A paused run never reached the deadline check, so it held its
+   run-owner lock and recorded no timeout (`await-resume!`).
+2. The capsule got the whole limit at acquisition, so it outlived the
+   run by however long the run took to reach the launch. It now gets the
+   deadline, and its executor computes the time left at launch.
+3. A deadline that passed during acquisition, such as during the
+   capsule's workspace bootstrap, was reported as an acquisition failure.
+   The run now fails with its timeout (Overview, step 4).
+
+Fixed in the stacked PRs:
+
+1. PR_THREE: a DAG task's run did not inherit its parent's deadline, and
+   its LLM calls replaced the parent's cancel check with their own.
+2. PR_FOUR: `mf run --sandbox` acquired its capsule before any limit
+   existed, so that capsule ran `sleep infinity`.
+
+The first version also held the dag-executor change. It moved to #3332.
+The review fixes took the rest past the 600-line budget, so the nested
+fixes moved to PR_THREE and the CLI fix, in another component, to
+PR_FOUR.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `dag-executor/.../oci_cli/launch.clj` | New private `keep-alive-command`: `["sleep" "<seconds, rounded up>"]` for a time limit, else `["sleep" "infinity"]`. `build-launch-plan` uses it for `:command`. |
-| `dag-executor/.../oci_cli/container.clj` | `create-container` no longer derives `--stop-timeout` from `:time-limit-ms`. Docstrings say the plan's command carries the limit. |
-| `dag-executor/.../oci_cli/process.clj` | `default-stop-timeout` docstring: it is the release's `stop -t` wait, no longer a floor for a derived value. |
-| `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts. `expired?`, `deadline-passed?` and `limit-seconds` read it. |
+| `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts, keeping an earlier deadline already there. `expired?`, `deadline-passed?` and `limit-seconds` read it. |
 | `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 3600`. |
-| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:time-limit-ms` to acquisition. The context gets `:execution/time-limit`. |
-| `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:time-limit-ms` in the env-config the capsule executor receives. |
-| `workflow/runner_iteration.clj` | `execute-single-iteration` starts no phase once the deadline has passed. After a phase it fails the run on a passed deadline, unless the phase completed the run or a stop was recorded. A stop wins over a timeout. The cancel check for the phase's LLM calls is also true once the deadline passes. |
-| `workflow/runner_outcome.clj` | `handle-pipeline-timeout`. `pipeline-failure` gains an arity that adds keys to the execution error. |
+| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`. The context gets `:execution/time-limit`. |
+| `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. |
+| `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config. A worktree gets none. |
+| `workflow/runner_iteration.clj` | `execute-single-iteration` starts no phase once the deadline has passed. After a phase it fails the run on a passed deadline, unless the phase completed the run or a stop was recorded. A stop wins over a timeout. The cancel check for the phase's LLM calls is also true once the deadline passes. `await-resume!` ends on a passed deadline. |
+| `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[nil timeout]` when the deadline passed before or during the call, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
 | `config/workflow/messages/en-US.edn` | `:status/pipeline-timeout`. |
+| `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition. |
 
 Why the per-iteration check and not the earlier branch's future and
 deref: a deref that times out leaves the pipeline thread running against
 a capsule the runner then releases. Here the work ends on its own. The
-capsule stops at the limit, which ends every command in it. LLM calls see
-the deadline, and the runner starts no phase after it.
-
-Why remove the derived `--stop-timeout`: with a limit set it would
-become `--stop-timeout 3600`. A plain `podman stop` of that capsule
-would then wait an hour. `sleep` runs as PID 1, and PID 1 ignores
-SIGTERM, so only the SIGKILL after that wait would end it. The release
-already passes its own wait (`stop -t 5`).
+capsule stops by the deadline, which ends every command in it. LLM calls
+see the deadline, and the runner starts no phase after it.
 
 ### Behaviour changes
 
@@ -95,76 +124,104 @@ already passes its own wait (`stop -t 5`).
    phase it reports as a cancelled LLM call. The run's errors then end
    with the `:pipeline-timeout` error.
 4. A phase that runs no LLM call, such as a long test command, runs until
-   the capsule stops itself at the limit. Its command then fails and the
-   run times out after that phase.
-5. A resumed governed run acquires a new capsule and gets a new limit.
-6. `:max-total-time-seconds` applies only to governed runs. Local runs
+   the capsule stops itself at the deadline. Its command then fails and
+   the run times out after that phase.
+5. A run whose deadline passes before or during acquisition is returned
+   `:failed` with the `:pipeline-timeout` error. Before this PR every
+   acquisition failure threw out of `run-pipeline`, and one before the
+   deadline still does.
+6. A resumed governed run acquires a new capsule and gets a new deadline.
+7. `:max-total-time-seconds` applies only to governed runs. Local runs
    keep no wall-clock bound.
 
-### Not in this PR
+### Known limits
 
-1. The Kubernetes capsule's own deadline still comes from its executor
-   config, not from the run's limit. The runner's deadline applies to a
-   Kubernetes run too.
-2. A DAG run's child sub-workflows do not inherit the parent's
-   `:execution-mode` (`dag_sub_workflow.clj` `task-sub-opts`), so they
-   get no limit of their own. The earlier spec's per-task budget split
-   is therefore not done. The parent's deadline still covers the DAG
-   phase, and the cancel check reaches the children's LLM calls, which
-   run on futures.
+This PR alone bounds a single run. Read with it: PR_THREE and PR_FOUR.
+
+1. Nested runs are not bounded here. A DAG phase runs each task as its
+   own sub-workflow: `dag-loop/execute-dag-loop` calls
+   `dag-sub-workflow/task-sub-opts`, which passes no `:run-time-limit`
+   and no `:execution-mode`, and the task's `run-pipeline` then runs as a
+   local run with no deadline. The parent checks its deadline only
+   between its own phases, so a DAG phase that starts before the
+   deadline runs its tasks to the end. The task's LLM calls also lose
+   the parent's check: `llm/call-with-cancel-signal` in the task's
+   `runner-iteration/execute-single-iteration` binds its own check in
+   place of the one already bound. PR_THREE fixes both, and stops the DAG
+   from starting a new batch after the deadline.
+2. The Kubernetes capsule's own deadline still comes from its executor
+   config, not from the run's deadline. The runner's deadline applies to
+   a Kubernetes run too.
+3. `mf run --sandbox` acquires its capsule in the CLI
+   (`workflow-runner.sandbox/prepare-sandbox`), before `run-pipeline`
+   computes the run's limit. That capsule still runs `sleep infinity`
+   and lives until the CLI releases it. The run itself is bounded:
+   `acquire-environment` computes the limit on the pre-acquired path
+   too, and the runner checks it between phases. PR_FOUR gives that
+   capsule the run's deadline.
+
+Main has no limit at all today, so this PR alone is an improvement for
+nested runs too: the parent's capsule and its phases are bounded.
 
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:
 
 1. `ai.miniforge.workflow.runner-time-limit-test` (new): limit
-   resolution, deadline expiry, the limit reaching acquisition and the
-   capsule env-config, the context key, no phase after the deadline, a
-   deadline passed during a phase (including the LLM cancel check), a
-   completed run, stop over timeout, and a local run with no deadline.
-2. `oci-cli-security-gate-test`: the keep-alive carries the limit,
-   rounded up to whole seconds.
-3. `oci-cli-test`: `create-container-time-limit-test` replaces
-   `create-container-stop-timeout-test`.
-4. Existing `runner-iteration-control-test`, `runner-preparation-test`
-   and `runner-environment-runtime-config-test` pass.
+   resolution, an earlier deadline already in the opts kept, deadline
+   expiry, the deadline reaching acquisition and a
+   governed capsule's env-config but not a worktree's, the context key,
+   no phase after the deadline, a deadline passed during a phase
+   (including the LLM cancel check), a paused run past its deadline, a
+   capsule refused after the deadline, an acquisition failure after the
+   deadline, a completed run, stop over timeout, and a local run with no
+   deadline.
+2. `ai.miniforge.workflow.acquisition-deadline-test` (new, under
+   `projects/miniforge/test`, because it runs `run-pipeline` and took
+   195 and 264 ms in two runs): the run ends `:failed` with the timeout, no phase
+   starts, and a second run of the same id takes the owner lock.
+3. Existing `runner-iteration-control-test`, `runner-preparation-test`,
+   `runner-environment-*` and CLI run tests pass.
+4. Mutants, each a replaced function, run against the new tests:
+   `capsule-deadline-ms` without the refusal, `call-before-deadline`
+   without the conversion, `runner-session` ignoring the timeout in
+   opts, and `await-resume!` ignoring the deadline. Each must be caught.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Results on this branch:
-
-1. The nine namespaces above (`runner-time-limit`,
-   `runner-iteration-control`, `runner-iteration`, `runner-preparation`,
-   `runner-environment-runtime-config`, `runner-pipeline`,
-   `runner-vocabulary`, `oci-cli-security-gate`, `oci-cli`): 157 tests,
-   488 assertions, 0 failures, 0 errors.
-2. All 247 workflow and dag-executor test namespaces: 1854 tests, 8144
-   passing assertions, 1 failure and 1 error, both in
-   `runner-checkpoint-test` `the-announced-path-is-absolute-for-a-relative-root`.
-   That test fails the same way on main at 9ad010aee on this machine.
-   The checkpoint store refuses the relative root because `/Volumes/Work`
-   does not have the ownership it requires, so the test has no
-   checkpoint path to check.
+Result on this branch: 46 namespaces ran 453 tests and 1496 assertions,
+with 0 failures and 0 errors. They are the runner, runner-environment,
+runner-iteration, preparation, DAG, resume, stop-signal and time-limit
+tests in `workflow`, the `workflow-runner` and `run` command tests in
+`cli`, the OCI CLI tests in `dag-executor`, and the new project test. All 5 mutants were
+caught. Every new component test took 3 ms or less.
 
 No test starts a real capsule.
 
 ## Deployment Plan
 
 None. The limit applies to governed runs started after this merges.
+Merge in order, back to back: #3332, this PR, PR_THREE, then PR_FOUR.
 
 ## Related Issues/PRs
 
-1. PR #506, closed unmerged: the earlier attempt on
+1. #3332 (`fix/oci-capsule-time-limit`), this PR's base: the capsule
+   stops itself by its deadline.
+2. PR_THREE (`fix/nested-run-deadline`), stacked on this PR: a DAG
+   task's run keeps its parent's deadline.
+3. PR_FOUR (`fix/cli-sandbox-deadline`), stacked on PR_THREE: the
+   `mf run --sandbox` capsule gets the run's deadline.
+4. PR #506, closed unmerged: the earlier attempt on
    `feat/n11-artifact-export-timeout`.
-2. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
-3. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
+5. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
+6. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
 
 ## Checklist
 
 - [x] Apache 2.0 header on the new sources
 - [x] Timeout reported as data: execution error, `:timeout` anomaly,
-      catalog text
+      `:anomalies.executor/timeout` category, catalog text
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
-- [x] New tests are under `components/workflow/test`, each well under
-      100 ms
+- [x] New component tests each take under 100 ms; the `run-pipeline`
+      test is a project test

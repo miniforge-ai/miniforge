@@ -120,6 +120,11 @@
            (get-in (time-limit/with-run-time-limit
                     {:workflow/id :test} {:execution-mode :governed} start-ms)
                    [:run-time-limit :time-limit-ms]))))
+  (testing "an earlier deadline already in opts, such as the CLI's, is kept"
+    (is (= run-limit
+           (:run-time-limit (time-limit/with-run-time-limit
+                             configured-workflow {:execution-mode :governed :run-time-limit run-limit}
+                             start-ms)))))
   (testing "a local run has no limit, whatever its workflow sets"
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
@@ -199,6 +204,20 @@
                                (atom {:paused false :stopped true :adjustments {}}))]
       (is (= :cancelled (:execution/status result)))
       (is (nil? (timeout-error result))))))
+
+(deftest ^{:stratum 2} a-paused-run-times-out-without-a-phase-test
+  (testing "the deadline passes while the run is paused: it leaves the wait
+            and fails with its timeout, and no phase starts"
+    (let [now (atom start-ms)
+          ran (atom false)]
+      (with-redefs [clock/now-ms (fn [] (swap! now + (quot (:time-limit-ms run-limit) 2)))
+                    defaults/pause-poll-interval-ms (constantly 1)
+                    phase-step/execute-phase (fn [_ context _ _] (reset! ran true) context)]
+        (let [result (iterate-once (test-context run-limit)
+                                   (atom {:paused true :stopped false :adjustments {}}))]
+          (is (false? @ran))
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result))))))))
 
 (deftest ^{:stratum 2} a-capsule-gets-the-runs-deadline-test
   (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
