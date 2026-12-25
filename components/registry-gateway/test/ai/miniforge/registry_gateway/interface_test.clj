@@ -15,7 +15,7 @@
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.io ByteArrayInputStream IOException OutputStream]
+   [java.io ByteArrayInputStream OutputStream]
    [java.net.http HttpRequest HttpRequest$BodyPublishers]
    [java.time Duration]
    [java.util.concurrent CountDownLatch TimeUnit]))
@@ -26,19 +26,21 @@
   "The root of a registry nothing here reaches."
   "http://127.0.0.1:5000")
 
+(def ^{:private true :stratum 0} send-ms
+  "How long a send gets: short, as the tests wait it out."
+  20)
+
 (defn- ^{:stratum 0} asked
   "The request `options` would send for `target`."
   ^HttpRequest [options target]
   (forward/request-to (options/resolved options) "GET" target (HttpRequest$BodyPublishers/noBody) []))
 
 (defn- ^{:stratum 0} not-taking
-  "A client's stream that takes no more: each write waits until `released`
-   counts down, then fails, as a write to a closed connection does."
-  ^OutputStream [^CountDownLatch released]
+  "A client's stream that takes no more: each write waits until its thread
+   is interrupted."
+  ^OutputStream []
   (proxy [OutputStream] []
-    (write
-      ([_] (.await released) (throw (IOException. "closed")))
-      ([_ _ _] (.await released) (throw (IOException. "closed"))))))
+    (write ([_] (.await (CountDownLatch. 1))) ([_ _ _] (.await (CountDownLatch. 1))))))
 
 (deftest ^{:stratum 0} an-address-is-advertised-as-a-client-names-it-test
   (testing "given an IPv6 address → in brackets; given one in brackets already, or an IPv4 one → as it is"
@@ -54,22 +56,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} a-send-that-ends-in-time-is-not-interrupted-later-test
+  (testing "given a send that returned before its timeout → its thread is not interrupted once the timeout passes"
+    (let [timer (forward/timer)]
+      (try
+        (is (= :sent (forward/within! timer send-ms (constantly :sent))))
+        ;; The timer has one thread, so this runs after any interrupt that was due before it.
+        (is (= :passed (try+ (.get (.schedule timer ^Callable (constantly :passed) (long (inc send-ms)) TimeUnit/MILLISECONDS))
+                             (catch InterruptedException _ :interrupted))))
+        (finally (.shutdownNow timer))))))
+
 (defn- ^{:stratum 1} in-front
   "Options for a gateway in front of that registry, with any `others`."
   [& {:as others}]
   (assoc others :registry/url registry-url))
 
 (deftest ^{:stratum 1} a-client-that-stops-taking-a-body-is-cut-off-test
-  (testing "given a client that takes nothing more → the copy ends at its timeout, as the write is aborted"
+  (testing "given a client that takes nothing more → the copy ends at its timeout, as its thread is interrupted"
     (let [timer (forward/timer)
-          released (CountDownLatch. 1)
           body (ByteArrayInputStream. (byte-array 65536))
-          copied (future (try+ (forward/within! timer 20 #(io/copy body (not-taking released)) #(.countDown released))
-                               :whole
-                               (catch IOException _ :cut-off)))]
+          copied (future (try+ (forward/within! timer send-ms #(io/copy body (not-taking))) :whole
+                               (catch InterruptedException _ :cut-off)))]
       (try
         (is (= :cut-off (deref copied 1000 :hung)))
-        (finally (.countDown released) (.shutdownNow timer) (.awaitTermination timer 1 TimeUnit/SECONDS))))))
+        (finally (future-cancel copied) (.shutdownNow timer) (.awaitTermination timer 1 TimeUnit/SECONDS))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -79,6 +89,7 @@
                            ["a registry with no scheme" {:registry/url "127.0.0.1:5000"}]
                            ["a timeout that is not a count" (in-front :registry/answer-timeout-ms 0)]
                            ["no time for a request's head" (in-front :gateway/head-timeout-ms 0)]
+                           ["no time for an answer of the gateway's own" (in-front :gateway/own-answer-timeout-ms 0)]
                            ["no request taken at once" (in-front :gateway/max-requests 0)]
                            ["more requests at once than the server holds connections"
                             (in-front :gateway/max-requests (inc server/most-connections))]
