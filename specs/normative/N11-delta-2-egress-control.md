@@ -6,8 +6,8 @@
 
 # N11 Delta 2 — Capsule Egress Control
 
-**Version:** 0.1.0-draft
-**Date:** 2026-12-09
+**Version:** 0.2.0-draft
+**Date:** 2026-12-24
 **Status:** Draft
 **Conformance:** MUST
 
@@ -18,6 +18,8 @@
 - **Source:** operator decision of 2026-11-08 to adopt the egress design of PAODO-Workspaces
   (MIT, `github.com/paodo-solution/PAODO-Workspaces` at `1b35459`): its credential-proxy, domain-allowlist,
   and internet-access ADRs.
+- **Source (§5.8):** operator decision of 2026-12-24 to give a governed capsule a run-scoped gateway token, rather
+  than copy the provider credential into the capsule or leave the capsule's agent without a credential.
 
 ---
 
@@ -36,6 +38,9 @@ then send the key, or anything else in the workspace, to any host.
 This delta binds every process in the capsule, whether or not the agent CLI runs there yet. The boundary is the
 network, not an environment variable. The capsule joins an internal network whose only other member is the
 proxy, so a tool that ignores `HTTPS_PROXY` has no route out.
+
+A backend whose agent CLI takes a base-URL override gets its credential from a per-capsule model gateway instead
+of from TLS interception (§5.8). The capsule holds a token, and the gateway holds the value.
 
 ### 0.1 Non-Goals
 
@@ -410,6 +415,165 @@ The git remote credential the executor passes to each capsule git command that c
 handled under §5.1–§5.4 in governed mode. So MUST the `GH_TOKEN` that release passes to its `gh` commands and to
 its in-capsule `git push` and `ls-remote`. Phases share one capsule (N11 §3). A process
 started in one phase can read, through `/proc`, the environment of a later phase's `git push` while it runs.
+
+### 5.8 Model Gateway
+
+A backend whose agent CLI takes a base-URL override gets its credential from a model gateway, not from §5.3's
+TLS interception. The gateway is a reverse proxy in a per-capsule sidecar. The capsule's CLI gets the gateway's
+URL in the backend's base-URL variable and a token in place of the credential. The gateway checks the token,
+puts the real credential in the upstream request, and forwards the request to the backend's API host over
+HTTPS. The value never enters the capsule.
+
+The hosted worker already works this way: its sandbox holds only `MINIFORGE_MODEL_TOKEN` and a gateway base URL
+(`governed-codex`, `components/agent-worker`). This section gives local OCI capsules the same shape.
+
+§5.8 is the only path by which an agent model credential reaches a governed capsule's CLI. A governed launch
+whose credential the gateway cannot serve fails. It never falls back to copying the value into the capsule.
+
+#### 5.8.1 Declaration
+
+Each backend that the gateway serves declares a `:gateway` map in `backends.edn`. Every field is data. The
+gateway program and the executor contain no backend-specific code.
+
+| Field | `:claude` value | Meaning |
+|-------|-----------------|---------|
+| `:credential-env` | `"ANTHROPIC_API_KEY"` | The credential the gateway holds |
+| `:token-env` | `"ANTHROPIC_AUTH_TOKEN"` | The capsule variable that holds the token |
+| `:base-url-env` | `"ANTHROPIC_BASE_URL"` | The capsule variable that names the gateway |
+| `:upstream` | `"https://api.anthropic.com"` | The default upstream base URL |
+| `:client-header` | `{:name "authorization" :scheme "Bearer"}` | The header in which the CLI sends the token |
+| `:credential-header` | `"x-api-key"` | The header in which the gateway sends the value |
+| `:auth-headers` | `["authorization" "x-api-key"]` | Every request header the upstream reads a credential from (§5.2) |
+| `:routes` | see below | The requests the gateway accepts |
+
+`:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry gives a status the gateway
+answers itself, without contacting the upstream:
+
+```clojure
+:routes [{:method "POST" :path "/v1/messages"}
+         {:method "POST" :path "/v1/messages/count_tokens"}
+         {:method "HEAD" :path "/api/hello" :local {:status 204}}]
+```
+
+Claude Code sends `HEAD /api/hello` to its base URL as a connectivity check. The gateway answers it with `204`
+and records it like any other request (§5.8.10).
+
+The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL, or the acquisition fails with
+`:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+
+The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
+
+1. the backend has no `:gateway` declaration, as for `:codex` today;
+2. the launch's credential is not the declared `:credential-env`, as for `CLAUDE_CODE_OAUTH_TOKEN` today;
+3. no value resolves for the declared credential (§5.8.3).
+
+A value outside §5.4's character set fails it with `:egress/credential-charset`. The `:escaped-credentials`
+list does not apply to a gateway credential. Each refusal message names the backend and the variable, never a
+value. `CLAUDE_CODE_OAUTH_TOKEN` and the Codex CLI can be added later by their own declarations.
+
+#### 5.8.2 Topology
+
+This topology is interim. It isolates the gateway, but it does not restrict the capsule's egress: the capsule
+keeps the unrestricted egress it has today (Annex A), and the open-egress warning stays. §2.1's internal
+network and egress proxy replace it when they are built (below).
+
+1. At acquisition the executor creates one network for the capsule. It is a routed network that no container
+   outside it can reach, created by the registry's `:network-modes/isolated` vector (§8.2). For Podman that is
+   `network create --opt isolate=strict`.
+2. The capsule and the sidecar each attach to that network and to no other. The capsule's egress and the
+   sidecar's upstream calls both leave through it.
+3. The gateway listens on one TCP port (8790) for plain HTTP/1.1. It opens no other listener: no debug, JMX
+   or attach port. The isolated network is the sidecar's only network, so only the capsule can reach it. This
+   meets §2.2 item 4.
+4. The capsule names the gateway by the sidecar's container name, which the network's resolver serves.
+
+Measured on Podman 5.8 with netavark, rootful on macOS, these alternatives fail:
+
+1. The capsule on the default network and on a DNS-enabled `--internal` network gets only the internal
+   network's resolver. That resolver does not forward, so the capsule cannot resolve outside names.
+2. With `--disable-dns` on the internal network the capsule resolves outside names but cannot resolve the
+   sidecar's name.
+3. `--opt isolate=true` still lets a container on the default network reach the sidecar.
+
+With `isolate=strict`, the capsule resolves the sidecar and outside names and reaches outside hosts over HTTPS.
+A container on the default network, and one on another isolated network, cannot reach the sidecar.
+
+When §2.1's proxy is built, the per-capsule network becomes internal and the gateway also joins a network with
+outbound access, as the proxy does. The gateway's upstream host is not then added to the capsule's allowlist:
+only the sidecar needs it.
+
+#### 5.8.3 Token
+
+1. The executor draws 32 bytes from a CSPRNG for each acquisition and encodes them as unpadded base64url
+   (43 characters), the form `governed-codex/credential?` accepts. This exceeds §5.1 item 1's 128 bits. The
+   token carries no prefix, because the CLI does not check the format of `:token-env`.
+2. Phases share one capsule (N11 §3), so one token serves every phase of the run.
+3. The token exists only in the miniforge host process, the sidecar, and the capsule's env. It MUST NOT be
+   logged, written to evidence, or put in an event (N3 §8).
+4. The capsule env carries `:base-url-env` naming the gateway, and `:token-env` holding the token. It carries
+   no value under any of the backend's `:credential-env` names.
+5. The token is void when release removes the sidecar. No other process accepts it.
+6. The value comes from the launch's env when a trusted plan carries it, and otherwise from the miniforge
+   process env.
+
+#### 5.8.4 Value Delivery and Sidecar Isolation
+
+The value and the token reach the sidecar only on stdin. They never appear in argv, in the sidecar's env, in an
+`--env-file`, or in a file under container storage. A runtime records `-e` values and `--env-file` contents in
+the container's configuration, which `inspect` prints, so §2.2 item 2's env file is not used here.
+
+1. The executor starts the sidecar with an empty tmpfs at a fixed path, owned by the sidecar's user, mode
+   `0700`.
+2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
+   and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
+   and the value.
+3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
+4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
+   Its non-secret configuration (upstream, routes, headers, port) reaches it as a read-only mounted EDN file.
+5. The gateway program is a babashka script mounted read-only (§8.3).
+6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
+   `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
+
+#### 5.8.5 Requests
+
+The gateway checks each request in this order:
+
+1. **Credential.** The `:client-header` MUST hold exactly the scheme, one space, and the token, compared in
+   constant time. Every other `:auth-headers` header MUST be absent or empty. Otherwise the request is refused
+   with `credential-not-issued` (§7.1). Duplicate headers arrive joined by commas, so they never match and are
+   refused.
+2. **Route.** The method and path MUST equal a `:routes` entry. The query string is not matched. Otherwise the
+   request is refused with `path-not-allowed`. A `CONNECT` request matches no route.
+3. **Upgrade.** A request that carries `Upgrade` is refused with `upgrade-refused`.
+
+A refusal is a `403` as in §7.1, with `X-Miniforge-Egress-Refused`. Its body names the reason, not a host.
+
+An accepted request is forwarded with its method, path, query and body. The gateway removes the hop-by-hop
+headers (RFC 9110 §7.6.1), `Host`, `Content-Length`, `Expect`, `Accept-Encoding`, `Range`, `If-Range`,
+`Cookie`, and every `:auth-headers` header. It then adds `:credential-header` with the value. Every other header
+is forwarded unchanged, `anthropic-version` and `anthropic-beta` included.
+
+§5.3 item 4's first case, a token found outside its auth header, is not refused here. That rule keeps an
+intercepting proxy from substituting a token that the upstream could echo in an unmatchable form. The gateway
+never substitutes in the body, query or other headers, so the value cannot enter them. A token copied there
+reaches the upstream as an inert string: it is valid only at the gateway, which only the capsule can reach.
+Refusing it would also fail runs whose prompts quote the capsule's env. §5.3 item 4's second case applies in
+full, as item 1 above.
+
+The gateway buffers a request body before forwarding it, up to 32 MiB, the upstream's own request limit. A
+larger body is refused with `413`.
+
+#### 5.8.6 Upstream
+
+1. The gateway connects to the upstream over HTTPS only, with full certificate verification against the
+   sidecar image's system roots.
+2. It follows no redirect. A `3xx` is returned to the capsule like any other response.
+3. §4's destination guard does not apply to the gateway's upstream. The guard stops the capsule from choosing
+   a destination; here the operator fixes the host at acquisition (§5.8.1) and the capsule chooses only a path
+   and query among the declared routes.
+4. When the gateway cannot reach the upstream or verify its certificate, it answers `502` with its own text
+   only (§7.1).
 
 ---
 
