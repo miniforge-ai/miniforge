@@ -77,17 +77,17 @@
       :gzip     (GZIPInputStream. in)
       :deflate  (InflaterInputStream. in))))
 
-(defn ^{:stratum 0} events-end
-  "The index just past the last blank line in `s`, or 0 when there is
-   none. A blank line, which ends a server-sent event, is two line ends,
-   each CRLF, LF or a CR not followed by LF (WHATWG HTML §9.2.5). Unless
-   `s` is the end of the body (`final?`), a trailing CR is left out of the
-   search: the LF that may follow it has not arrived yet."
-  [^String s final?]
-  (let [t (if (and (not final?) (str/ends-with? s "\r")) (subs s 0 (dec (count s))) s)
-        m (re-matcher #"(?:\r\n|\r(?!\n)|\n)(?:\r\n|\r(?!\n)|\n)" t)]
-    (loop [end 0]
-      (if (.find m) (recur (.end m)) end))))
+(defn ^{:stratum 0} event-ends
+  "The index just past each blank line in `s`, in order. A blank line,
+   which ends a server-sent event, is two line ends, each CRLF, LF or a CR
+   not followed by LF (WHATWG HTML §9.2.5). A CR at the end of `s` ends its
+   line at once, as an SSE parser reads it: an LF that arrives next
+   completes that CRLF, and as the first byte of the next text it starts
+   no blank line that a parser would not also see."
+  [^String s]
+  (let [m (re-matcher #"(?:\r\n|\r(?!\n)|\n)(?:\r\n|\r(?!\n)|\n)" s)]
+    (loop [ends []]
+      (if (.find m) (recur (conj ends (.end m))) ends))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -118,29 +118,37 @@
    Returns nil when the body ends after a whole event, and
    `:upstream-interrupted` when the upstream fails first, an event
    outgrows the bound, or the body ends inside an event: a clean end with
-   an unterminated event is not a whole stream. An interrupted stream
-   drops its partial event and ends with `interrupted-event`. Returns
-   `:client-closed` when the capsule stops reading."
+   an unterminated event is not a whole stream. Events are measured in
+   order, so the whole events before an oversized one are sent first. An
+   interrupted stream drops its partial or oversized event and ends with
+   `interrupted-event`. Returns `:client-closed` when the capsule stops
+   reading, from the response head on."
   [{:keys [redactor interrupted-event max-event]} send! {:keys [status headers ^InputStream body]}]
-  (send! {:status status :headers (response/relayed-headers redactor headers)} false)
-  (let [buf (byte-array 16384)]
-    (loop [pending ""]
-      (let [n (try (.read body buf) (catch IOException _ -2))]
-        (if (neg? n)
-          (if (and (= -1 n) (re-matches #"[\r\n]*" (subs pending (events-end pending true))))
-            (do (send! (redact/latin1->bytes (redact/redact redactor pending)) true) nil)
-            (do (send! interrupted-event true) :upstream-interrupted))
-          (let [text (str pending (redact/bytes->latin1 (Arrays/copyOf buf (int n))))
-                end  (events-end text false)]
-            (cond
-              (> (- (count text) end) max-event)
-              (do (send! interrupted-event true) :upstream-interrupted)
+  (if-not (send! {:status status :headers (response/relayed-headers redactor headers)} false)
+    :client-closed
+    (let [buf        (byte-array 16384)
+          send-text! (fn [t close?] (send! (redact/latin1->bytes (redact/redact redactor t)) close?))]
+      (loop [pending ""]
+        (let [n (try (.read body buf) (catch IOException _ -2))]
+          (if (neg? n)
+            (if (and (= -1 n) (re-matches #"[\r\n]*" (subs pending (or (last (event-ends pending)) 0))))
+              (do (send-text! pending true) nil)
+              (do (send! interrupted-event true) :upstream-interrupted))
+            (let [text  (str pending (redact/bytes->latin1 (Arrays/copyOf buf (int n))))
+                  ends  (event-ends text)
+                  whole (take-while (fn [[start end]] (<= (- end start) max-event))
+                                    (map vector (cons 0 ends) ends))
+                  end   (if (seq whole) (second (last whole)) 0)
+                  over? (or (< (count whole) (count ends)) (> (- (count text) end) max-event))]
+              (cond
+                (and (pos? end) (not (send-text! (subs text 0 end) false)))
+                :client-closed
 
-              (or (zero? end)
-                  (send! (redact/latin1->bytes (redact/redact redactor (subs text 0 end))) false))
-              (recur (subs text end))
+                over?
+                (do (send! interrupted-event true) :upstream-interrupted)
 
-              :else :client-closed)))))))
+                :else
+                (recur (subs text end))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

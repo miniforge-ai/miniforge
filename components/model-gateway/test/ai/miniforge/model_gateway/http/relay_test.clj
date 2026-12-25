@@ -63,9 +63,11 @@
 
 (defn- ^{:stratum 0} events
   "The events of server-sent events text `s`, as the text between blank
-   lines, empty ones left out."
+   lines with each line end read as LF, trimmed, empty ones left out."
   [s]
-  (remove str/blank? (str/split s #"\r\n\r\n|\n\n|\r\r")))
+  (->> (str/split (str/replace s #"\r\n|\r" "\n") #"\n\n")
+       (map str/trim)
+       (remove str/blank?)))
 
 (defn- ^{:stratum 0} split-points
   "Split positions in `whole` for a form of length `n` at offset `off`: each
@@ -110,15 +112,31 @@
     (is (= [true] (map second (filter second sends))))))
 
 (deftest ^{:stratum 2} test-a-cut-stream-is-whole-events-ending-with-the-interrupted-event
-  (let [[out body [last-data close?]] (streamed-text ctx ["data: one\n\nda" "ta: tw"] true)]
-    (is (= :upstream-interrupted (:reason out)))
-    (is (= [interrupted true] [last-data close?]))
-    (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body)))))
+  (doseq [chunks [["data: one\n\nda" "ta: tw"] ["data: one\r\rda" "ta: tw"] ["data: one\r\n\r" "\nda"]]]
+    (let [[out body [last-data close?]] (streamed-text ctx chunks true)]
+      (is (= :upstream-interrupted (:reason out)) (pr-str chunks))
+      (is (= [interrupted true] [last-data close?]) (pr-str chunks))
+      (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body)) (pr-str chunks)))))
 
 (deftest ^{:stratum 2} test-an-event-past-the-bound-ends-the-stream
-  (let [[out body] (streamed-text ctx ["data: one\n\n" (str "data: " (apply str (repeat 2000 "x")))] false)]
-    (is (= :upstream-interrupted (:reason out)))
-    (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body)))))
+  (let [big (str "data: " (apply str (repeat 2000 "x")))]
+    (doseq [chunks [["data: one\n\n" big]
+                    [(str "data: one\n\n" big)]
+                    [(str "data: one\n\n" big "\n\ndata: three\n\n")]]]
+      (let [[out body] (streamed-text ctx chunks false)]
+        (is (= :upstream-interrupted (:reason out)) (count (first chunks)))
+        (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body))
+            "the whole events before it are sent, and nothing of it or after it")))))
+
+(deftest ^{:stratum 2} test-a-closed-capsule-ends-the-relay-before-any-read
+  (let [reads (atom 0)
+        body  (proxy [InputStream] []
+                (read ([] (swap! reads inc) -1) ([_] (swap! reads inc) -1) ([_ _ _] (swap! reads inc) -1))
+                (close [] nil))
+        out   (relay/relay! (ctx {:status 200 :headers sse :body body}) (fn [_ _] false)
+                            {:request-method :post :uri "/v1/messages" :headers fixture/bearer})]
+    (is (= {:status 200 :reason :client-closed} out))
+    (is (zero? @reads))))
 
 (deftest ^{:stratum 2} test-a-clean-end-inside-an-event-is-an-interruption
   (let [[out body [last-data close?]] (streamed-text ctx ["data: one\n\n" "data: tw"] false)]
@@ -148,26 +166,29 @@
         (is (not (str/includes? body v)))))))
 
 (deftest ^{:stratum 2} test-an-event-reaches-the-client-before-the-next-is-read
-  (let [sends    (atom [])
-        seen     (atom nil)
-        left     (atom ["data: one\n\n" "data: two\n\n"])
-        body     (proxy [InputStream] []
-                   (read
-                     ([] (throw (UnsupportedOperationException.)))
-                     ([^bytes buf]
-                      (when (= 1 (count @left)) (reset! seen (mapv (comp text first) @sends)))
-                      (if-let [c (first @left)]
-                        (let [b (.getBytes ^String c "ISO-8859-1")]
-                          (swap! left rest)
-                          (System/arraycopy b 0 buf 0 (alength b))
-                          (alength b))
-                        -1))
-                     ([^bytes buf _off _len] (.read ^InputStream this buf)))
-                   (close [] nil))]
-    (relay/relay! (ctx {:status 200 :headers sse :body body})
-                  (fn [data close?] (swap! sends conj [data close?]) true)
-                  {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
-    (is (= "data: one\n\n" (last @seen)))))
+  (doseq [[first-event next-event] [["data: one\n\n" "data: two\n\n"]
+                                    ["data: one\r\r" "data: two\r\r"]
+                                    ["data: one\r\n\r" "\ndata: two\r\n\r\n"]]]
+    (let [sends    (atom [])
+          seen     (atom nil)
+          left     (atom [first-event next-event])
+          body     (proxy [InputStream] []
+                     (read
+                       ([] (throw (UnsupportedOperationException.)))
+                       ([^bytes buf]
+                        (when (= 1 (count @left)) (reset! seen (mapv (comp text first) @sends)))
+                        (if-let [c (first @left)]
+                          (let [b (.getBytes ^String c "ISO-8859-1")]
+                            (swap! left rest)
+                            (System/arraycopy b 0 buf 0 (alength b))
+                            (alength b))
+                          -1))
+                       ([^bytes buf _off _len] (.read ^InputStream this buf)))
+                     (close [] nil))]
+      (relay/relay! (ctx {:status 200 :headers sse :body body})
+                    (fn [data close?] (swap! sends conj [data close?]) true)
+                    {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
+      (is (= first-event (last @seen)) (pr-str first-event)))))
 
 (deftest ^{:stratum 2} test-a-buffered-body-cut-short-gets-502-and-none-of-the-body
   (doseq [framing [{"content-length" ["100"]} {"transfer-encoding" ["chunked"]}]]
