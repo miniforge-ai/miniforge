@@ -92,6 +92,7 @@
   (let [base     (fs/create-temp-dir {:prefix "release-push-commit-"})
         worktree (repo! (fs/path base "worktree") "init")
         remote   (str (fs/path base "remote.git"))
+        store    {:objects (str (fs/path worktree ".git" "objects"))}
         commit!  (partial commit-text! worktree)]
     (try
       (git! base "init" "-q" "--bare" remote)
@@ -102,21 +103,25 @@
             fix  (commit! "fixed\n")
             later (commit! "later\n")]
         (testing "the remote gets the named commit, not the one the local branch names"
-          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
+          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil store init)))
           (is (= fix (git! remote "rev-parse" "fix/x"))))
         (testing "a branch named exactly the commit's id, pointing at a later commit, does not change what is pushed"
           (git! worktree "branch" fix later)
-          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
+          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil store fix)))
           (is (= fix (git! remote "rev-parse" "fix/x")))
           (git! worktree "branch" "-D" fix))
-        (testing "a ref name or an abbreviated id is refused"
-          (is (not (:success? (git/push-commit! worktree "HEAD" "fix/x" nil nil))))
-          (is (not (:success? (git/push-commit! worktree (subs fix 0 12) "fix/x" nil nil)))))
+        (testing "a ref name or an abbreviated id is refused, as the commit or as the lease"
+          (is (not (:success? (git/push-commit! worktree "HEAD" "fix/x" nil nil store fix))))
+          (is (not (:success? (git/push-commit! worktree (subs fix 0 12) "fix/x" nil nil store fix))))
+          (is (not (:success? (git/push-commit! worktree fix "fix/x" nil nil store (subs fix 0 12))))))
         (testing "a branch name starting with '-', which git would take, is refused"
-          (is (not (:success? (git/push-commit! worktree fix "-x" nil nil))))
+          (is (not (:success? (git/push-commit! worktree fix "-x" nil nil store fix))))
           (is (str/blank? (git! remote "for-each-ref" "refs/heads/-x"))))
-        (testing "a push that is not a fast-forward is rejected"
-          (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
+        (testing "a push whose lease names a commit other than the branch's is rejected, with no graft hint in the error"
+          (let [rejected (git/push-commit! worktree init "fix/x" nil nil store init)]
+            (is (not (:success? rejected)))
+            (is (str/includes? (str (:error rejected)) "stale info"))
+            (is (not (str/includes? (str (:error rejected)) "graft")))))
         (is (= fix (git! remote "rev-parse" "fix/x")))
         (testing "with push.followTags set, an annotated tag on the pushed history is not sent"
           (git! worktree "config" "push.followTags" "true")
@@ -124,13 +129,13 @@
           (is (= "v-fake" (git! worktree "tag" "--list")) "the tag the push must not send")
           (git! worktree "reset" "-q" "--hard" fix)
           (let [next-fix (commit! "next\n")]
-            (is (:success? (git/push-commit! worktree next-fix "fix/x" nil nil)))
+            (is (:success? (git/push-commit! worktree next-fix "fix/x" nil nil store fix)))
             (is (= next-fix (git! remote "rev-parse" "fix/x")))
             (is (= "" (git! remote "tag" "--list")))))
         (testing "with push.recurseSubmodules=only set, the commit still reaches the remote"
           (git! worktree "config" "push.recurseSubmodules" "only")
           (let [after (commit! "after\n")]
-            (is (:success? (git/push-commit! worktree after "fix/x" nil nil)))
+            (is (:success? (git/push-commit! worktree after "fix/x" nil nil store (git! remote "rev-parse" "fix/x"))))
             (is (= after (git! remote "rev-parse" "fix/x")))))
         (testing "a replace ref that turns the commit's id into a tag on another commit does not change what is pushed"
           (let [replaced (commit! "replaced\n")
@@ -138,11 +143,12 @@
                 other (git! worktree "commit-tree" (str parent "^{tree}") "-p" parent "-m" "other")]
             (git! worktree "tag" "-a" "-m" "fake annotation" "v-other" other)
             (git! worktree "replace" "-f" replaced (git! worktree "rev-parse" "v-other"))
-            (is (:success? (git/push-commit! worktree replaced "fix/x" nil nil)))
+            (is (:success? (git/push-commit! worktree replaced "fix/x" nil nil store (git! remote "rev-parse" "fix/x"))))
             (is (= replaced (git! remote "rev-parse" "fix/x")))))
-        (testing "a branch deleted on the remote meanwhile is created again"
-          (git! remote "update-ref" "-d" "refs/heads/fix/x")
-          (let [again (commit! "again\n")]
-            (is (:success? (git/push-commit! worktree again "fix/x" nil nil)))
-            (is (= again (git! remote "rev-parse" "fix/x"))))))
+        (testing "a branch deleted on the remote meanwhile is refused by the lease, and stays deleted"
+          (let [tip (git! remote "rev-parse" "fix/x")]
+            (git! remote "update-ref" "-d" "refs/heads/fix/x")
+            (let [refused (git/push-commit! worktree (commit! "again\n") "fix/x" nil nil store tip)]
+              (is (str/includes? (str (:error refused)) "stale info"))
+              (is (str/blank? (git! remote "for-each-ref" "refs/heads/fix/x")))))))
       (finally (fs/delete-tree base)))))

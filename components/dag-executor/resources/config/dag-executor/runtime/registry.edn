@@ -22,7 +22,26 @@
 ;;                   :pids-limit   Most processes and threads for `--pids-limit`
 ;;                   :tmpfs-size   Tmpfs size for `--tmpfs <path>:size=`
 ;;   :flags        CLI flag dialect map keyed by capability:
+;;                   :no-pull               `run` flag that never pulls: a missing
+;;                                          image fails the run (task images are
+;;                                          built locally, never pulled)
 ;;                   :info-format-template  Go template for `<exe> info --format`
+;;                   :isolated-network-create  Options after `network create` that
+;;                                  make a routed network no outside container
+;;                                  reaches (:network-modes/isolated,
+;;                                  N11-delta-2 §5.8.2)
+;;                   :network-bridge-name  The `network create` option that
+;;                                  names the network's bridge; the bridge
+;;                                  name follows it
+;;                   :isolated-network-qualified  The live facts under which
+;;                                  :network-modes/isolated holds: an `info`
+;;                                  template whose `|`-separated output
+;;                                  gives :fields; :accepted, the measured
+;;                                  values of each field but :version (a
+;;                                  field with none is never qualified);
+;;                                  and :min-version, the least version. A
+;;                                  version with a prerelease or build
+;;                                  suffix is never qualified
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images
@@ -43,7 +62,8 @@
                           :cpu        0.5
                           :pids-limit 2048
                           :tmpfs-size "512m"}
-           :flags        {:info-format-template "{{.ServerVersion}}"}}
+           :flags        {:info-format-template "{{.ServerVersion}}"
+                          :no-pull              "--pull=never"}}
 
  :podman  {:executable   "podman"
            :supported?   true
@@ -60,7 +80,11 @@
                            :image-digest-pinning
                            :graceful-stop
                            :no-new-privileges :read-only-root :cap-drop-all
-                           :rootless}
+                           :rootless
+                           ;; isolate=strict: checked on Podman 5.8 with
+                           ;; netavark (N11-delta-2 §5.8.2). isolate=true
+                           ;; still lets the default network reach it.
+                           :network-modes/isolated}
            ;; Container-process UID/GID stays 1000:1000 — under rootless
            ;; Podman that maps to the host user via subuid/subgid, but the
            ;; in-container value is the same. Memory / CPU / process /
@@ -75,10 +99,31 @@
            ;; Podman's `info` structure differs from Docker's: server
            ;; version lives under .Version.Version rather than top-level
            ;; .ServerVersion.
-           :flags        {:info-format-template "{{.Version.Version}}"}}
+           :flags        {:info-format-template    "{{.Version.Version}}"
+                          :no-pull                 "--pull=never"
+                          :isolated-network-create ["--opt" "isolate=strict"]
+                          :network-bridge-name     ["--interface-name"]
+                          ;; Measured (Test Obligation 31) on one setup: the
+                          ;; podman machine, rootful Podman 5.8.3, netavark
+                          ;; 1.17.2 with its nftables driver, Fedora CoreOS
+                          ;; 44, firewalld inactive. A setup that differs in
+                          ;; any field is refused until the obligation has
+                          ;; run on it and its values are added here.
+                          :isolated-network-qualified
+                          {:info-format "{{.Host.Security.Rootless}}|{{.Host.NetworkBackend}}|{{.Host.NetworkBackendInfo.Version}}|{{.Host.Distribution.Distribution}}|{{.Host.Distribution.Variant}}|{{.Host.Distribution.Version}}|{{.Host.Kernel}}|{{.Version.Version}}"
+                           :fields      [:rootless :network-backend :network-backend-version :distribution
+                                         :distribution-variant :distribution-version :kernel :version]
+                           :accepted    {:rootless                #{"false"}
+                                         :network-backend         #{"netavark"}
+                                         :network-backend-version #{"netavark 1.17.2"}
+                                         :distribution            #{"fedora"}
+                                         :distribution-variant    #{"coreos"}
+                                         :distribution-version    #{"44"}
+                                         :kernel                  #{"7.0.9-205.fc44.aarch64"}}
+                           :min-version "5.8.3"}}}
 
  :nerdctl {:executable   "nerdctl"
            :supported?   false
            :capabilities #{}
            :defaults     {}
-           :flags        {}}}
+           :flags        {:no-pull "--pull=never"}}}

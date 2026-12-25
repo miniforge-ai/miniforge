@@ -159,6 +159,37 @@
   (testing "given a `#?@` whose branch is no list, which Clojure refuses to splice → it is read as one form"
     (is (= #{":solo" "modes"} (produced-in "(def modes [#?@(:clj :solo)])")))))
 
+(deftest ^{:stratum 1} private-def-names-are-not-produced
+  (testing "given a name def'd privately → it is not produced; a public def beside it is"
+    (is (= #{"run-all"} (produced-in "(defn- helper [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(def ^{:stratum 0} ^:private cap 3)\n(defn run-all [] cap)")))
+    (is (= #{"run-all"} (produced-in "(def ^{:stratum 0 :private true} cap 3)\n(defn ^:private load! [] cap)\n(defn run-all [] (load!))"))))
+  (testing "given a fn made private by an attr map, after a docstring or its arities, or by a reader
+            conditional every platform reads as true → it is not produced"
+    (is (= #{"run-all"} (produced-in "(defn helper {:private true} [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defmacro helper \"Doc.\" {:private true} [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defn helper ([] 1) {:private true})\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defn helper {:private #?(:clj true :default true)} [] 1)\n(defn run-all [] (helper))"))))
+  (testing "given metadata Clojure merges to public: an attr map's :private false over the name's, a
+            platform that reads false, or a single-arity body map → the name is produced"
+    (is (contains? (produced-in "(defn ^:private helper {:private false} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn- helper {:private false} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private #?(:clj false :default false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private #?(:clj true :default false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper [] {:private true})") "helper")))
+  (testing "given :private written as an expression Clojure evaluates, or as a reader conditional in
+            the name's metadata → the name is produced, whatever the value evaluates to"
+    (is (contains? (produced-in "(defn ^{:stratum 0 :private #?(:clj false :default false)} helper [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private (identity false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(def ^{:private (identity false)} helper 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private (identity true)} [] 1)") "helper")))
+  (testing "given a private def inside a reader conditional → it is not produced"
+    (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)"))))
+  (testing "given a name also def'd publicly, in another branch or beside quoted data, or a def whose value is a map → it is produced"
+    (is (= #{"helper"} (produced-in "#?(:clj (defn- helper [] 1) :cljs (defn helper [] 1))")))
+    (is (= #{"helper" "example"} (produced-in "(defn helper [] 1)\n(def example '(defn- helper [] 2))")))
+    (is (= #{"cap" ":private"} (produced-in "(def cap {:private true})")))))
+
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
     (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
@@ -185,7 +216,7 @@
     (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))")))
     (is (= #{} (produced-in "(defn f [k] (contains? #my/statuses (:alpha :beta) k))"))))
   (testing "given a fn's attr map and condition map → their keys are not produced"
-    (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
+    (is (= #{"check"} (produced-in "(defn check {:no-doc true} [x] x)")))
     (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
 
 (deftest ^{:stratum 1} rich-comment-produces-nothing

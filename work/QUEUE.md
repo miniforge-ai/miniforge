@@ -36,15 +36,33 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
+| high | ● | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
 | high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
-| high | ● | dogfood-resilience | `spec-kanban-thrown-run.spec.edn` — A work spec whose run throws moves to work/failed instead of staying in work/in-progress | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `tech-registry-doctor-repo-scoped-bootstrap.spec.edn` — Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install | correctness+ux+dogfoodenabler |
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
+
+## Theme — Independent Miniforge Sandbox (`sandbox`, status: planned)
+
+Deliver reproducible isolated environments with scoped authority for people and agents.
+
+**Informative spec:** `specs/informative/I-SANDBOX.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| blocker | ● | sandbox | `sandbox-3163-relations.spec.edn` — Resolve versioned Sandbox relations on scoped objects | correctness+observation |
+| blocker | ● | sandbox | `sandbox-3166-definitions.spec.edn` — Resolve reproducible Sandbox definitions and data plans | correctness |
+| blocker | ○ | sandbox | `sandbox-3164-federation.spec.edn` — Map verified assignments to revocable Sandbox relations | correctness+observation |
+| blocker | ○ | sandbox | `sandbox-3165-authority.spec.edn` — Bind Sandbox admission and delegation to current authority | correctness |
+| blocker | ○ | sandbox | `sandbox-3167-service.spec.edn` — Compose the standalone Sandbox service and client | correctness+observation |
+| high | ○ | sandbox | `sandbox-3168-admin.spec.edn` — Administer Sandbox locally and remotely with one client | correctness+ux |
+| high | ○ | sandbox | `sandbox-3169-tools.spec.edn` — Expose delegated Sandbox and Jobs tools independently | correctness+ux |
+| high | ○ | sandbox | `sandbox-3170-distribution.spec.edn` — Package Sandbox independently and make mf discovery optional | correctness+ux |
+| high | ○ | sandbox | `sandbox-3171-incus.spec.edn` — Qualify Incus VM and container capabilities separately | correctness+observation |
 
 ## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
 
@@ -144,7 +162,7 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
+| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and run declared formatters for :format | correctness+observation+dogfoodenabler |
 | high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
 

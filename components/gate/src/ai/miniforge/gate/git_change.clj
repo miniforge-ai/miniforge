@@ -120,16 +120,18 @@
 
 (defn- ^{:stratum 0} hunk-touched-lines
   "The new version's lines one hunk touches, from its `hunk-header`
-   groups: the lines it adds and, when it removes lines, the lines on
-   either side of them. A hunk that adds nothing names the line just
-   before its removal, so that line and the next are its sides."
+   groups: the lines it adds and, when it removes more lines than it
+   adds, the lines on either side of them, since a removed line with none
+   in its place leaves no line of its own. A hunk that adds nothing names
+   the line just before its removal, so that line and the next are its
+   sides."
   [[_ removed start added]]
   (let [start   (parse-long start)
         added   (if added (parse-long added) 1)
         removed (if removed (parse-long removed) 1)
         sides   (if (zero? added) [start (inc start)] [(dec start) (+ start added)])]
     (cond-> (range start (+ start added))
-      (pos? removed) (concat sides))))
+      (> removed added) (concat sides))))
 
 (defn ^{:stratum 0} scratch-dir
   "A fresh temp directory named from PREFIX that only its owner can enter,
@@ -153,7 +155,8 @@
 (defn ^{:stratum 1} touched-lines
   "The set of the new version's line numbers a zero-context unified DIFF
    touches (see `hunk-touched-lines`). A line of the new version not in
-   the set stands in the old version too, with the same lines around it."
+   the set stands in the old version too, and no hunk next to it removes
+   more lines than it adds."
   [diff]
   (into #{}
         (comp (keep (partial re-find hunk-header)) (mapcat hunk-touched-lines) (filter pos?))
@@ -193,10 +196,15 @@
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
-   cannot read it."
+   cannot read it. A CTX holding :execution/base-texts (path -> text),
+   the base contents its caller read and checked itself, is answered
+   from that map alone, nil for a path it does not hold: git shows
+   whatever is stored under an id, which need not be what the id names."
   [ctx base path]
   (when (and base path)
-    (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))
+    (if (contains? ctx :execution/base-texts)
+      (get-in ctx [:execution/base-texts path])
+      (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

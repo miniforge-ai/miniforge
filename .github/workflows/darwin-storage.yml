@@ -29,6 +29,7 @@ jobs:
           - name: Linux ARM64 lock races
             runner: ubuntu-24.04-arm
             platform: ARM64:aarch64
+            image-jdk: '21'
             minutes: 15
           - name: Linux x86-64 lock races
             runner: ubuntu-24.04
@@ -45,6 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Java
+        if: matrix.image-jdk == ''
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -59,6 +61,12 @@ jobs:
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
+
+      - name: Select the image's native JDK for storage tests
+        if: matrix.image-jdk != ''
+        env:
+          STORAGE_JAVA_MAJOR: ${{ matrix.image-jdk }}
+        run: bb ci:storage-jdk "$STORAGE_JAVA_MAJOR"
 
       - name: Run isolated native storage fixtures
         if: matrix.runner == 'macos-latest'

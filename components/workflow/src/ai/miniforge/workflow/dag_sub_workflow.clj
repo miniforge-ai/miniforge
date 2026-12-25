@@ -114,6 +114,10 @@
    never a PR base."
   "HEAD")
 
+(defn- ^{:stratum 0} run-opens-prs?
+  [context]
+  (not (false? (get-in context [:execution/opts :create-pr?]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-sub-input
@@ -215,6 +219,10 @@
      and short-circuits with a structured failure rather than running a
      doomed sub-workflow against a stale base.
 
+   `:create-pr?` is the run's own (`:execution/opts`): a run started
+   without PRs opens none for its tasks either. Unset, every task opens
+   its PR. Either way a dependent forks from its parent's local branch.
+
    The single-arity form `(task-sub-opts context)` is for callers that
    don't yet thread task-def (kept for compatibility with the
    workflow-runner adapter). It does NOT pass `:branch`.
@@ -260,7 +268,7 @@
          base-opts {:disable-dag-execution true
                     :skip-lifecycle-events true
                     :quiet (boolean (get-in context [:execution/opts :quiet]))
-                    :create-pr? true}]
+                    :create-pr? (run-opens-prs? context)}]
      (cond-> base-opts
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one

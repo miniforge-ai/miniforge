@@ -1,0 +1,45 @@
+# Model Gateway Sidecar Image
+# The per-capsule model gateway's image (N11-delta-2 §5.8.4): the JDK base
+# for its glibc and CA certificates, plus babashka. Nothing else. The
+# gateway program is not in the image: the executor mounts its source files
+# read-only, and every governed capsule's sidecar runs from this image,
+# whatever image the capsule uses.
+#
+# Build: podman build -t docker.io/miniforge/task-gateway:latest -f Dockerfile.task-gateway .
+#   (or docker build; the name is the :gateway entry of runtime/images.edn)
+#
+# The base and babashka are the ones the clojure task image pins. Every
+# download is pinned: the base image by digest (its multi-arch index), bb by
+# version and by the sha256 its project publishes for that release file,
+# checked before the file is used. Nothing is piped into a shell. To update
+# bb, change its version and both sums together, here and in
+# Dockerfile.task-runner-clojure. The RUN step is POSIX sh: podman's default
+# OCI image format ignores SHELL.
+
+FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d
+
+# Babashka: babashka-<version>-linux-<arch>-static.tar.gz.sha256
+ARG BB_VERSION=1.13.231
+ARG BB_SHA256_ARM64=e8aec8434509c49bc9b608f674a859cbb479ba62e92e70d73016068bfce377a2
+ARG BB_SHA256_AMD64=9ab4211e8570044ce0d92521393ee38a15a5acacbf694f9cce98a88c5cdcbfa8
+
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) arch=aarch64; sum="$BB_SHA256_ARM64" ;; \
+      amd64) arch=amd64;   sum="$BB_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="babashka-${BB_VERSION}-linux-${arch}-static.tar.gz" && \
+    curl -fsSLo "/tmp/$file" "https://github.com/babashka/babashka/releases/download/v${BB_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    tar -xzf "/tmp/$file" -C /usr/local/bin --no-same-owner bb && \
+    rm "/tmp/$file" && \
+    bb --version
+
+# The executor runs the gateway as a numeric non-root user with its own
+# command; with no command the image only reports its bb version.
+USER 1000:1000
+CMD ["bb", "--version"]
+
+LABEL maintainer="miniforge@miniforge.ai"
+LABEL description="Model gateway sidecar for Miniforge governed capsules"
+LABEL version="1.0.0"

@@ -25,11 +25,11 @@
 
    Either way the outcome has subprocess's shape: `{:outcome :exited :exit
    n :out s :err s}`, or `:timed-out`, `:overflowed`, `:interrupted` or
-   `:not-started` with whatever output was read."
-  (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+   `:not-started` with whatever output was read. A linter stopped at its
+   deadline is run again (`default-max-runs`)."
+  (:require [ai.miniforge.gate.lint.capsule :as capsule]
             [ai.miniforge.subprocess.interface :as subprocess]
-            [clojure.string :as str]
-            [slingshot.slingshot :refer [try+]]))
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,34 +53,24 @@
   [path]
   (if (str/starts-with? path "-") (str "./" path) path))
 
-(defn- ^{:stratum 0} executor-outcome
-  "An executor `execute!` result in subprocess's outcome shape. A result
-   with no exit code is a command the executor could not run."
-  [result]
-  (let [data (get result :data)
-        exit (get data :exit-code)
-        out  (str (get data :stdout ""))
-        err  (str (get data :stderr ""))]
-    (cond
-      (or (get result :timed-out?) (get data :timed-out?)) {:outcome :timed-out :out out :err err}
-      (int? exit)                                          {:outcome :exited :exit exit :out out :err err}
-      :else                                                {:outcome :not-started
-                                                            :err (str (get-in result [:error :message] ""))})))
+(def ^{:stratum 0} default-max-runs
+  "Most times a linter whose declaration names no `:max-runs` runs over
+   the same files while each run ends at its deadline. The first run in a
+   fresh checkout can spend its deadline fetching tools, or waiting for a
+   busy host; two more let that pass, and still bound a linter that hangs."
+  3)
+
+(defn- ^{:stratum 0} until-in-time
+  "The first outcome of RUN-ONCE that did not end at its deadline, or the
+   last of MAX-RUNS that all did."
+  [max-runs run-once]
+  (reduce (fn [_ _]
+            (let [outcome (run-once)]
+              (if (= :timed-out (get outcome :outcome)) outcome (reduced outcome))))
+          nil
+          (range max-runs)))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} in-capsule
-  "ARGV through the executor, in the capsule's workdir."
-  [exec! ctx argv timeout-ms]
-  (let [workdir (get ctx :execution/capsule-workdir)
-        opts    (cond-> {:timeout-ms timeout-ms} workdir (assoc :workdir workdir))]
-    (try+
-      (executor-outcome (exec! (get ctx :execution/executor)
-                               (get ctx :execution/environment-id)
-                               (shell-quote/command-line argv)
-                               opts))
-      (catch Exception e
-        {:outcome :not-started :err (str (ex-message e))}))))
 
 (defn- ^{:stratum 1} on-host
   "ARGV on the host, in the worktree."
@@ -92,16 +82,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-linter
-  "LINTER's `:command` with PATHS appended, run where the checkout is: its
-   outcome, with the `:timeout-ms` it ran under."
+  "LINTER's `:command` with PATHS appended, run where the checkout is, and
+   again while it ends at its deadline, `:max-runs` times at most: its
+   outcome, with the `:timeout-ms` each run had."
   [ctx linter paths]
   (let [argv       (into (get linter :command) (map path-argument) paths)
         timeout-ms (get linter :timeout-ms default-timeout-ms)
-        exec!      (get ctx :execution/execute-fn)
-        outcome    (if exec!
-                     (in-capsule exec! ctx argv timeout-ms)
-                     (on-host ctx argv timeout-ms))]
-    (assoc outcome :timeout-ms timeout-ms)))
+        max-runs   (get linter :max-runs default-max-runs)
+        run-once   (if (get ctx :execution/execute-fn)
+                     #(capsule/run-bounded ctx argv timeout-ms)
+                     #(on-host ctx argv timeout-ms))]
+    (assoc (until-in-time max-runs run-once) :timeout-ms timeout-ms)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

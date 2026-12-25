@@ -44,7 +44,9 @@
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
    one that also needs an environment is refused
-   (`refuse-skipped-environment-conflict!`)."
+   (`refuse-skipped-environment-conflict!`). A governed capsule acquired
+   before the run is warned about for its egress here
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -52,7 +54,9 @@
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    [nil opts]
+    (do (when (and (:executor opts) (:environment-id opts))
+          (env/warn-pre-acquired-egress! opts))
+        [nil opts])
     (let [repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))
           repo-path (get opts :repo-path (get input :repo-path "."))
@@ -64,7 +68,9 @@
                      :execution-mode  (:execution-mode opts)
                      :executor-config (:executor-config opts)
                      :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)})
+                     :resume-workspace (:resume-workspace opts)
+                     :event-stream    (:event-stream opts)
+                     :run-id          (:workflow-id opts)})
           _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
                   (merge opts {:branch branch} acquired)

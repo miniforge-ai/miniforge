@@ -32,6 +32,7 @@
    steers only callers outside it; redefine `commands/exec!` to steer the
    operations here too."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
@@ -94,7 +95,9 @@
    sandbox: {:success? true :sha sha-or-nil} (nil: no such branch), or the
    failed command's result. The ls-remote asks the executor for git
    credentials, since origin in the capsule holds none; the local
-   `remote get-url` checks do not."
+   `remote get-url` checks do not. Only the exact ref is read
+   (`dag/ls-remote-sha`), so a decoy such as
+   refs/heads/x/refs/heads/`branch` cannot stand in for it."
   [executor env-id branch exec-opts]
   (or (commands/validate-safe-branch-name branch)
       (let [fetch  (commands/exec! executor env-id "git remote get-url origin" exec-opts)
@@ -108,7 +111,7 @@
           (let [r (commands/exec! executor env-id ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
                                   (assoc exec-opts :git-credentials? true))]
             (if (result/succeeded? r)
-              (result/shell-success {:sha (-> (str/trim (:output r "")) (str/split #"\s+") first not-empty)})
+              (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
               r))))))
 
 (defn ^{:stratum 0} find-pr!

@@ -110,7 +110,7 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
     (is (= 3 (get-in implement/default-config [:budget :iterations])))
@@ -143,7 +143,7 @@
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
@@ -1237,6 +1237,11 @@
                       (assoc dag-task-input :task/acceptance-criteria criterion))
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given a run with no DAG tasks → the prompt shows the spec's criteria"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :acceptance-criteria]
+                        ["The spec's criterion"])
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) "- The spec's criterion"))))
   (testing "given an input with neither, empty ones (a DAG task's default
             criteria are []), or a hand-written plan's scalars → neither
             key, and no throw"
