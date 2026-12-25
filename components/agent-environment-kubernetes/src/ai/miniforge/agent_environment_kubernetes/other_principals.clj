@@ -558,8 +558,8 @@
    Workloads are tried in the environment's namespace, and in the provider
    account's as that account and as the default one; each again without the
    provider's labels, and a pod without its owner too. The kinds that limit
-   pods are tried in the environment, a token Secret of the account and one
-   of no type in its namespace, and a volume of a node's disk.
+   pods are tried in both, a token Secret of the account and one of no type
+   in its namespace, and a volume of a node's disk.
    Asked in both namespaces: commands, added containers, what
    `protected/in-its-namespaces` lists, acting as an account or making its
    token, binding itself to a role it could work through, making itself the
@@ -582,6 +582,7 @@
         in-environment (-> (workloads pod) (into (limiting environment)) (assoc "RoleBinding" (assoc-in binding [:metadata :name] new-name)))
         as-default (assoc-in as-account [:spec :serviceAccountName] default-account)
         in-account (-> (workloads as-account) (assoc "Secret" token-secret "Opaque Secret" opaque-secret)
+                       (into (limiting refusals/account-namespace))
                        (into (update-keys (workloads as-default) #(str % " as default"))))
         objects {"environment" in-environment "account" in-account}
         relabelled (fn [made] (with-ordinary (update-keys (workloads (assoc-in made [:metadata :labels] unlabelled)) #(str % " unlabelled"))))

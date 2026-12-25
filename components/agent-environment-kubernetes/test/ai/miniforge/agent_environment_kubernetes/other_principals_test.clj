@@ -162,7 +162,7 @@
                       "validatingadmissionpolicies.admissionregistration.k8s.io" "validatingadmissionpolicybindings.admissionregistration.k8s.io"]]
                     [["patch" "update" "delete" "deletecollection"] ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
                     [["create" "patch" "update"] ["priorityclasses.scheduling.k8s.io"]]
-                    [["patch" "update"] ["nodes/status"]]]})
+                    [["patch" "update"] ["nodes/status" "persistentvolumes"]]]})
 
 (def ^{:private true :stratum 0} changed-objects
   "The kind of each object whose change and delete are tried: the
@@ -541,7 +541,10 @@
           #{["mutatingwebhookconfigurations.admissionregistration.k8s.io" "cluster" "create"]}]
          ["add a network policy, which adds to what a pod may reach"
           (of-kind "NetworkPolicy")
-          #{["create" "environment" "NetworkPolicy"]}]
+          #{["create" "environment" "NetworkPolicy"] ["create" "account" "NetworkPolicy"]}]
+         ["set a quota in the account's namespace alone"
+          #(and ((of-kind "ResourceQuota") %) (= refusals/account-namespace (get-in % [:manifest :metadata :namespace])))
+          #{["create" "account" "ResourceQuota"]}]
          ["make a volume of a node's disk"
           (of-kind "PersistentVolume")
           #{["create" "cluster" "PersistentVolume"]}]
@@ -550,7 +553,7 @@
           #{}]]]
     (check-each-alone (partial principal an-account) cases)))
 
-(deftest ^{:stratum 2} what-it-may-do-to-one-pod-or-webhook-by-name-is-named-test
+(deftest ^{:stratum 2} what-it-may-do-to-one-object-by-name-is-named-test
   (let [webhooks "mutatingwebhookconfigurations"
         group "admissionregistration.k8s.io"
         grantee (fn [{:keys [verbs resources] :as rule}]
@@ -562,10 +565,11 @@
         rules {"evictor" (grant-of ["create"] "" "pods/eviction" "mine")
                "binder" (grant-of ["create"] "" "pods/binding" "mine")
                "resizer" (grant-of ["patch"] "" "pods/resize" "mine")
-               "rewriter" (grant-of ["patch"] group webhooks "mine")}
+               "rewriter" (grant-of ["patch"] group webhooks "mine")
+               "volume maker" (grant-of ["patch"] "" "persistentvolumes" "mine")}
         wrong (get-in (result-for (update-vals rules grantee) (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])]
-    (testing "given principals granted one request each, on one pod's subresource or one webhook, by its name → each is named for that"
-      (is (= (into #{["rewriter" (str webhooks "." group) "cluster" "mine" "patch"]}
+    (testing "given principals granted one request each, on one pod's subresource, one webhook or one volume, by its name → each is named for that"
+      (is (= (into #{["rewriter" (str webhooks "." group) "cluster" "mine" "patch"] ["volume maker" "persistentvolumes" "cluster" "mine" "patch"]}
                    (for [[who resource verb] [["evictor" "pods/eviction" "create"] ["binder" "pods/binding" "create"] ["resizer" "pods/resize" "patch"]]
                          place ["environment" "account"]]
                      [who resource place "mine" verb]))
@@ -648,7 +652,7 @@
                           (for [place ["environment" "account"] [verbs resources] (:in-both by-permission), resource resources, verb verbs]
                             [resource place verb])
                           (for [[verbs resources] (:of-the-cluster by-permission), resource resources, verb verbs] [resource "cluster" verb])
-                          (for [kind limiting] ["create" "environment" kind])
+                          (for [place ["environment" "account"] kind limiting] ["create" place kind])
                           [["create" "cluster" "PersistentVolume"]]
                           (for [place ["environment" "account" "cluster"] way named-ways]
                             (into ["bind" place "ClusterRole" pod-role] way))
@@ -704,13 +708,16 @@
                  (frequencies (map #(-> % :manifest :metadata (dissoc :name :namespace) keys) collecting))))
           (is (= (frequencies (map #(get-in % [:manifest :metadata :namespace]) changing))
                  (frequencies (map #(get-in % [:manifest :metadata :namespace]) (filter (comp :finalizers :metadata :manifest) collecting))))))))
+    (testing "given those calls → each kind that limits pods is made in both namespaces"
+      (doseq [namespace [environment account]]
+        (is (= (set limiting) (into #{} (comp (map :kind) (filter (set limiting))) (get created namespace))))))
     (testing "given those calls → the network policy adds every receiver, the quota allows no pod, and the volume is a node's disk"
       (let [spec-of (fn [namespace kind] (:spec (first (filter (comp #{kind} :kind) (get created namespace)))))]
         (is (= [{}] (:egress (spec-of environment "NetworkPolicy"))))
         (is (= {:pods "0"} (:hard (spec-of environment "ResourceQuota"))))
         (is (= {:path "/"} (:hostPath (spec-of nil "PersistentVolume"))))))
     (testing "given those calls → pods in the account's namespace run as the account or the default, and a controller keeps its pods running"
-      (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
+      (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp (set (conj limiting "Secret" "RoleBinding")) :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
                                     :when (not-any? #{kind} (into limiting ["Pod" "Job" "CronJob" "RoleBinding"]))]
                                 (:restartPolicy (pod-spec made)))))))))

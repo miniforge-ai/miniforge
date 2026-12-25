@@ -53,11 +53,12 @@
    decides those. A node's taint or status evicts its pods. A RuntimeClass
    deleted and made again may isolate nothing. An APIService may send a
    built-in kind's requests, network policies among them, to another server.
-   A default PriorityClass sets the priority of each new pod that names none."
+   A default PriorityClass sets the priority of each new pod that names none.
+   A server apply makes a volume of a name with a patch of that name."
   [[(cons "create" changing) refusals/admission-resources]
    [changing ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
    [["create" "patch" "update"] ["priorityclasses.scheduling.k8s.io"]]
-   [["patch" "update"] ["nodes/status"]]])
+   [["patch" "update"] ["nodes/status" "persistentvolumes"]]])
 
 (def ^{:stratum 1} in-its-namespaces
   "Verbs, and the resources to refuse them on in the provider's namespaces.
