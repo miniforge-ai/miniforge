@@ -249,6 +249,14 @@
                             (vreset! cleanup (release/delete-namespace! run namespace bound (:kubernetes/delete-timeout-seconds settings)))))]
             {:target/results results :target/cleanup @cleanup}))))))
 
+(defn ^{:stratum 1} questions
+  "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
+   object `name` when there is one, as `kubectl auth can-i` takes it, keyed
+   by `key` and the verb."
+  [asked namespace name key]
+  (into {} (for [[verb resource & options] asked]
+             [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into (in-scope namespace)))])))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} annotated
@@ -266,3 +274,13 @@
   [t manifest]
   [(applied t (assoc-in manifest [:metadata :finalizers] [marker]))
    (applied t (assoc-in manifest [:metadata :ownerReferences] [absent-owner]))])
+
+(defn ^{:stratum 2} asked-in
+  "The questions of each of `asked` in `place`'s `namespace`, of any object
+   and, but for the `grants/nameless?`, of each that `grants` name for one
+   of them, keyed by `kind`, the place and the name."
+  [asked grants kind place namespace]
+  (let [by-name (remove grants/nameless? asked)]
+    (into (questions asked namespace nil [kind place])
+          (map #(questions by-name namespace % [kind place %]))
+          (grants/named grants by-name))))
