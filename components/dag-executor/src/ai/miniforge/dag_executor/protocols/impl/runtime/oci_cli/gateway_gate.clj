@@ -1,0 +1,160 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-management platform
+;; Author: Christopher Lester
+;; Line: christopher@miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-gate
+  "The gate a model gateway sidecar's `run` argv passes before the executor
+   creates any network or container (N11-delta-2 §5.8.4). It reads the argv
+   the executor will execute, not a description of it, applies the
+   capsule's security gate with the program directory as the only
+   allowlisted host path, and checks §5.8.4's eight rules. A flag the gate
+   does not know is a finding, so a new flag is refused until the gate
+   reads it."
+  (:require
+   [ai.miniforge.dag-executor.plan-security :as plan-security]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
+   [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.response.interface :as response]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} value-flags
+  "`run` flags whose value is the next token when no `=` joins it."
+  #{"--name" "--label" "--network" "--tmpfs" "-v" "--volume" "--mount" "--user" "-u"
+    "--memory" "--cpus" "--pids-limit" "-e" "--env" "--env-file" "-p" "--publish"
+    "--security-opt" "--cap-add" "--cap-drop" "--device" "--pull" "--read-only-tmpfs"
+    "--http-proxy"})
+
+(def ^{:stratum 0} switch-flags
+  "`run` flags that take no value."
+  #{"-d" "--detach" "--read-only" "--privileged" "-P" "--publish-all" "--env-host"})
+
+(def ^{:stratum 0} window
+  "The length of the secret substrings no argv element may hold, as Test
+   Obligation 32 checks."
+  8)
+
+(defn- ^{:stratum 0} values
+  "The values `parsed` gives any of `names`."
+  [parsed names]
+  (keep (fn [[f v]] (when (contains? names f) v)) (:flags parsed)))
+
+(defn- ^{:stratum 0} present?
+  "True when `argv` holds every token of `flag-tokens`, a registry vector,
+   as the executor writes it."
+  [argv flag-tokens]
+  (every? (set argv) flag-tokens))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} parse-run-argv
+  "`argv` (\"run\" first) as {:flags [[flag value]...] :image :command
+   :unknown}. A `--flag=value` token is one pair; a value flag takes the
+   next token; a switch has the value true. The first token that is not a
+   flag is the image, and the rest is its command."
+  [argv]
+  (loop [[t & more :as ts] (rest argv) flags [] unknown []]
+    (cond
+      (empty? ts)                    {:flags flags :image nil :command [] :unknown unknown}
+      (not (str/starts-with? t "-")) {:flags flags :image t :command (vec more) :unknown unknown}
+      (str/includes? t "=")          (let [[f v] (str/split t #"=" 2)] (recur more (conj flags [f v]) unknown))
+      (value-flags t)                (recur (rest more) (conj flags [t (first more)]) unknown)
+      (switch-flags t)               (recur more (conj flags [t true]) unknown)
+      :else                          (recur more flags (conj unknown t)))))
+
+(defn- ^{:stratum 1} holds-part?
+  "True when an element of `argv` holds a `window`-length substring of one
+   of `secrets`."
+  [argv secrets]
+  (boolean (some (fn [^String s]
+                   (some (fn [i] (let [part (subs s i (+ i window))] (some #(str/includes? % part) argv)))
+                         (range (inc (- (count s) window)))))
+                 (filter #(>= (count %) window) (map str secrets)))))
+
+(defn- ^{:stratum 1} capsule-rules
+  "The rules the capsule's security gate finds in `parsed`'s image and host
+   mounts, with `program-dir` the only allowlisted host path. Every
+   finding counts, a review or a warning included."
+  [descriptor parsed program-dir]
+  (let [plan    {:image-digest (:image parsed)
+                 :mounts       (mapv (fn [v] {:host-path (first (str/split (str v) #":" 2))})
+                                     (values parsed #{"-v" "--volume"}))}
+        checked (plan-security/check-plan-security plan descriptor {:host-path-allowlist [program-dir]})]
+    (map :security/rule (if (response/anomaly-map? checked)
+                          (:security/findings checked)
+                          (concat (get-in checked [:output :security/review])
+                                  (get-in checked [:output :security/warnings]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-sidecar
+  "Ok when the sidecar's `run` `argv` passes §5.8.4's gate: its eight rules
+   and the capsule's security gate (`capsule-rules`). `expect` holds the
+   sidecar's :image id, its :networks, the :program-dir and its
+   :mount-path, the :secret-dir, and the :secrets (token and value). Else
+   :security-policy-violation naming each rule that failed, never a value
+   or token."
+  [descriptor argv {:keys [image networks program-dir mount-path secret-dir secrets]}]
+  (let [kind   (descriptor/kind descriptor)
+        parsed (parse-run-argv argv)
+        user   (first (values parsed #{"--user" "-u"}))
+        uid    (some->> user (re-matches #"(\d+)(?::\d+)?") second parse-long)
+        rules  (cond-> []
+                 (seq (:unknown parsed)) (conj :gateway-gate/unknown-flag)
+
+                 (or (seq (values parsed #{"--privileged" "--cap-add" "--device"}))
+                     (seq (remove #{"no-new-privileges"} (values parsed #{"--security-opt"}))))
+                 (conj :gateway-gate/privilege)
+
+                 (not (and (= ["ALL"] (values parsed #{"--cap-drop"}))
+                           (seq (values parsed #{"--read-only"}))
+                           (seq (values parsed #{"--security-opt"}))
+                           uid (pos? uid)))
+                 (conj :gateway-gate/hardening)
+
+                 (not (and (= [(str program-dir ":" mount-path ":ro")] (values parsed #{"-v" "--volume" "--mount"}))
+                           (= [(str secret-dir ":" (registry/flag kind :private-tmpfs-options))]
+                              (values parsed #{"--tmpfs"}))
+                           (present? argv (registry/flag kind :no-runtime-tmpfs))))
+                 (conj :gateway-gate/mounts)
+
+                 (not= networks (vec (values parsed #{"--network"})))
+                 (conj :gateway-gate/networks)
+
+                 (seq (values parsed #{"-p" "--publish" "-P" "--publish-all"}))
+                 (conj :gateway-gate/published-port)
+
+                 (not (and (= image (:image parsed))
+                           (re-matches #"sha256:[a-f0-9]{64}" (str image))
+                           (= ["never"] (values parsed #{"--pull"}))))
+                 (conj :gateway-gate/image)
+
+                 (or (seq (values parsed #{"-e" "--env" "--env-file" "--env-host"}))
+                     (not (present? argv (registry/flag kind :no-host-proxy-env))))
+                 (conj :gateway-gate/env)
+
+                 (holds-part? argv secrets)
+                 (conj :gateway-gate/secret-in-argv)
+
+                 :always (into (capsule-rules descriptor parsed program-dir)))]
+    (if (seq rules)
+      (result/err :security-policy-violation
+                  (messages/t :gateway/gate-refused {:rules (str/join ", " (map #(subs (str %) 1) rules))})
+                  {:security/rules rules})
+      (result/ok {}))))
