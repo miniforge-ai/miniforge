@@ -43,7 +43,8 @@
 
 (defn ^{:stratum 0} with-git-credentials
   "execute! opts: when they ask for :git-credentials?, `cred-env` (a delay
-   of the recorded remote's credential env) joins :env. Release's
+   of the recorded remote's credential env) joins :env; execute! has
+   returned a refused one first (`refused-credential`). Release's
    in-capsule fetch and push use this; since origin carries no credential,
    they are unauthenticated without it. The two GIT_CONFIG_* blocks are
    combined (`combine-git-env`), the caller's last, so a caller's own git
@@ -96,6 +97,17 @@
     cmd
     (replace {https-url clone-url} cmd)))
 
+(defn ^{:stratum 0} refused-credential
+  "The result/err `cred-env` (a delay of `remote-credential-env`) holds when
+   the call needs a credential (`needed?`) and its token was refused; else
+   nil. The delay is forced only when `needed?`. execute!, persist and
+   restore return it before any git command, so none runs without its
+   credential."
+  [needed? cred-env]
+  (when needed?
+    (let [env @cred-env]
+      (when (result/err? env) env))))
+
 (defn ^{:stratum 0} recorded-remote
   "The remote acquire records for persist and restore: `git-remote` of
    `env-config`, with the :clone-url bootstrap used."
@@ -106,10 +118,12 @@
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
-   delay that only ls-remote, push and fetch force, so add, status and
+   delay whose env only ls-remote, push and fetch get, so add, status and
    commit, which run hooks and fsmonitor the untrusted workspace defines,
-   never see the credential, and a call that reaches no remote (a persist
-   with :push? false) resolves no token. The credential env itself turns
+   never see the credential. Persist and restore force it before their
+   first command only when the call reaches a remote
+   (`refused-credential`), so a persist with :push? false resolves no
+   token. The credential env itself turns
    hooks and helpers off (`git-credential-config`). When the delay yields
    no HTTP credential, a network command addressed to the recorded
    `remote`'s :https-url goes to its :clone-url instead, the URL
@@ -126,15 +140,18 @@
 
 (defn ^{:stratum 1} remote-credential-env
   "Credential env (`capsule-credential-env`, ending at `until`) for the git
-   remote recorded when `environment-id` was bootstrapped, or {} when none
-   was recorded."
+   remote recorded when `environment-id` was bootstrapped, {} when none
+   was recorded, or `git-auth`'s result/err when it refuses the token."
   [descriptor git-remotes environment-id until]
   (if-let [remote (some-> git-remotes deref (get environment-id))]
     (let [auth (git-auth remote)]
-      ;; A refused token (`git-auth`) gives no credential here; the clone
-      ;; refused it first (`bootstrap-workspace!`).
-      (capsule-credential-env descriptor environment-id (:https-url remote)
-                              (when-not (result/err? auth) auth) until))
+      ;; The token is resolved again here, after the clone's check
+      ;; (`bootstrap-workspace!`), and this resolution can be refused too.
+      ;; The refusal is returned, and the caller fails the command with it
+      ;; (`refused-credential`).
+      (if (result/err? auth)
+        auth
+        (capsule-credential-env descriptor environment-id (:https-url remote) auth until)))
     {}))
 
 (defn ^{:stratum 1} bootstrap-workspace!
@@ -149,7 +166,8 @@
    capsule carries none, and no push URL is set. Clones every branch, so
    release can compare against a base other than the checked-out branch.
    The result carries the :clone-url it cloned, which persist and restore
-   fall back to when no credential resolves later (`workspace-exec-fn`).
+   fall back to when no token resolves later (`workspace-exec-fn`); a
+   token refused later fails them (`refused-credential`).
    A token `git-auth` refuses, one that is not a string, fails the
    bootstrap with its :git-token-invalid error before any command runs."
   [descriptor container-name workdir env-config]

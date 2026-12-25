@@ -864,24 +864,30 @@
             (is (not-any? (fn [[cmd _]] (some #{unexpected} cmd)) network) clone-url)
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
-(deftest ^{:stratum 0} test-a-refused-token-gives-later-remote-calls-no-credential
-  (testing "given a resolved token that is not a string → persist sends no
-            Authorization header on any call"
-    (let [calls (atom [])]
-      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
-                    oci-ctr/container-git-count  (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container
-                    (fn [_d _id cmd opts _started]
-                      (swap! calls conj [cmd opts])
-                      {:data {:exit-code 0
-                              :stdout (if (and (vector? cmd) (some #{"ls-remote"} cmd))
-                                        "sha\trefs/heads/task/x\n"
-                                        "sha")}})]
-        (proto/persist-workspace! (recorded-remote-executor) "c1" {:branch "task/x"})
-        (is (seq @calls))
-        (is (not-any? #(clojure.string/includes? (pr-str (:env (second %))) "Authorization") @calls))))))
+(def ^{:stratum 0} ^:private non-string-token 4242)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refused-token-call
+  "Runs CALL (a fn of the executor) on an executor with a recorded remote
+   whose token resolves to `non-string-token`. Returns the result and every
+   command the container was asked to run or inspect."
+  [call]
+  (let [calls (atom [])]
+    (with-redefs [oci-git/resolve-git-token (fn [_url _opts] non-string-token)
+                  oci-ctr/container-git-count (fn [_d id _until] (swap! calls conj [:inspect id]) 0)
+                  oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                              (swap! calls conj cmd)
+                                              (result/ok {:exit-code 0 :stdout ""}))]
+      [(call (recorded-remote-executor)) @calls])))
+
+(defn- ^{:stratum 1} refused-before-any-command?
+  "Whether RESULT is the :git-token-invalid refusal, without the token's
+   value, and CALLS is empty."
+  [[result calls]]
+  (and (= :git-token-invalid (get-in result [:error :code]))
+       (not (clojure.string/includes? (pr-str result) (str non-string-token)))
+       (empty? calls)))
 
 (defn- ^{:stratum 1} cancel-once-started
   "A `future-cancel` that cancels only once STARTED is delivered. The
@@ -1330,6 +1336,24 @@
         (is (= ["inspect" "--format" "{{range .Config.Env}}{{json .}}{{println}}{{end}}" "c1"] @args))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-a-credentialed-command-before-it-runs
+  (testing "given a later resolution that refuses the token → execute! with
+            :git-credentials? returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/execute! % "c1" ["git" "push"] {:git-credentials? true}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-persist-before-any-git-command
+  (testing "given a later resolution that refuses the token → a pushing
+            persist returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/persist-workspace! % "c1" {:branch "task/x"}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-restore-before-any-git-command
+  (testing "given a later resolution that refuses the token → restore
+            returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
 
 (deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
   (testing "the inner future is cancelled when the deadline fires"
