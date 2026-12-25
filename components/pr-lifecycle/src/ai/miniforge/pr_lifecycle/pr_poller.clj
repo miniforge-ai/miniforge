@@ -153,16 +153,16 @@
          vec)))
 
 (defn- ^{:stratum 0} parse-pr-view-json
-  "Parse a single `gh pr view` JSON string.
+  "Parse a single `gh pr view` JSON string into a DAG result.
 
-   Returns {:ok? true :pr <map>} on success or {:ok? false :error <msg>} on
-   parse failure. Keeps the try-block isolated so the loop's recur stays
-   outside any try — Clojure does not allow recur across try."
+   Returns dag/ok with the parsed PR map, or dag/err on parse failure.
+   Isolated from the poll-prs loop so the loop's recur stays outside any
+   try — Clojure does not allow recur across try."
   [raw]
   (try
-    {:ok? true :pr (json/parse-string raw true)}
+    (dag/ok {:pr (json/parse-string raw true)})
     (catch Exception e
-      {:ok? false :error (.getMessage e)})))
+      (dag/err :json-parse-error (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -346,21 +346,22 @@
            open-prs  []]
       (if-not remaining
         (dag/ok {:prs open-prs})
-        (let [pr-number (first remaining)
-              result    (run-gh ["gh" "pr" "view" (str pr-number)
-                                 "--json" pr-view-json-fields]
-                                worktree-path)]
+        (let [pr-number    (first remaining)
+              result       (run-gh ["gh" "pr" "view" (str pr-number)
+                                    "--json" pr-view-json-fields]
+                                   worktree-path)]
           (if-not (dag/ok? result)
             result
-            ;; parse-pr-view-json keeps the try outside this loop's recur —
+            ;; parse-pr-view-json isolates the try so recur stays outside it —
             ;; Clojure disallows recur across try.
-            (let [{:keys [ok? pr error]} (parse-pr-view-json (:output (:data result)))]
-              (if-not ok?
-                (dag/err :json-parse-error error)
+            (let [parse-result (parse-pr-view-json (:output (:data result)))]
+              (if-not (dag/ok? parse-result)
+                parse-result
                 (recur (next remaining)
-                       (if (= "OPEN" (:state pr))
-                         (conj open-prs (normalize-pr pr))
-                         open-prs))))))))))
+                       (let [pr (:pr (:data parse-result))]
+                         (if (= "OPEN" (:state pr))
+                           (conj open-prs (normalize-pr pr))
+                           open-prs)))))))))))
 
 (defn- ^{:stratum 2} parse-gh-comments
   "Parse JSON output from gh api into normalized comment maps."
