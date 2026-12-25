@@ -10,14 +10,23 @@
 
 1. A run that names no branch started from a fixed "main"
    (`runner-preparation/acquire-environment`). It now starts from the
-   repository's default branch (`default-branch/resolve-default`): the
-   branch `refs/remotes/origin/HEAD` names, else the branch checked out,
-   or `HEAD` for a detached checkout. The run's opts record the source
-   as `:branch-source` (`:named`, `:origin-head` or `:current-branch`).
-   A governed run clones the remote, so its default is the remote's
-   branch name. A local run cuts its worktree from a ref in the host
-   repository, so when the host has no local branch of that name, its
-   default is the remote-tracking ref, such as `origin/develop`.
+   repository's default branch, and the run's opts record the source as
+   `:branch-source`.
+   1. A local run cuts its worktree from a ref in the host repository,
+      so its default is read there (`default-branch/resolve-default`):
+      the branch `refs/remotes/origin/HEAD` names (`:origin-head`), else
+      the branch checked out, or `HEAD` for a detached checkout
+      (`:current-branch`). When the host has no local branch of
+      origin's default, it is the remote-tracking ref, such as
+      `origin/develop`.
+   2. A governed run acquires with no branch, so its capsule clones the
+      remote's own default, and the run takes the branch the clone
+      reports as its `:base-branch` (`:remote-default`). The host's
+      `origin/HEAD` is a copy set at clone time that can be stale or
+      missing, and the run's repo-url need not be the host's origin. A
+      capsule that cloned nothing, with no repo-url, reports no branch;
+      the run then takes the host's default, as `resolve-default` reads
+      it.
 2. A worktree its executor made other than at its base, recorded as
    `:fallback` in its metadata, is reported once the run has its
    environment: a warning on the environment log and a
@@ -111,20 +120,34 @@ Found with `git grep '"main"'` over `components/*/src` and
 | File | Change |
 |------|--------|
 | `default_branch.clj` (new) | `resolve-default`: `origin/HEAD`'s branch, else the current branch, with its source; nil outside a repository. |
-| `runner_preparation.clj` | `acquire-environment` resolves the branch when none is named, and returns `:branch-source` in the opts. |
+| `runner_preparation.clj` | `acquire-environment`, when no branch is named: a local run resolves the host's default; a governed run acquires with none and takes the capsule's `:base-branch`. It returns `:branch-source` in the opts. |
 | `runner_environment.clj` | The env-config carries `:execution-mode`. `warn-acquired-egress!` becomes `warn-acquired!`: egress for governed runs, as before, and a fallback for either mode, releasing the environment if a warning throws. |
 | `governed_environment.clj` | `attach-capsule` copies the host worktree's `:fallback` to the capsule record as `:worktree-fallback`. |
 | `environment_notifications.clj` | `warn-workspace-fallback!`. |
 | `boundary/environment.clj` | `publish-workspace-fallback!`, which keeps fatal causes as `publish-open-egress!` does. |
 | `messages/en-US.edn` | `:env/workspace-fallback`. |
 | `runner_test.clj` | `run-pipeline-threads-acquired-default-branch-test` stubs the default and expects it, with its source, in place of "main". |
-| `runner_preparation_test.clj` | Two tests of the branch choice. |
+| `runner_preparation_test.clj` | Three tests of the branch choice, one of them for a governed run. |
 | `default_branch_test.clj`, `workspace_fallback_notice_test.clj` (new) | Component tests, git and the executor stubbed. |
 | `projects/miniforge/test/.../default_branch_integration_test.clj` (new) | The default read from real git repositories. |
 
 The default is read with at most two local git reads (`symbolic-ref`,
 then `rev-parse`) through `boundary/git`, with no time bound, as
 `boundary/head-sha` reads a worktree's HEAD.
+
+A governed run's host placeholder worktree is now acquired with no
+branch too, so the worktree executor's own "main" default applies to
+it, as it did on main, where "main" was passed. The capsule does not use
+the placeholder's content. On a host with no "main", the dag-executor
+PR's governed fallback makes it at a detached HEAD and records that, so
+the run reports a `:workspace/fallback` warning for the placeholder.
+
+A local run on a detached host with no `origin/HEAD` starts from
+`HEAD`. With the dag-executor PR, `create-empty-worktree` resolves
+`HEAD` with `git rev-parse`, so the worktree is cut at the detached
+commit, the commit the host has checked out, with `:base-source
+:local` and that commit as `:base-sha`. Nothing falls back. Without it,
+main's `rev-parse` resolves it the same way.
 
 ### Why a local run's default can be `origin/develop`
 
@@ -153,9 +176,12 @@ Run with a temporary `MINIFORGE_HOME`:
    a detached checkout; nil outside a repository or when git prints
    nothing.
 2. `runner-preparation-test`: a branch named in the opts or the input is
-   used and nothing is resolved; with none, the default of the given
-   repository, or of `.`, for the run's mode, is used and its source
-   recorded; with no default, no branch is passed.
+   used and nothing is resolved, in either mode. With none, a local run
+   uses the default of the given repository, or of `.`, and records its
+   source; with no default, no branch is passed. A governed run with
+   none acquires with no branch, reads no host default, and records the
+   capsule's `:base-branch` with `:remote-default`; a capsule that
+   reports none gives the host's default.
 3. `workspace-fallback-notice-test` (new): a governed run reports its
    host worktree's fallback, naming the worktree, in a warning with the
    catalog's text and an event with the run id and the record; a local
@@ -174,8 +200,10 @@ Run with a temporary `MINIFORGE_HOME`:
    giving the remote's name to a local run with no local branch; an
    unnamed run's base back to "main"; the branch's source not recorded;
    `attach-capsule` not copying the fallback; the fallback not
-   reported; and the `:workspace/fallback` event not published. Each
-   must fail a test above.
+   reported; and the `:workspace/fallback` event not published. Two
+   source mutants of `acquire-environment`: a governed run reading the
+   host's default, and the capsule's `:base-branch` ignored. Each must
+   fail a test above.
 7. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -191,11 +219,23 @@ the fixture fixed, the four namespaces of items 1 to 4 ran 20 tests and
 367 ms, 174 ms and 42 ms; the other new tests 6 ms or less. All seven
 mutants were caught (8, 2, 15, 4, 5, 8 and 6 failed assertions).
 
+After the governed change: the namespaces of items 1 to 4,
+`runner-test` and the three governed-environment test namespaces ran 58
+tests and 174 assertions, 0 failures and 0 errors. The new
+`runner-preparation-test` case takes under 1 ms. The seven mutants were
+caught again (8, 2, 15, 7, 5, 8 and 6), and the two source mutants
+failed 2 and 1 assertions.
+
 ## Deployment Plan
 
-Merge after `feat/workspace-fallback-event`. It can merge before or
-after the dag-executor PR: until that lands, no worktree records a
-fallback, so nothing is reported, and the default branch applies alone.
+Merge after `feat/workspace-fallback-event` and after
+`fix/capsule-clone-remote-default`, which merges first rather than
+under this PR. Until the clone PR lands, main's bootstrap clones "main"
+for a run that names no branch and reports "main" as its
+`:base-branch`, so a governed run here would start from "main", as it
+does on main today. This PR can merge before or after the dag-executor
+PR: until that lands, no worktree records a fallback, so nothing is
+reported, and the default branch applies alone.
 
 ## Related Issues/PRs
 
@@ -204,6 +244,13 @@ fallback, so nothing is reported, and the default branch applies alone.
    runs closed.
 3. PR #3352 (`fix/worktree-provision-deadline`): the provisioning code
    the dag-executor PR changes.
+4. `fix/capsule-clone-remote-default`: the capsule clones the remote's
+   default when no branch is named and reports it as `:base-branch`,
+   which a governed run here starts from.
+5. PR #3328 (`fix/governed-pipeline-timeout`): rewrites the same
+   `acquire-environment` body, calling acquisition through
+   `outcome/call-before-deadline` and guarding `require-start!` by the
+   timeout. Whichever merges second resolves the conflict.
 
 ## Checklist
 

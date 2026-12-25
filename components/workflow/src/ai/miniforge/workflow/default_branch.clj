@@ -45,10 +45,10 @@
    source.
 
    {:branch b :source :origin-head}: the branch `refs/remotes/origin/HEAD`
-   names. A governed run clones the remote, so b is the remote's branch
-   name. A local run cuts its worktree from a ref in REPO, so b is the
+   names. A local run cuts its worktree from a ref in REPO, so b is the
    local branch of that name, or the remote-tracking ref, such as
-   \"origin/develop\", when REPO has no such branch.
+   \"origin/develop\", when REPO has no such branch. For a governed run,
+   asked only when its capsule cloned nothing, b is the branch name.
 
    Else {:branch b :source :current-branch}: the branch checked out, or
    \"HEAD\" for a detached checkout, as git names one. nil when REPO is

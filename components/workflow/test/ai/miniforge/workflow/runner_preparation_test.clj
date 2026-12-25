@@ -54,12 +54,15 @@
 (defn- ^{:stratum 0} acquired-from
   "The branch preparation acquires from for INPUT and OPTS, the opts'
    :branch and :branch-source after it, and the repositories whose default
-   was asked for, with that default stubbed as DEFAULT."
-  [input opts default]
+   was asked for, with that default stubbed as DEFAULT and the acquired
+   environment's metadata as METADATA."
+  [input opts default metadata]
   (let [asked (atom []) seen (atom nil)]
     (with-redefs [default-branch/resolve-default (fn [repo mode] (swap! asked conj [repo mode]) default)
                   environment/acquire-execution-environment!
-                  (fn [_ config] (reset! seen config) {:executor :fixture :environment-id "env"})]
+                  (fn [_ config]
+                    (reset! seen config)
+                    {:executor :fixture :environment-id "env" :environment-metadata metadata})]
       (let [[_ opts'] (preparation/acquire-environment {:workflow/id :test} input opts)]
         {:acquired-from (:branch @seen) :opts (select-keys opts' [:branch :branch-source])
          :asked @asked}))))
@@ -95,22 +98,36 @@
 
 (deftest ^{:stratum 1} a-named-branch-is-the-run-s-base-test
   (is (= {:acquired-from "release" :opts {:branch "release" :branch-source :named} :asked []}
-         (acquired-from {} {:branch "release"} {:branch "develop" :source :origin-head})))
+         (acquired-from {} {:branch "release"} {:branch "develop" :source :origin-head} nil)))
   (is (= {:acquired-from "release" :opts {:branch "release" :branch-source :named} :asked []}
-         (acquired-from {:branch "release"} {} {:branch "develop" :source :origin-head}))
-      "the input's branch, when the opts name none"))
+         (acquired-from {:branch "release"} {} {:branch "develop" :source :origin-head} nil))
+      "the input's branch, when the opts name none")
+  (is (= {:acquired-from "release" :opts {:branch "release" :branch-source :named} :asked []}
+         (acquired-from {} {:branch "release" :execution-mode :governed} nil {:base-branch "release"}))
+      "a governed run's too"))
 
 (deftest ^{:stratum 1} with-no-branch-named-the-run-starts-from-the-repository-s-default-test
   (is (= {:acquired-from "develop" :opts {:branch "develop" :branch-source :origin-head}
           :asked [["/repo" :local]]}
          (acquired-from {} {:repo-path "/repo" :execution-mode :local}
-                        {:branch "develop" :source :origin-head})))
-  (is (= [["." :governed]] (:asked (acquired-from {} {:execution-mode :governed}
-                                                  {:branch "trunk" :source :current-branch})))
-      "the repository is the working directory when none is given, asked for the run's mode")
-  (is (= {:acquired-from nil :opts {:branch nil :branch-source nil} :asked [["/repo" nil]]}
-         (acquired-from {} {:repo-path "/repo"} nil))
+                        {:branch "develop" :source :origin-head} nil)))
+  (is (= [["." :local]] (:asked (acquired-from {} {} {:branch "trunk" :source :current-branch} nil)))
+      "the repository is the working directory when none is given")
+  (is (= {:acquired-from nil :opts {:branch nil :branch-source nil} :asked [["/repo" :local]]}
+         (acquired-from {} {:repo-path "/repo"} nil nil))
       "no default: no branch is passed, and the executor's own default applies"))
+
+(deftest ^{:stratum 1} a-governed-run-with-no-branch-starts-from-the-remote-s-default-test
+  (is (= {:acquired-from nil :opts {:branch "develop" :branch-source :remote-default} :asked []}
+         (acquired-from {} {:repo-path "/repo" :execution-mode :governed}
+                        {:branch "trunk" :source :origin-head} {:base-branch "develop"}))
+      "no branch is passed, so the capsule clones the remote's default, and
+       the run takes the branch the clone reports, not the host's refs")
+  (is (= {:acquired-from nil :opts {:branch "trunk" :branch-source :origin-head}
+          :asked [["/repo" :governed]]}
+         (acquired-from {} {:repo-path "/repo" :execution-mode :governed}
+                        {:branch "trunk" :source :origin-head} {}))
+      "a capsule that cloned nothing reports no branch: the host's default"))
 
 (deftest ^{:stratum 1} a-governed-run-context-carries-a-governed-client
   (let [calls (atom 0)
