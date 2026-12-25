@@ -949,6 +949,7 @@
   (testing "during the base's rev-parse: no add starts and nothing is removed"
     (let [[r calls] (expiring-at #{["rev-parse" "main"]} {["rev-parse" "main"] 124})]
       (is (deadline-error? r))
+      (is (nil? (get-in r [:error :data :cause])) "no add failed, so there is no cause")
       (is (= [["rev-parse" "main"]] calls))))
   (testing "during the retry after a failed add: what the retry left is
             removed, and no detached add starts"
@@ -956,6 +957,9 @@
           [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 2 (swap! adds inc))))
                                  {["worktree" "add"] 128})]
       (is (deadline-error? r))
+      (is (= {:code :worktree-create-failed :message "git error"}
+             (select-keys (get-in r [:error :data :cause]) [:code :message]))
+          "the failed add is the timeout's cause")
       (is (= (concat [["rev-parse" "main"] ["worktree" "add"]] removal [["worktree" "add"]] removal)
              calls))))
   (testing "during the detached add: what it left is removed"
@@ -980,6 +984,30 @@
     (let [[r _] (expiring-at #{["submodule" "update"]} {["submodule" "update"] 124})]
       (is (deadline-error? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
+
+(deftest ^{:stratum 1} an-interrupted-add-is-removed-and-thrown-without-another-add-test
+  (let [calls (atom [])
+        record (fn [& args]
+                 (let [sub (if (= "rm" (first args)) ["rm"] (vec (take 2 (git-mock/subcommand args))))]
+                   (swap! calls conj [sub (.isInterrupted (Thread/currentThread))])
+                   (if (= ["worktree" "add"] sub)
+                     (do (.interrupt (Thread/currentThread))
+                         {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+                     {:exit 0 :out "" :err ""})))]
+    (with-redefs [worktree/run-git record
+                  worktree/run-shell record
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (let [observed (try+
+                       (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                           (+ (System/currentTimeMillis) 60000))
+                       (catch Object _ (cancellation-state &throw-context))
+                       (finally (Thread/interrupted)))]
+        (is (instance? InterruptedException (:failure observed)))
+        (is (true? (:interrupted? observed)) "the flag is set when it is thrown")
+        (is (= 1 (count (filter #(= ["worktree" "add"] (first %)) @calls))) "no second add starts")
+        (is (= (map vector removal (repeat false)) (take-last 4 @calls))
+            "what the add left is removed with the flag clear")))))
 
 (deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
   (let [cleanup (atom nil)]
