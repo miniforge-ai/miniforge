@@ -1,0 +1,14 @@
+;; Largest PR diff, in bytes, that `mf pr respond` puts into one comment-fix
+;; spec (`responder-fix/gather-context`). A longer diff is cut at a line end
+;; and ends with a line naming the bytes kept and the diff's total.
+;;
+;; Sized for a 128,000-token context window, the smallest among the GPT-5
+;; and Claude models in llm/model-catalog.edn (gpt-5.2 and the gpt-5.x
+;; codex models; the Claude models have 200,000 or more). The planner keeps
+;; 50,000 tokens of a window for the agent CLI's own prompt and inlines at
+;; most half of the rest (prompts/planner.edn, N12 §5): 39,000 tokens here.
+;; 65,536 bytes is at most 16,384 tokens by the llm component's
+;; 4-characters-per-token estimate, which leaves 22,616 of those tokens for
+;; the comments, the files the spec inlines and the implementer's system
+;; prompt.
+{:pr-lifecycle/fix-spec-max-diff-bytes 65536}
