@@ -95,16 +95,18 @@
     (loop [ends []]
       (if (.find m) (recur (conj ends (.end m))) ends))))
 
-(defn ^{:stratum 0} content-start
-  "The index of the first character at or after `from` in `s` that is not
-   a CR or LF. Line ends that open an event are empty lines, which an SSE
-   parser dispatches as nothing, or the LF completing a CRLF whose CR was
-   already sent; neither is part of the next event."
-  [^String s from]
-  (loop [i from]
-    (if (and (< i (count s)) (#{\return \newline} (.charAt s i)))
-      (recur (inc i))
-      i)))
+(defn ^{:stratum 0} event-size
+  "The characters of `s` from `from` to `to` that are not CR or LF: the
+   size of the event they hold, which `max-event` bounds (N11-delta-2
+   §5.8.7 item 4). `s` holds one byte per character, so this counts bytes.
+   Without its line ends, an event's size does not depend on the line
+   terminator the upstream uses or on where it split its reads."
+  [^String s from to]
+  (loop [i from n 0]
+    (if (< i to)
+      (let [c (.charAt s i)]
+        (recur (inc i) (if (or (= c \return) (= c \newline)) n (inc n))))
+      n)))
 
 (defn ^{:stratum 0} bodyless
   "The response to send for a `bodyless-statuses` `resp`: its status and
@@ -147,8 +149,8 @@
    an unterminated event is not a whole stream. Events are measured in
    order, so the whole events before an oversized one are sent first. An
    interrupted stream drops its partial or oversized event and ends with
-   `interrupted-event`. Line ends that open an event (`content-start`) are
-   sent with it but not counted against `max-event`. Returns
+   `interrupted-event`. An event's size is `event-size`, its bytes without
+   line ends, so one event has one outcome however it was split. Returns
    `:client-closed` when the capsule stops reading, from the response head
    on."
   [{:keys [redactor interrupted-event max-event]} send! {:keys [status headers ^InputStream body]}]
@@ -164,10 +166,10 @@
               (do (send! interrupted-event true) :upstream-interrupted))
             (let [text  (str pending (redact/bytes->latin1 (Arrays/copyOf buf (int n))))
                   ends  (event-ends text)
-                  whole (take-while (fn [[start end]] (<= (- end (min end (content-start text start))) max-event))
+                  whole (take-while (fn [[start end]] (<= (event-size text start end) max-event))
                                     (map vector (cons 0 ends) ends))
                   end   (if (seq whole) (second (last whole)) 0)
-                  over? (or (< (count whole) (count ends)) (> (- (count text) (content-start text end)) max-event))]
+                  over? (or (< (count whole) (count ends)) (> (event-size text end (count text)) max-event))]
               (cond
                 (and (pos? end) (not (send-text! (subs text 0 end) false)))
                 :client-closed
