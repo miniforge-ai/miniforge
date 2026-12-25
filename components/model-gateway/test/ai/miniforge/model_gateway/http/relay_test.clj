@@ -1,0 +1,218 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.model-gateway.http.relay-test
+  (:require
+   [ai.miniforge.model-gateway.http.relay :as relay]
+   [ai.miniforge.model-gateway.redact :as redact]
+   [ai.miniforge.model-gateway.request-test :as fixture]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.io ByteArrayOutputStream IOException InputStream)
+   (java.util.zip GZIPOutputStream)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} value "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0notarealkey0")
+
+(def ^{:stratum 0} interrupted (.getBytes "\n\nevent: error\ndata: {\"type\":\"error\"}\n\n" "UTF-8"))
+
+(defn- ^{:stratum 0} chunks-stream
+  "A body that yields `chunks` (strings) one read at a time, then ends, or
+   throws as a cut connection does when `cut?`."
+  [chunks cut?]
+  (let [left (atom (map #(.getBytes ^String % "ISO-8859-1") chunks))]
+    (proxy [InputStream] []
+      (read
+        ([] (throw (UnsupportedOperationException.)))
+        ([^bytes buf] (if-let [c (first @left)]
+                        (do (swap! left rest)
+                            (System/arraycopy c 0 buf 0 (alength ^bytes c))
+                            (alength ^bytes c))
+                        (if cut? (throw (IOException. "closed")) -1)))
+        ([^bytes buf off len] (.read ^InputStream this buf)))
+      (close [] nil))))
+
+(defn- ^{:stratum 0} relay
+  "Relays a POST through the context `c`; returns `[outcome sends]`."
+  [c]
+  (let [sends (atom [])
+        out   (relay/relay! c
+                            (fn [data close?] (swap! sends conj [data close?]) true)
+                            {:request-method :post :uri "/v1/messages" :headers fixture/bearer})]
+    [out @sends]))
+
+(defn- ^{:stratum 0} text [data] (if (bytes? data) (String. ^bytes data "ISO-8859-1") data))
+
+(def ^{:stratum 0} sse {"content-type" ["text/event-stream"]})
+
+(defn- ^{:stratum 0} events
+  "The events of server-sent events text `s`, as the text between blank
+   lines, empty ones left out."
+  [s]
+  (remove str/blank? (str/split s #"\r\n\r\n|\n\n|\r\r")))
+
+(defn- ^{:stratum 0} split-points
+  "Split positions in `whole` for a form of length `n` at offset `off`: each
+   of the form's first and last four bytes, and every seventh between."
+  [whole off n]
+  (distinct (concat (range 1 (+ off 5))
+                    (range off (+ off n) 7)
+                    (range (+ off n -4) (count whole)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} streamed-text
+  "Relays an event stream of `chunks`, cut after them when `cut?`, through
+   the context `make-ctx` builds for the response. Returns the outcome, the
+   body text the capsule receives, and the last send."
+  [make-ctx chunks cut?]
+  (let [[out sends] (relay (make-ctx {:status 200 :headers sse :body (chunks-stream chunks cut?)}))]
+    [out (str/join (map (comp text first) (rest sends))) (last sends)]))
+
+(defn- ^{:stratum 1} ctx
+  "A relay context whose transport answers with `resp`."
+  [resp]
+  {:declaration       fixture/declaration
+   :upstream          "https://upstream.invalid"
+   :value             value
+   :max-body          4096
+   :max-event         1024
+   :redactor          (redact/redactor value fixture/token)
+   :interrupted-event interrupted
+   :transport         (if (fn? resp) resp (constantly resp))})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-complete-event-stream-passes-byte-for-byte-apart-from-redaction
+  (let [events      ["event: a\ndata: {\"x\":1}\n\n" (str "data: " (subs value 0 20))
+                     (str (subs value 20) "\n\n") "data: \u00e9\u00ff\n\n"]
+        [out sends] (relay (ctx {:status 200 :headers sse :body (chunks-stream events false)}))]
+    (is (= {:status 200 :reason nil} out))
+    (is (= {:status 200 :headers {"content-type" ["text/event-stream"]}} (ffirst sends)))
+    (is (= (redact/redact (redact/redactor value fixture/token) (str/join events))
+           (str/join (map (comp text first) (rest sends)))))
+    (is (= [true] (map second (filter second sends))))))
+
+(deftest ^{:stratum 2} test-a-cut-stream-is-whole-events-ending-with-the-interrupted-event
+  (let [[out body [last-data close?]] (streamed-text ctx ["data: one\n\nda" "ta: tw"] true)]
+    (is (= :upstream-interrupted (:reason out)))
+    (is (= [interrupted true] [last-data close?]))
+    (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body)))))
+
+(deftest ^{:stratum 2} test-an-event-past-the-bound-ends-the-stream
+  (let [[out body] (streamed-text ctx ["data: one\n\n" (str "data: " (apply str (repeat 2000 "x")))] false)]
+    (is (= :upstream-interrupted (:reason out)))
+    (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body)))))
+
+(deftest ^{:stratum 2} test-a-clean-end-inside-an-event-is-an-interruption
+  (let [[out body [last-data close?]] (streamed-text ctx ["data: one\n\n" "data: tw"] false)]
+    (is (= :upstream-interrupted (:reason out)))
+    (is (= [interrupted true] [last-data close?]))
+    (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body))))
+  (testing "a trailing line end after the last event is no event"
+    (let [[out body] (streamed-text ctx ["data: one\n\n\n"] false)]
+      (is (nil? (:reason out)))
+      (is (= "data: one\n\n\n" body)))))
+
+(deftest ^{:stratum 2} test-each-line-ending-ends-an-event
+  (doseq [chunks [["data: a\r\n\r\n" "data: b\r\n\r\n"]
+                  ["data: a\r\r" "data: b\r\r"]
+                  ["data: a\r\n\r" "\ndata: b\n\n"]]]
+    (let [[out body] (streamed-text ctx chunks false)]
+      (is (nil? (:reason out)) (pr-str chunks))
+      (is (= (str/join chunks) body) (pr-str chunks)))))
+
+(deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
+  (let [r (redact/redactor value fixture/token)]
+    (doseq [v (remove nil? (redact/forms (.getBytes ^String value "UTF-8")))
+            :let [whole (str "data: x" v "y\n\n")]
+            i (split-points whole 7 (count v))]
+      (let [[_ body] (streamed-text ctx [(subs whole 0 i) (subs whole i)] false)]
+        (is (= (redact/redact r whole) body) (str "split at " i))
+        (is (not (str/includes? body v)))))))
+
+(deftest ^{:stratum 2} test-an-event-reaches-the-client-before-the-next-is-read
+  (let [sends    (atom [])
+        seen     (atom nil)
+        left     (atom ["data: one\n\n" "data: two\n\n"])
+        body     (proxy [InputStream] []
+                   (read
+                     ([] (throw (UnsupportedOperationException.)))
+                     ([^bytes buf]
+                      (when (= 1 (count @left)) (reset! seen (mapv (comp text first) @sends)))
+                      (if-let [c (first @left)]
+                        (let [b (.getBytes ^String c "ISO-8859-1")]
+                          (swap! left rest)
+                          (System/arraycopy b 0 buf 0 (alength b))
+                          (alength b))
+                        -1))
+                     ([^bytes buf _off _len] (.read ^InputStream this buf)))
+                   (close [] nil))]
+    (relay/relay! (ctx {:status 200 :headers sse :body body})
+                  (fn [data close?] (swap! sends conj [data close?]) true)
+                  {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
+    (is (= "data: one\n\n" (last @seen)))))
+
+(deftest ^{:stratum 2} test-a-buffered-body-cut-short-gets-502-and-none-of-the-body
+  (doseq [framing [{"content-length" ["100"]} {"transfer-encoding" ["chunked"]}]]
+    (let [[out sends] (relay (ctx {:status 200 :headers (assoc framing "content-type" ["application/json"])
+                              :body (chunks-stream ["{\"partial\":" "true"] true)}))]
+      (is (= {:status 502 :reason :upstream-interrupted} out))
+      (is (= 1 (count sends)))
+      (is (not (str/includes? (str (:body (ffirst sends))) "partial"))))))
+
+(deftest ^{:stratum 2} test-buffered-bodies-are-sent-whole-or-refused
+  (testing "an error body arrives whole, redacted, with no framing headers"
+    (let [[out [[r close?]]] (relay (ctx {:status 401 :headers {"content-length" ["40"]}
+                                     :body (chunks-stream [(str "{\"bad\":\"" value "\"}")] false)}))]
+      (is (= {:status 401 :reason nil} out))
+      (is (= [401 {} (str "{\"bad\":\"" fixture/token "\"}") true]
+             [(:status r) (:headers r) (text (:body r)) close?]))))
+  (testing "a body over the limit"
+    (is (= :response-too-large
+           (:reason (first (relay (ctx {:status 200 :headers {}
+                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)})))))))
+  (testing "gzip is decoded; a corrupt gzip body is refused"
+    (let [gz (let [b (ByteArrayOutputStream.)]
+               (with-open [z (GZIPOutputStream. b)] (.write z (.getBytes "{\"ok\":true}")))
+               (String. (.toByteArray b) "ISO-8859-1"))]
+      (is (= "{\"ok\":true}"
+             (text (:body (ffirst (second (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
+                                                  :body (chunks-stream [gz] false)}))))))))
+      (is (= :response-undecodable
+             (:reason (first (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
+                                     :body (chunks-stream ["not gzip"] false)})))))))))
+
+(deftest ^{:stratum 2} test-upstream-failures-get-the-gateways-own-502
+  (is (= {:status 502 :reason :upstream-unavailable}
+         (first (relay (ctx (fn [_] (throw (IOException. "upstream text that must not be quoted"))))))))
+  (let [[out [[r]]] (relay (ctx {:status 206 :headers {} :body (chunks-stream [] false)}))]
+    (is (= {:status 502 :reason :response-partial} out))
+    (is (= "response-partial" (get-in r [:headers "x-miniforge-egress-refused"])))))
+
+(deftest ^{:stratum 2} test-the-upstream-request-carries-the-capsules-path-query-and-body
+  (let [seen (atom nil)]
+    (relay/relay! (ctx (fn [r] (reset! seen r) {:status 204 :headers {} :body (chunks-stream [] false)}))
+                  (constantly true)
+                  {:request-method :post :uri "/v1/messages" :query-string "beta=true"
+                   :headers fixture/bearer
+                   :body (java.io.ByteArrayInputStream. (.getBytes "{}"))})
+    (is (= {:method "POST" :url "https://upstream.invalid/v1/messages?beta=true"
+            :headers {"x-api-key" value} :body "{}"}
+           (update @seen :body #(String. ^bytes %))))))
