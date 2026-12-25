@@ -14,7 +14,7 @@ from a registry. Now the first time a process acquires a capsule from a task ima
 bundled Dockerfile, even when an image is present under the name. The capsule runs by the id that build made, with
 `--pull=never`, and the security gate checks that same id.
 
-This PR is stacked on #3326 and merges after it.
+This PR was stacked on #3326, which merged as 19c1089aa. Its base is now main.
 
 ## Motivation
 
@@ -108,8 +108,12 @@ No configuration change. Operators should know of these behavior changes:
 
 ## Related Issues/PRs
 
-1. #3326, the base of this PR: task images are never pulled, and the run passes `--pull=never`.
+1. #3326, merged as 19c1089aa: task images are never pulled, and the run passes `--pull=never`. This PR was stacked
+   on it. Main was merged in afterwards, and this PR's own diff did not change.
 2. #3315 adds N11-delta-2, whose §8.3 provenance rule and TO 42 this applies to task images.
+3. #3332 changes the same acquire site in `oci_cli.clj`: it resolves the image digest before the capsule's clock
+   starts, and passes `(constantly digest)` to the gate. Whichever of the two merges second merges main and keeps
+   both: build, take the built id, then read the clock.
 
 ## Checklist
 
