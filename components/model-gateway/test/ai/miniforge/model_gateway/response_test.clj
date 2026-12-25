@@ -36,7 +36,11 @@
     (is (= {:mode :buffer :decoding :gzip}
            (response/plan 200 (assoc sse "Content-Encoding" ["gzip"]))))
     (is (= {:mode :buffer :decoding :identity}
-           (response/plan 400 {"content-type" ["application/json"]})))))
+           (response/plan 400 {"content-type" ["application/json"]})))
+    (is (= {:mode :stream} (response/plan 200 {"Content-Type" ["Text/Event-Stream ;charset=utf-8"]})))
+    (is (= {:mode :buffer :decoding :identity}
+           (response/plan 200 {"content-type" ["text/event-stream+json"]}))
+        "a media type that only starts with text/event-stream is buffered")))
 
 (deftest ^{:stratum 0} test-plan-refuses-what-redaction-cannot-read
   (is (= {:refusal :response-partial} (response/plan 206 {})))
@@ -44,7 +48,11 @@
   (doseq [coding ["br" "gzip, br" "compress"]]
     (is (= {:refusal :response-undecodable}
            (response/plan 200 {"content-encoding" [coding]}))
-        coding)))
+        coding))
+  (testing "a repeated Content-Encoding is a list of codings"
+    (doseq [codings [["gzip" "gzip"] ["identity" "gzip"] ["gzip" "br"]]]
+      (is (= {:refusal :response-undecodable} (response/plan 200 {"content-encoding" codings}))
+          (pr-str codings)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,7 +67,8 @@
            "Set-Cookie"            ["__fake=1"]
            "Content-Digest"        ["sha-256=:FAKE=:"]
            "Transfer-Encoding"     ["chunked"]
-           "Connection"            ["x-hop"]
+           "Connection"            ["x-hop" "x-later"]
+           "X-Later"               ["2"]
            "X-Hop"                 ["1"]
            (str "X-Echo-" value)   [(str "key=" value)]}))))
 

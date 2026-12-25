@@ -41,14 +41,17 @@ only Clojure and the JDK.
       §5.4's headers and every auth header, then adds the credential header. `route-label` names a request's
       route for evidence: the matched declared route, or `unmatched-route` / `unmatched-method`, never the
       client's own method or path (§5.8.10).
-   3. `response`: `plan` streams only an uncoded `text/event-stream` response and buffers every other one, because
-      http-kit cannot abort a body once its headers are out. It refuses `206`, `101` and a coding other than gzip or
-      deflate. `relayed-headers` removes framing, coding, cookie and digest headers and redacts the rest: names with
-      `redact-name`, values with `redact`.
+   3. `response`: `plan` streams only an uncoded response whose media type is exactly `text/event-stream` and
+      buffers every other one, because http-kit cannot abort a body once its headers are out. It refuses `206`,
+      `101` and a coding other than gzip or deflate, a list of codings included. A repeated field is read whole, so
+      `Content-Encoding` twice is a list and a second `Connection` value's names are dropped. `relayed-headers`
+      removes framing, coding, cookie and digest headers and redacts the rest: names with `redact-name`, values
+      with `redact`.
    4. `interface/program-files`: the classpath files of the gateway program. A test checks that each is on the
       classpath and requires only the others or namespaces babashka bundles. The OCI executor copies these
       files into the sidecar in a later PR.
-2. `deps.edn`, `projects/miniforge/deps.edn`: register the component.
+2. `deps.edn`, `projects/miniforge/deps.edn`: register the component; `bb.edn`'s `miniforge` task lists its
+   source directory, as `bb-miniforge-classpath-test` requires of every project brick.
 3. `tasks/test_runner.clj`, `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` also runs the gateway's
    tests under babashka, which is the runtime the sidecar uses. CI runs that task under the pinned babashka and
    under bb.edn's minimum.
@@ -65,7 +68,9 @@ only Clojure and the JDK.
    `:local`), and the evidence names of obligation 41, a token-valued path and method included.
 4. Responses: the stream and buffer plan, the refusals, and header filtering with a value in a header name
    and value. A lowercased raw value and a lowercased base64 form in a header name are redacted; a header value
-   and a body are still matched exactly, so a lowercased value there is left as it is.
+   and a body are still matched exactly, so a lowercased value there is left as it is. A repeated
+   `Content-Encoding` (`gzip` twice, `identity` then `gzip`, `gzip` then `br`) is refused, a second `Connection`
+   value's name is dropped, and `text/event-stream+json` is buffered.
 
 ## Deployment Plan
 
