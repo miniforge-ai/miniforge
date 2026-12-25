@@ -571,8 +571,13 @@ Measured on Podman 5.8 with netavark, rootful on macOS:
    logged, written to evidence, or put in an event (N3 §8).
 4. The capsule env carries `:base-url-env` naming the gateway, and `:token-env` holding the token. It carries
    no value under any of the backend's `:credential-env` names.
-5. The token is void when release removes the sidecar. No other process accepts it.
-6. The value comes from the launch's env when a trusted plan carries it, and otherwise from the miniforge
+5. The capsule env sets `NO_PROXY` and `no_proxy` to include the sidecar's name and, under `:restricted`, its
+   internal address. Each is merged with the value the capsule's env already has, comma-joined, and never
+   replaces it. A capsule can hold `HTTP_PROXY` or `HTTPS_PROXY`, from the operator's environment or from
+   §2.1's egress proxy under `:restricted`, and a CLI that honors them would otherwise send its gateway
+   traffic to the proxy.
+6. The token is void when release removes the sidecar. No other process accepts it.
+7. The value comes from the launch's env when a trusted plan carries it, and otherwise from the miniforge
    process env.
 
 #### 5.8.4 Value Delivery and Sidecar Isolation
@@ -582,7 +587,7 @@ The value and the token reach the sidecar only on stdin. They never appear in ar
 the container's configuration, which `inspect` prints, so §2.2 item 2's env file is not used here.
 
 1. The executor starts the sidecar with an empty tmpfs at a fixed path, owned by the sidecar's user, mode
-   `0700`.
+   `0700`, `noexec`, `nosuid`, `nodev`, and capped at 1 MiB.
 2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
    and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
@@ -592,6 +597,11 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
+7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
+   else is writable. Podman's `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
+   unless `--read-only-tmpfs=false` is given (measured on Podman 5.8.3), so the sidecar argv carries the
+   registry's flag that turns them off. The gateway needs no `/tmp`: under babashka 1.13.231 with every path
+   but item 1's tmpfs read-only, it listened, answered a local route and completed a verified upstream call.
 
 The sidecar holds the real value, so its launch passes a gate before the executor creates its networks or any
 container. The gate checks the `run` argv the executor will execute, not a description of it. It applies the
@@ -600,8 +610,9 @@ host path, and these rules:
 
 1. No privileged mode, and no `--cap-add`, `--device` or `--security-opt` that weakens §5.8.4 item 6.
 2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges` and a numeric non-root user.
-3. One host mount: the program directory, read-only. No runtime socket, no other bind mount or volume. The
-   only tmpfs is the secret path of item 1.
+3. One host mount: the program directory, read-only. No runtime socket, no other bind mount, volume or
+   writable bind. The only tmpfs is the secret path of item 1, with item 1's options, and the registry's flag
+   that stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
@@ -677,10 +688,10 @@ events and reads every other response to its end before sending any of it.
    coding, and forwarded in whole events only. The gateway holds the bytes of the current event until the blank
    line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past
    1 MiB is an interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
-   redacted whole. When the upstream connection fails before the body ends, or an event passes the bound, the
-   gateway drops the partial event, sends the backend's
+   redacted whole. When the upstream connection fails before the body ends, an event passes the bound, or the
+   body ends cleanly with an event its blank line has not ended, the gateway drops the partial event, sends the backend's
    `:stream-interrupted` event, and closes the response. The event uses the backend's own streaming error form.
-   The gateway puts its catalog message, which says that the gateway lost the upstream, at
+   The gateway puts its catalog message, which says that the gateway ended the response early, at
    `[:data :error :message]`, serializes `:data` as one line of JSON, and writes
    `"\n\nevent: " event "\ndata: " json "\n\n"`. The leading blank line ends any event the cut left open.
    JSON escapes every quote, backslash and newline, so no message can break the frame. The request's
@@ -1258,7 +1269,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
-| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
 | N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
@@ -1268,6 +1279,8 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.43 | MUST | Log only the matched route or a fixed placeholder, never the client's method, path or header names (§5.8.10). |
 | N11D2.EG.44 | MUST | Run the sidecar only from the id the executor's own build of the bundled context produced, never from an image found by name (§8.3). |
 | N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when the runtime's live facts match its registry qualification; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
+| N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
+| N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
 
 ### Test Obligations
 
@@ -1411,7 +1424,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     before the second is sent. A complete event stream reaches the client byte for byte apart from redaction. A
     stream cut mid-event, parsed as server-sent events, is whole events only: the partial event is absent and the
     last event is the parsed `:stream-interrupted` event, with no bytes after it. An event that grows past 1 MiB
-    ends the stream the same way. Each §5.8.8 form of the
+    ends the stream the same way, and so does a body that ends cleanly inside an event, recording
+    `upstream-interrupted`. Each §5.8.8 form of the
     value, split across two upstream chunks, reaches the client as the token. The value in a header name and value
     is redacted. A streamed response is chunked; a buffered one carries the gateway's own `Content-Length`; neither
     has a digest field. A buffered body cut short, under a `Content-Length` and chunked, gets `502` and no part of
@@ -1472,6 +1486,13 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 44. `HEAD /api/hello` with no auth header gets `204` with no body, and the upstream receives no request.
     `POST /v1/messages` with no auth header gets `403` with `credential-not-issued`. With a declaration whose
     `HEAD /api/hello` route has no `:local`, that request needs the token too.
+45. With `HTTP_PROXY` and `HTTPS_PROXY` set in the capsule's env to an address that accepts nothing, and
+    `NO_PROXY` and `no_proxy` preset to another host, the CLI's request reaches the gateway directly, and both
+    variables hold the preset host and the gateway's name.
+46. The sidecar's mounts, read from `inspect` and from `/proc/self/mounts` in the sidecar, are the read-only
+    root, the read-only program directory and the secret tmpfs with `noexec`, `nosuid`, `nodev`, mode `0700`
+    and a 1 MiB cap; writing to `/tmp`, `/var/tmp` and `/dev/shm` fails. A sidecar argv with another mount, a
+    writable bind, or without the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
 
 ---
 
