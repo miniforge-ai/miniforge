@@ -18,7 +18,8 @@
 (ns ai.miniforge.workflow.default-branch-integration-test
   "The branch a run starts from when it names none, read from real git
    repositories."
-  (:require [ai.miniforge.workflow.default-branch :as default-branch]
+  (:require [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.default-branch :as default-branch]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]])
@@ -49,26 +50,27 @@
   (git! dir "commit" "-q" "--allow-empty" "-m" "init")
   dir)
 
-(deftest ^{:stratum 1} a-directory-that-is-not-a-repository-has-no-default-test
+(deftest ^{:stratum 1} test-a-directory-that-is-not-a-repository-has-no-default
   (let [root (temp-dir)]
     (try
-      (is (nil? (default-branch/resolve-default (str root) :local)))
+      (testing "given a directory with no repository → no default"
+        (is (nil? (default-branch/resolve-default (str root) :local))))
       (finally (delete-tree! root)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-clone-defaults-to-the-remote-s-default-branch-test
+(deftest ^{:stratum 2} test-a-clone-defaults-to-the-remote-s-default-branch
   (let [root (temp-dir)]
     (try
       (let [origin (repo-on! (io/file root "origin") "develop")
             clone  (io/file root "clone")]
         (git! root "clone" "-q" (str origin) (str clone))
         (git! clone "checkout" "-q" "-b" "feature")
-        (testing "origin/HEAD's branch, not the one checked out"
+        (testing "given a clone on feature → origin/HEAD's branch, not the one checked out"
           (is (= {:branch "develop" :source :origin-head} (default-branch/resolve-default (str clone) :local))))
-        (testing "with no local branch of that name, a local run's default is the
-                  remote-tracking ref, from which a worktree can be cut; a
-                  governed run's is still the remote's name"
+        (testing "given no local branch of that name → a local run's default is
+                  the remote-tracking ref, from which a worktree can be cut,
+                  and a governed run's is still the remote's name"
           (git! clone "branch" "-q" "-D" "develop")
           (is (= {:branch "origin/develop" :source :origin-head}
                  (default-branch/resolve-default (str clone) :local)))
@@ -79,12 +81,27 @@
                  (default-branch/resolve-default (str clone) :governed)))))
       (finally (delete-tree! root)))))
 
-(deftest ^{:stratum 2} a-repository-without-origin-head-defaults-to-its-branch-test
+(deftest ^{:stratum 2} test-a-repository-without-origin-head-defaults-to-its-branch
   (let [root (temp-dir)]
     (try
       (let [repo (repo-on! (io/file root "repo") "trunk")]
-        (is (= {:branch "trunk" :source :current-branch} (default-branch/resolve-default (str repo) :local)))
-        (testing "a detached checkout's default is its commit, HEAD"
+        (testing "given no origin/HEAD → the branch checked out"
+          (is (= {:branch "trunk" :source :current-branch} (default-branch/resolve-default (str repo) :local))))
+        (testing "given a detached checkout → its commit, HEAD"
           (git! repo "checkout" "-q" "--detach")
           (is (= {:branch "HEAD" :source :current-branch} (default-branch/resolve-default (str repo) :local)))))
+      (finally (delete-tree! root)))))
+
+(deftest ^{:stratum 2} test-an-inherited-git-dir-does-not-change-the-repository-read
+  (let [root (temp-dir)]
+    (try
+      (let [repo  (repo-on! (io/file root "repo") "trunk")
+            other (repo-on! (io/file root "other") "elsewhere")]
+        (testing "given GIT_DIR and GIT_WORK_TREE naming another repository, as a
+                  git hook exports them → the repository asked about is read"
+          (with-redefs [boundary/parent-env (fn [] (assoc (into {} (System/getenv))
+                                                          "GIT_DIR" (str (io/file other ".git"))
+                                                          "GIT_WORK_TREE" (str other)))]
+            (is (= {:branch "trunk" :source :current-branch}
+                   (default-branch/resolve-default (str repo) :local))))))
       (finally (delete-tree! root)))))

@@ -34,40 +34,44 @@
    ANSWERS prints its output, and any other fails, with the commands run."
   [answers mode]
   (let [calls (atom [])]
-    (with-redefs [boundary/git (fn [_repo & args]
-                                 (swap! calls conj (vec args))
-                                 (if-let [out (get answers (vec args))]
-                                   {:exit 0 :out (str out "\n") :err ""}
-                                   {:exit 1 :out "" :err ""}))]
+    (with-redefs [boundary/repository-git (fn [_repo & args]
+                                            (swap! calls conj (vec args))
+                                            (if-let [out (get answers (vec args))]
+                                              {:exit 0 :out (str out "\n") :err ""}
+                                              {:exit 1 :out "" :err ""}))]
       [(default-branch/resolve-default "/repo" mode) @calls])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} the-default-is-the-branch-origin-head-names-test
-  (let [[branch calls] (resolved {origin-head "origin/develop" local-develop "abc123" current-branch "feature"}
-                                 :local)]
-    (is (= {:branch "develop" :source :origin-head} branch))
-    (is (not-any? #{current-branch} calls) "the branch checked out is not read"))
-  (testing "a local run in a repository without that branch starts from the
+(deftest ^{:stratum 1} test-the-default-is-the-branch-origin-head-names
+  (testing "given origin/HEAD names develop, which the repository has → develop,
+            and the branch checked out is not read"
+    (let [[branch calls] (resolved {origin-head "origin/develop" local-develop "abc123" current-branch "feature"}
+                                   :local)]
+      (is (= {:branch "develop" :source :origin-head} branch))
+      (is (not-any? #{current-branch} calls))))
+  (testing "given a local run in a repository without that branch → the
             remote-tracking ref, which it can cut a worktree from"
     (is (= {:branch "origin/develop" :source :origin-head}
            (first (resolved {origin-head "origin/develop"} :local)))))
-  (testing "a governed run clones the remote, so its default is the remote's
-            name whatever the host has"
+  (testing "given a governed run, which clones the remote → the remote's
+            name, whatever the host has"
     (let [[branch calls] (resolved {origin-head "origin/develop"} :governed)]
       (is (= {:branch "develop" :source :origin-head} branch))
       (is (= [origin-head] calls)))))
 
-(deftest ^{:stratum 1} without-origin-head-the-default-is-the-current-branch-test
-  (doseq [mode [:local :governed]]
-    (is (= {:branch "feature" :source :current-branch}
-           (first (resolved {current-branch "feature"} mode)))
-        (str mode)))
-  (testing "a detached checkout's is HEAD, its commit"
+(deftest ^{:stratum 1} test-without-origin-head-the-default-is-the-current-branch
+  (testing "given no origin/HEAD, in either mode → the branch checked out"
+    (doseq [mode [:local :governed]]
+      (is (= {:branch "feature" :source :current-branch}
+             (first (resolved {current-branch "feature"} mode)))
+          (str mode))))
+  (testing "given a detached checkout → HEAD, its commit"
     (is (= {:branch "HEAD" :source :current-branch}
            (first (resolved {current-branch "HEAD"} :local))))))
 
-(deftest ^{:stratum 1} a-directory-that-is-not-a-repository-has-no-default-test
-  (is (nil? (first (resolved {} :local))))
-  (testing "nor does a git that prints nothing"
+(deftest ^{:stratum 1} test-a-directory-that-is-not-a-repository-has-no-default
+  (testing "given every git command failing → no default"
+    (is (nil? (first (resolved {} :local)))))
+  (testing "given a git that prints nothing → no default"
     (is (nil? (first (resolved {origin-head "" current-branch "  "} :local))))))

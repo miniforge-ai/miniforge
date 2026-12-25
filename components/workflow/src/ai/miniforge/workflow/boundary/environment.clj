@@ -24,6 +24,12 @@
   "Exit code reported when git could not be run at all."
   -1)
 
+(defn ^{:stratum 0} parent-env
+  "The environment git starts from: this process's. A function so tests
+   can supply another."
+  []
+  (into {} (System/getenv)))
+
 (defn ^{:stratum 0} refuse-acquisition! [mode result]
   (response/throw-anomaly! :anomalies.executor/acquisition-failed
                            (messages/t :env/acquisition-failed {:error (get-in result [:error :message])})
@@ -67,6 +73,17 @@
       (catch Object _ (preserve-critical! (:throwable &throw-context)) nil))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} repository-git
+  "`git` with ARGS in REPO, from `parent-env` without the variables that
+   bind git to one repository, as the git on PATH lists them
+   (`git rev-parse --local-env-vars`). A GIT_DIR or GIT_WORK_TREE a git
+   hook exported would otherwise make git act on that repository, not
+   REPO."
+  [repo & args]
+  (let [{:keys [exit out]} (git "." "rev-parse" "--local-env-vars")
+        bound (when (zero? exit) (remove str/blank? (str/split-lines out)))]
+    (apply git repo (concat args [:env (apply dissoc (parent-env) bound)]))))
 
 (defn ^{:stratum 2} release! [executor environment-id]
   (when (and executor environment-id)

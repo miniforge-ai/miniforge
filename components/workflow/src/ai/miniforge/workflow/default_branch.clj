@@ -27,9 +27,10 @@
 
 (defn- ^{:stratum 0} git-line
   "What git prints for ARGS in REPO, trimmed, or nil when it fails or
-   prints nothing."
+   prints nothing. It runs without an inherited GIT_DIR or other variable
+   that binds git to another repository (`boundary/repository-git`)."
   [repo & args]
-  (let [{:keys [exit out]} (apply boundary/git repo args)]
+  (let [{:keys [exit out]} (apply boundary/repository-git repo args)]
     (when (zero? exit)
       (not-empty (str/trim (str out))))))
 
