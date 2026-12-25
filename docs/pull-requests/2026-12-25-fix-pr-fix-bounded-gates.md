@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(gate, pr-lifecycle): the gates' git and pr-lifecycle's gh calls run with a deadline
+# fix(gate, pr-lifecycle, dag-executor): the gates' git and pr-lifecycle's gh calls run with a deadline
 
 ## Overview
 
@@ -22,14 +22,17 @@ PR's base is main.
    base diff, and `gate/outgoing-secrets`, the persist scan (Known Limits 3). On an interrupted thread it starts
    nothing, and the thread's interrupt flag stays set. Two scratch files are still removed after an interrupt: the copy
    of the index that the no-secrets gate makes in the git dir, and the base tree that the lint gate exports. Both
-   removals run under `resource-cleanup/holding-interrupt`, from PR 4f0 (#3349). subprocess's `run-bounded` gets an
-   `:env` option, for `:execution/git-env`.
+   removals run under `resource-cleanup/holding-interrupt`, from PR 4f0 (#3349). The base tree's removal has a bound
+   of its own, 60 seconds as shipped, and one that fails or does not finish is logged and leaves the verdict as it is.
+   subprocess's `run-bounded` gets an `:env` option, for `:execution/git-env`.
 2. `github/run-gh-command` runs gh through `release/run-bounded`, under its default deadline of 5 minutes. That covers
    the fix path's gh calls after the push and `github-review-threads/repository-coordinates`'
    `git config --get remote.origin.url`. A deadline or an interrupt comes back as `:gh-command-failed`, the interrupt
    with the thread's flag still set.
 3. subprocess's tree kill (`termination/signal-handles!`) skips any handle whose pid is 1 or this JVM's own
    (`pid-guard/signalable?`), checked where the signal is sent.
+4. The Kubernetes executor marks a pod lookup that runs out of the call's time `:timed-out?`, as the other executors
+   mark a call that did (Changes 8).
 
 ## Motivation
 
@@ -49,6 +52,14 @@ PR's base is main.
 
 ## Changes in Detail
 
+Behavior change in `dag-executor`'s executor contract: the Kubernetes executor now marks a pod lookup that ran out of
+the call's time `:timed-out? true` at the top level, as the OCI and worktree executors mark a call that did (Changes
+8). Two callers outside the gates change with it. verify's capsule test run (`run-tests-in-capsule!`) gives the
+terminal `:verify/timeout` verdict in place of a test failure that is sent back to implement. The capsule linter run
+(`lint.capsule/outcome`) reads it as `:timed-out` in place of `:not-started`, still a denial marked unfinished but with
+the `:lint/timed-out` text, and `run-linter` retries it as it retries any timed-out run, up to `:max-runs` (3) times the
+linter's `:timeout-ms`.
+
 1. `subprocess`:
    1. `run-bounded` takes `:env`. A map given there is the child's whole environment, each key by `name` and each
       value by `str`, as with `clojure.java.shell`'s `:env`. Without `:env`, the child inherits this process's
@@ -60,9 +71,12 @@ PR's base is main.
    is `:gate/git-timeout-ms` in `config/gate/git-change.edn` (new, 60000), checked against `GitChangeConfig` when the
    namespace loads: a whole number of milliseconds from 1 to `Integer/MAX_VALUE` (about 24 days), so that the deadline
    in nanoseconds stays a long. A missing key falls back to `default-timeout-ms`, 60 seconds. A bad value throws at
-   load, so it stops startup instead of reaching a gate. The loader has a namespace of its own because stratum lint
-   allows three layers per file, as in PR 4i. `gate` now declares `metosin/malli`, which the loader requires, and so
-   does `pr-lifecycle`, whose `bounded-git-config` from PR 4i requires it too.
+   load, so it stops startup instead of reaching a gate. The same file holds `:gate/cleanup-timeout-ms` (60000), the
+   bound on a cleanup command (Changes 5), with the same check and its own fallback, `default-cleanup-timeout-ms`, 60
+   seconds. The loader has a namespace of its own because stratum lint allows three layers per file, as in PR 4i.
+   `gate` now declares `metosin/malli`, which the loader requires. So does `pr-lifecycle`, where `bounded-git-config`
+   (PR 4i), `fix-spec-config`, `listener-registry`, `monitor-worklist` and `resume-dispatcher` already required it
+   without declaring it.
 3. `git-change/run` reads the deadline and calls `git-change-runner/attempt` (new namespace, for the same layer
    limit), which runs the command through `in-capsule` or `on-host`. Its `catch Exception` is the one `run` had, inside
    slingshot's `try+`, which matches an ex-info by its data, so an ex-info is not caught; the host path throws none.
@@ -73,15 +87,18 @@ PR's base is main.
       a result with an `:exit` counts, and run-bounded gives one only for `:exited`. `:timed-out`, `:overflowed`,
       `:interrupted` and `:not-started` read as nil. `:overflowed` means past subprocess's capture limit, 64 MiB as
       shipped. Before, such output was read whole.
-   3. In the capsule, the executor gets `:timeout-ms` too, and a result it marks `:timed-out?` (at the top, as
-      `lint.capsule/outcome` reads it, or in `:data`) reads as nil. Before, the executor used its own
-      default, `oci-cli.process/default-exec-timeout-ms` (5 minutes), so a governed run's gate git call now ends at 60
-      seconds as shipped. The executors report an interrupt as a result with the thread's flag set again (exit 130
-      from the OCI executor, an `:exec-interrupted` error from the worktree executor, the transport's exit from the
-      Kubernetes executor), and the OCI and Kubernetes executors mark their output limit `:output-limit?` (#3362).
-      `in-capsule` reads a result that comes back with the flag set as `:interrupted`, and one marked
-      `:output-limit?` as `:overflowed`, as #3362's `lint.capsule/outcome` does, so both read as nil and count as
-      unfinished (Changes 4).
+   3. In the capsule, the executor gets `:timeout-ms` too, and a result it marks `:timed-out?` reads as nil. Every
+      executor marks it at the top level, where `lint.capsule/outcome` reads it too; Changes 8 adds the Kubernetes pod
+      lookup. Before, the OCI executor used its own default, `oci-cli.process/default-exec-timeout-ms` (5 minutes),
+      and the Kubernetes executor had none (`kubernetes-exec/no-deadline-host-ms`, a week, and no deadline on the pod
+      lookup), so a governed run's gate git call now ends at 60 seconds as shipped. The executors report an interrupt
+      as a result with the thread's flag set again (exit 130 from the OCI executor, an `:exec-interrupted` error from
+      the worktree executor, the transport's exit from the Kubernetes executor), and the OCI and Kubernetes executors
+      mark their output limit `:output-limit?` (#3362). The worktree executor cuts its output short and keeps the
+      exit instead; governed runs, the only ones that give the gates an executor, refuse it
+      (`runner-environment/select-capsule-executor`). `in-capsule` reads a result that comes back with the flag set
+      as `:interrupted`, and one marked `:output-limit?` as `:overflowed`, as #3362's `lint.capsule/outcome` does, so
+      both read as nil and count as unfinished (Changes 4).
    4. An `InterruptedException` an executor throws sets the flag again and reads as `:interrupted`. This is a new
       clause in the existing `try+`; none of the three executors throws one today.
    5. On the host, an interrupt that lands after the command has exited does not discard its output: that output
@@ -94,15 +111,15 @@ PR's base is main.
 4. Lint and :stale-references fail closed when a git read did not finish. Both are registered through
    `git-change/failing-closed`, which runs the gate's check with an empty set in its context (`watched`, in the new
    namespace `git-change-watch`). `git-change/run` adds to that set the ending of each call that did not exit:
-   `:timed-out`, `:overflowed` or `:interrupted` (`noted`). Lint's removal of its base export runs through
-   `git-change/run` too, so a removal that does not finish also counts. When the set is not empty after the check, the
-   gate denies
-   with one error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, whatever the check found. Its message
-   is the catalog's `:lint/git-unfinished` or `:stale-references/git-unfinished`, with the reasons from
-   `:git-change/*`; it tells the operator that the gate's verdict is unknown and how the command ended, so the
-   denial is not read as a finding. The same text is its `:check/unfinished`. That is PR #3356's marker: the
-   implement and verify phases end with a check-unfinished verdict when every error of every failed gate has it, and
-   do not ask the implementer to fix it.
+   `:timed-out`, `:overflowed` or `:interrupted` (`noted`). Lint's removal of its base export does not count: it runs
+   through `git-change/cleanup!`, outside the watch (Changes 5). When the set is not empty after the check, the gate
+   denies with one error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, whatever the check found. Its
+   message is the catalog's `:lint/git-unfinished` or `:stale-references/git-unfinished`, with the reasons from
+   `:git-change/*`; it tells the operator that the gate's verdict is unknown and how the command ended, so the denial is
+   not read as a finding. The same text is its `:check/unfinished`. That is PR #3356's marker: the implement and verify
+   phases end with a check-unfinished verdict when every error of every failed gate has it, and do not ask the
+   implementer to fix it. A policy pack's `:lint` capability runs the registered gate's check
+   (`capabilities.gates/check-lint`), so it fails closed the same way.
    1. Before, such a read was nil, and the gates skipped as when git cannot read the repository: lint with
       `:lint/no-base` or `:lint/no-listing`, stale-references with `:stale-references/git-unavailable`, and
       stale-references also read a `git show` as a new file and a `git grep` as no references. The deadline made
@@ -112,9 +129,15 @@ PR's base is main.
       `repo/git` and `after-content` still run in this process's directory, and `change-base` still resolves the
       base in the worktree.
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
-   and `lint.base/remove!` deletes the export. Each runs under
-   `resource-cleanup/holding-interrupt`, so the removal still runs after an interrupt and the flag is set again
-   afterwards. `gate` now depends on `resource-cleanup`.
+   and `lint.base/remove!` deletes the export. Each runs under `resource-cleanup/holding-interrupt`, so the removal
+   still runs after an interrupt and the flag is set again afterwards. `gate` now depends on `resource-cleanup`.
+   1. The export's removal runs through `git-change/cleanup!` (new), where the checkout is, as `run` runs a read,
+      but under `:gate/cleanup-timeout-ms` and outside the watch, so how it ends never changes the verdict.
+   2. Any ending but exit 0 is logged at warn as `:gate/cleanup-failed` on the context's `:execution/logger`, with
+      the catalog's `:git-change/cleanup-failed` text naming the command and how it ended. With no logger, nothing is
+      logged. `gate` now depends on `logging`.
+   3. The no-secrets index removal still runs through `run`. That gate is not wrapped in `failing-closed`, so its
+      removal never counted.
 6. `pr-lifecycle`'s `github/run-gh-command` runs `release/run-bounded` with `:dir` set to the worktree and
    `:no-trace? true`:
    1. The deadline is run-bounded's default, release-executor's `default-timeout-ms` (5 minutes).
@@ -131,14 +154,35 @@ PR's base is main.
       run-bounded sets no shutdown hook, so a gh still running then is left to finish (Known Limits 11).
 7. `git-fixtures` gets `on-thread`, which runs a call on another thread, interrupted first or not, and returns its
    result with the interrupt flag it ended with. A call still running after `thread-deadline-ms` (10 seconds) is
-   cancelled. It also gets `host-ctx`, `git-failed` and `ended`: the host context and the run-bounded results that
-   the gate tests share.
+   cancelled. It also gets `host-ctx`, `git-failed`, `ended` and `exited`, the host context and run-bounded results that
+   `git-change-run-test` and `git-unfinished-gates-test` each built on their own before; both now use the shared ones,
+   as does the new `git-change-cleanup-test`.
+8. `dag-executor`'s Kubernetes `execute!` looks the pod up first when this executor has not cached it, within the
+   call's deadline, as before. A lookup that runs out of that time gives `:pod-timeout`; it is now also marked
+   `:timed-out? true` at the top level (`marked-lookup`), as the OCI and worktree executors mark a call that ran out
+   of time. Before, only Kubernetes left it unmarked. The lookup runs only for an environment this executor instance
+   did not acquire: `acquire`'s `admission/retain!` caches the pod otherwise. Three callers read the mark:
+   1. The gates' `in-capsule`: the call reads as `:timed-out`, so lint and :stale-references deny, marked
+      unfinished (Changes 4). Before, it read as a nonzero exit, so the gates skipped as when git cannot read the
+      repository (Known Limits 9).
+   2. The capsule linter run (`lint.capsule/outcome`, #3362): `:timed-out` in place of `:not-started`. Both are
+      denials marked `:check/unfinished` (`finding/unfinished-outcomes`), so the verdict is the same; the message is
+      `:lint/timed-out` in place of `:lint/not-started`. `run-linter`'s `until-in-time` retries a timed-out run up to
+      `:max-runs` (3), each under the linter's own `:timeout-ms` (5 minutes by default), so a lookup that runs out is
+      now retried like any timed-out run, for at most `max-runs × timeout-ms` (Known Limits 16).
+   3. verify's `run-tests-in-capsule!`: the terminal `:verify/timeout` verdict, the one it gives a hung test process.
+      Before, the unmarked error parsed as an unsummarized failure, which sends the work back to implement when
+      `:on-fail` is set, asking the implementer to fix code for a cluster that was slow. verify passed `:timeout-ms`
+      before this PR, so this case predates it.
+   No other caller of an `execute!` result reads `:timed-out?` or `:pod-timeout`. `exec-argv` makes the same lookup
+   and still returns `:pod-timeout` unmarked (Known Limits 15).
 
 ## Testing Plan
 
-1. `git-change-config-test` (brick), as in PR 4i: a configured value is used and the shipped file's value is loaded; a
-   reload with `config/load-config-resource` returning 777 gives 777; no key gives the fallback; 0, -1,
-   `Integer/MAX_VALUE` + 1, 1.5, `"60000"` and nil each throw.
+1. `git-change-config-test` (brick), as in PR 4i, for the deadline and the cleanup bound each: a configured value is
+   used and the shipped file's value is loaded; a reload with `config/load-config-resource` returning 777 for the
+   deadline and 888 for the cleanup bound gives each its own; no key gives the fallback; 0, -1, `Integer/MAX_VALUE` + 1,
+   1.5, `"60000"` and nil each throw.
 2. `git-change-run-test` (brick), with `subprocess/run-bounded` and the executor stubbed:
    1. `test-every-call-gets-the-configured-deadline`: with the deadline at 4321, the host call gets `:timeout-ms`,
       `:dir` and `:env`, and the capsule call gets `:timeout-ms` and `:workdir`.
@@ -150,74 +194,89 @@ PR's base is main.
    5. `test-stale-references-git-runs-under-the-deadline`: `repo/git`'s `git -C /w ...`, given a context that names
       a checkout and an executor, reaches run-bounded with the configured deadline and no `:dir`.
    6. `test-a-check-whose-call-did-not-exit-is-denied`: a check wrapped by `failing-closed` gives its own result when
-      its call exited, even nonzero, or could not start. It is denied, with one error marked `:check/unfinished`,
-      when the call timed out, overflowed or was interrupted on the host; when the executor marked it timed out or
-      `:output-limit?`; when the executor set the flag again and gave exit 130 or an `:exec-interrupted` error, as the
-      OCI and worktree executors do; on an interrupted thread; and when the executor threw an
-      `InterruptedException`. The flag stays set in the interrupt cases. A timeout's message names the configured
-      deadline.
+      its call exited, even nonzero, or could not start. It is denied, with one error marked `:check/unfinished`, when
+      the call timed out, overflowed or was interrupted on the host; when the executor marked it timed out, the pod
+      lookup's error included, or `:output-limit?`; when the executor set the flag again and gave exit 130 or an
+      `:exec-interrupted` error, as the OCI and worktree executors do; on an interrupted thread; and when the executor
+      threw an `InterruptedException`. The flag stays set in the interrupt cases. A timeout's message names the
+      configured deadline.
 3. `git-unfinished-gates-test` (brick), the :lint and :stale-references gates as registered, with run-bounded stubbed:
    1. A git that exits 128 gives each gate's old skip, a pass.
    2. Lint denies with `:lint-git-unfinished`, marked unfinished, when the base resolution times out, and when the
       base resolves and the declaration's listing times out.
    3. :stale-references denies with `:stale-references-git-unfinished` when its first probe times out, when only the
       base resolution does, and when only the read of a changed file's content does.
-4. `phase-software-factory.task-base-test/test-a-git-hook-environment-does-not-redirect-the-diff` (brick, changed): it
+4. `git-change-cleanup-test` (brick, new), with run-bounded stubbed and a collecting logger in the context:
+   1. `test-a-cleanup-that-does-not-succeed-leaves-the-verdict`: a check wrapped by `failing-closed` that exports the
+      base tree and gives findings keeps that result when the export's removal times out, exits 1 or cannot start,
+      with one `:gate/cleanup-failed` entry each time. A removal that exits 0 logs nothing.
+   2. `test-a-cleanup-runs-under-its-own-bound`: with the read deadline at 4321 and the cleanup bound at 1234, the
+      export gets 4321 and the removal 1234, and the entry for a removal stopped there names 1234 ms.
+5. `dag-executor.kubernetes-execute-test` (brick, new): `execute!` on an environment the executor has not cached, with
+   the pod lookup stubbed and `exec-in-pod` made to throw an `AssertionError`. A lookup that gives `:pod-timeout`
+   returns it with `:timed-out? true` at the top level, and no command runs. One that gives `:pod-not-found` has no
+   `:timed-out?`.
+6. `phase-software-factory.task-base-test/test-a-git-hook-environment-does-not-redirect-the-diff` (brick, changed): it
    gave a command run without `:env` the hook's environment by replacing `clojure.java.shell/sh`, which the gates no
    longer call. It now does so through `subprocess/run-bounded`, so its second assertion again shows that a git that
    inherits the hook's variables reads the other repository.
-5. `subprocess.run-test` (brick): with no `:env`, the child's `env -0` output equals this process's environment; with
+7. `subprocess.run-test` (brick): with no `:env`, the child's `env -0` output equals this process's environment; with
    `:env`, it is that map alone, with a keyword key by name and a number value by `str`.
-6. `termination-guard-test/test-signalable-refuses-init-and-this-process` (brick): `signalable?` is false for pid 1,
+8. `termination-guard-test/test-init-and-this-process-are-never-signalable` (brick): `signalable?` is false for pid 1,
    read as this process's oldest ancestor, and for this JVM's pid. The test passes those two pids to the predicate
    only and sends no signal.
-7. `github-test` (brick), with `release/run-bounded` stubbed:
-   1. `test-run-gh-command-runs-gh-bounded-in-the-worktree`: the arguments arrive as given, with `:dir` the worktree,
+9. `github-test` (brick), with `release/run-bounded` stubbed:
+   1. `test-gh-runs-bounded-in-the-worktree`: the arguments arrive as given, with `:dir` the worktree,
       `:no-trace? true` and no `:timeout-ms` (the default deadline); the output is trimmed.
-   2. `test-run-gh-command-returns-a-deadline-or-an-interrupt-as-a-failure`: a timed-out result (exit 124) and an
+   2. `test-a-gh-deadline-or-interrupt-comes-back-as-a-failure`: a timed-out result (exit 124) and an
       interrupted one (exit -1) are `:gh-command-failed` with the exit code and `:timed-out?` or `:interrupted?`.
-   3. `test-run-gh-command-returns-a-gh-that-cannot-start-as-data`: a run-bounded that throws is `:gh-exception`.
-8. `git-change-interrupt-integration-test` (project; each test takes 150 ms to 1.3 seconds under babashka):
-   1. `test-a-git-held-by-a-fifo-config-ends-at-the-deadline`: with `.git/config` a FIFO and the deadline at 500 ms,
-      `git rev-parse` reads as nil after the deadline and before `without-blocking` gives up (5 seconds). When the
-      deadline does not end git, as under mutant G9, the test opens the FIFO read-write, which ends git's wait to open
-      it, puts an empty file at its path and closes the FIFO, so that git reads end-of-file and exits; no signal is
-      sent.
-   2. `test-lint-and-stale-references-deny-on-a-fifo-config`: with the same FIFO config and deadline, the lint gate
-      denies with `:lint-git-unfinished` and :stale-references with `:stale-references-git-unfinished`, each marked
-      `:check/unfinished`.
-   3. `test-an-interrupted-gate-fails`: the no-secrets gate on an interrupted thread fails with
-      `:worktree-uninspectable`, and the flag is still set.
-   4. `test-the-scratch-index-is-removed-after-an-interrupt`: just before the gate's `git add -A` into its index copy,
-      a stand-in leaves git's lock file beside the copy, as a git killed there can, and interrupts the thread; the gate
-      fails, the flag is set, and neither the copy nor its lock is left in the git dir.
-   5. `test-the-base-export-is-removed-after-an-interrupt`: an interrupt after the lint gate's base export was
-      written; the export is deleted and the flag is set.
-9. No test reaches a real gh: the pr-lifecycle, cli, workflow and phase-software-factory namespaces of the suite below,
-   run under babashka with `release/run-bounded` made to throw for any gh command, made no gh call.
-10. Under babashka, 146 namespaces: PR 4i's 130; `git-change-run-test`, `git-change-config-test` and
-   `git-unfinished-gates-test`; lint's `base-test`, `command-test` and `finding-test` and capabilities'
-   `violation-test`, from main; subprocess's
-   `config-test`, `interface-test`, `run-test`, `termination-guard-test` and `termination-group-test`;
-   resource-cleanup's `interrupt-cleanup-test`; phase-software-factory's `task-base-test`; and the project's
-   `git-change-interrupt-integration-test` and `git-change-integration-test`. 4 of them are test support namespaces.
-   1740 tests, 7619 passing. There are 3 failures and 7 errors, all in tests this PR does not change:
-   `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test`; four `gate.format-test` tests
-   (`repair-format-applies-lsp-text-edits`, twice, `repair-format-writes-through-a-symlink`,
-   `repair-format-keeps-the-file-mode` and `repair-format-writes-under-the-original-mode`); and four
-   `termination-guard-test` tests (`ownership-test`, `group-leader-start-before-listing-test`, `session-test` and
-   `group-leader-session-test`). The same list, by test name, comes up on main's base (c3705bc23) under babashka,
-   over the 142 of these namespaces main has (1718 tests, 7540 passing). On the JVM (item 11) these tests pass. For
-   babashka, `fix-loop-head-test` is loaded from a copy that throws an `IOException` where it throws an
-   `AccessDeniedException`.
-11. On the JVM, with HOME and MINIFORGE_HOME isolated:
-    1. At 8ecc79aa6, with `*warn-on-reflection*` on: the 167 test namespaces of gate, subprocess, pr-lifecycle,
-       release-executor, phase, phase-software-factory and workflow, all loaded. 1858 tests, 8170 passing, no failures
-       or errors. The five reflection warnings in files this PR touches (`termination.clj` 107,
+   3. `test-a-gh-that-cannot-start-comes-back-as-data`: a run-bounded that throws is `:gh-exception`.
+10. `git-change-interrupt-integration-test` (project; each test takes 140 ms to 3 seconds under babashka):
+    1. `test-a-git-held-by-a-fifo-config-ends-at-the-deadline`: with `.git/config` a FIFO and the deadline at 500 ms,
+       `git rev-parse` reads as nil after the deadline and before `without-blocking` gives up (5 seconds). When the
+       deadline does not end git, as under mutant G9, the test opens the FIFO read-write, which ends git's wait to open
+       it, puts an empty file at its path and closes the FIFO, so that git reads end-of-file and exits; no signal is
+       sent.
+    2. `test-lint-and-stale-references-deny-on-a-fifo-config`: with the same FIFO config and deadline, the lint gate
+       denies with `:lint-git-unfinished` and :stale-references with `:stale-references-git-unfinished`, each marked
+       `:check/unfinished`.
+    3. `test-an-interrupted-gate-fails`: the no-secrets gate on an interrupted thread fails with
+       `:worktree-uninspectable`, and the flag is still set.
+    4. `test-the-scratch-index-is-removed-after-an-interrupt`: just before the gate's `git add -A` into its index copy,
+       a stand-in leaves git's lock file beside the copy, as a git killed there can, and interrupts the thread; the gate
+       fails, the flag is set, and neither the copy nor its lock is left in the git dir.
+    5. `test-the-base-export-is-removed-after-an-interrupt`: an interrupt after the lint gate's base export was
+       written; the export is deleted and the flag is set.
+    6. `test-a-hung-cleanup-ends-at-its-bound`: a `sh` that writes its pid to a file and then becomes `sleep 60`, run
+       through `git-change/cleanup!` with the bound at 3 seconds, returns after the bound and before the sleep would
+       end, with one `:gate/cleanup-failed` entry, and its pid is no longer running. The test reads the pid from the
+       process table and sends no signal; run-bounded's own kill at the deadline stops the sleep.
+11. No test reaches a real gh: the pr-lifecycle, cli, workflow and phase-software-factory namespaces of the suite below,
+    run under babashka with `release/run-bounded` made to throw for any gh command, made no gh call.
+12. Under babashka, 148 namespaces: PR 4i's 130; `git-change-run-test`, `git-change-config-test`,
+    `git-unfinished-gates-test` and `git-change-cleanup-test`; dag-executor's `kubernetes-execute-test`; lint's
+    `base-test`, `command-test` and `finding-test` and capabilities' `violation-test`, from main; subprocess's
+    `config-test`, `interface-test`, `run-test`, `termination-guard-test` and `termination-group-test`;
+    resource-cleanup's `interrupt-cleanup-test`; phase-software-factory's `task-base-test`; and the project's
+    `git-change-interrupt-integration-test` and `git-change-integration-test`. 4 of them are test support namespaces.
+    1744 tests, 7651 passing. There are 3 failures and 7 errors, all in tests this PR does not change:
+    `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test`; four `gate.format-test` tests
+    (`repair-format-applies-lsp-text-edits`, twice, `repair-format-writes-through-a-symlink`,
+    `repair-format-keeps-the-file-mode` and `repair-format-writes-under-the-original-mode`); and four
+    `termination-guard-test` tests (`ownership-test`, `group-leader-start-before-listing-test`, `session-test` and
+    `group-leader-session-test`). The same list, by test name, comes up on main's base (c3705bc23) under babashka, over
+    the 142 of these namespaces main has (1718 tests, 7540 passing). On the JVM (item 13) these tests pass. For
+    babashka, `fix-loop-head-test` is loaded from a copy that throws an `IOException` where it throws an
+    `AccessDeniedException`.
+13. On the JVM, with HOME and MINIFORGE_HOME isolated:
+    1. At be4450411, with `*warn-on-reflection*` on: the 224 test namespaces of dag-executor, gate, subprocess,
+       pr-lifecycle, release-executor, phase, phase-software-factory and workflow, all loaded. 2493 tests, 11426
+       passing, no failures or errors. The five reflection warnings in files this PR touches (`termination.clj` 107,
        `termination-guard-test` 52, 66 and 191, `subprocess.run-test` 83) predate it.
-    2. At 8ecc79aa6, the miniforge project's six gate namespaces, as `bb test:integration` runs them: 37 tests, no
-       failures.
-    3. At 85219ff5a, the commit before, `bb test:integration`'s projects, each run even when an earlier one fails:
+       `git-change-interrupt-integration-test` loads with none.
+    2. At be4450411, the miniforge project's 6 gate and 12 dag-executor namespaces, as `bb test:integration` runs
+       them: 115 tests, no failures.
+    3. At 85219ff5a, `bb test:integration`'s projects, each run even when an earlier one fails:
        agent-environments 84 tests, data-foundry 3, job-service 35, miniforge 1149 and qualification 5, with no
        failures. miniforge-core fails `kernel-project-overrides-cli-identity` under the run's shared MINIFORGE_HOME. Its
        3 tests pass with a MINIFORGE_HOME named `.miniforge-core`, as its kernel test expects.
@@ -235,8 +294,8 @@ PR's base is main.
        In that test, this PR's code (the pid guard in `signal-handles!`) runs only inside `stop-tree!`. That starts
        after the overflow is recorded, or after the deadline is checked. The test's timing is fixed in the next PR
        after this one.
-12. Mutation check under babashka, each mutant loaded over the real namespace and the test that should catch it run:
-    all 49 killed.
+14. Mutation check under babashka, each mutant loaded over the real namespace and the test that should catch it run:
+    all 63 killed.
     1. `:env` ignored (E1), added to the environment instead of replacing it (E2), with keys (E3) or values (E4) not
        converted, the environment cleared with no `:env` (E5), or not passed on by `run-bounded` (E6).
     2. An interrupted thread starting a command (G1); the host call (G2) or capsule call (G3) without the configured
@@ -244,8 +303,9 @@ PR's base is main.
        an executor's `InterruptedException` clearing the flag (G6); the index copy's (G7) or the export's (G8) removal
        not held off an interrupt; the host deadline at an hour (G9); `:execution/git-env` dropped (G10); `run` passing
        the fallback instead of the configured deadline (G11); the index copy's lock file left (G12); stale-references'
-       `repo/git` back on `clojure.java.shell` (R1); `task-base-test`'s stand-in giving no hook environment (T1),
-       which its second assertion catches.
+       `repo/git` back on `clojure.java.shell` (R1); the Kubernetes pod lookup's timeout left unmarked (K1), returned
+       unmarked by `execute!` (K2), or every failed lookup marked timed out (K3); `task-base-test`'s stand-in giving no
+       hook environment (T1), which its second assertion catches.
     3. Failing closed: a call that did not exit not noted (U1); the capture limit (U2), an interrupted thread (U3), a
        capsule call the executor timed out (U4), a capsule result that comes back with the flag set (U9), one the
        executor marks `:output-limit?` (U10) or an executor's `InterruptedException` (U5) not counted as one; the denial
@@ -254,24 +314,42 @@ PR's base is main.
        stale-references' `repo/git` (F2), base resolution (F3) or read of a changed file (F4) unwatched; `watch-only`
        dropping the watch (W1), or keeping the whole context, so stale-references' git would run where the checkout is
        (W2).
-    4. The config's: the fallback winning over the config (C1), the schema taking 0 and negatives (C2), anything (C4)
-       or a value past `Integer/MAX_VALUE` (C5), and the loaded deadline ignoring the file (C3).
-    5. gh run with trace variables kept (H1), outside the worktree (H2), losing run-bounded's flag (H3), or back on
+    4. Cleanup: `cleanup!` watched as a read (W3), run under the read deadline (B1) or an hour (B5), logging nothing
+       (B2) or every removal (B3), or naming the read deadline in its entry (B4); the export removed through `run`
+       again (L2).
+    5. The config's: the fallback winning over the config (C1), the schema taking 0 and negatives (C2), anything (C4)
+       or a value past `Integer/MAX_VALUE` (C5), and the loaded deadline ignoring the file (C3); the cleanup bound
+       read from the deadline's key (C6), its loaded value ignoring the file (C7), its schema taking anything (C8), or
+       its fallback at 1 ms (C9).
+    6. gh run with trace variables kept (H1), outside the worktree (H2), losing run-bounded's flag (H3), or back on
        `process/shell` (H4).
-    6. `signalable?` taking every pid (S1), pid 1 (S2) or this JVM's pid (S3). These mutate only the predicate, and
+    7. `signalable?` taking every pid (S1), pid 1 (S2) or this JVM's pid (S3). These mutate only the predicate, and
        the one test they run calls only the predicate, so they send no signal.
-13. Not run on this host: `signal-handles!` without the guard. It sends signals, and mutants of signal-sending code do
+15. Not run on this host: `signal-handles!` without the guard. It sends signals, and mutants of signal-sending code do
     not run on this machine. No test covers it: none hands the tree kill a handle for pid 1 or this JVM. For this
     JVM's handle the JDK would refuse the destroy before any signal, but the tests still give signal-sending code no
     such handle.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 904/600 reportable lines: 421 source, 466 test, and 17 from renaming tests to
-testing/standards' names. The PR was at 575 before lint and :stale-references were made to fail closed when one of their
-git calls does not finish (Changes 4). That change added 273 lines, and the fix for an executor's interrupt and output
-limit (Changes 3.3) added 31. They close a pass route this PR's deadline opens, so they ship with the deadline. The type
-hints in `git-fixtures` add 4, and sharing the gate tests' fixtures and naming the capsule's stdout read add 4.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1141/600 reportable lines, 476 source and 665 test; each part below closes a
+defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
+
+1. The deadline, 575 lines: the gates' git and pr-lifecycle's gh under run-bounded, the config, `:env`, and the tree
+   kill's pid guard.
+2. Failing closed, 273 (Changes 4). A read stopped at the deadline reads as nil, and lint and :stale-references
+   skipped on that, so a repository that makes git slow would get a change past them.
+3. An executor's interrupt and output limit, 31 (Changes 3.3). The same skip in a governed run, where the executor
+   returns those as results rather than throwing.
+4. The Kubernetes pod lookup's mark, 56: 14 source and 42 test (Changes 8). The gates now pass a deadline, and it
+   reaches the lookup, which had none in a gate call before. A lookup that ran out read as a nonzero exit, the same
+   skip.
+5. The export's removal under its own bound, 173: 41 source and 132 test (Changes 5). This PR put that removal under
+   the watch and the read deadline, so a slow removal turned lint's findings into an unfinished denial. It now runs
+   outside the watch, under `:gate/cleanup-timeout-ms`, and a failure is logged.
+6. Review fixes to this PR's own tests, 33: renames to testing/standards' `test-<behavior>` names with given → outcome
+   testing forms (17, 16b3f64ec), `git-fixtures`' type hints (4), the shared gate-test fixtures and the capsule stdout
+   read's name (4), and the `exited` factory with four more renames (8).
 
 ## Standards Review
 
@@ -288,6 +366,16 @@ of milliseconds from 1 to `Integer/MAX_VALUE` stops startup. In a governed run t
 :stale-references now deny when a git read ends without exiting; when every error of every failed gate is such a one,
 implement ends with `:implement/check-unfinished` and verify gets its one infrastructure retry (PR #3356), so a
 repository that keeps hitting the deadline needs a larger `:gate/git-timeout-ms` (Known Limits 13).
+
+The same file ships `:gate/cleanup-timeout-ms`, 60 seconds, the bound on the lint gate's removal of its base export. A
+removal that does not succeed is logged at warn as `:gate/cleanup-failed` and leaves the verdict as it is.
+
+On Kubernetes, a governed run's gate git had no deadline before this PR (`kubernetes-exec/no-deadline-host-ms`, a
+week); it now has 60 seconds, the pod lookup included. A pod lookup that runs out of a call's time is now marked
+`:timed-out?` (Changes 8). A capsule linter run that ends that way gives `:lint/timed-out` in place of
+`:lint/not-started`, still a denial marked unfinished, and is retried like any timed-out linter run, at most `:max-runs`
+times its `:timeout-ms` (15 minutes by default). A capsule test run in verify that ends that way gives the terminal
+`:verify/timeout` verdict in place of a failure that goes back to implement.
 
 ## Security Considerations
 
@@ -307,14 +395,17 @@ boundary is PR 4c's, as in PR 4i.
    before it fails. Each gh call has its own 5-minute deadline too, and a readback that pages
    (`unresolved-review-threads`) makes several calls.
 2. A call killed at its deadline or on an interrupt gets SIGTERM, then SIGKILL. The lint gate's export script prints
-   its directory only at the end, so an export killed part way leaves its temp directory behind.
+   its directory only at the end, so an export killed part way leaves its temp directory behind. A removal of the
+   export stopped at `:gate/cleanup-timeout-ms` leaves it behind too, logged as `:gate/cleanup-failed`.
 3. Output past the capture limit (64 MiB as shipped) reads as nil, so a file or blob that large is one the gates cannot
    read. Lint and :stale-references deny (Changes 4). :no-secrets gives `:worktree-uninspectable`, and so does the
    persist scan (`gate/outgoing-secrets`), which then commits the work but does not push it. The deadline and an
-   interrupted thread give the persist scan the same result.
+   interrupted thread give the persist scan the same result. The worktree executor cuts its output short without
+   marking it, but governed runs refuse that executor (Changes 3.3), so the gates never get one.
 4. In a governed run, the executor enforces the gates' deadline; this PR passes it and reads the executor's
    `:timed-out?` mark. The OCI and Kubernetes executors set it through `environment-deadline/mark-timed-out`, the
-   worktree executor through `drain/timed-out-result`.
+   worktree executor through `drain/timed-out-result`, and the Kubernetes pod lookup through
+   `kubernetes/marked-lookup` (Changes 8).
 5. On the host, `lint.command/run-linter` already ran linters through `run-bounded`, which starts a command even on an
    interrupted thread and then stops it at once. That is unchanged.
 6. The gh deadline is release-executor's `default-timeout-ms`, a source constant, not config. Moving it and
@@ -352,6 +443,15 @@ boundary is PR 4c's, as in PR 4i.
     with this process's environment. Under the threat boundary, a repository config can start an fsmonitor daemon
     that detaches from the call, so the kill at the deadline does not reach it, and a `refs/replace` entry can change
     the content `git show` gives the gate. Giving it `git-argv`'s defaults is separate work.
+15. Kubernetes `exec-argv` makes the same pod lookup as `execute!` and still returns `:pod-timeout` without
+    `:timed-out?`. Its only caller, the llm interface's `stream-exec-fn`, takes its deadline from the llm caller, and no
+    path in this PR reaches it. Marking it is the next follow-up. A lookup cut off at the output limit gives
+    `:pod-not-found` in both, with no `:output-limit?`; the gates, which call `execute!`, read it as a nonzero exit; a
+    pod name never comes near that limit.
+16. Each of a linter's retries (`run-linter`'s `until-in-time`) gets a fresh window of the linter's `:timeout-ms`, as
+    before this PR, so a pod lookup that runs out is retried for up to `max-runs × timeout-ms`. A budget shared across
+    the retries belongs with the run-deadline series (#3328, #3338, #3339). Once a run deadline exists, the gates
+    should take the time left from it.
 
 ## Related Issues/PRs
 
