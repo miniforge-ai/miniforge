@@ -102,14 +102,13 @@ took under 10 ms. Three existing `stop-signal-test` cases take 200 to
 
 ## Deployment Plan
 
-None. Merge in order, back to back: #3332, #3328, this PR, then
-PR_FOUR.
+None. Merge in order, back to back: #3332, #3328, this PR, then #3339.
 
 ## Related Issues/PRs
 
 1. #3328, this PR's base: a governed run's deadline.
 2. #3332, #3328's base: the OCI capsule stops itself by its deadline.
-3. PR_FOUR (`fix/cli-sandbox-deadline`), stacked on this PR: the
+3. #3339 (`fix/cli-sandbox-deadline`), stacked on this PR: the
    `mf run --sandbox` capsule gets the run's deadline.
 4. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
 
