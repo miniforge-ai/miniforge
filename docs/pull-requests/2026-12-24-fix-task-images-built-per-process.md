@@ -74,6 +74,16 @@ and an upgrade with a changed Dockerfile builds the new image.
          which `Files/createTempDirectory` makes for this user alone, and removes the file and the directory after
          the build. Docker Buildx removes the file before it builds and writes it again by name later, so a file in
          the shared temp directory could be replaced in between. The build-context copy is made the same way.
+      6. After the review of 15132a407: `ensure-task-image!` refuses a task image whose bundled Dockerfile is
+         missing when it reads the context. The result is `:image-not-built` with cause `:dockerfile-not-found`, and
+         no build runs and no id is kept. Before, the key's hash was nil and the build read the bundled path itself.
+         A Dockerfile that appeared between the read and the build was built, and its id kept under the nil hash.
+         A later ensure with the Dockerfile missing again found that id and ran it. Every build now runs from the
+         copy its key was hashed from. `image-not-built` (layer 0) makes the error for a missing Dockerfile and for
+         a failed build. With no race the outcome is unchanged: a missing Dockerfile was already `:image-not-built`
+         with the same message. Only its `:cause` changes shape. It was `build-image!`'s error,
+         `{:code :dockerfile-not-found :message {:path …}}`, with the path map as the message. It is now
+         `{:code :dockerfile-not-found :data {:path …}}`.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id
@@ -104,6 +114,8 @@ and an upgrade with a changed Dockerfile builds the new image.
           the old order (tell, then remove) the waiter's retries would each count.
       13. A Dockerfile that changes after its key was hashed: the build sends the content that was hashed, its
           copy is removed, and the next ensure builds the new content.
+      14. A Dockerfile missing when the context is read, which appears before a build would run, is
+          `:image-not-built` with no build and no id kept; missing again later, the same.
    2. `oci_cli_security_gate_test`: the image-id refusal carries `:oci/image-id-not-local`.
 
 ## Testing Plan
@@ -130,6 +142,10 @@ and an upgrade with a changed Dockerfile builds the new image.
    in the PR's comments.
 5. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
+6. After the review of 15132a407: every dag-executor test namespace (48): 638 tests, 3234 assertions, no failure.
+   The new test takes 2.9 ms, warm. With 15132a407's `image.clj` the new test fails 8 assertions: both ensures
+   return the image built under the nil hash, a build ran, and the id was kept. With the refusal removed and the
+   snapshot always written, the new test errors in `write-context!` on the nil context.
 
 ## Deployment Plan
 

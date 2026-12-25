@@ -483,6 +483,38 @@
       (is (not-any? #(.exists (io/file (second %))) @sent) "each copy is removed")
       (run! #(.delete ^java.io.File %) [live dir]))))
 
+(deftest ^{:stratum 1} test-a-task-image-with-no-context-to-hash-is-not-built
+  (testing "given a bundled Dockerfile missing when the context is read, which
+            appears before a build would run → err :image-not-built, with no
+            build and no id kept; given it missing again later → the same, not
+            an id kept from before"
+    (let [dir       (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          live      (io/file dir "Dockerfile.t")
+          image     "docker.io/example/task:latest"
+          calls     (atom [])
+          kept      (atom {})
+          appeared? (atom false)
+          real-run-once oci-img/run-once-per-key!]
+      (with-redefs [oci-img/task-runner-images {:t {:image image :dockerfile (.getAbsolutePath live)}}
+                    oci-img/built-task-images  kept
+                    oci-img/run-once-per-key!  (fn [in-flight k f]
+                                                 ;; The Dockerfile appears once, after the context was read.
+                                                 (when (compare-and-set! appeared? false true)
+                                                   (spit live "FROM a\n"))
+                                                 (real-run-once in-flight k f))
+                    oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
+        (let [first-r (oci-img/ensure-task-image! (docker) image)
+              _       (io/delete-file live true)
+              later   (oci-img/ensure-task-image! (docker) image)]
+          (doseq [r [first-r later]]
+            (is (= :image-not-built (get-in r [:error :code])))
+            (is (= (messages/t :oci/image-not-built {:image image}) (get-in r [:error :message])))
+            (is (= {:code :dockerfile-not-found :data {:path (.getAbsolutePath live)}}
+                   (get-in r [:error :data :cause]))))))
+      (is (= [] (builds @calls)))
+      (is (= {} @kept))
+      (run! #(.delete ^java.io.File %) [live dir]))))
+
 (deftest ^{:stratum 1} a-failed-build-that-removes-its-iidfile-is-image-not-built-test
   (testing "a failed build that removes its --iidfile, as Docker Buildx does,
             is err :build-failed with the build's error, so a task image

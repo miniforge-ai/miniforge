@@ -281,6 +281,15 @@
               (messages/t :oci/buildable-image-pinned {:image image})
               {:image image}))
 
+(defn ^{:stratum 0} image-not-built
+  "err :image-not-built for task image `catalog`, whose build from bundled
+   Dockerfile `dockerfile` did not make an image, with `cause` the error
+   that stopped it."
+  [catalog dockerfile cause]
+  (result/err :image-not-built
+              (messages/t :oci/image-not-built {:image catalog})
+              {:image catalog :dockerfile dockerfile :cause cause}))
+
 (defn ^{:stratum 0} pull-image!
   "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
    plain, fully qualified digest reference outside the task images'
@@ -427,7 +436,8 @@
    (`context-sha256`), and again if the image it built is gone. The build
    runs from a copy of the context read when the key was hashed
    (`write-context!`), so the id is kept under the hash of what it was built
-   from. One
+   from. A task image whose bundled Dockerfile is missing, so that there is
+   no context to hash, is err :image-not-built with no build. One
    caller at a time checks for or builds it, and callers that overlap it
    take its result (`run-once-per-key!`). The capsule runs by that id, so
    neither a pulled image nor a re-tag of the name can take its place. A
@@ -442,25 +452,28 @@
       (str/includes? image "@") (build-by-digest-refusal image)
       :else
       (let [{catalog :image dockerfile :dockerfile} (get task-runner-images image-key)
-            context   (build-context dockerfile)
-            built-key [descriptor image-key (context-sha256 context)]]
-        (run-once-per-key!
-         task-image-builds built-key
-         (fn []
-           (if-let [built-id (built-task-image descriptor built-key)]
-             (result/ok {:image built-id})
-             (let [snapshot (some-> context write-context!)]
-               (try
-                 (-> (build-image! descriptor catalog (or snapshot dockerfile))
-                     (result/and-then (fn [{:keys [image-id]}]
-                                        (swap! built-task-images assoc built-key image-id)
-                                        (result/ok {:image image-id :built? true})))
-                     (result/or-else (fn [error]
-                                       ;; The cause names the copy's path; :dockerfile the bundled one.
-                                       (result/err :image-not-built
-                                                   (messages/t :oci/image-not-built {:image catalog})
-                                                   {:image catalog :dockerfile dockerfile :cause error}))))
-                 (finally (some-> snapshot delete-context!)))))))))))
+            context      (build-context dockerfile)
+            context-hash (context-sha256 context)]
+        (if (nil? context-hash)
+          ;; No Dockerfile, so no context to key the build by: a build now
+          ;; could read one that appeared since, and keep its id under a
+          ;; key that names no content.
+          (image-not-built catalog dockerfile {:code :dockerfile-not-found :data {:path dockerfile}})
+          (let [built-key [descriptor image-key context-hash]]
+            (run-once-per-key!
+             task-image-builds built-key
+             (fn []
+               (if-let [built-id (built-task-image descriptor built-key)]
+                 (result/ok {:image built-id})
+                 (let [snapshot (write-context! context)]
+                   (try
+                     (-> (build-image! descriptor catalog snapshot)
+                         (result/and-then (fn [{:keys [image-id]}]
+                                            (swap! built-task-images assoc built-key image-id)
+                                            (result/ok {:image image-id :built? true})))
+                         ;; The cause names the copy's path; :dockerfile the bundled one.
+                         (result/or-else (partial image-not-built catalog dockerfile)))
+                     (finally (delete-context! snapshot)))))))))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.
