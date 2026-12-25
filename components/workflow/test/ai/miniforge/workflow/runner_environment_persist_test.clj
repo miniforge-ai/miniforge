@@ -37,6 +37,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private commit-1
+  "A commit a boundary persist pushed, as `git rev-parse HEAD` gives it."
+  (apply str (repeat 40 "1")))
+
+(def ^{:stratum 0} ^:private commit-2
+  (apply str (repeat 40 "2")))
+
+(def ^{:stratum 0} ^:private commit-3
+  (apply str (repeat 40 "3")))
+
 (defn- ^{:stratum 0} capturing-logger
   "A logger whose entries land in `sink`."
   [sink]
@@ -46,28 +56,31 @@
 (defn- ^{:stratum 0} events-of [sink]
   (mapv (juxt :log/event #(get-in % [:data :reason])) @sink))
 
-(deftest ^{:stratum 0} the-last-pushed-commit-is-kept-test
-  (testing "a push records its commit; a held commit, a clean worktree, a
-            rejected or skipped persist keep the last one"
-    (let [pushed (env/track-pushed (result/ok {:persisted? true :pushed? true :commit-sha "sha-2"})
-                                   {:execution/pushed-sha "sha-1"})]
-      (is (= "sha-2" (:execution/pushed-sha pushed)))
-      (doseq [r [(result/ok {:persisted? true :pushed? false :commit-sha "sha-3"})
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-last-pushed-commit-is-kept
+  (testing "given a push → its commit is recorded; given a held commit, a
+            clean worktree, a rejected or a skipped persist → the last one
+            is kept"
+    (let [pushed (env/track-pushed (result/ok {:persisted? true :pushed? true :commit-sha commit-2})
+                                   {:execution/pushed-sha commit-1})]
+      (is (= commit-2 (:execution/pushed-sha pushed)))
+      (doseq [r [(result/ok {:persisted? true :pushed? false :commit-sha commit-3})
                  (result/ok {:persisted? false :commit-sha nil :no-changes? true})
                  (result/err :persist-push-failed "rejected")
                  nil]]
-        (is (= "sha-2" (:execution/pushed-sha (env/track-pushed r pushed))) (pr-str r))))))
+        (is (= commit-2 (:execution/pushed-sha (env/track-pushed r pushed))) (pr-str r))))))
 
-(deftest ^{:stratum 0} each-phase-step-tracks-its-boundary-persist-test
-  (testing "a rejected push leaves its phase unpersisted and the last pushed
-            commit as it was; a later push clears the phase and records its
-            commit"
+(deftest ^{:stratum 1} test-each-phase-step-tracks-its-boundary-persist
+  (testing "given a rejected push → its phase stays unpersisted and the last
+            pushed commit as it was; given a later push → the phase is
+            cleared and its commit recorded"
     (let [control-state (atom {:paused false :stopped false :adjustments {}})
           context  (ctx/create-context {:workflow/id :test :workflow/version "1.0.0"
                                         :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
                                        {:task "Test"} {})
           persists (atom [(result/err :persist-push-failed "rejected")
-                          (result/ok {:persisted? true :pushed? true :commit-sha "sha-2"})])]
+                          (result/ok {:persisted? true :pushed? true :commit-sha commit-2})])]
       (with-redefs [execution/execute-phase-step (fn [_pipeline ctx & _] ctx)
                     env/persist-workspace-at-phase-boundary! (fn [_ _] (ffirst (swap-vals! persists rest)))
                     events/check-backend-health-at-boundary! (constantly nil)]
@@ -76,9 +89,7 @@
           (is (seq (:execution/unpersisted-phases rejected)))
           (is (nil? (:execution/pushed-sha rejected)))
           (is (empty? (:execution/unpersisted-phases pushed)))
-          (is (= "sha-2" (:execution/pushed-sha pushed))))))))
-
-;------------------------------------------------------------------------------ Layer 1
+          (is (= commit-2 (:execution/pushed-sha pushed))))))))
 
 (deftest ^{:stratum 1} skipped-persist-is-logged-with-its-reason
   (let [sink (atom [])]
