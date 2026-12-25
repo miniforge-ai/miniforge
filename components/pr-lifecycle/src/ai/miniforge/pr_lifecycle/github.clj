@@ -50,7 +50,7 @@
    :gh-exception."
   [args worktree-path]
   (try
-    (let [result (release/run-bounded (vec args) {:dir (str worktree-path) :no-trace? true})]
+    (let [result (release/run-bounded args {:dir (str worktree-path) :no-trace? true})]
       (if (zero? (:exit result))
         (dag/ok {:output (str/trim (:out result ""))})
         (dag/err :gh-command-failed
