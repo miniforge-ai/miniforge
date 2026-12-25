@@ -23,6 +23,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -31,6 +33,27 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private token "tok-4242")
+
+(defn- ^{:stratum 0} step-order
+  "The steps RUN-RELEASE reaches before its first failure, in order: the
+   input check, the token scope, the gh check and the prepared check are
+   recorded, and the last two fail the release, so no later step runs git
+   or gh. A step reached after the failure passes it on, as the real ones
+   do."
+  [run-release]
+  (let [seen (atom [])
+        step (fn [k after] (fn [state]
+                             (if (core/failed? state)
+                               state
+                               (do (swap! seen conj k) (after state k)))))
+        pass (fn [k] (step k (fn [state _] state)))
+        stop (fn [k] (step k (fn [state k] (core/fail state k (name k)))))]
+    (with-redefs [core/step-validate-inputs    (pass :validate)
+                  core/step-scope-github-token (pass :scope)
+                  core/step-check-gh-auth      (stop :check)
+                  core/step-verify-prepared    (stop :verify)]
+      (run-release)
+      @seen)))
 
 (defn- ^{:stratum 0} auth-call
   "The `gh auth status` call among CALLS."
@@ -74,6 +97,16 @@
                       core/step-scope-github-token
                       core/step-check-gh-auth)]
         [state @seen]))))
+
+(deftest ^{:stratum 1} test-each-release-pipeline-scopes-the-token-after-checking-its-inputs
+  (testing "given each release entry point → the token is scoped right after the
+            input check, before the gh check or the prepared check"
+    (doseq [[entry run-release next-step]
+            [[#'core/prepare-release #(core/prepare-release {} {} {}) :check]
+             [#'pipeline/execute-release-phase #(pipeline/execute-release-phase {} {} {}) :check]
+             [#'pipeline/publish-release #(pipeline/publish-release {} {}) :verify]
+             [#'publication/publish-committed-release #(publication/publish-committed-release {} {}) :verify]]]
+      (is (= [:validate :scope next-step] (step-order run-release)) (pr-str entry)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
