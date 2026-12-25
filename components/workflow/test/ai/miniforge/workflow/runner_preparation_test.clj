@@ -7,7 +7,7 @@
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,6 +34,17 @@
         ((:execution/exec-fn ctx) ["true"] {:stdin "p"})
         (is (= "env-1" (first @copied)) "the prompt is copied into the capsule")
         (is (= ["/workspace" (second @copied) "true"] (take-last 3 @seen)))))))
+
+(deftest ^{:stratum 0} test-a-run-handed-a-non-executor-is-refused-before-it-runs
+  (doseq [executor [::not-an-executor {:type :worktree}]]
+    (testing (str "given " (pr-str executor) " as the :executor → an :anomalies/incorrect refusal naming its type,
+                  before any environment is acquired or a phase runs")
+      (let [e (try (preparation/acquire-environment {:workflow/id :test} {} {:executor executor :environment-id "env-1"})
+                   nil
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (= :anomalies/incorrect (:anomaly/category (ex-data e))))
+        (is (= (type executor) (:executor/type (ex-data e))))
+        (is (re-find #"not a TaskExecutor" (str (ex-message e))))))))
 
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]
