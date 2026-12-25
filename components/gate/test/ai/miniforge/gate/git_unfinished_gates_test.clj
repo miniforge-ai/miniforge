@@ -20,21 +20,14 @@
    `subprocess/run-bounded` stubbed: a git read that ends without exiting
    denies with an error marked :check/unfinished, where a git that exits
    nonzero still gives the gate's skip."
-  (:require [ai.miniforge.gate.lint]
+  (:require [ai.miniforge.gate.git-fixtures :refer [ended git-failed host-ctx]]
+            [ai.miniforge.gate.lint]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} ^:private host
-  "A local-run context: a worktree path, no executor."
-  {:execution/worktree-path "/w"})
-
-(def ^{:stratum 0} ^:private failed
-  "A git that ran and exited 128, as one outside a repository does."
-  {:outcome :exited :exit 128 :out "" :err ""})
 
 (defn- ^{:stratum 0} answering
   "A stand-in for `subprocess/run-bounded` under which a command whose argv
@@ -43,7 +36,7 @@
   [arg out]
   (fn [argv _opts]
     (if (some #{arg} argv)
-      {:outcome :timed-out :out "" :err ""}
+      (ended :timed-out)
       {:outcome :exited :exit 0 :out out :err ""})))
 
 (defn- ^{:stratum 0} unfinished-errors
@@ -53,19 +46,17 @@
   (when (false? (:passed? result))
     (mapv (juxt :type (comp string? :check/unfinished)) (:errors result))))
 
+(defn- ^{:stratum 0} gate-check
+  "GATE's registered check of ARTIFACT on `host-ctx`."
+  [gate artifact]
+  ((get (registry/get-gate gate) :check) artifact host-ctx))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} gate-check
-  "GATE's registered check of ARTIFACT on `host`."
-  [gate artifact]
-  ((get (registry/get-gate gate) :check) artifact host))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} test-lint-denies-when-a-git-read-does-not-finish
+(deftest ^{:stratum 1} test-lint-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"]}]
     (testing "given git exits nonzero → the gate's skip, as before"
-      (with-redefs [subprocess/run-bounded (constantly failed)]
+      (with-redefs [subprocess/run-bounded (constantly git-failed)]
         (is (true? (:passed? (gate-check :lint artifact))))))
     (testing "given the base resolution times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--verify" "")]
@@ -74,10 +65,10 @@
       (with-redefs [subprocess/run-bounded (answering "ls-tree" "0123abcd\n")]
         (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))))
 
-(deftest ^{:stratum 2} test-stale-references-denies-when-a-git-read-does-not-finish
+(deftest ^{:stratum 1} test-stale-references-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"] :code/files [{:path "src/a.clj" :content "(ns a)"}]}]
     (testing "given git exits nonzero → the gate's skip, as before"
-      (with-redefs [subprocess/run-bounded (constantly failed)]
+      (with-redefs [subprocess/run-bounded (constantly git-failed)]
         (is (true? (:passed? (gate-check :stale-references artifact))))))
     (testing "given its first probe times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--git-dir" "")]

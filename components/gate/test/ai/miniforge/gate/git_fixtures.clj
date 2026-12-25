@@ -84,6 +84,21 @@
   (let [no-parts (make-array String 0)]
     (str (.relativize (.toAbsolutePath (Paths/get "" no-parts)) (Paths/get dir no-parts)))))
 
+(def ^{:stratum 0} host-ctx
+  "A local-run context: a worktree path, no executor."
+  {:execution/worktree-path "/w"})
+
+(def ^{:stratum 0} git-failed
+  "`subprocess/run-bounded`'s result for a git that ran and exited 128, as
+   one outside a repository does."
+  {:outcome :exited :exit 128 :out "" :err ""})
+
+(defn ^{:stratum 0} ended
+  "`subprocess/run-bounded`'s result for a call that ended with OUTCOME
+   (:timed-out, :overflowed or :interrupted) having read nothing."
+  [outcome]
+  {:outcome outcome :out "" :err ""})
+
 (defn ^{:stratum 0} capsule-ctx
   "A governed-run context: the host path does not exist, and the fake
    execute-fn runs a command in DIR only when given the capsule's own

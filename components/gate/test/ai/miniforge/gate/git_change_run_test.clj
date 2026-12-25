@@ -26,7 +26,8 @@
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [on-thread]]
+            [ai.miniforge.gate.git-fixtures :refer [ended git-failed host-ctx on-thread]]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.string :as str]
@@ -38,13 +39,9 @@
   "A deadline no default has, so the tests see where it came from."
   4321)
 
-(def ^{:stratum 0} ^:private host
-  "A local-run context: a worktree path, no executor."
-  {:execution/worktree-path "/w"})
-
 (def ^{:stratum 0} ^:private exited
   "A host result for a command that exited 0 printing \"host\"."
-  {:outcome :exited :exit 0 :out "host"})
+  {:outcome :exited :exit 0 :out "host" :err ""})
 
 (defn- ^{:stratum 0} recording
   "A stand-in for `subprocess/run-bounded` that records [argv opts] in SEEN
@@ -67,10 +64,6 @@
   "An executor that throws what an interrupted wait throws."
   [& _]
   (throw (InterruptedException.)))
-
-(def ^{:stratum 0} ^:private git-failure-exit
-  "The exit of a git that ran and failed, as one outside a repository does."
-  128)
 
 (def ^{:stratum 0} ^:private executor-timeout-exit
   "The exit an executor gives a command it stopped at its deadline."
@@ -109,7 +102,7 @@
     (let [seen (atom [])]
       (with-redefs [git-config/timeout-ms  configured-ms
                     subprocess/run-bounded (recording seen exited)]
-        (is (= "host" (git-change/run (assoc host :execution/git-env {"A" "1"}) ["git" "status"])))
+        (is (= "host" (git-change/run (assoc host-ctx :execution/git-env {"A" "1"}) ["git" "status"])))
         (is (= "capsule" (git-change/run (capsule seen {:ok? true :data {:exit-code 0 :stdout "capsule"}})
                                          ["git" "status"]))))
       (is (= [[["git" "status"] {:timeout-ms configured-ms :dir "/w" :env {"A" "1"}}]
@@ -118,10 +111,10 @@
 
 (deftest ^{:stratum 1} test-a-call-that-does-not-exit-reads-as-nil
   (testing "given a host call ended by the deadline, the capture limit or an interrupt, or not started → nil"
-    (doseq [result [{:outcome :timed-out :out "partial"} {:outcome :overflowed :out "y\n"}
-                    {:outcome :interrupted :out ""} {:outcome :not-started}]]
+    (doseq [result [{:outcome :timed-out :out "partial" :err ""} {:outcome :overflowed :out "y\n" :err ""}
+                    (ended :interrupted) {:outcome :not-started}]]
       (with-redefs [subprocess/run-bounded (constantly result)]
-        (is (nil? (git-change/run host ["git" "status"])) (pr-str result)))))
+        (is (nil? (git-change/run host-ctx ["git" "status"])) (pr-str result)))))
   (testing "given a capsule result the executor marks timed out, whatever its exit → nil"
     (doseq [result [{:ok? true :timed-out? true :data {:exit-code 0 :stdout "x"}}
                     {:ok? true :data {:exit-code 0 :stdout "x" :timed-out? true}}]]
@@ -131,7 +124,7 @@
   (testing "given an interrupted thread → nil, the flag still set, and nothing started"
     (let [seen (atom [])]
       (with-redefs [subprocess/run-bounded (recording seen exited)]
-        (is (= [nil true] (on-thread true #(git-change/run host ["git" "status"]))))
+        (is (= [nil true] (on-thread true #(git-change/run host-ctx ["git" "status"]))))
         (is (= [nil true] (on-thread true #(git-change/run (capsule seen {:ok? true :data {:exit-code 0}})
                                                            ["git" "status"])))))
       (is (empty? @seen) "no command was started, on the host or in the capsule"))))
@@ -154,17 +147,18 @@
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
     (testing "given every call exited, even nonzero, or could not start → the check's own result"
-      (doseq [result [exited {:outcome :exited :exit git-failure-exit :out "" :err ""} {:outcome :not-started}]]
+      (doseq [result [exited git-failed {:outcome :not-started}]]
         (with-redefs [subprocess/run-bounded (constantly result)]
-          (is (= {:passed? true} (closed {} host)) (pr-str result)))))
+          (is (= {:passed? true} (closed {} host-ctx)) (pr-str result)))))
     (testing "given a host call ended by the deadline, the capture limit or an interrupt → denied, marked unfinished"
       (doseq [outcome [:timed-out :overflowed :interrupted]]
-        (with-redefs [subprocess/run-bounded (constantly {:outcome outcome :out "" :err ""})]
-          (is (denied-unfinished? (closed {} host)) (name outcome)))))
+        (with-redefs [subprocess/run-bounded (constantly (ended outcome))]
+          (is (denied-unfinished? (closed {} host-ctx)) (name outcome)))))
     (testing "given the deadline → the reason names it"
       (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (constantly {:outcome :timed-out :out "" :err ""})]
-        (is (str/includes? (-> (closed {} host) :errors first :message) (str configured-ms " ms")))))
+                    subprocess/run-bounded (constantly (ended :timed-out))]
+        (is (str/includes? (-> (closed {} host-ctx) :errors first :message)
+                           (messages/t :git-change/timed-out {:timeout-ms configured-ms})))))
     (testing "given a capsule call the executor marks timed out, or stops at its output limit → denied"
       (doseq [result [{:ok? true :timed-out? true :data {:exit-code executor-timeout-exit}}
                       {:ok? true :output-limit? true :data {:exit-code subprocess/output-limit-exit-code :stdout ""}}]]
@@ -177,7 +171,7 @@
           (is (true? flag)))))
     (testing "given an interrupted thread, or an executor's InterruptedException → denied, the flag still set"
       (with-redefs [subprocess/run-bounded (constantly exited)]
-        (let [[result flag] (on-thread true #(closed {} host))]
+        (let [[result flag] (on-thread true #(closed {} host-ctx))]
           (is (denied-unfinished? result))
           (is (true? flag))))
       (let [[result flag] (on-thread false #(closed {} {:execution/execute-fn throw-interrupted}))]

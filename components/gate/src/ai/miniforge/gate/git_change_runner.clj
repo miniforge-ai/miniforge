@@ -45,10 +45,10 @@
   [r]
   (get-in r [:data :exit-code] (if (:ok? r) 0 1)))
 
-(defn- ^{:stratum 0} capsule-exited
-  "The result of a capsule call that exited with EXIT: R's stdout."
-  [exit r]
-  {:outcome :exited :exit exit :out (str (get-in r [:data :stdout] ""))})
+(defn- ^{:stratum 0} capsule-out
+  "R's stdout, or empty when the executor gives none."
+  [r]
+  (str (get-in r [:data :stdout] "")))
 
 (defn- ^{:stratum 0} host-opts
   "run-bounded's opts: TIMEOUT-MS, CTX's :execution/worktree-path as :dir
@@ -72,12 +72,13 @@
   (let [execute! (get ctx :execution/execute-fn)
         r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
                            (shell-quote/command-line argv) (capsule-opts ctx timeout-ms))
-        exit     (capsule-exit r)]
+        exit     (capsule-exit r)
+        out      (capsule-out r)]
     (cond
       (timed-out? r)                          {:outcome :timed-out}
       (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
       (get r :output-limit?)                  {:outcome :overflowed}
-      :else                                   (capsule-exited exit r))))
+      :else                                   {:outcome :exited :exit exit :out out})))
 
 (defn- ^{:stratum 1} on-host
   "`subprocess/run-bounded`'s result for ARGV under `host-opts`. It has an
