@@ -36,7 +36,8 @@
     (let [keys (set (keys (images/task-runner-images)))]
       (is (not (contains? keys :default)))
       (is (contains? keys :minimal))
-      (is (contains? keys :clojure)))))
+      (is (contains? keys :clojure))
+      (is (contains? keys :gateway) "so the gateway image is built here and never pulled, like a task image"))))
 
 (deftest ^{:stratum 0} images-image-lookup-test
   (testing "image lookup returns the registered reference"

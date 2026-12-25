@@ -1622,7 +1622,9 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   can read it. The governed workflow path above passes no `:env`.
 - **Open-egress warning.** No code emits a warning for a governed capsule with unrestricted egress.
 - **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
-  declares no `:gateway` map, and `images.edn` has no gateway image.
+  declares no `:gateway` map. `images.edn` declares the gateway image, `:gateway`, built from
+  `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base and babashka 1.13.231, both pinned. Like the task
+  images, it is never pulled. No code runs it as a sidecar yet.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
