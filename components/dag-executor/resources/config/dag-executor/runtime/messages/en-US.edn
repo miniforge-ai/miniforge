@@ -116,4 +116,14 @@
   :gateway/image-no-id
   "the build wrote no image id to its --iidfile"
   :gateway/image-no-dockerfile
-  "the Dockerfile {path} is not on the classpath"}}
+  "the Dockerfile {path} is not on the classpath"
+  :gateway/program-missing
+  "The model gateway program file {file} is not on miniforge's classpath, so the governed launch stopped before anything was created."
+  :gateway/run-failed
+  "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped and removed what it had made: {err}"
+  :gateway/delivery-failed
+  "Could not deliver the credential to the model gateway sidecar {sidecar}, so the governed launch stopped and removed what it had made: {err}"
+  :gateway/not-ready
+  "The model gateway sidecar {sidecar} did not report ready within {ms} ms, so the governed launch stopped and removed what it had made."
+  :gateway/sidecar-remove-failed
+  "Could not remove the model gateway sidecar {sidecar}."}}

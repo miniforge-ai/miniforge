@@ -120,11 +120,13 @@
               {:network network}))
 
 (defn ^{:stratum 0} create-network!
-  "Creates isolated `network` with bridge name `bridge`, labeled with
-   `attempt`."
-  [descriptor network bridge attempt]
+  "Creates `network` with bridge name `bridge`, labeled with `attempt`, and
+   the options of the registry flag keys `create` (as
+   `gateway-topology/topology` names them, `:isolated-network-create`
+   among them)."
+  [descriptor network bridge attempt create]
   (let [kind    (descriptor/kind descriptor)
-        options (concat (registry/flag kind :isolated-network-create)
+        options (concat (mapcat #(registry/flag kind %) create)
                         (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
         r       (apply run-runtime-timed default-release-timeout-ms descriptor
                        (concat ["network" "create"] options
