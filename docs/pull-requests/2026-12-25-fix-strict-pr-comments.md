@@ -70,21 +70,22 @@ schema, so `pr-poller` could not require `pr-reviews`.
 ## Testing Plan
 
 New and changed tests. Each test that runs `gh` replaces
-`babashka.process/shell` with a stand-in and never calls GitHub.
+`babashka.process/shell` with a stand-in and never calls GitHub. The
+pr-lifecycle tests share one, `gh-comment-fixtures/gh-answering`.
 
-1. `pr_poller_test/poll-pr-for-new-comments-test` polls through a `gh`
-   stand-in. Both lists read: each new comment with its type, path, line,
+1. `pr_poller_test/test-a-poll-reads-both-comment-lists-or-fails` polls
+   through the stand-in. Both lists read: each new comment with its type, path, line,
    author and association, and the watermark at the newest. Either list
    unreadable: an error. It replaces `parse-gh-comments-test`, whose
    function is removed.
-2. `monitor_state_persistence_test/unread-comment-list-is-an-error-not-a-quiet-cycle-test`
+2. `monitor_state_persistence_test/test-an-unread-comment-list-is-an-error-not-a-quiet-cycle`
    runs a monitor cycle with the conversation comments unreadable. The cycle
    reports `:gh-command-failed` and 0 new comments, and routes nothing. On
    the next cycle that reads both lists, the inline comment is new and
    routed.
-3. `fetch_actionable_comments_result_test/fetch-result-returns-anomaly-when-one-list-is-unread`:
+3. `fetch_actionable_comments_result_test/test-an-unread-comment-list-is-a-fault-anomaly`:
    `mf pr respond`'s fetch returns its `:fault` anomaly, with gh's message.
-4. New `pr_policy_respond_test/fetch-step-test`: with both lists read, the
+4. New `pr_policy_respond_test/test-the-fetch-step-stops-on-an-unread-comment-list`: with both lists read, the
    comments and no error; with the conversation comments unreadable,
    `{:kind :fetch-failed :n 7}` and no comments.
 
@@ -95,7 +96,8 @@ Runs, through the shared JVM scheduler with a temporary `MINIFORGE_HOME`:
    store, state and handlers, merge, classifier, controller, integration,
    policy-eval responder, `pr respond`, `pr monitor`): 220 tests, 733
    assertions, 0 failures, 0 errors.
-2. Timing, slowest of three warm runs: each new test under 25 ms.
+2. Timing, slowest of three warm runs: each new test under 100 ms; the
+   slowest, the monitor cycle test, took 61 ms.
 3. Mutants, each run against the tests named:
    1. `fetch-pr-comments` turns an error into no comments: killed by the
       poller, monitor and responder tests. The policy-respond test calls

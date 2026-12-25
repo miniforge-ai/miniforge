@@ -25,6 +25,7 @@
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -34,7 +35,6 @@
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [babashka.fs :as fs]
    [babashka.process :as process]
-   [cheshire.core :as json]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -73,16 +73,6 @@
                                         :pr/title "Test PR" :pr/branch "feat/test" :pr/sha "abc123"
                                         :pr/updated-at "2026-10-01T00:00:00Z"})
        @routed])))
-
-(defn- ^{:stratum 0} gh-answering
-  "A babashka.process/shell stand-in for `gh api --paginate --slurp`: each
-   comment list is answered as one page from `lists`, keyed by \"pulls\"
-   and \"issues\"; a list missing from `lists` fails."
-  [lists]
-  (fn [_opts & args]
-    (if-let [page (get lists (second (re-find #"/(pulls|issues)/" (last args))))]
-      {:exit 0 :out (json/generate-string [page]) :err ""}
-      {:exit 1 :out "" :err "gh failed"})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -143,7 +133,7 @@
       (testing "an unkeyed watermark is not applied to this repository's PR"
         (is (= 1 (:new-comments (first (run-cycle-with monitor 7 [(review-comment 1 "2026-10-01T00:00:00Z")])))))))))
 
-(deftest ^{:stratum 1} unread-comment-list-is-an-error-not-a-quiet-cycle-test
+(deftest ^{:stratum 1} test-an-unread-comment-list-is-an-error-not-a-quiet-cycle
   (let [monitor (monitor-for "acme/app")
         inline  {:id 1 :body "Please rename this function" :user {:login "alice"}
                  :author_association "MEMBER" :created_at "2026-10-01T00:00:00Z"}
@@ -157,12 +147,12 @@
                                                         :pr/title "Test PR" :pr/branch "feat/test" :pr/sha "abc123"
                                                         :pr/updated-at "2026-10-01T00:00:00Z"})
                        @routed])))]
-    (testing "conversation comments unread → the cycle reports gh's error and routes nothing"
+    (testing "given the conversation comments unread → the cycle reports gh's error and routes nothing"
       (let [[result routed] (cycle {"pulls" [inline]})]
         (is (= :gh-command-failed (get-in result [:error :code])))
         (is (= 0 (:new-comments result)))
         (is (empty? routed))))
-    (testing "and the inline comment is new, and routed, on the next cycle that reads both lists"
+    (testing "given both lists read on the next cycle → the inline comment is new and routed"
       (let [[result routed] (cycle {"pulls" [inline] "issues" []})]
         (is (nil? (:error result)))
         (is (= 1 (:new-comments result)))

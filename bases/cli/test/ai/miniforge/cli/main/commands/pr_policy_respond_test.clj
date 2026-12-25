@@ -50,12 +50,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} fetch-step-test
-  (testing "both comment lists read → the comments, and no error"
+(deftest ^{:stratum 1} test-the-fetch-step-stops-on-an-unread-comment-list
+  (testing "given both comment lists read → the comments, and no error"
     (let [ctx (fetch-step true)]
       (is (= [1] (mapv :comment/id (:comments ctx))))
       (is (nil? (:error ctx)))))
-  (testing "conversation comments unread → the fetch error, not the inline comment alone"
+  (testing "given the conversation comments unread → the fetch error, not the inline comment alone"
     (let [ctx (fetch-step false)]
       (is (= {:kind :fetch-failed :n 7} (:error ctx)))
       (is (nil? (:comments ctx))))))

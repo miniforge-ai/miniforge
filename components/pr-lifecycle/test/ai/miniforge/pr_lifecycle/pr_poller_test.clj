@@ -19,8 +19,8 @@
   (:require
    [ai.miniforge.pr-lifecycle.pr-poller :as sut]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
    [babashka.process :as process]
-   [cheshire.core :as json]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,16 +36,6 @@
     (with-redefs [sut/run-gh (fn [_args _wt] (dag/ok {:output "   "}))]
       (is (nil? (sut/current-github-login "/tmp/repo"))))))
 
-(defn ^{:stratum 0} gh-answering
-  "A babashka.process/shell stand-in for `gh api --paginate --slurp`: each
-   comment list is answered as one page from `lists`, keyed by \"pulls\"
-   and \"issues\"; a list missing from `lists` fails."
-  [lists]
-  (fn [_opts & args]
-    (if-let [page (get lists (second (re-find #"/(pulls|issues)/" (last args))))]
-      {:exit 0 :out (json/generate-string [page]) :err ""}
-      {:exit 1 :out "" :err "gh failed"})))
-
 (def ^{:stratum 0} gh-comment
   {:id 1 :body "Please fix" :created_at "2026-04-01T12:00:00Z" :path "src/core.clj"
    :line 42 :user {:login "reviewer"} :author_association "MEMBER"})
@@ -60,7 +50,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} poll-pr-for-new-comments-test
+(deftest ^{:stratum 1} test-a-poll-reads-both-comment-lists-or-fails
   (let [watermarks (sut/empty-watermarks "acme/app")
         poll (fn [lists]
                (with-redefs [process/shell (gh-answering lists)]
