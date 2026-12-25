@@ -17,16 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.shell
   "Deadline-bounded runner for the host-mode release calls that talk to a
-   remote: git fetch, git push, and gh; and for some local git calls that
-   read config (the push's config listing, `git remote get-url`), which a
-   FIFO in the config can block.
+   remote: git fetch, git push, and gh; for some local git calls that read
+   config (the push's config listing, `git remote get-url`), which a FIFO
+   in the config can block; and, through the interface, for the fix path's
+   local git calls (pr-lifecycle's `bounded-git`).
 
    `babashka.process/shell` waits for the child with no deadline and
    inherits stdin. A stalled connection, or a credential prompt in an
    interactive terminal, then blocks the release phase for good; nothing
    above it enforces a phase deadline. `run-bounded` instead:
 
-   - gives the child empty stdin and GIT_TERMINAL_PROMPT=0 /
+   - gives the child empty stdin by default and GIT_TERMINAL_PROMPT=0 /
      GH_PROMPT_DISABLED=1, so git and gh fail rather than prompt;
    - waits at most `timeout-ms`, then kills the child, its descendants, and
      any process seen as a descendant while it ran (git forks ssh and
@@ -262,13 +263,16 @@
     (apply process/shell opts args)))
 
 (defn ^{:stratum 2} run-bounded
-  "Run argv `args` with empty stdin, `non-interactive-env`, and a deadline.
+  "Run argv `args` with `non-interactive-env`, a deadline, and empty stdin
+   unless :in gives it.
 
-   opts: :dir, :extra-env (merged over `non-interactive-env`), :timeout-ms
-   (default `default-timeout-ms`), :no-trace? (drop `trace-env-var?`
-   variables from the child's environment; set it for any call that
-   carries a credential). The child starts from `parent-env` without
-   `repository-env-vars`.
+   opts: :dir, :env (the environment the child starts from; default
+   `parent-env` without `repository-env-vars`), :extra-env (merged over
+   `non-interactive-env`), :in (stdin text or bytes; default empty), :out
+   (:string, the default, or :bytes for stdout as bytes; at the deadline
+   :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
+   :no-trace? (drop `trace-env-var?` variables from the child's
+   environment; set it for any call that carries a credential).
 
    Returns {:exit :out :err} when the process finishes. At the deadline it
    kills the process, its descendants, and any process recorded as a
@@ -284,16 +288,18 @@
    flag set, so the caller's next bounded call starts nothing either. A
    process that cannot be started throws, as `process/shell` does;
    callers already catch that."
-  [args {:keys [dir extra-env timeout-ms no-trace?]}]
+  [args {:keys [dir env extra-env in out timeout-ms no-trace?]}]
   (let [timeout-ms (or timeout-ms default-timeout-ms)
-        label      (command-label args)]
+        label      (command-label args)
+        stdin      (or in "")
+        stdout     (or out :string)]
     (if (.isInterrupted (Thread/currentThread))
       (interrupted-result :shell/interrupted-before-start label)
-      (let [base-env (cond->> (without-repository-env (parent-env))
+      (let [base-env (cond->> (into {} (or env (without-repository-env (parent-env))))
                        no-trace? (into {} (remove #(trace-env-var? (key %)))))
             proc     (apply process/process
-                            (cond-> {:in  ""
-                                     :out :string
+                            (cond-> {:in  stdin
+                                     :out stdout
                                      :err :string
                                      :env (merge base-env non-interactive-env extra-env)}
                               dir (assoc :dir (str dir)))
