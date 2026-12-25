@@ -26,8 +26,8 @@
 
 (defn ^{:stratum 0} review-change
   "{:file :line :change} for one review comment in any shape the fix loop
-   is given: an extracted change, a triage result wrapping a parsed
-   :comment, or the PR monitor's {:body :path :line}."
+   is given: an extracted change, the review monitor's classified comment
+   wrapping a :comment, or the PR monitor's {:body :path :line}."
   [c]
   (let [comment (get c :comment c)]
     {:file (or (:file c) (:comment/path comment) (:path comment))
