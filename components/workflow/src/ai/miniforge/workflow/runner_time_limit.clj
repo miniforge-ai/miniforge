@@ -24,6 +24,14 @@
   [time-limit now-ms]
   (boolean (some-> (get time-limit :deadline-ms) (<= now-ms))))
 
+(defn ^{:stratum 0} bound-wait-ms
+  "WAIT-MS cut to the time CONTEXT's run has left before its deadline, 0
+   once it has passed. Unchanged for a run with no time limit."
+  [context wait-ms]
+  (if-let [deadline (get-in context [:execution/time-limit :deadline-ms])]
+    (max 0 (min wait-ms (- deadline (clock/now-ms))))
+    wait-ms))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-run-time-limit
