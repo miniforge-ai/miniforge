@@ -18,19 +18,28 @@
 (ns ai.miniforge.cli.main.commands.plan-executor-pipeline-test
   "`mf run plan.edn` with an LLM backend runs each task as a sub-workflow
    through the context's `:execution/run-pipeline-fn`. Without it every
-   task fails before any work starts."
+   task fails before any work starts. The tasks run in the repository
+   holding the plan file."
   (:require
    [ai.miniforge.automation-edge-correlator.interface :as correlator]
    [ai.miniforge.cli.main.commands.plan-executor :as plan-executor]
    [ai.miniforge.cli.main.display :as main-display]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
+   [ai.miniforge.cli.worktree :as worktree]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.workflow.interface :as workflow]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private cwd-repository "/cwd-repo")
+
+(def ^{:stratum 0} ^:private repositories
+  "The repository holding each plan file path the tests use. A path not here
+   is in no repository."
+  {"/plan-repo/work/plan.edn" "/plan-repo"})
 
 (defn- ^{:stratum 0} plan-with-tasks
   [n]
@@ -45,9 +54,10 @@
 
 (defn- ^{:stratum 0} stub-workflow-context
   "The parts of `create-workflow-context` the DAG reads, without the
-   event publication, git probe, and worktree lookup."
-  [{:keys [callbacks event-stream llm-client control-state]}]
+   event publication and git probe."
+  [{:keys [callbacks event-stream llm-client control-state source-dir]}]
   (assoc callbacks
+         :source-root (or source-dir (worktree/worktree-root))
          :llm-backend llm-client
          :event-stream event-stream
          :control-state control-state))
@@ -70,6 +80,9 @@
   [calls n opts]
   (let [stream (es/create-event-stream {:sinks []})]
     (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
+                  worktree/worktree-root (fn
+                                           ([] cwd-repository)
+                                           ([path] (get repositories path)))
                   es/create-event-stream (fn [& _] stream)
                   supervisory/attach! (constantly nil)
                   correlator/attach! (constantly nil)
@@ -101,3 +114,13 @@
     (let [calls (atom [])]
       (execute-stubbed-plan calls 2 {:quiet true})
       (is (= [true true] (mapv (comp :create-pr? :opts) @calls))))))
+
+(deftest ^{:stratum 2} a-plans-tasks-run-in-the-repository-holding-its-file-test
+  (let [task-repo (fn [path]
+                    (let [calls (atom [])]
+                      (execute-stubbed-plan calls 1 {:quiet true :spec path})
+                      (get-in (first @calls) [:opts :repo-path])))]
+    (testing "given a plan file in a repository → its task runs in that repository"
+      (is (= "/plan-repo" (task-repo "/plan-repo/work/plan.edn"))))
+    (testing "given a plan file in no repository → its task runs in the working directory's"
+      (is (= cwd-repository (task-repo "/elsewhere/plan.edn"))))))
