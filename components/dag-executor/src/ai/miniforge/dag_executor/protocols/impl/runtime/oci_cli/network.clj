@@ -29,9 +29,9 @@
    its immutable id, never on its name, so a network that replaced it
    under the same name stays. Removal never detaches or removes a
    container: a network a container still uses stays, and release reports
-   it. Removal inspects the network for attached containers before `rm`,
-   because a local Podman (5.8.3) refuses `network rm <name>` for a network
-   in use but removes it on `network rm <id>`, out from under its
+   it. Removal lists the containers on the network, running or not, before
+   `rm`, because a local Podman (5.8.3) refuses `network rm <name>` for a
+   network in use but removes it on `network rm <id>`, out from under its
    containers. The options that make a network isolated, name its bridge
    and qualify the runtime are registry data; the rest of the argv is the
    same for every runtime."
@@ -52,10 +52,6 @@
   "The capability a runtime advertises when it can create a network that
    no container outside it can reach (N11-delta-2 §8.1)."
   :network-modes/isolated)
-
-(def ^{:stratum 0} attached-format
-  "`network inspect` template listing the names of attached containers."
-  "{{range $id, $c := .Containers}}{{$c.Name}} {{end}}")
 
 (defn ^{:stratum 0} network-name-for
   "The isolated network of the capsule named `container-name`, its
@@ -153,6 +149,18 @@
                   (messages/t :network/create-failed {:network network :err (str/trim (get r :err ""))})
                   {:network network}))))
 
+(defn- ^{:stratum 0} attached-containers
+  "The names of the containers on the network with `id`, created, running
+   or stopped, or nil when the listing fails: an attachment that cannot be
+   read is never read as none. `network inspect`'s `.Containers` names only
+   running ones, and Podman's `network rm <id>` also removes a network a
+   created or stopped container is configured on, which then cannot start."
+  [descriptor id]
+  (let [r (run-runtime-timed default-release-timeout-ms descriptor
+                             "ps" "-a" "--filter" (str "network=" id) "--format" "{{.Names}}")]
+    (when (zero? (:exit r))
+      (vec (remove str/blank? (str/split (get r :out "") #"\s+"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} at-least?
@@ -163,21 +171,11 @@
         pad #(into % (repeat (- n (count %)) 0))]
     (boolean (and a b (not (neg? (compare (pad a) (pad b))))))))
 
-(defn- ^{:stratum 1} attached-containers
-  "The names of the containers attached to the network with `id`, or nil
-   when `network inspect` fails: an attachment that cannot be read is never
-   read as none."
-  [descriptor id]
-  (let [r (run-runtime-timed default-release-timeout-ms descriptor
-                             "network" "inspect" "--format" attached-format id)]
-    (when (zero? (:exit r))
-      (vec (remove str/blank? (str/split (get r :out "") #"\s+"))))))
-
 (defn- ^{:stratum 1} relisted
-  "The release of the owned network `id` that an inspect or an `rm` left in
-   place, from the attempt's networks listed again: released, removing
-   nothing, once `id` is no longer among them; `list-failed` when the
-   listing fails; else `(still)`."
+  "The release of the owned network `id` that a container listing or an
+   `rm` left in place, from the attempt's networks listed again: released,
+   removing nothing, once `id` is no longer among them; `list-failed` when
+   the listing fails; else `(still)`."
   [descriptor network attempt id still]
   (let [owned (owned-networks descriptor attempt)]
     (cond
@@ -231,15 +229,15 @@
    stays or counts as released. Ok data: `:released?`, and `:removed`, the
    id this call removed or nil. Fails with `:egress/network-in-use`,
    naming the attached containers, when one still uses it, and with
-   `:egress/network-remove-failed` when the runtime cannot list, inspect
-   or remove it.
+   `:egress/network-remove-failed` when the runtime cannot list it, list
+   its containers or remove it.
 
-   It inspects the network before `rm` and removes nothing while a
-   container is attached, or when the inspect fails and the network is
-   still there. A container that attaches between the inspect and the
-   `rm` is not seen, and a Podman `rm` by id then removes the network from
-   under it. Only the acquisition that created the network attaches
-   containers to it, during its acquire, which ends before its release."
+   It lists the network's containers before `rm` and removes nothing while
+   one is on it, or when that listing fails and the network is still there.
+   A container that attaches between the listing and the `rm` is not
+   seen, and a Podman `rm` by id then removes the network from under it.
+   Only the acquisition that created the network attaches containers to
+   it, during its acquire, which ends before its release."
   [descriptor network attempt]
   (let [owned (owned-networks descriptor attempt)
         id    (get owned network)]
@@ -247,10 +245,10 @@
       (nil? owned) (list-failed network)
       (nil? id)    (result/ok {:released? true :removed nil})
       :else
-      ;; On Podman 5.8.3, `network inspect` and `network rm` take an id as
-      ;; well as a name, and an id names this network and no later one of
+      ;; On Podman 5.8.3, `network rm` and `ps --filter network=` take an id
+      ;; as well as a name, and an id names this network and no later one of
       ;; the same name. `network rm <id>` does not refuse a network with a
-      ;; container attached, so the inspect comes first.
+      ;; container on it, so the container listing comes first.
       (let [attached (attached-containers descriptor id)]
         (cond
           (nil? attached) (relisted descriptor network attempt id #(remove-failed network))

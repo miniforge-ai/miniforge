@@ -16,13 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.network-in-use-integration-test
-  "On a real Podman, release keeps an isolated network that a container
-   still uses and removes it once the container is gone (N11-delta-2
-   §5.8.9). Podman refuses `network rm <name>` for a network in use but not
-   `network rm <id>`, which removal uses, so the refusal here is the
-   executor's own inspect. It runs only where Podman answers and
-   docker.io/library/alpine:3.19 is local, never pulls, and creates one
-   network and one container under names of its own, which it removes."
+  "On a real Podman, release keeps an isolated network that a running,
+   created or stopped container is on, and removes it once no container is
+   (N11-delta-2 §5.8.9). Podman refuses `network rm <name>` for a network
+   in use but not `network rm <id>`, which removal uses, so the refusal
+   here is the executor's own container listing. It runs only where Podman
+   answers and docker.io/library/alpine:3.19 is local, never pulls, and
+   creates one network and two containers under names of its own, which it
+   removes."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
@@ -46,24 +47,31 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2 :integration true} test-a-network-in-use-is-kept-until-its-container-is-gone
+(deftest ^{:stratum 2 :integration true} test-a-network-in-use-is-kept-until-no-container-is-on-it
   (when (zero? (:exit (runtime "image" "exists" image)))
-    (let [attempt   (str (random-uuid))
-          net       (str "mf-inuse-" (subs attempt 0 8))
-          container (str net "-c")]
+    (let [attempt (str (random-uuid))
+          net     (str "mf-inuse-" (subs attempt 0 8))
+          running (str net "-running")
+          created (str net "-created")
+          in-use  (fn [] (let [r (network/remove-network! podman net attempt)]
+                           [(get-in r [:error :code]) (set (get-in r [:error :data :containers]))
+                            (zero? (:exit (runtime "network" "exists" net)))]))]
       (try
         (is (result/ok? (network/create-network! podman net (network/bridge-name-for attempt "t") attempt)))
-        (is (zero? (:exit (runtime "run" "-d" "--name" container "--network" net "--pull=never" image "sleep" "300"))))
-        (testing "given a container on the network → release fails naming it, and the network stays"
-          (let [r (network/remove-network! podman net attempt)]
-            (is (= :egress/network-in-use (get-in r [:error :code])))
-            (is (= [container] (get-in r [:error :data :containers])))
-            (is (zero? (:exit (runtime "network" "exists" net))))))
-        (testing "given the container gone → release removes the network by its id"
-          (runtime "rm" "-f" "-t" "0" container)
+        (is (zero? (:exit (runtime "run" "-d" "--name" running "--network" net "--pull=never" image "sleep" "300"))))
+        (is (zero? (:exit (runtime "create" "--name" created "--network" net "--pull=never" image "sleep" "300"))))
+        (testing "given a running and a created container on the network → in use naming both; the network stays"
+          (is (= [:egress/network-in-use #{running created} true] (in-use))))
+        (testing "given only a stopped container on the network → still in use; the network stays"
+          (runtime "rm" "-f" "-t" "0" running)
+          (runtime "start" created)
+          (runtime "stop" "-t" "0" created)
+          (is (= [:egress/network-in-use #{created} true] (in-use))))
+        (testing "given no container on the network → release removes it by its id"
+          (runtime "rm" "-f" "-t" "0" created)
           (let [r (network/remove-network! podman net attempt)]
             (is (string? (get-in r [:data :removed])))
             (is (not (zero? (:exit (runtime "network" "exists" net)))))))
         (finally
-          (runtime "rm" "-f" "-t" "0" container)
+          (runtime "rm" "-f" "-t" "0" running created)
           (network/remove-network! podman net attempt))))))

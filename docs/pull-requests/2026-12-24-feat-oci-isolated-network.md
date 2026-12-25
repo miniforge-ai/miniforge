@@ -39,19 +39,23 @@ registry entry cannot tell a rootless or older Podman from the one measured.
    5. `create-network!`: `network create`, the registry's `:isolated-network-create` options, the bridge-name
       option, and the `ai.miniforge.launch-attempt` label.
    6. `remove-network!`: lists the networks labeled with the attempt with their full ids. A network with the
-      expected name and no such label stays and counts as gone. An owned one is inspected for attached
-      containers, then removed by its id with `network rm`, without `-f`, so a network created under the same
-      name after the listing is never touched.
-      1. The inspect comes first because Podman's `network rm <id>` does not refuse a network in use (see
-         Testing Plan item 3). A network with a container attached stays and fails with
-         `:egress/network-in-use`, naming its containers.
-      2. A failed inspect is never read as no containers. Removal lists again: an id that is gone counts as
-         released and removes nothing; one still owned fails with `:egress/network-remove-failed`.
-      3. A failed `rm` lists again: an id that is gone counts as released; one still present is inspected again
-         and fails with `:egress/network-in-use` or `:egress/network-remove-failed`.
-      4. A failed list fails with `:egress/network-remove-failed`. Ok data names the id this call removed, or
-         nil.
-      5. A container that attaches between the inspect and `rm` is not seen, and Podman then removes the
+      expected name and no such label stays and counts as gone. For an owned one, removal lists the containers
+      on it with `ps -a --filter network=<id>`, then removes it by its id with `network rm`, without `-f`, so a
+      network created under the same name after the listing is never touched.
+      1. The container listing comes first because Podman's `network rm <id>` does not refuse a network in use
+         (see Testing Plan item 3). It uses `ps -a`, not `network inspect`, whose `.Containers` names only
+         running containers. A network with any container on it, created, running or stopped, stays and fails
+         with `:egress/network-in-use`, naming its containers.
+      2. A failed container listing is never read as no containers. Removal lists the networks again: an id
+         that is gone counts as released and removes nothing; one still owned fails with
+         `:egress/network-remove-failed`.
+      3. A failed `rm` lists the networks again: an id that is gone counts as released; for one still present
+         the containers are listed again, and it fails with `:egress/network-in-use` or
+         `:egress/network-remove-failed`.
+      4. A failed network listing fails with `:egress/network-remove-failed`. Ok data names the id this call
+         removed, or nil.
+      5. A container that attaches between the container listing and `rm` is not seen, and Podman then removes
+         the
          network from under it. Only the acquisition that created the network attaches containers to it,
          during its acquire, which ends before its release. The docstring records this window.
 2. `runtime/registry.edn`: Podman advertises `:network-modes/isolated` and declares
@@ -76,24 +80,30 @@ registry entry cannot tell a rootless or older Podman from the one measured.
    with an empty field kept in place, qualification for the measured setup and a later release, refusal when any one
    field differs (rootless, backend, netavark build, distribution, variant, distribution version, kernel), for an old,
    prerelease or suffixed version, and for unparseable or failed `info`, the capability check for Docker, the create
-   argv, removal of an owned network by id without `-f` after an inspect, a foreign network left in place, a network
-   in use (nothing removed), a failed list, a failed `rm` followed by a failed list, by an owned network with no
-   container, and by a container attached since the inspect, a failed inspect with the network still owned (nothing
-   removed) and with it gone, and a network replaced under the same name between the listing and `rm`, which
-   survives while the call reports nothing removed. Seven mutants of `remove-network!`, `relisted` and
-   `attached-containers`, one per branch, are each caught.
+   argv, removal of an owned network by id without `-f` after its containers are listed, a foreign network left in
+   place, a network in use by two containers (nothing removed), a failed list, a failed `rm` followed by a failed
+   list, by an owned network with no container, and by a container attached since the listing, a failed container
+   listing with the network still owned (nothing removed) and with it gone, and a network replaced under the same
+   name between the listing and `rm`, which survives while the call reports nothing removed. Eight mutants of
+   `remove-network!`, `relisted` and `attached-containers` are each caught: one per branch, and one that lists
+   only running containers.
 2. Podman behavior behind the flags was checked by hand on a Podman 5.8.2 client with a 5.8.3 rootful machine and
-   netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network inspect` and `network rm` taking an
-   id, the `network inspect` container template, `--interface-name`, the `info` template's output
+   netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network rm` and `ps --filter network=`
+   taking an id, `--interface-name`, the `info` template's output
    (`false|netavark|netavark 1.17.2|fedora|coreos|44|7.0.9-205.fc44.aarch64|5.8.3`). The Podman conformance test
    (Test Obligation 31) lands with the sidecar PR.
-3. On that setup, `network rm <name>` refuses a network with a running container attached (exit 2, "network is
-   being used"), but `network rm <id>` removes it with exit 0. The container keeps running with the network still
-   in its inspect output, and its later `rm -f` reports the network not found but removes the container.
-   `network_in_use_integration_test` in `projects/miniforge/test` checks the executor against a real Podman: it
-   creates a network and an alpine:3.19 container of its own, checks that release fails with
-   `:egress/network-in-use` and leaves the network, then removes the container and checks that release removes
-   the network. It runs only where Podman answers and the image is local, and removes only what it created.
+3. On that setup, `network rm <name>` refuses a network with a container on it (exit 2, "network is being used"),
+   but `network rm <id>` removes it with exit 0.
+   1. A running container keeps running with the network still in its inspect output, and its later `rm -f`
+      reports the network not found but removes the container.
+   2. A created or stopped container then fails to start: "unable to find network with name or ID ...".
+   3. `network inspect`'s `.Containers` lists only running containers; `ps -a --filter network=<id>` lists created,
+      running and stopped ones, including a container joined with `network connect`.
+   4. `network_in_use_integration_test` in `projects/miniforge/test` checks the executor against a real Podman.
+      It creates a network and two alpine:3.19 containers of its own. Release fails with `:egress/network-in-use`,
+      naming both, while one runs and one is only created, and again while only a stopped one remains; the network
+      stays each time. With both removed, release removes the network. It runs only where Podman answers and the
+      image is local, and removes only what it created.
 
 ## Deployment Plan
 
