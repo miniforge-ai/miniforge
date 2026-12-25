@@ -47,12 +47,15 @@
    shed, returned before any request is sent (N12 §5.4). It carries
    :context-overflow with the estimate and the window, and
    :implementer/wrote-nothing?, so the phase's curator does not promote
-   the task's tree, which holds only earlier rounds' files."
+   the task's tree, which holds only earlier rounds' files. Its message
+   says whether bodies were shed, were not shed though there were files
+   (which happens only when the backend has no context tools), or there
+   were none."
   [budget]
   (response/error
-   (msg/t (if (:shed? budget)
-            :implementer/context-overflow-after-shed
-            :implementer/context-overflow-nothing-to-shed))
+   (msg/t (cond (:shed? budget)                   :implementer/context-overflow-after-shed
+                (pos? (get budget :file-count 0)) :implementer/context-overflow-unshed
+                :else                             :implementer/context-overflow-nothing-to-shed))
    {:data {:context-overflow true
            :estimated-tokens (:est-final budget)
            :context-window (:window budget)
@@ -66,20 +69,24 @@
    or overflows the window, the existing files' bodies shed to a manifest,
    which the session's context cache serves through `context_read`.
    `:keep-inline?` bodies (the codex pin) stay inlined unless the prompt
-   still overflows with them, as the planner's do. Returns
-   `context-budget/assemble-within-budget`'s map; its :file-count is the
-   number of existing files."
-  [task-text input effective-system model]
+   still overflows with them, as the planner's do.
+
+   When `context-tools?` is false the model cannot fetch a shed body, so
+   nothing sheds: the full prompt goes when it fits the window, and one
+   past it is over. Returns `context-budget/assemble-within-budget`'s map;
+   its :file-count is the number of existing files."
+  [task-text input effective-system model context-tools?]
   (let [files    (:task/existing-files input)
         total    (count files)
         kept     (count (filter :keep-inline? files))
         assemble (partial assemble-with-shed task-text input effective-system model)
-        r        (assemble impl-prompt/format-existing-files-shed (- total kept))]
-    (if (and (pos? kept) (:over-after-shed? r))
+        r        (assemble impl-prompt/format-existing-files-shed
+                           (if context-tools? (- total kept) 0))]
+    (if (and context-tools? (pos? kept) (:over-after-shed? r))
       (assemble impl-prompt/format-existing-files-manifest total)
       (assoc r :file-count total))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (assemble-within-budget "Add a login form" {:task/existing-files []} "system" "codellama-34b")
+  (assemble-within-budget "Add a login form" {:task/existing-files []} "system" "codellama-34b" true)
   :leave-this-here)

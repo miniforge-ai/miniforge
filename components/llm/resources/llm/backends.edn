@@ -39,11 +39,19 @@
 ;; single-provider backend serves (the Anthropic API serves the catalog's
 ;; :claude models). A backend without one routes to many providers and
 ;; takes any model. See llm.interface/backend-serves-model?.
+;;
+;; :context-tools? true marks a backend whose sessions get miniforge's
+;; context server, so the model can call context_read, context_grep and
+;; context_glob. Only the Claude CLI (--mcp-config) and the Codex CLI
+;; (-c mcp_servers.context.*) are given it. A backend without the key has
+;; no such tools, and a prompt for it keeps file bodies inline rather than
+;; shedding them to a list. See llm.interface/client-context-tools?.
 {:claude {:cmd "claude"
           :streaming? true
           :description "Claude via Anthropic CLI"
           :provider "Anthropic"
           :requires-cli? true
+          :context-tools? true
           ;; The Claude CLI authenticates with an API key or an OAuth token.
           :credential-env ["ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN"]
           :catalog-backend :claude
@@ -80,6 +88,7 @@
          :description "Codex via Codex CLI"
          :provider "Codex"
          :requires-cli? true
+         :context-tools? true
          :credential-env ["OPENAI_API_KEY"]
          :catalog-backend :codex
          ;; Prompt delivery: stdin. Codex supports `-` as the prompt

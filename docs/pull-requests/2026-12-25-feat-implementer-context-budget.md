@@ -15,7 +15,10 @@ A prompt at or over the cap sheds the existing files' bodies to a
 manifest, and the files stay readable through `context_read`. A prompt
 still over the window after that is not sent: the implementer returns an
 error before any model call. Each invoke publishes `:agent/prompt-size`
-for the implementer. The codex pin stays inlined when the prompt sheds,
+for the implementer. Only a backend that gives the model `context_read`
+sheds: the Claude and Codex CLIs, marked `:context-tools? true` in llm's
+backends.edn. On any other backend the bodies stay inlined, and a prompt
+past the window is not sent. The codex pin stays inlined when the prompt sheds,
 as the planner keeps it. The session's context cache no longer holds
 truncated bodies, so `context_read` reads such a file whole.
 
@@ -41,6 +44,11 @@ truncated bodies, so `context_read` reads such a file whole.
    context cache, so `context_read` returned it as the whole file. After
    a shed the prompt no longer marked it as cut, and a model rewriting
    the file would drop the rest of it.
+6. A shed is only safe when the model can fetch what was shed. The HTTP
+   backends (anthropic-api, openai-api, ollama and the rest) send message
+   text only, with no tool loop. `cli-args/cursor-args` says Cursor's MCP
+   server likely never loads, and opencode gets no MCP config. On those a
+   manifest names files the model cannot read.
 
 ## Changes in Detail
 
@@ -70,13 +78,20 @@ truncated bodies, so `context_read` reads such a file whole.
       prompt still overflows the window, a second pass lists every file,
       the pin's too, as `planner.budget` does. `:file-count` is the number
       of existing files.
-   2. `overflow-error` is the error for a prompt that does not fit: the
+   2. Its `context-tools?` argument false sheds nothing (a shed count of
+      0): the full prompt when it fits the window, over when past it. The
+      inline cap does not apply then.
+   3. `overflow-error` is the error for a prompt that does not fit: the
       catalog's message, and as data `:context-overflow`, the estimate, the
-      window and `:implementer/wrote-nothing? true`.
+      window and `:implementer/wrote-nothing? true`. Its message says
+      whether the bodies were shed, were kept because the backend has no
+      context tools (`:implementer/context-overflow-unshed`), or there
+      were no files.
 4. `create-implementer`'s invoke:
-   1. Budgets against the model the client sends (`llm/client-model`).
-      With no client, or a model with no known window, nothing is shed and
-      the prompt is the one built before.
+   1. Budgets against the model the client sends (`llm/client-model`),
+      and sheds only when `llm/client-context-tools?` is true. With no
+      client, or a model with no known window, nothing is shed and the
+      prompt is the one built before.
    2. With a client, publishes `:agent/prompt-size` for `:implementer` and
       logs `:implementer/context-shed` when the bodies were shed.
    3. Returns `overflow-error` instead of calling the model when the
@@ -89,10 +104,23 @@ truncated bodies, so `context_read` reads such a file whole.
    `read-through` serves it as the current file. A `context_read` of a
    truncated file now reads it whole from disk, on both the shed and the
    full path.
-6. The agent catalog gets the two bail messages,
-   `:implementer/context-overflow-after-shed` and
+6. The agent catalog gets the three bail messages,
+   `:implementer/context-overflow-after-shed`,
+   `:implementer/context-overflow-unshed` and
    `:implementer/context-overflow-nothing-to-shed`. They avoid the words
    the implement phase reads as a rate limit.
+7. llm:
+   1. backends.edn sets `:context-tools? true` on `:claude` and `:codex`,
+      the two backends whose sessions get miniforge's context server
+      (`--mcp-config`, and `-c mcp_servers.context.*` from
+      `codex-context-server-args`). A backend without the key has none.
+   2. `llm/client-context-tools?` reads the key through `client-backend`.
+      It is false for any other backend and for anything that is not an
+      LLMClient. No code branches on the backend's kind.
+   3. #3384 validates backends.edn against a schema whose backend maps are
+      open except `:gateway`, so it accepts the key. If that map is closed
+      later, whichever of the two lands second adds
+      `[:context-tools? {:optional true} boolean?]`.
 
 What the implement phase does with the bail, unchanged here:
 
@@ -115,33 +143,59 @@ What the implement phase does with the bail, unchanged here:
 1. New `implementer_budget_test.clj`:
    1. implementer.edn gives a reserve of 50,000 and a cap of 0.5.
    2. The shed section starts with the existing-files heading, lists each
-      path under the manifest header, and leaves the bodies out. No files
+      path under the manifest header, and leaves the bodies out. With the
+      codex pin among the files it has one heading, the pin's body and the
+      other paths; with only the pin it has the body and no list. No files
       give no section.
-   3. `overflow-error`, for each case, is an error with the catalog's
-      message and `{:context-overflow true :estimated-tokens
+   3. `overflow-error`, for each of its three cases, is an error with the
+      catalog's message and `{:context-overflow true :estimated-tokens
       :context-window :implementer/wrote-nothing? true}`.
    4. With a 200-token window (the reserve clamped to half, an inline cap
       of 50): a prompt under the cap keeps the bodies; one over the cap
       whose manifest fits sheds them; one still over the window after the
       shed is over; one with no files and over the window is over with
       nothing shed; a model with no known window gets the full prompt.
-   5. An invoke whose prompt sheds sends the shed prompt to the model, and
-      one still over the window makes no model call and returns the
-      overflow error. Both publish one prompt-size event for
-      `:implementer`. Only the client's model has a window in this test, so
-      budgeting against any other model would show.
-2. New `implementer_window_load_integration_test.clj` in
-   projects/miniforge, since reloading the namespace took over 100 ms: a
-   negative reserve in implementer.edn stops `implementer.prompt` loading,
-   a new cap is read at load, and a reload from the shipped file restores
-   50,000 and 0.5.
-3. Run through the shared JVM lock: the two new namespaces with the
-   implementer, implementer task-sections, session-check, extended,
-   gate-evidence, rejection-spend and cursor-refusal tests,
-   context-budget-roles, and phase-software-factory's implement and
-   implement-retry tests. 178 tests, 880 assertions,
-   0 failures. The new brick tests take under 2 ms each.
-4. Mutants, each written to disk, run, and restored. All 12 were killed:
+   5. The pin: a shed that fits with the pin keeps it and sheds the other
+      body; one still over with the pin sheds the pin too and lists it;
+      a pin-only prompt over the cap but within the window is sent whole,
+      with nothing shed.
+   6. A task with only a title and criteria, whose text is the whole-map
+      fallback, sheds to a prompt with the title and no body.
+   7. Without context tools, a prompt over the cap that fits the window is
+      sent whole, and one past the window is over with nothing shed.
+   8. An invoke on a `:claude` client whose prompt sheds sends the shed
+      prompt to the model, and one on a `:codex` client still over the
+      window makes no model call and returns the overflow error. Both
+      publish one prompt-size event for `:implementer`. Only the client's
+      model has a window in this test, so budgeting against any other
+      model would show.
+   9. An invoke on an `:anthropic-api` client sends the full prompt, with
+      no manifest, when it is over the cap and fits the window, and
+      returns the unshed overflow error without a model call when it is
+      past the window.
+   10. Of every backend in backends.edn, only `:claude` and `:codex`
+       clients have context tools, and a value that is not a client has
+       none.
+2. Two new tests in projects/miniforge, since each took over 100 ms:
+   1. `implementer_window_load_integration_test.clj`, since reloading the
+      namespace is slow: a negative reserve in implementer.edn stops
+      `implementer.prompt` loading, a new cap is read at load, and a
+      reload from the shipped file restores 50,000 and 0.5.
+   2. `implementer_session_cache_integration_test.clj`, since starting a
+      session took 334 ms: `invoke-implementer-session` with a whole file
+      and a truncated one writes a context cache that holds only the
+      whole one, and with only truncated files writes no cache file.
+3. Run through the shared JVM lock: the three new namespaces with the
+   artifact-session link test, llm's interface, backend-for-model and
+   governed-client tests, the implementer, implementer task-sections,
+   session-check, extended, gate-evidence, rejection-spend and
+   cursor-refusal tests, context-budget-roles, and
+   phase-software-factory's implement, implement-retry and implement-spend
+   tests. 283 tests, 1622 assertions, 0 failures. The new
+   brick tests take under 1 ms each.
+4. Mutants, each written to disk, run, and restored. All 23 were killed.
+   The session test was moved to projects/miniforge after that run,
+   unchanged, and mutant 23 was run again against it there:
    1. `implementer-window` ignoring implementer.edn.
    2. The budget given an inline cap of 1.0.
    3. The budget given a reserve of 0.
@@ -154,6 +208,17 @@ What the implement phase does with the bail, unchanged here:
    10. The prompt-size event naming the planner.
    11. No prompt-size event.
    12. The budget run against no model instead of the client's.
+   13. The shed section shedding the pin.
+   14. No second pass when the pin alone overflows.
+   15. The pins counted as sheddable.
+   16. The budget ignoring `context-tools?` on the first pass.
+   17. The second pass run without context tools.
+   18. The second pass keeping the pin.
+   19. The unshed message never chosen.
+   20. The invoke treating every client as having context tools.
+   21. `client-context-tools?` true for every client.
+   22. The whole-map fallback keeping the file bodies.
+   23. The cache seeded with truncated bodies.
 5. After the mutants were restored, the same run had 0 failures. No test
    ran `gh`.
 6. `bb test:graalvm` passes.
@@ -163,9 +228,12 @@ What the implement phase does with the bail, unchanged here:
 ## Deployment Plan
 
 No migration. A prompt under half the effective window is sent as
-before. One between half and the full window now reaches the model with
-the files listed instead of inlined, and the agent reads them through
-`context_read`. One over the window ends the turn before the call. A
+before. On the Claude and Codex CLIs, one between half and the full
+window now reaches the model with the files listed instead of inlined,
+and the agent reads them through `context_read`. On other backends it is
+sent whole, as before. One over the window ends the turn before the
+call. A `context_read` of a file cut at 500 lines returns the whole
+file. A
 deployment with a bad window value in its own implementer.edn now fails
 at startup.
 
@@ -177,11 +245,18 @@ at startup.
    prompts, and part 4 the curator's, releaser's and tester's first
    prompts.
 2. N12 §5 defines the budget ladder.
+3. The planner, on main, has the same two gaps: it sheds on backends
+   without context tools, and it seeds truncated bodies. The PR after
+   this one gives it the same `:shed-count 0` change and seed filter.
+4. #3384 adds a schema for backends.edn (Changes in Detail, item 7.3).
+5. A later PR makes the overflow bail end the phase at once, with its
+   own verdict.
 
 ## Checklist
 
 1. The implementer's window settings are in implementer.edn and checked
-   at load (rule 007).
+   at load, and which backends have context tools is a key in
+   backends.edn (rule 007).
 2. The bail messages are in the agent catalog; the manifest header stays
    prompt text in code, as PR 1 placed it.
 3. No throw or catch added (rule 005).

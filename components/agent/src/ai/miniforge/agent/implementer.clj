@@ -496,10 +496,12 @@
               task-text (impl-prompt/task->text input)
               effective-system-prompt (impl-prompt/build-effective-system-prompt input)
               ;; Budget against the model the client sends (N12 §5). With
-              ;; no client or no known window nothing is shed.
+              ;; no client, no known window, or no context tools to fetch a
+              ;; shed body, nothing is shed.
               prompt-budget (impl-budget/assemble-within-budget
                              task-text input effective-system-prompt
-                             (llm/client-model llm-client))
+                             (llm/client-model llm-client)
+                             (llm/client-context-tools? llm-client))
               user-prompt (:user-prompt prompt-budget)]
           ;; Ground truth for which evidence sections this prompt carried —
           ;; stream dumps record the model's OUTPUT, not its input, so a

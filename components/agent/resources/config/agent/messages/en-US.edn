@@ -34,6 +34,9 @@
   :implementer/context-overflow-nothing-to-shed
   "Implementer prompt (task + system) exceeds the model's context window; no inlined files to shed"
 
+  :implementer/context-overflow-unshed
+  "Implementer prompt exceeds the model's context window; its file bodies stay inlined because this backend has no context_read to fetch them"
+
   ;; Reviewer scope-bound verdict — missing scope at dispatch time.
   ;; Raised when no scope signal can be resolved from the review task; spec
   ;; authors must declare `:spec/intent {:scope [...]}` or callers must

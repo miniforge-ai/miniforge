@@ -19,7 +19,8 @@
   "The implementer's prompt is budgeted against the model's window (N12
    §5): implementer.edn's reserve and inline cap, the shed path's file
    list with the codex pin kept, the error for a prompt that does not fit,
-   an invoke that sheds or bails before any model call."
+   an invoke that sheds or bails before any model call, and a backend
+   without context tools, which never sheds."
   (:require
    [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.core :as core]
@@ -49,10 +50,12 @@
     (is (= {:reserve 50000 :max-inline-fraction 0.5} impl-prompt/implementer-window))))
 
 (deftest ^{:stratum 0} test-a-prompt-that-cannot-fit-is-an-error-that-wrote-nothing
-  (doseq [[shed? k] [[true :implementer/context-overflow-after-shed]
-                     [false :implementer/context-overflow-nothing-to-shed]]]
-    (testing (str "given an over-window budget, shed? " shed? " → the catalog's message and the overflow facts")
-      (let [result (sut/overflow-error {:shed? shed? :est-final 900 :window 200})]
+  (doseq [[shed? files k] [[true 1 :implementer/context-overflow-after-shed]
+                           [false 1 :implementer/context-overflow-unshed]
+                           [false 0 :implementer/context-overflow-nothing-to-shed]]]
+    (testing (str "given an over-window budget, shed? " shed? " with " files
+                  " files → the catalog's message and the overflow facts")
+      (let [result (sut/overflow-error {:shed? shed? :file-count files :est-final 900 :window 200})]
         (is (response/error? result))
         (is (= (msg/t k) (get-in result [:error :message])))
         (is (= {:context-overflow true :estimated-tokens 900 :context-window 200
@@ -62,33 +65,44 @@
 (defn- ^{:stratum 0} budget
   "`sut/assemble-within-budget` for `task-input` with a window of 200
    tokens (so implementer.edn's reserve is clamped to half of it, an
-   effective window of 100, and an inline cap of 50) and
-   `estimate-fn` as the size estimate."
-  [task-input estimate-fn]
-  (with-redefs [llm/context-window-for-model-id (fn [_] 200)
-                llm/prompt-size-telemetry estimate-fn]
-    (sut/assemble-within-budget (impl-prompt/task->text task-input) task-input "system" "a-model")))
+   effective window of 100, and an inline cap of 50), `estimate-fn` as
+   the size estimate, and context tools unless `context-tools?` is false."
+  ([task-input estimate-fn] (budget task-input estimate-fn true))
+  ([task-input estimate-fn context-tools?]
+   (with-redefs [llm/context-window-for-model-id (fn [_] 200)
+                 llm/prompt-size-telemetry estimate-fn]
+     (sut/assemble-within-budget (impl-prompt/task->text task-input) task-input "system" "a-model"
+                                 context-tools?))))
 
 (defn- ^{:stratum 0} invoke!
-  "Invoke the implementer on `task-input`, whose client sends \"a-model\",
-   the one model with a window (200 tokens), with
+  "Invoke the implementer on `task-input` with a `backend` client that
+   sends \"a-model\", the one model with a window (200 tokens), with
    `estimate-fn` as the size estimate. Returns [result calls events]: the
    prompts `invoke-with-llm` was given and the roles of the prompt-size
    events published."
-  [task-input estimate-fn]
+  [backend task-input estimate-fn]
   (let [calls (atom [])
         events (atom [])]
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/client-model (constantly "a-model")
                   llm/context-window-for-model-id (fn [model-id] (when (= "a-model" model-id) 200))
                   llm/prompt-size-telemetry estimate-fn
                   context-budget/emit-prompt-size! (fn [_ctx role _budget] (swap! events conj role))
                   implementer/invoke-with-llm (fn [_client user-prompt & _]
                                                 (swap! calls conj user-prompt)
                                                 (response/success {:code/files []} {}))]
-      [(core/invoke (implementer/create-implementer {:llm-backend ::client}) {} task-input)
+      [(core/invoke (implementer/create-implementer
+                     {:llm-backend (llm/create-client {:backend backend :model "a-model"})})
+                    {} task-input)
        @calls
        @events])))
+
+(deftest ^{:stratum 0} test-only-the-claude-and-codex-backends-have-context-tools
+  (testing "given backends.edn → :claude and :codex clients have context tools, the others do not"
+    (is (= #{:claude :codex}
+           (set (filter #(llm/client-context-tools? (llm/create-client {:backend %}))
+                        (keys llm/backends))))))
+  (testing "given something that is not a client → no context tools"
+    (is (false? (llm/client-context-tools? ::client)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -173,22 +187,33 @@
       (is (true? (:over-after-shed? r)))))
   (testing "given a model with no known window → the full prompt, never over"
     (with-redefs [llm/context-window-for-model-id (constantly nil)]
-      (let [r (sut/assemble-within-budget "task" input "system" nil)]
+      (let [r (sut/assemble-within-budget "task" input "system" nil true)]
         (is (false? (:over-after-shed? r)))
         (is (str/includes? (:user-prompt r) body))))))
 
 (deftest ^{:stratum 2} test-an-invoke-sheds-or-bails-before-the-model-call
   (testing "given a prompt over the inline cap whose manifest fits → the model gets the shed prompt"
-    (let [[_ calls events] (invoke! input (estimate 80 30))]
+    (let [[_ calls events] (invoke! :claude input (estimate 80 30))]
       (is (= 1 (count calls)))
       (is (not (str/includes? (first calls) body)))
       (is (= [:implementer] events))))
   (testing "given a prompt over the window even after the shed → no model call, the overflow error"
-    (let [[result calls events] (invoke! input (estimate 300 150))]
+    (let [[result calls events] (invoke! :codex input (estimate 300 150))]
       (is (empty? calls))
       (is (= (msg/t :implementer/context-overflow-after-shed) (get-in result [:error :message])))
       (is (true? (get-in result [:error :data :implementer/wrote-nothing?])))
       (is (= [:implementer] events)))))
+
+(deftest ^{:stratum 2} test-an-http-backend-gets-the-full-prompt-or-the-overflow-error
+  (testing "given :anthropic-api and a prompt over the inline cap that fits the window → the full prompt, no manifest"
+    (let [[_ calls] (invoke! :anthropic-api input (estimate 80 30))]
+      (is (= 1 (count calls)))
+      (is (str/includes? (first calls) body))
+      (is (not (str/includes? (first calls) context-budget/manifest-header)))))
+  (testing "given :anthropic-api and a prompt past the window → no model call, the unshed overflow error"
+    (let [[result calls] (invoke! :anthropic-api input (estimate 300 30))]
+      (is (empty? calls))
+      (is (= (msg/t :implementer/context-overflow-unshed) (get-in result [:error :message]))))))
 
 (deftest ^{:stratum 2} test-the-shed-keeps-the-codex-pin-unless-it-alone-overflows
   (testing "given a prompt over the cap whose shed with the pin fits → the pin stays, the other body sheds"
@@ -210,6 +235,18 @@
       (is (false? (:shed? r)))
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) pin-body)))))
+
+(deftest ^{:stratum 2} test-without-context-tools-nothing-sheds
+  (testing "given no context tools and a prompt over the cap that fits the window → the full prompt"
+    (let [r (budget input (estimate 80 30) false)]
+      (is (false? (:shed? r)))
+      (is (false? (:over-after-shed? r)))
+      (is (str/includes? (:user-prompt r) body))
+      (is (= 1 (:file-count r)))))
+  (testing "given no context tools and a prompt past the window → over, with nothing shed"
+    (let [r (budget pinned-input (pin-estimate 300 40 30) false)]
+      (is (false? (:shed? r)))
+      (is (true? (:over-after-shed? r))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
