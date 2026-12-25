@@ -75,14 +75,19 @@
       (is (= [{:timeout-ms timeout-ms} {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
 
 (deftest ^{:stratum 0} test-a-provisioning-bound-is-the-time-left-and-strict
-  (testing "given a deadline a minute out → at most a minute, at least 1 ms, strict"
-    (let [{:keys [timeout-ms strict?]} (deadline/git-bound (+ (System/currentTimeMillis) 60000))]
-      (is (<= 1 timeout-ms 60000))
-      (is (true? strict?))))
-  (testing "given a deadline already passed → 1 ms, since the runner reads 0 as no bound"
-    (is (= {:timeout-ms 1 :strict? true} (deadline/git-bound (- (System/currentTimeMillis) 1000)))))
-  (testing "given no deadline → no bound"
-    (is (nil? (deadline/git-bound nil)))))
+  (let [grace-ms (get (config/load-config-resource settings/resource-path) :git-term-grace-ms)]
+    (testing "given a deadline a minute out → at most a minute, at least 1 ms,
+              strict, with the configured SIGTERM wait"
+      (let [{:keys [timeout-ms strict? term-grace-ms]} (deadline/git-bound (+ (System/currentTimeMillis) 60000))]
+        (is (<= 1 timeout-ms 60000))
+        (is (true? strict?))
+        (is (= grace-ms term-grace-ms))
+        (is (pos-int? term-grace-ms))))
+    (testing "given a deadline already passed → 1 ms, since the runner reads 0 as no bound"
+      (is (= {:timeout-ms 1 :strict? true :term-grace-ms grace-ms}
+             (deadline/git-bound (- (System/currentTimeMillis) 1000)))))
+    (testing "given no deadline → no bound"
+      (is (nil? (deadline/git-bound nil))))))
 
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy

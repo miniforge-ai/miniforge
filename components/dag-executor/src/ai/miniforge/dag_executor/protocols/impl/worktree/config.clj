@@ -26,11 +26,23 @@
   "Provisioning limits for linked task worktrees."
   "config/dag-executor/worktree.edn")
 
-(def ^{:stratum 0} WorktreeConfig [:map [:submodule-timeout-ms pos-int?]])
+(def ^{:stratum 0} WorktreeConfig
+  [:map [:submodule-timeout-ms pos-int?] [:git-term-grace-ms pos-int?]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} submodule-timeout-ms []
-  (let [settings (config/load-config-resource resource-path)]
-    (assert (m/validate WorktreeConfig settings) (str (m/explain WorktreeConfig settings)))
-    (:submodule-timeout-ms settings)))
+(defn- ^{:stratum 1} settings []
+  (let [loaded (config/load-config-resource resource-path)]
+    (assert (m/validate WorktreeConfig loaded) (str (m/explain WorktreeConfig loaded)))
+    loaded))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} submodule-timeout-ms []
+  (:submodule-timeout-ms (settings)))
+
+(defn ^{:stratum 2} git-term-grace-ms
+  "The SIGTERM wait of a provisioning git stopped at its deadline, so it
+   removes its lock files before SIGKILL."
+  []
+  (:git-term-grace-ms (settings)))

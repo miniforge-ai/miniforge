@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.result :as result])
   (:import
    (java.util.concurrent TimeUnit)
@@ -54,10 +55,12 @@
    runner reads 0 as no bound), and :strict?, so the call's reads and the
    stop of a process still running end at that bound, not up to a second
    or two past it (`run-runtime-timed`). Provisioning holds the worktree
-   lock. nil without a deadline."
+   lock. A git still running at the bound gets :term-grace-ms after
+   SIGTERM (`settings/git-term-grace-ms`) to remove its lock files before
+   SIGKILL. nil without a deadline."
   [deadline-ms]
   (when deadline-ms
-    {:timeout-ms (max 1 (ms-left deadline-ms)) :strict? true}))
+    {:timeout-ms (max 1 (ms-left deadline-ms)) :strict? true :term-grace-ms (settings/git-term-grace-ms)}))
 
 (defn ^{:stratum 1} submodule-timeout-ms
   "CONFIGURED, the submodule timeout from config, cut to the time left

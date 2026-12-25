@@ -163,17 +163,18 @@
    BOUND is `timeout-ms`, or {:timeout-ms n :strict? true} for a timed
    call that must end at its deadline. Its reads stop at the deadline, not
    up to `graceful-shutdown-ms` past an exit near it, and the wait after
-   SIGTERM is at most what is left (`destroy-process-tree-by!`), so one
-   stopped at the deadline is sent SIGKILL at once. Worktree provisioning
+   SIGTERM is what is left, but at least the bound's :term-grace-ms (0
+   when not given; `destroy-process-tree-by!`), so one stopped at the
+   deadline is sent SIGKILL after that. Worktree provisioning
    uses it, since it holds the worktree lock (`worktree/deadline`)."
   [bound descriptor & args]
   (try
-    (let [{:keys [timeout-ms strict?]} (if (map? bound) bound {:timeout-ms bound})
+    (let [{:keys [timeout-ms strict? term-grace-ms] :or {term-grace-ms 0}} (if (map? bound) bound {:timeout-ms bound})
           pb       (ProcessBuilder. (into-array String (apply runtime-cmd descriptor args)))
           timed?   (and timeout-ms (pos? timeout-ms))
           deadline (when timed? (+ (System/nanoTime) (* timeout-ms 1000000)))
           kill!    (if (and strict? deadline)
-                     (partial runtime-process/destroy-process-tree-by! deadline)
+                     (partial runtime-process/destroy-process-tree-by! deadline term-grace-ms)
                      runtime-process/destroy-process-tree!)
           process  (.start pb)
           drains   (stopping-drains process)]

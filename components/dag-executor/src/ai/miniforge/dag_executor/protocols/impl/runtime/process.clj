@@ -96,13 +96,16 @@
 (defn ^{:stratum 1} destroy-process-tree-by!
   "`destroy-process-tree!` for a call that must end at DEADLINE-NS (a
    System/nanoTime value): the wait after SIGTERM is what is left before
-   the deadline, and `graceful-shutdown-ms` at most, so a call stopped at
-   its deadline sends SIGKILL at once. The wait after SIGKILL stays
-   `graceful-shutdown-ms`: a killed child normally exits at once, and the
-   caller's cleanup does not run beside one that has not."
-  [deadline-ns ^Process process]
+   the deadline, at most `graceful-shutdown-ms` and at least FLOOR-MS, so
+   a call stopped at its deadline sends SIGKILL after FLOOR-MS. git
+   removes its lock files on SIGTERM and cannot on SIGKILL, so a floor
+   long enough for that keeps a stopped git from leaving them. The wait
+   after SIGKILL stays `graceful-shutdown-ms`: a killed child normally
+   exits at once, and the caller's cleanup does not run beside one that
+   has not."
+  [deadline-ns floor-ms ^Process process]
   (let [left-ms (max 0 (quot (- deadline-ns (System/nanoTime)) 1000000))]
-    (shutdown/stop! process (min graceful-shutdown-ms left-ms) graceful-shutdown-ms)))
+    (shutdown/stop! process (max floor-ms (min graceful-shutdown-ms left-ms)) graceful-shutdown-ms)))
 
 (comment
   (let [capture (drain-stream (java.io.ByteArrayInputStream. (byte-array 0)) {})]

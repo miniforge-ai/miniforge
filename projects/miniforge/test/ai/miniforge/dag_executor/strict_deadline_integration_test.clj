@@ -19,10 +19,15 @@
   "A strict bound, the one worktree provisioning gives `run-runtime-timed`
    ({:timeout-ms n :strict? true}), ends the call at its deadline with real
    processes: no read wait past it after an early exit, and no SIGTERM
-   grace for a child still running at it. A call without it allows up to
-   1000 ms more for each."
+   grace for a child still running at it beyond the bound's
+   :term-grace-ms. A call without it allows up to 1000 ms more for each.
+   With provisioning's bound (`deadline/git-bound`), a git stopped at it
+   has that wait to remove its lock files."
   (:require [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as runtime]
             [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci]
+            [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+            [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
+            [ai.miniforge.git-repo-fixtures :as fixtures :refer [git!]]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is testing]]))
 
@@ -40,6 +45,23 @@
   "Outlive the bound ignoring SIGTERM, with the shell's and its
    descendant's pids recorded."
   "trap '' TERM; printf '%s' \"$$\" > \"$1\"; sleep 5 & printf '%s' \"$!\" > \"$2\"; wait")
+
+(def ^{:stratum 0 :private true} lock-cleaning-script
+  "Hold a lock file at $1 until SIGTERM, then take 50 ms to remove it, as
+   git's signal handler removes its lock files. Its descendant ignores
+   SIGTERM, so the shell's wait ends only by the signal."
+  "trap 'sleep 0.05; rm -f \"$1\"; exit 143' TERM; : > \"$1\"; (trap '' TERM; exec sleep 5) & wait")
+
+(defn- ^{:stratum 0} pausing-hook
+  "A reference-transaction hook that creates MARKER and outlives the bound
+   while the task branch's ref lock is held."
+  [marker]
+  (str "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/heads/task-x && { : > '" marker "'; sleep 5; }\nexit 0\n"))
+
+(defn- ^{:stratum 0} lock-files
+  "The *.lock files under DIR."
+  [dir]
+  (mapv str (fs/glob dir "**.lock")))
 
 (defn- ^{:stratum 0} recorded-handle [pid-file]
   (when (fs/exists? pid-file)
@@ -69,6 +91,37 @@
     (run! (fn [^java.lang.ProcessHandle handle] (.destroyForcibly handle))
           (keep recorded-handle [child-file descendant-file]))
     {:reply reply :elapsed-ms elapsed-ms :child-alive? child-alive?}))
+
+(deftest ^{:stratum 1 :integration true} test-a-provisioning-call-keeps-its-sigterm-wait-for-cleanup
+  (testing "given a child under provisioning's bound that takes 50 ms after
+            SIGTERM to remove its lock → a timeout, with the lock removed"
+    (fs/with-temp-dir [directory {}]
+      (let [lock (str (fs/path directory "held.lock"))
+            reply (oci/run-runtime-timed (deadline/git-bound (+ (System/currentTimeMillis) bound-ms))
+                                         (runtime/make-descriptor {:executable "/bin/sh"})
+                                         "-c" lock-cleaning-script "strict-fixture" lock)]
+        (is (= 124 (:exit reply)))
+        (is (not (fs/exists? lock)))))))
+
+(deftest ^{:stratum 1 :integration true} test-a-git-stopped-at-a-provisioning-bound-leaves-no-lock
+  (testing "given `git worktree add -b` paused holding the task branch's ref lock
+            past provisioning's bound → a timeout, and no *.lock left in the
+            repository"
+    (fs/with-temp-dir [root {}]
+      (let [repo   (fixtures/repo! (fs/path root "repo") {"a.txt" "a"})
+            hook   (fs/path repo ".git" "hooks" "reference-transaction")
+            marker (str (fs/path root "paused"))
+            _      (fs/create-dirs (fs/parent hook))
+            _      (spit (str hook) (pausing-hook marker))
+            _      (fs/set-posix-file-permissions hook "rwx------")
+            _      (git! repo "config" "core.hooksPath" (str (fs/parent hook)))
+            sha    (git! repo "rev-parse" "HEAD")
+            reply  (worktree/run-git (deadline/git-bound (+ (System/currentTimeMillis) 1000))
+                                     "-C" repo "worktree" "add" "-b" "task-x"
+                                     (str (fs/path root "wt" "task-x")) sha)]
+        (is (fs/exists? marker) "the hook paused with the ref lock held")
+        (is (= 124 (:exit reply)))
+        (is (= [] (lock-files (fs/path repo ".git"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
