@@ -83,6 +83,20 @@
       (is (= "profile-gl-token"
              (profile/resolve-token :gitlab {:profile profile}))))))
 
+(deftest ^{:stratum 0} resolve-token-reads-no-profile-when-the-override-is-set-test
+  (let [loads (atom 0)
+        env   (atom {})]
+    (with-redefs [profile/env-value    (fn [name] (get @env name))
+                  profile/load-profile (fn [& _] (swap! loads inc) {:tokens {:github "profile-token"}})]
+      (testing "MINIFORGE_GIT_TOKEN set: it is the token, and the profile is not read"
+        (reset! env {"MINIFORGE_GIT_TOKEN" "override"})
+        (is (= "override" (profile/resolve-token :github)))
+        (is (zero? @loads)))
+      (testing "unset: the profile is read and its token used"
+        (reset! env {})
+        (is (= "profile-token" (profile/resolve-token :github)))
+        (is (= 1 @loads))))))
+
 (deftest ^{:stratum 0} resolve-token-nil-for-unknown-host-test
   (testing "Unknown host kind with no profile returns nil"
     (let [profile {:tokens {}}]

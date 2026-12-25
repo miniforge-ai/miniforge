@@ -24,8 +24,12 @@ opencode models
 ### GitHub Token (for PR creation)
 
 The release phase opens PRs with the `gh` CLI. It uses the first token it
-finds in `MINIFORGE_GIT_TOKEN`, `GH_TOKEN`, or `gh auth token`, so
-`gh auth login` is enough on a workstation.
+finds in `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github` in
+`$MINIFORGE_HOME/profile.edn`, `GH_TOKEN`, or `gh auth token`, so
+`gh auth login` is enough on a workstation. A profile token is used
+before `GH_TOKEN`, so changing `GH_TOKEN` does not change the PR's
+GitHub identity while the profile has one. The capsule's git clone and
+push use the same order.
 
 ## Environment Variables
 

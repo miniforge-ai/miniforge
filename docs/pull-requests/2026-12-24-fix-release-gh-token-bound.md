@@ -19,6 +19,13 @@ capsule's git credentials already use (`oci-cli.git-credentials`). Its
 `gh auth token` lookup gives up after 10 s, kills gh's process tree, and
 counts a timeout or an interrupt as no token.
 
+The release uses only a non-blank string token. A token from any source
+that is not one, a number or a blank string, fails the release with a
+`:release/invalid-token` anomaly whose text names the source and never
+the value. An anomaly that
+`config/resolve-token` returns fails the release with that anomaly. In
+both cases nothing is pushed. No token at all goes on as before.
+
 ## Motivation
 
 A sweep of the blocking calls in a governed run, done for PR #3338,
@@ -26,13 +33,24 @@ found this lookup with no bound. It is a defect on main with or without
 a run deadline, so it is its own PR off main rather than part of the
 deadline PRs.
 
+`config/resolve-token` returns the profile's token as the profile holds
+it, so a number or a blank string in `profile.edn` reached the release
+as its token. A
+later config PR makes `load-profile` return an `:invalid-input` anomaly
+for a profile with such a token, and `resolve-token` return that
+anomaly. This PR handles both first, so neither ever reaches a header.
+
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `release_publish.clj` | `resolve-github-token` takes the execution context's token first, as before, then `config/resolve-token :github`. The `clojure.java.shell` and `clojure.string` requires go. |
+| `release_publish.clj` | `resolve-github-token` takes the execution context's token first, as before, then `config/resolve-token :github`. It returns a string, nil, or an anomaly: the one `resolve-token` returned, or a `:release/invalid-token` one naming the source of a token that is not a string. `publish-prepared` fails a release whose token is an anomaly before publishing (`token-refused`), keeping the prepared output. The `clojure.java.shell` and `clojure.string` requires go. |
+| `config/phase/messages/en-US.edn` | `:release/invalid-token`. |
+| `config/profile.clj` | `resolve-token` checks `MINIFORGE_GIT_TOKEN` before it reads the profile, so a release with the override set reads no file, as before this PR. It reads the environment through `env-value`, which a test can stand in for. |
+| `profile_test.clj` | New `resolve-token-reads-no-profile-when-the-override-is-set-test`. |
+| `docs/user-guide/configuration.md`, `docs/configuration.md` | The release's token order now includes the profile's `:tokens :github`, before `GH_TOKEN`. |
 | `phase-software-factory/deps.edn` | Adds `ai.miniforge/config`, which the component now calls. |
-| `release_publish_test.clj` | New `the-github-token-comes-from-the-run-else-the-config-chain-test`. |
+| `release_publish_test.clj` | New `the-github-token-comes-from-the-run-else-the-config-chain-test` and `a-release-uses-only-a-string-token-test`. |
 
 ### Behaviour change
 
@@ -46,6 +64,26 @@ and so already read the profile. A user with a profile token now opens
 the release's PR with the same token its push uses. A user without one
 sees no change, except that a stalled gh no longer blocks the phase.
 
+### Review fixes
+
+Copilot's review of 561ff68f6:
+
+1. Thread 5055286457: this is main's `step-push`; this PR adds a token
+   source, not this path. It is fixed in its own release-executor PR,
+   off main.
+2. Thread 5055286480: a blank profile token was used, ahead of
+   `GH_TOKEN`. This PR refuses a blank token from any source with
+   `:release/invalid-token`. The config PR that follows makes a blank
+   profile value a typed error naming its key, and a blank
+   `MINIFORGE_GIT_TOKEN` or `GH_TOKEN` count as unset, so the chain goes
+   on, as gh does.
+3. Thread 5055286503: `resolve-token` read the profile before checking
+   `MINIFORGE_GIT_TOKEN`, so with the override set the release now read
+   a file it did not read before. `resolve-token` checks the override
+   first.
+4. Thread 5055286525: the two configuration docs gave the old order.
+   Both now include the profile's token.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:
@@ -54,18 +92,47 @@ Run with a temporary `MINIFORGE_HOME`:
    (new): with `config/resolve-token` stubbed, the execution opts' token
    and the context's token are used without asking it, and otherwise
    its result for `:github` is.
-2. `release-publish-test` and `config.profile-test`, which covers
+2. `a-release-uses-only-a-string-token-test` (new): an anomaly from
+   `config/resolve-token` fails the release with that anomaly, keeping
+   the prepared output. A number from `resolve-token` or from the
+   context, or a blank string from `resolve-token` or the execution
+   options, fails it with `:release/invalid-token`, whose source is
+   named and whose value appears nowhere in the result. Neither calls
+   the release executor. A string token, or none, publishes as before.
+3. `release-publish-test` and `config.profile-test`, which covers
    `gh-cli-token`'s 10 s bound, its bounded stdout read and its
    interrupt.
-3. Source mutant: `resolve-github-token` falling back to `GH_TOKEN`
+4. Source mutant: `resolve-github-token` falling back to `GH_TOKEN`
    alone, without the config chain. The new test must fail.
-4. clj-kondo reports nothing on the changed files, and
+5. For the string-only check: two var mutants, `resolve-github-token`
+   returning whatever token it finds, and one whose refusal text
+   includes the value; and two source mutants, `publish-prepared`
+   without its check for an anomaly token, and `resolve-github-token`
+   accepting a blank string. Each must be caught.
+6. `resolve-token-reads-no-profile-when-the-override-is-set-test` (new):
+   with `MINIFORGE_GIT_TOKEN` stood in, the override is the token and
+   `load-profile` is not called; without it, the profile is read once
+   and its token used. A var mutant reads the profile first and must be
+   caught.
+7. The other release test namespaces: `release-test`,
+   `release-committed-work-test`, `release-resume-base-test` and
+   `release-checking-commits-test`.
+8. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
 failed 2 assertions. The `gh-cli-token` tests that take 100 ms or more
 are on main and unchanged.
+
+After the review fixes (items 2, 5 and 6 as above): the two namespaces
+and the four of item 7 ran 85 tests and 414 assertions, with 0
+failures and 0 errors. The three var mutants were caught: any token
+used, 10 failed assertions and 4 errors; the refusal naming the value,
+2; the profile read before the override, 2. So were the two source
+mutants: `publish-prepared` without its check, 13 failed assertions
+and 4 errors; a blank token used, 6 and 2. The changed release test
+takes 15 ms and the new profile test under 1 ms.
 
 ## Deployment Plan
 
@@ -80,7 +147,7 @@ None.
 ## Checklist
 
 - [x] Apache 2.0 header on the PR doc
-- [x] No new user-facing text
+- [x] User-facing text in the message catalog (`:release/invalid-token`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
 - [x] New test takes under 100 ms

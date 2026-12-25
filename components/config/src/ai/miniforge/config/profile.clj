@@ -68,6 +68,12 @@
      :errors errors}))
 
 ;; Token resolution
+(defn- ^{:stratum 0} env-value
+  "The environment variable NAME, or nil. A function so tests can stand
+   one in."
+  [name]
+  (System/getenv name))
+
 (def ^{:stratum 0} ^:private gh-token-timeout-ms
   "Ceiling on `gh auth token`. A gh that stalls (a keyring prompt, a hung
    credential store) must not block every token lookup behind it."
@@ -145,15 +151,16 @@
    - host-kind: :github, :gitlab, :bitbucket, or :custom
    - opts: optional map with :profile (pre-loaded profile map)
 
+   The profile is read only when MINIFORGE_GIT_TOKEN is unset.
+
    Returns: token string or nil."
   [host-kind & [{:keys [profile]}]]
-  (let [profile (or profile (load-profile))]
-    (or (System/getenv "MINIFORGE_GIT_TOKEN")
-        (get-in profile [:tokens host-kind])
-        (case host-kind
-          :gitlab  (System/getenv "GITLAB_TOKEN")
-          ;; :timeout and :interrupted are no token; an interrupt stays
-          ;; set on the thread, so the caller's next wait stops too.
-          :github  (or (System/getenv "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
-          ;; bitbucket, custom — no additional fallback
-          nil))))
+  (or (env-value "MINIFORGE_GIT_TOKEN")
+      (get-in (or profile (load-profile)) [:tokens host-kind])
+      (case host-kind
+        :gitlab  (env-value "GITLAB_TOKEN")
+        ;; :timeout and :interrupted are no token; an interrupt stays
+        ;; set on the thread, so the caller's next wait stops too.
+        :github  (or (env-value "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
+        ;; bitbucket, custom — no additional fallback
+        nil)))
