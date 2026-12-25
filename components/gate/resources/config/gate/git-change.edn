@@ -1,0 +1,7 @@
+;; Deadline for one command a gate runs on the host or in the capsule to read
+;; the change (`git-change/run`: git, plus the cat, cp and rm around it), in
+;; milliseconds. Most such calls read a few objects or files and take
+;; milliseconds; the lint gate's export of the base tree takes seconds for a
+;; large repository. A minute leaves room for that and a loaded machine, and
+;; still ends a read of a FIFO no process writes.
+{:gate/git-timeout-ms 60000}
