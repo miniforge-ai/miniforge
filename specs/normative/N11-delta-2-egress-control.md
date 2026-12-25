@@ -1476,8 +1476,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     the default network and one on another isolated network each fail to connect to the gateway's port, while a
     control connection from the capsule succeeds. The capsule resolves the sidecar's name and an outside name,
     and reaches an outside host and the host as a capsule on the default network alone does. The capsule's
-    lowest-metric default route is on the default network. Every network the executor created has the bridge
-    name it chose (§8.2).
+    lowest-metric default route is on the default network, checked with the gateway network attached at `run`
+    and again with it attached by `network connect`. Every network the executor created has the bridge name it
+    chose (§8.2).
 32. After a gateway acquisition with a visibly fake value, `inspect` of the sidecar and of the capsule, the
     sidecar's `/proc/1/cmdline` and `/proc/1/environ`, and the capsule's env contain no 8-byte substring of the
     value. The tmpfs delivery file is gone once the gateway reports ready.
