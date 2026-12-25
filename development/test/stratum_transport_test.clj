@@ -108,9 +108,11 @@
       (spit file source)
       (is (= killed (client/status (constantly [killed [] nil]) args)))
       (is (= source (slurp file)))
-      (letfn [(edit! [_] (spit file changed) [0 [] [correction]])]
-        (is (= policy/tool-error (client/status edit! args)))
-        (is (= changed (slurp file)))))))
+      (doseq [[request fixed] [[[file] nil] [args [source]] [args [correction]]]]
+        (spit file source)
+        (letfn [(edit! [_] (spit file changed) [0 [] fixed])]
+          (is (= policy/tool-error (client/status edit! request)))
+          (is (= changed (slurp file))))))))
 
 (deftest ^{:stratum 1 :integration true} test-batches-preserve-findings-and-stop-on-error
   (fs/with-temp-dir [root {:prefix "st-"}]
@@ -129,7 +131,11 @@
         (is (= [[true limit] [true 1]] @calls))
         (is (= fixed (mapv slurp files)))
         (is (= (str (first files) ":1:1: SL003\n") (with-out-str (is (= 1 (client/status find-first files))))))
-        (is (= policy/tool-error (client/status fail-last files)))))))
+        (is (= policy/tool-error (client/status fail-last files)))
+        (letfn [(edit-prior! [[_ bodies]]
+                  (when (< (count bodies) limit) (spit (first files) source))
+                  [0 [] nil])]
+          (is (= policy/tool-error (client/status edit-prior! files))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
