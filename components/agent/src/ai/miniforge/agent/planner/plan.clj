@@ -19,9 +19,9 @@
   "The planner's output: the plan schema, reading a plan from the LLM
    response, its validation and repair, and task ordering."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
-   [clojure.string :as str]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -125,23 +125,32 @@
    - No evidence provided
    - Evidence vector is empty
    - Acceptance criteria reference specific function names that
-     don't appear in any evidence :proof or :satisfied-by fields"
+     don't appear, as whole names, in any evidence :proof or :satisfied-by
+     fields"
   [plan acceptance-criteria]
-  (let [evidence (get plan :plan/evidence [])]
+  (let [evidence (get plan :plan/evidence [])
+        required (criteria/items acceptance-criteria)]
     (cond
       (empty? evidence)
       {:valid? false :reason "No evidence provided for already-satisfied claim"}
 
-      (and (seq acceptance-criteria)
-           (let [proofs (str/join " " (map #(str (:proof %) " " (:satisfied-by %)) evidence))
-                 ;; Extract function-like names from acceptance criteria
-                 fn-names (->> acceptance-criteria
-                               (mapcat #(re-seq #"`([a-z][a-z0-9-]*!?)`" %))
+      (and required
+           (let [evidenced (->> evidence
+                                (mapcat (juxt :proof :satisfied-by))
+                                ;; What stands before a slash is a namespace or
+                                ;; a folder, not a function. A dot inside a name
+                                ;; is part of it, so neither is a file name. An
+                                ;; apostrophe ends a name, as in "f's value".
+                                (mapcat #(re-seq #"(?:[\w.*+!?<>=-]+/)*+([\w*+!?<>=-]+(?:\.[\w*+!?<>=-]+)*)" (str %)))
+                                (map second)
+                                set)
+                 ;; Function names in backticks, without their namespace:
+                 ;; evidence often names the file instead.
+                 fn-names (->> required
+                               (mapcat #(re-seq #"`(?:[\w.-]+/)?([a-z][\w*+<>=-]*[!?]?)`" %))
                                (map second)
-                               (remove #{"true" "false" "nil"})
-                               seq)]
-             (when fn-names
-               (some #(not (str/includes? proofs %)) fn-names))))
+                               (remove #{"true" "false" "nil"}))]
+             (some (complement evidenced) fn-names)))
       {:valid? false :reason "Acceptance criteria reference functions not found in evidence"}
 
       :else
