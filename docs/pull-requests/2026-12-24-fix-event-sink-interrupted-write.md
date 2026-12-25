@@ -17,8 +17,9 @@ the file sink's `publish-durably!` holds off a pending interrupt for the publica
 again in a `finally` when it was set. That step is `resource-cleanup`'s `holding-interrupt`, taken out of its cleanup
 code and exported. `publish-bytes!` and the other file-durability writers are unchanged (Known Limits 2). An interrupt
 that arrives during the publication still fails it (Known Limits 1). Because a gate decision is acknowledged only once
-the sink has written it, workflow's `emit-phase-decision!` now refuses the decision on an interrupted thread before
-publishing it, so a cancelled run still stops at its next gate, as it did on main (Motivation 4).
+the sink has written it, workflow's `emit-phase-decision!` now refuses the decision on an interrupted thread, checking
+the flag before it publishes the decision and again after, so a cancelled run still stops at its next gate, as it did
+on main (Motivation 4).
 
 ## Motivation
 
@@ -46,19 +47,20 @@ publishing it, so a cancelled run still stops at its next gate, as it did on mai
    transition. With the sink's hold-off alone, the decision would be acknowledged and the cancelled thread would go on
    into the next phase, since nothing in `execution-step` reads the flag. The file sink is the only durable sink in
    production code, so on main every gate decision on an interrupted thread was refused. A current-profile stream
-   refuses there too, because its journal checks the flag. `emit-phase-decision!` now checks it first on every stream,
-   as `gate-decision-acknowledgment-test/interrupted-publication-refuses-and-restores-the-interrupt` already expects
-   for an interrupt thrown from the publication. The other `publish-persisted!` callers are unaffected:
-   control-plane's full-stop audit requires a current stream, and workflow's environment `publish-persisted!` is a
-   plain `publish!`.
+   refuses there too, because its journal checks the flag. An interrupt can also arrive during the publication, while
+   the sink holds one off; on main it failed the channel's next call. `emit-phase-decision!` now checks the flag
+   before publishing and again after `publish-persisted!` returns, on every stream, as
+   `gate-decision-acknowledgment-test/interrupted-publication-refuses-and-restores-the-interrupt` already expects for
+   an interrupt thrown from the publication. The other `publish-persisted!` callers are unaffected: control-plane's
+   full-stop audit requires a current stream, and workflow's environment `publish-persisted!` is a plain `publish!`.
 
 ## Changes in Detail
 
 1. `resource-cleanup`:
    1. `holding-interrupt` (new in `boundary.operations`, exported from the interface) calls `f` with the thread's
       pending interrupt cleared, and sets it again in a `finally` when it was set on entry. An interrupt that arrives
-      while `f` runs sets the flag itself, and the `finally` leaves it set. It uses slingshot's `try+` (rule 211) and
-      catches nothing.
+      while `f` runs sets the flag itself, and the `finally` leaves it set unless `f` cleared it. It uses slingshot's
+      `try+` (rule 211) with no catch clause.
    2. `capture-cleanup`, which `finish!` and `after-failure!` use, did the same inline and now calls it. Its behaviour
       is unchanged. Taking the step out keeps one copy of it for both components (code-quality: a utility is not
       copied between components).
@@ -69,11 +71,21 @@ publishing it, so a cancelled run still stops at its next gate, as it did on mai
       `publish-durably!` moved from Layer 0 to Layer 1, and `file-sink` from Layer 1 to Layer 2.
    3. event-stream already depends on resource-cleanup, and resource-cleanup depends on no other brick, so no
       dependency is added and none can form a cycle. `poly check` reports OK.
-3. `workflow.execution-events/emit-phase-decision!` reads the flag with `.isInterrupted`, which leaves it set, before
-   it builds or publishes the decision. When it is set, the function returns `decision-failure :interrupted`: the
-   same `:unavailable` anomaly and catalog text (`:gate/decision-unacknowledged`) as every other refused decision,
-   with `:gate/publication-reason :interrupted`. The thrown-`InterruptedException` path records `:exception` with the
-   exception's message; this PR leaves it. The step then refuses the boundary as for any unacknowledged decision.
+3. `workflow.execution-events/emit-phase-decision!` reads the flag with `.isInterrupted`, which leaves it set, twice:
+   before it builds or publishes the decision, and after `publish-persisted!` returns. When the flag is set, the
+   function returns `decision-failure :interrupted`: an `:unavailable` anomaly with workflow's
+   `:gate/decision-unacknowledged` text and `:gate/publication-reason :interrupted`, like the function's other own
+   refusals (a missing envelope or stream, an unconfirmed receipt, and `:exception` for a thrown exception,
+   `InterruptedException` included). A refusal that `publish-persisted!` returns passes through with event-stream's
+   text, as before. The step then refuses the boundary, as for any refused decision.
+   1. With an interrupt pending, the decision is no longer built or published. On main, the refused decision still
+      reached the in-memory stream and its subscribers and took a sequence number,
+      and the execution error carried event-stream's not-persisted text. Now subscribers see no decision event from a
+      cancelled run, and the error carries workflow's text.
+   2. When the interrupt arrives during the publication, the decision is published and its file is written, and the
+      step still refuses. Known Limits 1 has the same outcome for an interrupt after the rename. The second check also
+      refuses a decision that a current-profile stream committed to its journal before the interrupt arrived, which
+      main acknowledged; no production code creates current-profile streams (Known Limits 5).
 4. What runs with the flag cleared: the publication only, which is `publish-bytes!`'s channel writes and forces, the
    rename (`Files/move`) and the ancestry check's directory forces. None of them reads the flag: file-durability's
    `io`, `channel` and `ancestry` and the sink call neither `isInterrupted` nor `Thread/interrupted`. The event's
@@ -94,9 +106,11 @@ publishing it, so a cancelled run still stops at its next gate, as it did on mai
    (projects/miniforge, new), with a file sink in a temporary directory:
    1. On an interrupted thread, the event's file is written and the thread is still interrupted.
    2. On a thread not interrupted, the file is written and the flag stays clear.
-   3. A non-empty directory where an event's file would go makes the sink's rename fail. On a thread not interrupted
-      that alone fails the write. On an interrupted thread the write fails too, and the thread is still interrupted.
-      The sink prints its warning, and each occupying directory is left as it was, with no temporary file beside it.
+   3. A non-empty directory where an event's file would go makes the sink's rename fail. On a thread not interrupted,
+      that alone fails the write, and the flag stays clear. On an interrupted thread the write fails too, and the
+      thread is still interrupted. In each case the sink prints its warning (each captured on its own), and the
+      occupying directory is left as it was, with no temporary file beside it. With the hold-off removed, the
+      interrupted case still fails, for the interrupt rather than the name; what it shows is the kept flag.
 3. `phase.interrupted-telemetry-integration-test/a-failed-phase-on-an-interrupted-thread-writes-its-event-files-test`
    (projects/miniforge, new): on an interrupted thread, `emit-agent-completed!` and `emit-phase-milestone!` with a
    failure outcome publish through a stream whose only sink is a file sink in a temporary directory. Nothing throws,
@@ -104,41 +118,48 @@ publishing it, so a cancelled run still stops at its next gate, as it did on mai
 4. `effect-transaction.interrupted-commit-integration-test/an-interrupted-guarded-commit-leaves-the-proposal-test`
    (projects/miniforge, new): a guarded commit of a record kept for an owner store, whose admission interrupts the
    thread before the claim is written, returns a `:fault` anomaly, the stored record is still the proposal, the
-   effect is not sent, and the thread is still interrupted. That is main's behaviour, and this PR leaves it. With the
-   hold-off put in `publish-bytes!` instead (that version of file-durability's `io.clj` first on the classpath), the
-   test fails 3 assertions: the effect ends `:failed`.
+   effect is not sent, and the thread is still interrupted. That is main's behaviour, and this PR leaves it.
+   effect-transaction does not use the event sink, so no change in this PR can fail it. It guards the design not
+   taken: with the hold-off put in `publish-bytes!` instead (that version of file-durability's `io.clj` first on the
+   classpath), it fails 3 assertions, and the effect ends `:failed`.
 5. `workflow.gate-decision-acknowledgment-test/pending-interrupt-refuses-before-publication` (brick, new): a gated
    phase on a legacy stream whose durable sink always writes, on an interrupted thread. The step refuses the boundary
    (the file's `assert-refused`: failed, neither the DAG handoff nor the transition ran, recorded failed with its
    output kept), no decision is published, the refusal's reason is `:interrupted`, and the thread is still
-   interrupted. The sink is a stand-in, so the test needs no files.
-6. Placement (polylith.mdc): tests 2 to 4 write real files and force them to disk, and they stay in
-   projects/miniforge/test, beside the other real-file publication tests. On the JVM their first runs took 207, 54 and
-   213 ms, and later runs 42 to 69 ms. Tests 1 and 5 use no files and stay in their components; test 5 took 3 to 7 ms
-   under babashka.
-7. Mutants, run under babashka by putting a changed source file first on the classpath:
+   interrupted.
+6. `workflow.gate-decision-acknowledgment-test/interrupt-during-publication-refuses` (brick, new): the same, with a
+   durable sink that interrupts the thread when it writes the decision, as an interrupt that arrives while the file
+   sink holds one off. The decision is published, and the step still refuses with reason `:interrupted` and keeps the
+   flag. Tests 5 and 6 use stand-in sinks and need no files, and both clear the flag even when the step throws.
+7. Placement (polylith.mdc): tests 2 to 4 write real files and force them to disk, and they stay in
+   projects/miniforge/test, beside the other real-file publication tests. On the JVM their first runs took 132, 45 and
+   197 ms, and later runs 34 to 96 ms. Tests 1, 5 and 6 use no files and stay in their components; tests 5 and 6 took
+   3 to 11 ms each under babashka.
+8. Mutants, run under babashka by putting a changed source file first on the classpath:
    1. M1 to M4 and M6 change `holding-interrupt` in resource-cleanup's `operations.clj`. M1: the flag is read with
       `isInterrupted` instead of being cleared. M2: the `finally` does not set the flag again. M3: the `finally` sets
       the flag whether or not it was set. M4: the `finally` clears the flag. M6: the flag is set again only when `f`
       returns, not when it throws.
    2. M5: the sink's `publish-durably!` calls `publish-bytes!` without `holding-interrupt`.
-   3. M7: `emit-phase-decision!` without the interrupt check (main's `execution_events.clj`). M8: the check reads the
-      flag with `Thread/interrupted`, which clears it.
+   3. M7 to M10 change `emit-phase-decision!`. M7: neither check (main's `execution_events.clj`). M8: both checks read
+      the flag with `Thread/interrupted`, which clears it. M9: no check after publication. M10: no check before it.
 
-   All eight are killed. Test 2 kills M1 to M5, and test 3 kills M1, M2, M4 and M5. resource-cleanup's
-   `interrupt-cleanup-test`, which holds test 1, kills all of M1 to M6 but M5, which does not change resource-cleanup.
-   Only it kills M6: the sink's publication returns a failure as an anomaly rather than throwing. Test 5 kills M7
-   (9 assertions) and M8 (1: the flag). Test 4 passes against M1 to M7; M8 was run against test 5 only. With main's
-   sink first on the classpath, test 2 fails 1 assertion and test 3 fails 2; tests 1, 4 and 5 pass.
-8. Under babashka, 132 test namespaces: resource-cleanup's, file-durability's, event-stream's and phase's, workflow's
-   gate, step, transition, checkpoint, operator-control and trigger tests, and tests 2 to 4. Two event-stream
-   namespaces do not load under babashka (`java.lang.management`). The rest give 817 tests, 6156 passing, 1 failure
-   and 5 errors. With main's files for this PR's four source files, the same six tests fail
-   (`acquire-worker-lease!-skips-locked-slot`, `fleet-sink-test`, two `next-id!` tests and two resource-cleanup
-   stop-and-cleanup tests), as do tests 2, 3 and 5, and test 1's namespace does not load. The six pass on the JVM.
-   `workflow.cancel-reaches-llm-test`, the project test of a cancelled run, passes under babashka.
-9. On the JVM: `poly check` OK. The same 129 brick namespaces give 846 tests, 6255 assertions, 0 failures and 0
-   errors. Tests 2 to 4 give 3 tests, 21 assertions, 0 failures and 0 errors.
+   All ten are killed. Test 2 kills M1 to M5, and test 3 kills M1, M2, M4 and M5. resource-cleanup's
+   `interrupt-cleanup-test`, which holds test 1, kills M1 to M4 and M6. Only it kills M6: the sink's publication
+   returns a failure as an anomaly rather than throwing. Tests 5 and 6 kill M7 (9 and 8 assertions) and M8 (1 each);
+   test 6 kills M9 (8), and test 5 kills M10 (1: the decision is published). Test 4 passes against all ten. With
+   main's sink first on the classpath, test 2 fails 1 assertion and test 3 fails 2; tests 1, 4, 5 and 6 pass. A
+   one-off check outside the PR, with a real file sink behind a sink that interrupts the thread on the decision, gives
+   the same refusal at head, and with M9 the step goes on to the DAG handoff and the transition.
+9. Under babashka, 133 test namespaces: resource-cleanup's, file-durability's, event-stream's and phase's, workflow's
+   gate, step, transition, checkpoint, operator-control and trigger tests, tests 2 to 4, and
+   `workflow.cancel-reaches-llm-test`, the project test of a cancelled run. Two event-stream namespaces do not load
+   under babashka (`java.lang.management`). The rest give 819 tests, 6175 passing, 1 failure and 5 errors. With main's
+   files for this PR's four source files, the same six tests fail (`acquire-worker-lease!-skips-locked-slot`,
+   `fleet-sink-test`, two `next-id!` tests and two resource-cleanup stop-and-cleanup tests), as do tests 2, 3, 5 and
+   6, and test 1's namespace does not load. The six pass on the JVM.
+10. On the JVM: `poly check` OK. The same 129 brick namespaces give 847 tests, 6266 assertions, 0 failures and 0
+    errors. Tests 2 to 4 give 3 tests, 23 assertions, 0 failures and 0 errors.
 
 ## Deployment Plan
 
@@ -148,9 +169,9 @@ No migration.
 
 An interrupt is how a run is cancelled. With this PR, an event publication that a cancelled thread starts completes
 instead of failing at its first write, and the interrupt is kept. The one caller that decides control flow on that
-write, the gate decision, refuses on an interrupted thread, so a cancelled run stops at a gate as it did on main. What
-is written, and where, is unchanged, and every other file-durability caller behaves on an interrupted thread as on
-main.
+write, the gate decision, refuses when the thread was interrupted before or during the publication, so a cancelled run
+stops at a gate as it did on main. Each event file's contents and location are unchanged, and every other
+file-durability caller behaves on an interrupted thread as on main.
 
 ## Known Limits
 
@@ -173,6 +194,8 @@ main.
    (twice), pipeline-run-store's `store`, phase-opsv's `effect-authority`, agent-environment-kubernetes
    (`enforcement`, `check-pod`), agent's `artifact-session`, effect-transaction's `guarded-commit/deliver!` and the
    ETL runner. This PR leaves them as they are.
+7. An interrupt that arrives after `emit-phase-decision!`'s second check, before the DAG handoff and the transition, is
+   not seen at that gate. On main, one that arrived after the channel's last call was not seen either.
 
 ## Related Issues/PRs
 
@@ -189,6 +212,6 @@ events.
 
 ## Checklist
 
-- [x] The interrupt tests pass on the JVM and under babashka; all 8 mutants are killed.
+- [x] The interrupt tests pass on the JVM and under babashka; all 10 mutants are killed.
 - [x] Stratum lint, clj-kondo, poly check, commit and PR budgets pass
 - [ ] Copilot review comments answered
