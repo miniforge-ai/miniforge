@@ -24,7 +24,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} actions
-  {:sandbox/project #{:sandbox/discover :sandbox/create :sandbox/plan}
+  {:sandbox/project #{:sandbox/discover :sandbox/create}
+   :sandbox/definition #{:sandbox/read :sandbox/plan}
+   :sandbox/dataset #{:sandbox/read :sandbox/use}
    :sandbox/environment #{:sandbox/read :sandbox/logs :sandbox/reset :sandbox/clone :sandbox/exec
                           :sandbox/read-file :sandbox/write-file :sandbox/artifacts :sandbox/preview
                           :sandbox/revoke-preview :sandbox/destroy}

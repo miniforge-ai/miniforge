@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.relation-checker.decision-test
   (:require
-   [ai.miniforge.relation-checker.activation-test :as fixture]
+   [ai.miniforge.relation-checker.fixtures :as fixture]
    [ai.miniforge.relation-checker.interface :as checker]
    [clojure.test :refer [deftest is testing]]))
 
@@ -138,3 +138,19 @@
     (is (= :indeterminate (check-access local tenant-user :sandbox/read object)))
     (is (= :deny (check-access local tenant-user :sandbox/read own)))
     (is (= :deny (check-access snapshot alice :sandbox/read object)))))
+
+(deftest ^{:stratum 2} resource-kind-and-project-scope
+  (doseq [[kind action] [[:sandbox/project :sandbox/create]
+                         [:sandbox/definition :sandbox/plan]
+                         [:sandbox/dataset :sandbox/use]
+                         [:sandbox/operation :sandbox/cancel]]]
+    (let [policy (-> fixture/policy
+                     (assoc :sets {fixture/developer {:kind kind :includes #{} :allow #{action} :own #{} :deny #{}}}))
+          decide (checker/activate policy)
+          object {:tenant fixture/tenant :id fixture/project :project fixture/project :kind kind}]
+      (is (= :allow (decide snapshot alice action object)))
+      (is (= :deny (decide snapshot alice action own)))
+      (is (= :deny (decide snapshot alice action (assoc object :project foreign))))
+      (is (= :deny (decide snapshot worker action object)))
+      (when (= kind :sandbox/project)
+        (is (= :deny (decide snapshot alice action (assoc object :id foreign))))))))
