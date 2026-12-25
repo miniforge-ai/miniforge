@@ -9,6 +9,7 @@
    "  run <file>          Execute a workflow (spec, DAG, or plan file)"
    "    --interactive     Interactive mode (chat-based)"
    "    --worktree <path> Custom worktree path"
+   "    --no-pr           Commit each task's work locally: push no branch, open no PR"
    "    --resume <id>     Resume a workflow from its last checkpoint (legacy — prefer `resume`)"
    ""
    "  operator serve      Consume operator interventions while no run is active"
