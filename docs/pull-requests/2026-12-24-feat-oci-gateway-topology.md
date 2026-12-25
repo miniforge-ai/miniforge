@@ -33,16 +33,20 @@ so a later change to how the argv is built cannot weaken the sidecar without the
       topology stays in the spec for the change that qualifies internal networks.
    4. `expected-names`: the sidecar and network names release looks for when it has no record.
 2. `oci_cli/gateway_gate.clj`, new. `check-sidecar` parses the `run` argv into flags, image and command, and
-   refuses, naming each rule and never a value or token:
-   1. a flag the gate does not know;
+   refuses, naming each rule and never a value or token. Every flag is read by name in both its `--flag value`
+   and `--flag=value` forms, and a registry flag such as `--read-only-tmpfs=false` must be parsed exactly once
+   with its value, so a token displaced into another flag's value or the command, or a later override, fails.
+   1. a flag the gate does not know, in either form;
    2. `--privileged`, `--cap-add`, `--device`, or a `--security-opt` other than `no-new-privileges`;
-   3. a missing `--cap-drop=ALL`, `--read-only`, `no-new-privileges`, or numeric non-root user;
-   4. any mount but the program directory read-only and the secret tmpfs with its options, or a missing
-      `--read-only-tmpfs=false`;
+   3. a missing `--cap-drop=ALL`, a `--read-only` that is absent or not enabled, a missing `no-new-privileges`,
+      or anything but one numeric non-root user across `--user` and `-u`;
+   4. any mount but the program directory read-only and the secret tmpfs with its options, or a
+      `--read-only-tmpfs=false` that is missing, displaced or overridden;
    5. networks other than the topology's sidecar networks;
    6. a published port;
    7. an image that is not the expected `sha256:` id, or a missing `--pull=never`;
-   8. any `-e`, `--env`, `--env-file` or `--env-host`, or a missing `--http-proxy=false`;
+   8. any `-e`, `--env`, `--env-file` or `--env-host`, or an `--http-proxy=false` that is missing, displaced or
+      overridden;
    9. an 8-byte substring of the token or value in any argv element.
 
    It also runs the capsule's `plan-security` on the argv's own image and host mounts, with the program directory
@@ -58,8 +62,11 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    option the topology names present in Podman's registry flags, `:restricted` refused for lacking
    `:network-modes/internal`, a missing `:network-attach` refused, and the expected names.
 2. `gateway-gate-test`: the executor's own argv passes; each rule refuses an argv that breaks it, an added flag or
-   a dropped one; root and an image by name refuse; a refusal names its rules and holds no part of the token or
-   value; a host path outside the allowlist and a runtime without `:rootless` refuse through the capsule gate.
+   a dropped one; `--pid=host`, a second user under either alias, `--read-only=false` added or in place of
+   `--read-only`, `--read-only-tmpfs=true` or `--http-proxy true` added, and either registry flag moved into a
+   label's value or the command each refuse; root and an image by name refuse; a refusal names its rules and holds
+   no part of the token or value; a host path outside the allowlist and a runtime without `:rootless` refuse
+   through the capsule gate.
 3. `gateway-test`, `registry-test` and `network-test` pass unchanged apart from the network list.
 4. By hand on Podman 5.8.3, with alpine:3.19 containers removed afterwards: a container on the default network and
    a second routed network gets two default routes of metric 100, attached at `run` or by `network connect`; with

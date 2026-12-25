@@ -50,7 +50,8 @@
   (is (= {:flags   [["-d" true] ["--name" "x"] ["--pull" "never"] ["--label" "a=b"]]
           :image   "img" :command ["bb" "-m" "x"] :unknown []}
          (gate/parse-run-argv ["run" "-d" "--name" "x" "--pull=never" "--label" "a=b" "img" "bb" "-m" "x"])))
-  (is (= ["--weird"] (:unknown (gate/parse-run-argv ["run" "--weird" "img"])))))
+  (is (= ["--weird" "--pid=host"] (:unknown (gate/parse-run-argv ["run" "--weird" "--pid=host" "img"]))))
+  (is (= [["--read-only" "false"]] (:flags (gate/parse-run-argv ["run" "--read-only=false" "img"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -72,6 +73,12 @@
 
 (deftest ^{:stratum 2} test-each-rule-refuses-what-breaks-it
   (doseq [[rule extra] [[:gateway-gate/unknown-flag ["--weird"]]
+                        [:gateway-gate/unknown-flag ["--pid=host"]]
+                        [:gateway-gate/hardening ["--user" "0:0"]]
+                        [:gateway-gate/hardening ["-u" "0:0"]]
+                        [:gateway-gate/hardening ["--read-only=false"]]
+                        [:gateway-gate/mounts ["--read-only-tmpfs=true"]]
+                        [:gateway-gate/env ["--http-proxy" "true"]]
                         [:gateway-gate/privilege ["--privileged"]]
                         [:gateway-gate/privilege ["--cap-add=NET_ADMIN"]]
                         [:gateway-gate/privilege ["--device" "/dev/fuse"]]
@@ -97,6 +104,14 @@
                        [:gateway-gate/image "--pull=never"]]]
     (is (contains? (rules (vec (remove #{drop} argv))) rule) drop))
   (is (contains? (rules (mapv #(if (= "1000:1000" %) "0:0" %) argv)) :gateway-gate/hardening) "root")
+  (is (contains? (rules (mapv #(if (= "--read-only" %) "--read-only=false" %) argv)) :gateway-gate/hardening)
+      "a disabled read-only root")
+  (doseq [[rule flag] [[:gateway-gate/mounts "--read-only-tmpfs=false"] [:gateway-gate/env "--http-proxy=false"]]]
+    (testing (str flag " displaced into a label's value or the command")
+      (let [without (vec (remove #{flag} argv))
+            i       (.indexOf ^java.util.List without image)]
+        (is (contains? (rules (vec (concat (subvec without 0 i) ["--label" flag] (subvec without i)))) rule))
+        (is (contains? (rules (conj without flag)) rule)))))
   (is (contains? (rules (mapv #(if (= image %) "docker.io/miniforge/task-gateway:latest" %) argv))
                  :gateway-gate/image)
       "an image by name"))

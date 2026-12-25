@@ -55,28 +55,33 @@
   [parsed names]
   (keep (fn [[f v]] (when (contains? names f) v)) (:flags parsed)))
 
-(defn- ^{:stratum 0} present?
-  "True when `argv` holds every token of `flag-tokens`, a registry vector,
-   as the executor writes it."
-  [argv flag-tokens]
-  (every? (set argv) flag-tokens))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} parse-run-argv
   "`argv` (\"run\" first) as {:flags [[flag value]...] :image :command
-   :unknown}. A `--flag=value` token is one pair; a value flag takes the
-   next token; a switch has the value true. The first token that is not a
-   flag is the image, and the rest is its command."
+   :unknown}. A `--flag=value` token is one pair, its value the text after
+   `=`; a value flag takes the next token; a switch has the value true. A
+   flag the gate does not read, in either form, goes to :unknown. The
+   first token that is not a flag is the image, and the rest is its
+   command."
   [argv]
   (loop [[t & more :as ts] (rest argv) flags [] unknown []]
-    (cond
-      (empty? ts)                    {:flags flags :image nil :command [] :unknown unknown}
-      (not (str/starts-with? t "-")) {:flags flags :image t :command (vec more) :unknown unknown}
-      (str/includes? t "=")          (let [[f v] (str/split t #"=" 2)] (recur more (conj flags [f v]) unknown))
-      (value-flags t)                (recur (rest more) (conj flags [t (first more)]) unknown)
-      (switch-flags t)               (recur more (conj flags [t true]) unknown)
-      :else                          (recur more flags (conj unknown t)))))
+    (let [[f v] (str/split (str t) #"=" 2)]
+      (cond
+        (empty? ts)                    {:flags flags :image nil :command [] :unknown unknown}
+        (not (str/starts-with? t "-")) {:flags flags :image t :command (vec more) :unknown unknown}
+        (not (or (value-flags f)
+                 (switch-flags f)))    (recur more flags (conj unknown t))
+        (some? v)                      (recur more (conj flags [f v]) unknown)
+        (value-flags t)                (recur (rest more) (conj flags [t (first more)]) unknown)
+        :else                          (recur more (conj flags [t true]) unknown)))))
+
+(defn- ^{:stratum 1} sets-exactly?
+  "True when `parsed` gives each flag of `pairs`, a registry vector parsed
+   to [[flag value]...], exactly once and with that value, so a token
+   displaced into another flag's value or a later override fails."
+  [parsed pairs]
+  (every? (fn [[f v]] (= [v] (values parsed #{f}))) pairs))
 
 (defn- ^{:stratum 1} holds-part?
   "True when an element of `argv` holds a `window`-length substring of one
@@ -113,8 +118,11 @@
   [descriptor argv {:keys [image networks program-dir mount-path secret-dir secrets]}]
   (let [kind   (descriptor/kind descriptor)
         parsed (parse-run-argv argv)
-        user   (first (values parsed #{"--user" "-u"}))
-        uid    (some->> user (re-matches #"(\d+)(?::\d+)?") second parse-long)
+        exact? (fn [flag-key]
+                 (sets-exactly? parsed (:flags (parse-run-argv (cons "run" (registry/flag kind flag-key))))))
+        users  (values parsed #{"--user" "-u"})
+        uid    (when (= 1 (count users))
+                 (some->> (first users) (re-matches #"(\d+)(?::\d+)?") second parse-long))
         rules  (cond-> []
                  (seq (:unknown parsed)) (conj :gateway-gate/unknown-flag)
 
@@ -123,7 +131,7 @@
                  (conj :gateway-gate/privilege)
 
                  (not (and (= ["ALL"] (values parsed #{"--cap-drop"}))
-                           (seq (values parsed #{"--read-only"}))
+                           (contains? #{[true] ["true"]} (vec (values parsed #{"--read-only"})))
                            (seq (values parsed #{"--security-opt"}))
                            uid (pos? uid)))
                  (conj :gateway-gate/hardening)
@@ -131,7 +139,7 @@
                  (not (and (= [(str program-dir ":" mount-path ":ro")] (values parsed #{"-v" "--volume" "--mount"}))
                            (= [(str secret-dir ":" (registry/flag kind :private-tmpfs-options))]
                               (values parsed #{"--tmpfs"}))
-                           (present? argv (registry/flag kind :no-runtime-tmpfs))))
+                           (exact? :no-runtime-tmpfs)))
                  (conj :gateway-gate/mounts)
 
                  (not= networks (vec (values parsed #{"--network"})))
@@ -146,7 +154,7 @@
                  (conj :gateway-gate/image)
 
                  (or (seq (values parsed #{"-e" "--env" "--env-file" "--env-host"}))
-                     (not (present? argv (registry/flag kind :no-host-proxy-env))))
+                     (not (exact? :no-host-proxy-env)))
                  (conj :gateway-gate/env)
 
                  (holds-part? argv secrets)
