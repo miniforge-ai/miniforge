@@ -47,8 +47,14 @@ only Clojure and the JDK.
       buffers every other one, because http-kit cannot abort a body once its headers are out. It refuses `206`,
       `101` and a coding other than gzip or deflate, a list of codings included. A repeated field is read whole, so
       `Content-Encoding` twice is a list and a second `Connection` value's names are dropped. `relayed-headers`
-      removes framing, coding, cookie and digest headers and redacts the rest: names with `redact-name`, values
-      with `redact`.
+      removes hop-by-hop, framing, coding, cookie and digest headers and redacts the rest: names with
+      `redact-name`, values with `redact`. The hop-by-hop set includes `Proxy-Authenticate` and
+      `Proxy-Authentication-Info`, which apply only to the next client on the chain (RFC 9110 §11.7.1,
+      §11.7.3). A header whose redacted name is not a field-name (RFC 9110 §5.1) is dropped. A value whose
+      length is a multiple of 3 has the same string as its padded and unpadded base64 forms, and its first
+      replacement, the token's padded form, ends in `=`. The server library in babashka 1.13.231, the image's,
+      answers a response whose header name is not a token with its own `500`, whose body repeats the name; the
+      one in babashka 1.12.217 writes the name unchecked.
    4. `interface/program-files`: the classpath files of the gateway program. A test checks that each is on the
       classpath and requires only the others or namespaces babashka bundles. The OCI executor copies these
       files into the sidecar in a later PR.
@@ -73,7 +79,10 @@ only Clojure and the JDK.
    and value. A lowercased raw value and a lowercased base64 form in a header name are redacted; a header value
    and a body are still matched exactly, so a lowercased value there is left as it is. A repeated
    `Content-Encoding` (`gzip` twice, `identity` then `gzip`, `gzip` then `br`) is refused, a second `Connection`
-   value's name is dropped, and `text/event-stream+json` is buffered.
+   value's name is dropped, and `text/event-stream+json` is buffered. `Proxy-Authenticate` and
+   `Proxy-Authentication-Info` are not relayed. A name that holds the base64 of a 54-byte value, whose redacted
+   form ends in `==`, and upstream names holding `/` or `=` are dropped. Five mutants (each proxy field left in,
+   the name check removed, `=` or `/` allowed in a name) are each caught.
 
 ## Deployment Plan
 

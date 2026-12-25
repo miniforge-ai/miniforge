@@ -72,11 +72,35 @@
            "X-Hop"                 ["1"]
            (str "X-Echo-" value)   [(str "key=" value)]}))))
 
+(deftest ^{:stratum 1} test-proxy-authentication-fields-are-not-relayed
+  (testing "given Proxy-Authenticate and Proxy-Authentication-Info from the upstream → neither is relayed"
+    (is (= {"request-id" ["req_FAKE"]}
+           (response/relayed-headers
+            (redact/redactor value token)
+            {"Request-Id"                ["req_FAKE"]
+             "Proxy-Authenticate"        ["Basic realm=\"FAKE\""]
+             "Proxy-Authentication-Info" ["nextnonce=\"FAKE\""]})))))
+
+(deftest ^{:stratum 1} test-a-header-whose-redacted-name-is-not-a-field-name-is-dropped
+  (testing (str "given a name holding the base64 of a value whose length is a multiple of 3 → its redacted"
+                " name holds the token's padded form, which ends in =, and the header is dropped")
+    (let [value54 (str value "0")
+          b64     (.encodeToString (.withoutPadding (Base64/getEncoder)) (.getBytes ^String value54 "UTF-8"))]
+      (is (zero? (mod (count value54) 3)))
+      (is (= {"request-id" ["req_FAKE"]}
+             (response/relayed-headers (redact/redactor value54 token)
+                                       {"Request-Id"                       ["req_FAKE"]
+                                        (str "x-b64-" (str/lower-case b64)) ["1"]})))))
+  (testing "given an upstream name with a char a field-name cannot hold → the header is dropped"
+    (is (= {"request-id" ["req_FAKE"]}
+           (response/relayed-headers (redact/redactor value token)
+                                     {"Request-Id" ["req_FAKE"] "x-bad/name" ["1"] "x-bad=name" ["2"]})))))
+
 (deftest ^{:stratum 1} test-a-form-in-a-lowercased-header-name-is-redacted
   ;; HTTP/2 lowercases field names, so an echo of the mixed-case value in a
   ;; name arrives lowercased.
   (let [r       (redact/redactor value token)
-        b64     (.encodeToString (Base64/getEncoder) (.getBytes ^String value "UTF-8"))
+        b64     (.encodeToString (.withoutPadding (Base64/getEncoder)) (.getBytes ^String value "UTF-8"))
         relayed (response/relayed-headers r {(str "x-echo-" (str/lower-case value)) ["1"]
                                              (str "x-b64-" (str/lower-case b64))   ["2"]})]
     (is (= #{"1" "2"} (set (map first (vals relayed)))))
