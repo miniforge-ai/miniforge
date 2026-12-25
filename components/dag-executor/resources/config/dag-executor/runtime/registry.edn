@@ -22,6 +22,9 @@
 ;;                   :pids-limit   Most processes and threads for `--pids-limit`
 ;;                   :tmpfs-size   Tmpfs size for `--tmpfs <path>:size=`
 ;;   :flags        CLI flag dialect map keyed by capability:
+;;                   :no-pull               `run` flag that never pulls: a missing
+;;                                          image fails the run (task images are
+;;                                          built locally, never pulled)
 ;;                   :info-format-template  Go template for `<exe> info --format`
 {:docker  {:executable   "docker"
            :supported?   true
@@ -43,7 +46,8 @@
                           :cpu        0.5
                           :pids-limit 2048
                           :tmpfs-size "512m"}
-           :flags        {:info-format-template "{{.ServerVersion}}"}}
+           :flags        {:info-format-template "{{.ServerVersion}}"
+                          :no-pull              "--pull=never"}}
 
  :podman  {:executable   "podman"
            :supported?   true
@@ -75,10 +79,11 @@
            ;; Podman's `info` structure differs from Docker's: server
            ;; version lives under .Version.Version rather than top-level
            ;; .ServerVersion.
-           :flags        {:info-format-template "{{.Version.Version}}"}}
+           :flags        {:info-format-template "{{.Version.Version}}"
+                          :no-pull              "--pull=never"}}
 
  :nerdctl {:executable   "nerdctl"
            :supported?   false
            :capabilities #{}
            :defaults     {}
-           :flags        {}}}
+           :flags        {:no-pull "--pull=never"}}}
