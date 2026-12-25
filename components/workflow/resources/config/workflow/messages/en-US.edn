@@ -70,7 +70,7 @@
   :status/no-phases          "Workflow has no phases"
   :status/max-phases         "Exceeded maximum phase count: {max-phases}"
   :status/phase-retries-exhausted "Phase {phase} failed {retries} times in a row — aborting to avoid a retry runaway"
-  :status/pipeline-timeout   "Run passed its deadline, {seconds} seconds after it started. A governed run and its capsule stop at that deadline. A workflow sets the limit with :max-total-time-seconds in :workflow/config"
+  :status/pipeline-timeout   "Run passed its deadline, {seconds} seconds after it started. A governed run, the runs it starts and its capsule all stop at that deadline. A workflow sets the limit with :max-total-time-seconds in :workflow/config"
   :status/empty-pipeline     "Workflow pipeline is empty"
   :status/duplicate-phases   "Duplicate phase ids make transition targets ambiguous"
   :status/paused             "⏸  Workflow paused, waiting for resume..."

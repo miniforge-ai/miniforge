@@ -200,7 +200,9 @@
    the task runs through release and opens its PR after a cancel.
 
    Carries the run's `:dag/test-run-slots` the same way, so every task's
-   verify phase draws from the one limit on concurrent test runs.
+   verify phase draws from the one limit on concurrent test runs, and its
+   `:execution/time-limit` as `:run-time-limit`, so every task's run stops
+   at the parent's deadline.
 
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
@@ -282,6 +284,9 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       ;; The task's run inherits the parent's deadline (N11 §2.2), so it
+       ;; and any capsule it acquires stop no later than the parent.
+       (:execution/time-limit context) (assoc :run-time-limit (:execution/time-limit context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)

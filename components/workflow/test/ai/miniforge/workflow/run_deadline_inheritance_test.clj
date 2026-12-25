@@ -1,0 +1,148 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.workflow.run-deadline-inheritance-test
+  "Runs that a governed run starts inherit its deadline (N11 §2.2). A DAG
+   task's run, and any capsule it acquires, stop no later than the parent
+   run, and the DAG loop starts no batch after the deadline."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
+   [ai.miniforge.workflow.dag-sub-workflow :as sub-workflow]
+   [ai.miniforge.workflow.runner-environment :as environment]
+   [ai.miniforge.workflow.runner-preparation :as preparation]
+   [ai.miniforge.workflow.runner-time-limit :as time-limit]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private parent-start-ms
+  "The epoch millisecond the parent run started."
+  1000000)
+
+(def ^{:stratum 0} ^:private child-start-ms
+  "When the child run starts: 10 s into the parent's 30 s."
+  1010000)
+
+(def ^{:stratum 0} ^:private parent-limit
+  "The parent's :run-time-limit: 30 s from `parent-start-ms`."
+  {:time-limit-ms 30000 :deadline-ms 1030000})
+
+(def ^{:stratum 0} ^:private child-workflow
+  "A task workflow whose own limit, one hour, is longer than the time the
+   parent has left."
+  {:workflow/id :child :workflow/config {:max-total-time-seconds 3600}})
+
+(def ^{:stratum 0} ^:private root-id (random-uuid))
+
+(def ^{:stratum 0} ^:private left-id (random-uuid))
+
+(defn- ^{:stratum 0} plan-task [id deps]
+  {:task/id id :task/description (str id) :task/type :implement :task/dependencies deps})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private chain-plan
+  "left depends on root, so it would start in a second batch."
+  {:plan/id (random-uuid)
+   :plan/name "chain"
+   :plan/tasks [(plan-task root-id []) (plan-task left-id [root-id])]})
+
+(defn- ^{:stratum 1} capture-child-acquisition
+  "Prepare a child run of `child-workflow` with OPTS at `child-start-ms`,
+   acquisition stubbed. Returns [env-opts-acquisition-saw opts']."
+  [opts]
+  (let [seen (atom nil)]
+    (with-redefs [clock/now-ms (constantly child-start-ms)
+                  environment/acquire-execution-environment! (fn [_ env-opts] (reset! seen env-opts) nil)]
+      (let [[_ opts'] (preparation/acquire-environment child-workflow {} opts)]
+        [@seen opts']))))
+
+(deftest ^{:stratum 1} a-child-keeps-the-parents-earlier-deadline-test
+  (let [time-left (- (:deadline-ms parent-limit) child-start-ms)]
+    (testing "a governed child gets the parent's deadline and the time left"
+      (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
+             (:run-time-limit (time-limit/with-run-time-limit
+                               child-workflow {:execution-mode :governed :run-time-limit parent-limit}
+                               child-start-ms)))))
+    (testing "a local child inherits the deadline too"
+      (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
+             (:run-time-limit (time-limit/with-run-time-limit
+                               child-workflow {:run-time-limit parent-limit} child-start-ms)))))
+    (testing "a child's own limit wins when it ends first"
+      (is (= {:time-limit-ms 5000 :deadline-ms (+ child-start-ms 5000)}
+             (:run-time-limit (time-limit/with-run-time-limit
+                               {:workflow/config {:max-total-time-seconds 5}}
+                               {:execution-mode :governed :run-time-limit parent-limit}
+                               child-start-ms)))))
+    (testing "a child started after the deadline has no time left"
+      (is (= -5000 (get-in (time-limit/with-run-time-limit
+                            child-workflow {:run-time-limit parent-limit}
+                            (+ (:deadline-ms parent-limit) 5000))
+                           [:run-time-limit :time-limit-ms]))))))
+
+(deftest ^{:stratum 1} a-dag-task-run-inherits-the-limit-test
+  (is (= parent-limit (:run-time-limit (sub-workflow/task-sub-opts {:execution/time-limit parent-limit}))))
+  (is (not (contains? (sub-workflow/task-sub-opts {}) :run-time-limit))
+      "a run without a limit passes none"))
+
+(deftest ^{:stratum 1} a-child-launched-after-the-deadline-is-refused-test
+  (with-redefs [clock/now-ms (constantly (:deadline-ms parent-limit))
+                environment/acquire-execution-environment! (fn [_ _] (throw (ex-info "launched" {})))]
+    (let [[acquired opts'] (preparation/acquire-environment child-workflow {}
+                                                            {:execution-mode :governed
+                                                             :run-time-limit parent-limit})]
+      (is (nil? acquired) "nothing launches")
+      (is (= :anomalies.executor/timeout
+             (get-in opts' [:execution/timed-out-before-start :anomaly/category]))
+          "the run's timeout, for the run to fail with"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-governed-childs-capsule-stops-by-the-parents-deadline-test
+  (let [[env-opts opts'] (capture-child-acquisition {:execution-mode :governed
+                                                     :run-time-limit parent-limit})]
+    (is (= (:deadline-ms parent-limit) (:deadline-ms env-opts))
+        "the capsule is given the parent's deadline, not a limit of its own")
+    (is (= (:deadline-ms parent-limit) (get-in opts' [:run-time-limit :deadline-ms])))))
+
+(deftest ^{:stratum 2} the-dag-starts-no-batch-past-the-deadline-test
+  (let [now      (atom parent-start-ms)
+        launched (atom [])
+        [logger _] (log/collecting-logger)
+        ;; root runs past the parent's deadline
+        run-task (fn [task-def _]
+                   (swap! launched conj (:task/id task-def))
+                   (reset! now (:deadline-ms parent-limit))
+                   (dag/ok {:task-id (:task/id task-def) :artifacts []
+                            :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}))
+        result (with-redefs [clock/now-ms (fn [] @now)
+                             dag-orch/execute-single-task run-task]
+                 (dag-orch/execute-plan-as-dag chain-plan {:logger logger
+                                                           :execution/time-limit parent-limit}))]
+    (is (= [root-id] @launched) "left never launches")
+    (is (false? (:success? result)))
+    (is (not (:cancelled? result)) "a timeout is not an operator stop")
+    (is (= 1 (:tasks-unreached result)))
+    (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
+
+(deftest ^{:stratum 2} a-paused-dag-past-its-deadline-launches-nothing-test
+  (let [launched (atom [])
+        [logger _] (log/collecting-logger)
+        result (with-redefs [clock/now-ms (constantly (:deadline-ms parent-limit))
+                             dag-orch/execute-single-task (fn [task-def _]
+                                                            (swap! launched conj (:task/id task-def))
+                                                            (dag/ok {}))]
+                 (dag-orch/execute-plan-as-dag chain-plan
+                                               {:logger logger
+                                                :control-state (doto (es/create-control-state) es/pause!)
+                                                :execution/time-limit parent-limit}))]
+    (is (empty? @launched))
+    (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
+
+(comment
+  (clojure.test/run-tests 'ai.miniforge.workflow.run-deadline-inheritance-test))

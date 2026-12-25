@@ -31,6 +31,7 @@
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
+   [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [ai.miniforge.workflow.stop-signal :as stop-signal]
    [clojure.set :as set])
   (:import (java.util.concurrent Semaphore)))
@@ -170,13 +171,15 @@
   "Block while the run is paused, then answer whether it is stopped.
    :stopped is re-read on every poll, so a cancel issued during a pause
    ends the wait instead of waiting for a resume that may never come.
-   nil when there is no control state."
-  [control-state logger]
+   A passed deadline (`expired?` true) ends it too, answering false, so
+   the loop takes its timeout path. nil when there is no control state."
+  [control-state logger expired?]
   (when control-state
     (loop [logged? false]
       (let [{:keys [paused stopped]} @control-state]
         (cond
           stopped true
+          (expired?) false
           paused  (do (when-not logged?
                         (log/info logger :dag-orchestrator :dag/paused
                                   {:message (messages/t :status/paused)}))
@@ -215,6 +218,23 @@
                                        (messages/t :status/stopped-control)
                                        {:reason :dashboard-stop}))))
 
+(defn- ^{:stratum 0} timed-out-dag-result
+  "Terminal result for a run whose deadline passed between batches (N11
+   §2.2): `finalize-dag`'s report, with every task not yet launched in
+   :tasks-unreached, and a :timeout anomaly as :error. The run itself then
+   fails with its timeout after this phase."
+  [run-limit tasks-map completed-ids all-failed all-results sub-workflow-ids iteration logger]
+  (let [result  (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
+                                           sub-workflow-ids iteration logger)
+        message (messages/t :status/pipeline-timeout {:seconds (time-limit/limit-seconds run-limit)})]
+    (log/warn logger :dag-orchestrator :dag/deadline-passed
+              {:message message
+               :data {:tasks-unreached (:tasks-unreached result)}})
+    (assoc result
+           :success? false
+           :error (anomaly/sub-anomaly :timeout :anomalies.executor/timeout message
+                                       (select-keys run-limit [:time-limit-ms :deadline-ms])))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} analyze-batch
@@ -243,10 +263,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-dag-loop
-  "Run `tasks-map` batch by batch until it finishes, is cancelled, pauses
-   for a rate limit, or hits the iteration cap. `execute-fn` runs one task:
-   the caller passes `#'dag-orchestrator/execute-single-task`, so tests
-   that `with-redefs` that var still intercept every task launch."
+  "Run `tasks-map` batch by batch until it finishes, is cancelled, passes
+   the run's deadline, pauses for a rate limit, or hits the iteration
+   cap. `execute-fn` runs one task: the caller passes
+   `#'dag-orchestrator/execute-single-task`, so tests that `with-redefs`
+   that var still intercept every task launch."
   [tasks-map context logger execute-fn]
   (let [{:keys [on-task-start on-task-complete]} context
         max-parallel (get context :max-parallel 4)
@@ -287,7 +308,8 @@
             ;; an in-flight sub-workflow stopped on it and its failure took
             ;; every remaining task down with it (nothing left ready).
             stopped? (if (seq ready-tasks)
-                       (await-launch-clearance! control-state logger)
+                       (await-launch-clearance! control-state logger
+                                                #(time-limit/deadline-passed? context))
                        (some-> control-state deref :stopped))
             cut-short? (and stopped? (not-every? completed-ids (keys tasks-map)))]
         (cond
@@ -295,6 +317,11 @@
           cut-short?
           (cancelled-dag-result tasks-map completed-ids all-failed all-results
                                 sub-workflow-ids iteration logger)
+
+          ;; Past the run's deadline — start no new batch
+          (and (seq ready-tasks) (time-limit/deadline-passed? context))
+          (timed-out-dag-result (:execution/time-limit context) tasks-map completed-ids
+                                all-failed all-results sub-workflow-ids iteration logger)
 
           ;; No more work — finalize, with what the tasks built together
           (empty? ready-tasks)
