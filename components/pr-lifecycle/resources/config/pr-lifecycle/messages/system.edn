@@ -25,6 +25,18 @@
   :monitor-state/budget-held
   "Budget for PR #{pr-number} was not saved: it stands in for state that could not be read."
 
+  ;; pr-poller — gh's reply for a PR names no state, or one GitHub does not have
+  :poller/unknown-pr-state
+  "gh reported state {state} for PR #{pr-number}; expected OPEN, CLOSED or MERGED"
+
+  ;; pr-poller — new comments found on a PR during a monitor poll
+  :poller/new-comments
+  "{count} new comment(s) on PR #{pr-number}"
+
+  ;; Ends a PR diff that a comment-fix spec carries cut (responder-fix/bound-diff)
+  :responder/diff-cut
+  "[PR diff cut: showing the first {kept} of {total} bytes]"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
@@ -76,6 +88,26 @@
   ;; ci-monitor — CI failed but no failed-job log could be fetched
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
+
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
+  :review/no-comments-list
+  "gh api returned no list of pages of comments"
+
+  ;; review-monitor — reviews, comments or the signed-in login unreadable
+  :review/poll-failed
+  "Could not read the PR's reviews, its comments or the signed-in login"
+
+  ;; review-monitor — a poll produced review or comment events
+  :review/events-generated
+  "Review events generated"
+
+  ;; review-monitor — the polling loop started
+  :review/monitor-started
+  "Review monitor started"
 
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading

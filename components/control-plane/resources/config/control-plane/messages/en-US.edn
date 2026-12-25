@@ -1,5 +1,7 @@
 {:control-plane/messages
- {:initial-attempt/refused "The controller could not confirm a new workflow attempt."
+ {:workflow-start/uncertain "Workflow launch is uncertain. Reconcile authority and journal state before retrying."
+  :workflow-start/started "Workflow started"
+  :initial-attempt/refused "The controller could not confirm a new workflow attempt."
   :initial-attempt/unavailable "Workflow ownership is uncertain. Reconcile authority before retrying."
 
   ;; full stop

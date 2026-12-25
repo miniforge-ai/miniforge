@@ -65,9 +65,13 @@
   :push/https-fallback-push-and-restore-failed
   "HTTPS token-fallback push failed and the origin remote URL could not be restored; it may still embed the GitHub token. Scrub it: git remote set-url origin {remote-url}. Push error: {push-error}. Restore error: {restore-error}"
 
-  ;; bounded remote calls (fetch, push, gh)
+  ;; bounded calls (shell/run-bounded): remote fetch, push and gh, and local git
   :shell/timed-out
   "{command} did not finish within {timeout-ms} ms; it and its child processes were killed. A stalled connection or a credential prompt can cause this."
+  :shell/interrupted
+  "{command} was interrupted; it and its child processes were killed."
+  :shell/interrupted-before-start
+  "{command} was not started: the calling thread was interrupted."
 
   ;; pipeline steps
   :step/metadata-generation-failed "Releaser agent failed to generate release metadata"

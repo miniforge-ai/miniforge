@@ -98,7 +98,10 @@
                                (let [path (str (fs/path root (str variant ".json")))
                                      opts (assoc identity :variant variant :source (str (fs/cwd))
                                                  :checkout root :output path)]
-                                 (experiment/run-experiment! (mapcat (fn [[key value]] [(str "--" (name key)) value]) opts))
+                                 ;; The baseline's failure is expected. Printed, verify would count it as
+                                 ;; this suite's own.
+                                 (with-out-str
+                                   (experiment/run-experiment! (mapcat (fn [[key value]] [(str "--" (name key)) value]) opts)))
                                  (json/parse-string (slurp path) true))) ["baseline" "candidate"])
               [before after] receipts]
           (doseq [receipt receipts]

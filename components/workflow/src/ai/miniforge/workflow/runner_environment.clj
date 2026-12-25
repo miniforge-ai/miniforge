@@ -299,7 +299,25 @@
        (:throwable &throw-context)
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
+(defn- ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+  [environment]
+  (cleanup/finish!
+   #(boundary/release! (:executor environment) (:environment-id environment))
+   #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} warn-acquired-egress!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
+   When the warning throws, as its publication does on an interrupt,
+   ENVIRONMENT and its host worktree are released before the cause
+   propagates: the runner installs its own cleanup only after acquisition
+   returns."
+  [event-stream run-id environment]
+  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+    (catch Object _
+      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
@@ -506,6 +524,17 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} warn-pre-acquired-egress!
+  "Warn about the egress of a governed capsule its caller acquired before
+   the run, as `mf run --sandbox` does: `opts` carries its :executor,
+   :environment-id and :environment-metadata. A capsule whose metadata does
+   not report its egress is warned about as not confirmed restricted
+   (`notifications/warn-open-egress!`). Nothing for a local run."
+  [opts]
+  (when (= :governed (:execution-mode opts))
+    (notifications/warn-open-egress! env-logger (:event-stream opts) (:workflow-id opts)
+                                     (select-keys opts [:environment-id :environment-metadata]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Full acquisition and release
@@ -524,10 +553,16 @@
    commit. A worktree that does not start at the pinned commit
    (`start-mismatch`) is released and throws the same anomaly.
 
+   A governed capsule whose egress is open is warned about once it is
+   acquired (`notifications/warn-open-egress!`): on the environment log,
+   and as an event for run `run-id` on `event-stream`. A warning that
+   throws releases the capsule and its host worktree first
+   (`warn-acquired-egress!`).
+
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace]}]
+                       runtime-config resume-workspace event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -578,6 +613,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
+    (when (= :governed mode)
+      (warn-acquired-egress! event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)
