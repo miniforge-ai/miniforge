@@ -22,21 +22,23 @@
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
    paths, no hooks, and for diff --no-textconv --no-ext-diff --text --no-color
-   --inter-hunk-context=0) and run by `run`, where a nonzero exit or an
-   executor error reads as nil. Git runs where the checkout is: through
-   :execution/execute-fn in :execution/capsule-workdir for governed runs,
-   else on the host in :execution/worktree-path, with :execution/git-env
-   as its whole environment when the context gives one (otherwise it
-   inherits this process's, where a GIT_DIR or GIT_WORK_TREE would point
-   it at another checkout).
+   --inter-hunk-context=0) and run by `run`, where a nonzero exit, an
+   executor error, the deadline or an interrupt reads as nil. Git runs
+   where the checkout is: through :execution/execute-fn in
+   :execution/capsule-workdir for governed runs, else on the host in
+   :execution/worktree-path under `subprocess/run-bounded`, with
+   :execution/git-env as its whole environment when the context gives one
+   (otherwise it inherits this process's, where a GIT_DIR or GIT_WORK_TREE
+   would point it at another checkout).
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
    resume-aware candidates), then the environment's base SHA."
-  (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+  (:require [ai.miniforge.gate.git-change-config :as git-config]
+            [ai.miniforge.gate.shell-quote :as shell-quote]
+            [ai.miniforge.subprocess.interface :as subprocess]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]]))
 
@@ -62,26 +64,41 @@
 
 (defn ^{:stratum 0} run
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
-   cannot be run or exits outside OK-EXITS (default 0). Through
-   :execution/execute-fn in :execution/capsule-workdir (the executor's
-   default when absent) for governed runs; otherwise on the host, in
-   :execution/worktree-path when present, with :execution/git-env (a map)
-   as the environment when present."
+   cannot be run, is still running at `git-config/timeout-ms`
+   (config/gate/git-change.edn), or exits outside OK-EXITS (default 0).
+   Through :execution/execute-fn in :execution/capsule-workdir (the
+   executor's default when absent) for governed runs; otherwise on the
+   host under `subprocess/run-bounded`, in :execution/worktree-path when
+   present, with :execution/git-env (a map) as the whole environment when
+   present, and nil past its capture limit. On an interrupted thread it
+   starts nothing; an interrupt during the call ends it. Either way it
+   returns nil with the thread's interrupt flag set, so the gate fails the
+   step and its next call starts nothing either."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
-   (let [r (try+
-             (if-let [exec! (get ctx :execution/execute-fn)]
-               (let [wd    (get ctx :execution/capsule-workdir)
-                     r     (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                  (shell-quote/command-line argv) (cond-> {} wd (assoc :workdir wd)))]
-                 {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
-                  :out  (str (get-in r [:data :stdout] ""))})
-               (let [dir (get ctx :execution/worktree-path)
-                     env (get ctx :execution/git-env)]
-                 (apply shell/sh (concat argv (when dir [:dir (str dir)]) (when env [:env env])))))
-             (catch Exception _ nil))]
-     (when (contains? ok-exits (:exit r))
-       (str (:out r))))))
+   (when-not (.isInterrupted (Thread/currentThread))
+     (let [timeout-ms git-config/timeout-ms
+           r (try+
+               (if-let [exec! (get ctx :execution/execute-fn)]
+                 (let [wd (get ctx :execution/capsule-workdir)
+                       r  (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
+                                 (shell-quote/command-line argv)
+                                 (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))]
+                   (when-not (or (get r :timed-out?) (get-in r [:data :timed-out?]))
+                     {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
+                      :out  (str (get-in r [:data :stdout] ""))}))
+                 (let [dir (get ctx :execution/worktree-path)
+                       env (get ctx :execution/git-env)
+                       r   (subprocess/run-bounded argv (cond-> {:timeout-ms timeout-ms}
+                                                          dir (assoc :dir (str dir))
+                                                          env (assoc :env env)))]
+                   (when (= :exited (get r :outcome)) r)))
+               (catch InterruptedException _
+                 (.interrupt (Thread/currentThread))
+                 nil)
+               (catch Exception _ nil))]
+       (when (contains? ok-exits (:exit r))
+         (str (:out r)))))))
 
 (defn ^{:stratum 0} git-argv
   "The argv for `git SUB ARGS` with the safe defaults every call gets."

@@ -60,6 +60,10 @@
                               (make-array FileAttribute 0))
     fifo))
 
+(def ^{:stratum 0} thread-deadline-ms
+  "How long `on-thread` waits for its call before counting it as hung."
+  10000)
+
 (defn ^{:stratum 0} head-of
   "The commit DIR's HEAD names."
   [dir]
@@ -96,6 +100,22 @@
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} on-thread
+  "[result flag] of (f) on another thread, its interrupt flag set first
+   when `interrupted?`; flag is whether the flag was set when f returned.
+   The flag is cleared afterwards, also when f throws, so the pooled
+   thread does not keep it. [::hung false] when f has not returned within
+   `thread-deadline-ms`."
+  [interrupted? f]
+  (deref (future
+           (when interrupted? (.interrupt (Thread/currentThread)))
+           (try
+             (let [result (f)]
+               [result (Thread/interrupted)])
+             (finally (Thread/interrupted))))
+         thread-deadline-ms
+         [::hung false]))
 
 (defn ^{:stratum 1} without-blocking
   "F's result, or ::blocked when it has not returned within
