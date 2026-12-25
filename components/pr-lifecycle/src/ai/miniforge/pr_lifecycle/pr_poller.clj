@@ -29,6 +29,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
@@ -253,7 +254,7 @@
                     (json/parse-string raw true))]
           (dag/ok {:prs (into [] (map normalize-pr) prs)}))
         (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+          (gh-output/parse-failure (:output (:data result)) e :json-parse-error)))
       result)))
 
 ;; Orchestrated polling
@@ -294,9 +295,9 @@
       (do
         (when logger
           (log/warn logger :pr-monitor :poller/fetch-failed
-                    {:message "Failed to fetch comments"
+                    {:message (msg/system-t :poller/fetch-failed)
                      :data {:pr-number pr-number
-                            :error (:error result)}}))
+                            :error (select-keys (:error result) [:code :message])}}))
         result))))
 
 ;------------------------------------------------------------------------------ Rich Comment

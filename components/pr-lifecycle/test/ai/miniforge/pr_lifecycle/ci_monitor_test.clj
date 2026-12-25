@@ -235,7 +235,7 @@
       (let [result (checks/get-pr-checks "/tmp/repo" 42)]
         (is (dag/err? result))
         (is (= :gh-output-unparseable (get-in result [:error :code])))
-        (is (some? (get-in result [:error :data :raw])))))))
+        (is (= {:bytes 25 :line 1 :column 1} (get-in result [:error :data])))))))
 
 (deftest ^{:stratum 0} get-pr-checks-failure-propagates-test
   (testing "get-pr-checks propagates error when gh command fails"
