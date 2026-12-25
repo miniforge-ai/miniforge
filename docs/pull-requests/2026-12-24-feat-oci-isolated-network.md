@@ -76,17 +76,17 @@ registry entry cannot tell a rootless or older Podman from the one measured.
 
 ## Testing Plan
 
-1. `network-test`, with the runtime CLI stubbed: the names, version comparison, the facts read from one `info` call
-   with an empty field kept in place, qualification for the measured setup and a later release, refusal when any one
-   field differs (rootless, backend, netavark build, distribution, variant, distribution version, kernel), for an old,
+1. `network-test`, with the runtime CLI stubbed: the names, version comparison, the facts read from one `info` call with
+   an empty field kept in place, qualification for the measured setup and a later release, refusal when any one field
+   differs (rootless, backend, netavark build, distribution, variant, distribution version, kernel), for an old,
    prerelease or suffixed version, and for unparseable or failed `info`, the capability check for Docker, the create
    argv, removal of an owned network by id without `-f` after its containers are listed, a foreign network left in
-   place, a network in use by two containers (nothing removed), a failed list, a failed `rm` followed by a failed
-   list, by an owned network with no container, and by a container attached since the listing, a failed container
-   listing with the network still owned (nothing removed) and with it gone, and a network replaced under the same
-   name between the listing and `rm`, which survives while the call reports nothing removed. Eight mutants of
-   `remove-network!`, `relisted` and `attached-containers` are each caught: one per branch, and one that lists
-   only running containers.
+   place, a network in use by two containers (nothing removed), a failed list, a failed `rm` followed by a failed list,
+   by an owned network with no container, and by a container attached since the listing, a failed container listing with
+   the network still owned (nothing removed), with it gone and with the second network listing failing, and a network
+   replaced under the same name between the listing and `rm`, which survives while the call reports nothing removed.
+   Twelve mutants of `remove-network!`, `relisted` and `attached-containers` are each caught: at least one for each leaf
+   of `remove-network!`, and one that lists only running containers.
 2. Podman behavior behind the flags was checked by hand on a Podman 5.8.2 client with a 5.8.3 rootful machine and
    netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network rm` and `ps --filter network=`
    taking an id, `--interface-name`, the `info` template's output

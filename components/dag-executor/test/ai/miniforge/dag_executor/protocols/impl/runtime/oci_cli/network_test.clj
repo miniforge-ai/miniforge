@@ -202,6 +202,12 @@
     (let [[r calls] (run (answering {"ps" [{:exit 125}] "ls" [nil {:out ""}]})
                          #(network/remove-network! podman "n1" "attempt-1"))]
       (is (= {:released? true :removed nil} (result/unwrap r)))
+      (is (= [ls-argv ps-argv ls-argv] calls))))
+  (testing "given a container listing that fails and a second network listing that fails → a list failure; nothing is removed"
+    (let [[r calls] (run (answering {"ps" [{:exit 125}] "ls" [nil {:exit 125}]})
+                         #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "Could not list"))
       (is (= [ls-argv ps-argv ls-argv] calls)))))
 
 (deftest ^{:stratum 2} test-facts-come-from-one-info-call
