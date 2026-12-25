@@ -22,6 +22,7 @@
    [ai.miniforge.dag-executor.execution-plan :as execution-plan]
    [ai.miniforge.dag-executor.plan-security :as plan-security]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [with-acquisition-timeout]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
@@ -79,7 +80,34 @@
   (result/err :timeout (messages/t :oci/deadline-passed)
               {:surface :acquire-environment! :deadline-ms (get env-config :deadline-ms)}))
 
+(defn ^{:stratum 0} acquisition-timeout-ms
+  "How long an acquire under ENV-CONFIG that starts at NOW-MS may run: its
+   :acquisition-timeout-ms, else DEFAULT-MS, or the time left before its
+   :deadline-ms when that is less, so the acquire ends by the run's
+   deadline. A nil or non-positive :acquisition-timeout-ms (no timeout)
+   leaves only the deadline."
+  [env-config default-ms now-ms]
+  (let [limit (get env-config :acquisition-timeout-ms default-ms)
+        left  (some-> (get env-config :deadline-ms) (- now-ms))]
+    (cond
+      (nil? left)              limit
+      (and limit (pos? limit)) (min limit left)
+      :else                    left)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} acquire-by-deadline
+  "`with-acquisition-timeout` for an acquire under ENV-CONFIG that starts
+   at NOW-MS, bounded by `acquisition-timeout-ms`. When the deadline comes
+   first the acquire is cancelled then: the step running is interrupted,
+   which stops its runtime process, its cleanup runs out of reach of the
+   interrupt, and an acquire that still finishes goes to ABANDON!. With
+   the deadline already passed BODY-FN does not run
+   (`deadline-passed-result`)."
+  [env-config default-ms now-ms body-fn abandon!]
+  (if (deadline-passed? env-config now-ms)
+    (deadline-passed-result env-config)
+    (with-acquisition-timeout (acquisition-timeout-ms env-config default-ms now-ms) body-fn abandon!)))
 
 (defn ^{:stratum 1} gate-before-deadline
   "GATE-FN's result for a capsule launch, given ENV-CONFIG with the time
