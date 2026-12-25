@@ -151,7 +151,9 @@
                "cronjobs.batch" "networkpolicies.networking.k8s.io" "resourcequotas" "limitranges"]]
              [["patch" "update"]
               ["deployments.apps/scale" "replicasets.apps/scale" "statefulsets.apps/scale" "replicationcontrollers/scale" "pods/resize" "pods/status"
-               "resourcequotas/status"]]
+               "deployments.apps/status" "replicasets.apps/status" "daemonsets.apps/status" "statefulsets.apps/status" "replicationcontrollers/status"
+               "jobs.batch/status" "cronjobs.batch/status" "resourcequotas/status"]]
+             [["create" "patch" "update" "delete" "deletecollection"] ["controllerrevisions.apps"]]
              [["create" "patch" "update"] ["horizontalpodautoscalers.autoscaling"]]
              [["create"] ["pods/eviction" "pods/binding" "bindings"]]
              [["get" "create"] ["pods/attach" "pods/portforward"]]
@@ -539,6 +541,12 @@
          ["change a pod's labels through its status, which takes it from its network policy"
           #(asked? % "patch" "pods" "--subresource=status")
           (in-both "pods/status" "patch")]
+         ["count a Job's successes in its status, which ends it"
+          #(asked? % "patch" "jobs.batch" "--subresource=status")
+          (in-both "jobs.batch/status" "patch")]
+         ["make a ControllerRevision, which a StatefulSet makes pods from"
+          #(asked? % "create" "controllerrevisions.apps")
+          (in-both "controllerrevisions.apps" "create")]
          ["register a webhook, which may rewrite any pod"
           #(asked? % "create" "mutatingwebhookconfigurations.admissionregistration.k8s.io")
           #{["mutatingwebhookconfigurations.admissionregistration.k8s.io" "cluster" "create"]}]

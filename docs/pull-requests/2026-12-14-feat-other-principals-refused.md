@@ -107,8 +107,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       holds the Secret. It is asked about with the Secret reads.
 2. `protected.clj`: a table of verbs and resources that are asked about by permission.
    1. In both namespaces: patching, updating and deleting a workload, a network policy, a
-      quota or a limit, or all of them. Changing a pod's resources or status, a
-      quota's status and a controller's scale, or making an autoscaler for one. Evicting a
+      quota or a limit, or all of them. Changing a pod's resources, a controller's scale,
+      and the status of a pod, a controller or a quota. Making an autoscaler for a
+      controller, and making, changing or deleting a ControllerRevision. Evicting a
       pod, and binding one to a node. Attaching, forwarding a port, and sending a request
       through the proxy.
    2. Of the cluster: making, changing or deleting an admission policy, a webhook, a
@@ -160,13 +161,16 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 7. **The table came from the API itself.** Reviews had found one missing permission at a
    time. So the 118 resources and subresources that a Kubernetes 1.37 cluster can write
    or connect to were compared with what the check asked. A second pass compared each of
-   their verbs, after a review found that making a node was not asked about. Left out, as
-   item 6 does not name them:
+   their verbs, after a review found that making a node was not asked about. The status
+   of every controller and ControllerRevisions were left out as harmless until a review
+   named a Job's status. Tried on a cluster, they were not. Left out, as item 6 does not
+   name them:
    1. Reading logs, reading objects other than Secrets, and Secrets in an environment's
       namespace, where the provider makes none.
    2. Services, endpoints and ingresses. They send traffic to a pod, which its network
       policy still judges.
-   3. The status of a controller, which reports on its pods.
+   3. The status of any other object. An autoscaler's controller, for one, reads it only
+      to label a metric.
    4. What the provider's pods do not use or depend on, such as claims, storage and device
       classes, events, disruption budgets, custom resource definitions, flow control and
       pod certificate requests, for which Kubernetes ships no signer.
@@ -207,28 +211,30 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       of them made for real gave its priority to a pod that another account tried. One
       granted a single volume by name made it by a server apply, in a dry run. One that
       could only create nodes registered a made-up one for real, and a pending pod was
-      placed on it within 2 s.
+      placed on it within 2 s. One that could only patch `jobs/status` ended a running
+      Job, one that could only patch `cronjobs/status` started one, and one that could
+      only make and delete ControllerRevisions changed what a StatefulSet's next pod ran.
    6. An account that may get one Secret and delete all of it by name fails for the get
       alone. Kubernetes refused it the delete, narrowed to that name too.
-3. 113 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 117 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, counting the escalation of one
    name for a make of any, asking by name about a create or a delete of all, dropping the
-   ordinary pod or leaving it its owner or name, a workload's delete, the delete of all or the
-   eviction, or the names a grant gives an eviction, dropping the workloads without labels
-   under either account, asking about objects of no namespace in one, taking a namespace's
-   bind grants for the cluster's, asking about a Namespace across the cluster, dropping
-   its status or finalize, asking about a delete of every Namespace, dropping the probe
-   account's token, the token of any account, or the node proxy, and, for the certificate,
-   taking one step for all three, dropping the approval names a grant gives, the signer's
-   domain, the kubelet's signer, the route the cluster approves, its read, the writes or
-   status calls that read, the approval's read, the delete of all, or the names a grant
-   gives that read, or the whole certificate question. So were asking about signers as
-   kubectl does, taking a named delete's answer for a delete of all, reading a delete of
-   all that deleted nothing as admitted, and dropping the finalizer or the owner change.
-   So were dropping the routes through a request made by name, taking its names as a
-   create without a name does, letting another name's approval count, and dropping the
+   ordinary pod or leaving it its owner or name, a workload's delete, the delete of all or
+   the eviction, or the names a grant gives an eviction, dropping the workloads without
+   labels under either account, asking about objects of no namespace in one, taking a
+   namespace's bind grants for the cluster's, asking about a Namespace across the cluster,
+   dropping its status or finalize, asking about a delete of every Namespace, dropping the
+   probe account's token, the token of any account, or the node proxy, and, for the
+   certificate, taking one step for all three, dropping the approval names a grant gives,
+   the signer's domain, the kubelet's signer, the route the cluster approves, its read,
+   the writes or status calls that read, the approval's read, the delete of all, or the
+   names a grant gives that read, or the whole certificate question. So were asking about
+   signers as kubectl does, taking a named delete's answer for a delete of all, reading a
+   delete of all that deleted nothing as admitted, and dropping the finalizer or the owner
+   change. So were dropping the routes through a request made by name, taking its names as
+   a create without a name does, letting another name's approval count, and dropping the
    route the cluster approves for it, and dropping the delete of all Secrets from the
    Secret reads. So were seven changes to constrained impersonation: counting it with no
    grant to act, dropping a grant of every verb, the account's namespace, the
@@ -236,7 +242,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    node, and taking one mode's grant to act for another's. So was taking a provider that
    cannot be named for one that differs from the principal. So were knowing only one of
    the two answers for a Role that does not exist, and taking any object not found for
-   one. So were 34 changes to `protected.clj`'s table and its use: dropping an entry, the
+   one. So were 38 changes to `protected.clj`'s table and its use: dropping an entry, the
    names a grant gives, or a subresource, asking of the cluster in a namespace, and making
    the network policy, the quota or the volume a harmless one.
 4. Every cluster test, `bb test:kind`'s set of 39, was run on two such clusters, with
@@ -255,8 +261,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1722 of 600 reportable lines. The lines past 600 are a fix
-the cluster run asked for, in how a missing Role is read, and the last thirty-three review
+MINIFORGE_PR_BUDGET_OVERRIDE: 1735 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last thirty-four review
 fixes: emptied roles, bindings across the cluster, pods under the default account,
 bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
 controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
@@ -265,8 +271,9 @@ proxies, certificates from the cluster's signer, signer reviews, deletes of all,
 of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
 constrained impersonation, a provider that cannot be named, requests that carry no name,
 pods that nothing owns, deleting, evicting, binding and resizing pods, admission webhooks,
-pods under names of their own, and making nodes. Each probes one more way past contract
-item 6. Split off, the check would ship passing principals that it knows can get past it.
+pods under names of their own, making nodes, and controllers' status and revisions. Each
+probes one more way past contract item 6. Split off, the check would ship passing
+principals that it knows can get past it.
 
 ## Deployment Plan
 

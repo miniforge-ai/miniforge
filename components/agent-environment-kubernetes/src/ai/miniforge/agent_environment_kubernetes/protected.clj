@@ -62,13 +62,18 @@
 
 (def ^{:stratum 1} in-its-namespaces
   "Verbs, and the resources to refuse them on in the provider's namespaces.
-   A pod's status takes new labels, by which network policies select it.
+   A pod's status takes new labels, by which network policies select it. A
+   Job's ends it, once it counts enough successes, and a CronJob's starts
+   one. A StatefulSet makes pods from a ControllerRevision's template.
    Admission reads a quota's limit from its status. An eviction deletes a
    pod, a binding places one, and an autoscaler scales a controller, with no
    other right."
   [[changing (concat (vals workloads) (vals limits))]
-   [["patch" "update"] ["deployments.apps/scale" "replicasets.apps/scale" "statefulsets.apps/scale" "replicationcontrollers/scale"
-                        "pods/resize" "pods/status" "resourcequotas/status"]]
+   [(cons "create" changing) ["controllerrevisions.apps"]]
+   [["patch" "update"] (into ["deployments.apps/scale" "replicasets.apps/scale" "statefulsets.apps/scale" "replicationcontrollers/scale"
+                              "pods/resize" "resourcequotas/status"]
+                             (map #(str % "/status"))
+                             (vals workloads))]
    [["create" "patch" "update"] ["horizontalpodautoscalers.autoscaling"]]
    [["create"] ["pods/eviction" "pods/binding" "bindings"]]
    [["get" "create"] ["pods/attach" "pods/portforward"]]
