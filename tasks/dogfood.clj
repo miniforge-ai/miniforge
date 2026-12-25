@@ -37,14 +37,16 @@
         command (dogfood-env/backend-command registry backend)
         backend-ok? (and known?
                          (or (nil? command) (dogfood-env/command-available? command)))
+        git-clean-result (dogfood-env/git-clean?)
         checks {:spec-exists (fs/exists? spec-path)
                 :github-auth (some? github-auth)
                 :llm-backend backend-ok?
-                :git-clean (dogfood-env/git-clean?)}]
+                :git-clean (:clean? git-clean-result)}]
     {:spec-path spec-path
      :run-flags run-flags
      :github-auth github-auth
      :checks checks
+     :kanban-moves (:kanban-moves git-clean-result)
      :backend backend
      :backend-known? known?
      :backend-command command
@@ -58,9 +60,11 @@
    one the run would use."
   [& args]
   (println "🔍 Checking dogfooding prerequisites...")
-  (let [{:keys [spec-path github-auth checks backend backend-known? backend-command backend-ok?]}
+  (let [{:keys [spec-path github-auth checks kanban-moves backend backend-known? backend-command backend-ok?]}
         (prerequisite-status args)
         label (dogfood-env/backend-label backend)]
+    (when (seq kanban-moves)
+      (println (msg/t :dogfood/kanban-moves-uncommitted {:paths (str/join ", " kanban-moves)})))
     (println "  target-spec:" spec-path)
     (doseq [[check passed?] checks]
       (println (format "  %s %s"
@@ -86,7 +90,7 @@
   "Show the exact command that dogfood would execute.
    Usage: bb dogfood:dry-run [spec-path [run-flags...]]"
   [& args]
-  (let [{:keys [spec-path run-flags github-auth checks backend]}
+  (let [{:keys [spec-path run-flags github-auth checks kanban-moves backend]}
         (prerequisite-status args)
         dump-path (dogfood-env/stream-dump-path)
         ;; The LLM client opens the dump path in append mode but does
@@ -108,6 +112,8 @@
                                                spec-path
                                                run-flags)
         command (str mkdir-prefix env-prefix (str/join " " run-words))]
+    (when (seq kanban-moves)
+      (println (msg/t :dogfood/kanban-moves-uncommitted {:paths (str/join ", " kanban-moves)})))
     (println "🤖 Dogfood dry run")
     (println "  spec:" spec-path)
     (println "  backend:" (dogfood-env/backend-label backend))
@@ -140,8 +146,10 @@
 
    Do not restart the same spec unless there is no useful checkpoint."
   [& args]
-  (let [{:keys [spec-path run-flags github-auth checks]}
+  (let [{:keys [spec-path run-flags github-auth checks kanban-moves]}
         (prerequisite-status args)]
+    (when (seq kanban-moves)
+      (println (msg/t :dogfood/kanban-moves-uncommitted {:paths (str/join ", " kanban-moves)})))
     (if (every? val checks)
       (let [dump-path (dogfood-env/stream-dump-path)
             ;; LLM client (`open-stream-dump-writer`) opens the path

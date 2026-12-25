@@ -27,17 +27,20 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} work-prefix
+  "Path prefix shared by all working specs moved through the kanban board."
+  "work/")
+
+(def ^{:stratum 0} kanban-folders
+  "Policy table: a deletion under `work-prefix` whose basename lives in one
+   of these folders is a kanban move, not a dirty-tree violation.
+
+   The three folders represent the full set of valid kanban destinations
+   a spec can be moved to — in-progress, done, or failed."
+  ["work/in-progress/" "work/done/" "work/failed/"])
+
 (defn ^{:stratum 0} command-available? [cmd]
   (zero? (:exit (p/sh {:continue true :out :discard :err :discard} "which" cmd))))
-
-(defn ^{:stratum 0} git-clean?
-  "True when the working tree and the index both match HEAD. Untracked
-   files do not count."
-  []
-  (and (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
-                           "git" "diff" "--quiet")))
-       (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
-                           "git" "diff" "--cached" "--quiet")))))
 
 (def ^{:stratum 0} backends-edn-path
   "The CLI's backend catalog, which names the shipped default backend. Read
@@ -108,6 +111,40 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} kanban-moves
+  "Returns a vector of moved paths when every entry in `unstaged-lines` is
+   a kanban move, [] when there are no changes, or nil when any change is
+   not a kanban move or any staged change exists in `staged-lines`.
+
+   A kanban move is a deletion (status D) of a path under `work-prefix`
+   whose basename is present in at least one entry of `kanban-folders`
+   according to `exists?`.
+
+   Pure: `unstaged-lines` and `staged-lines` are the raw lines produced by
+   `git diff --name-status`; `exists?` is a predicate injected by the
+   caller so the function has no filesystem dependency."
+  [unstaged-lines staged-lines exists?]
+  (cond
+    (seq staged-lines)
+    nil
+
+    (empty? unstaged-lines)
+    []
+
+    :else
+    (reduce (fn [acc line]
+              (let [[status path] (str/split line #"\t" 2)
+                    basename (when (string? path) (fs/file-name path))]
+                (if (and (= status "D")
+                         (string? path)
+                         (str/starts-with? path work-prefix)
+                         basename
+                         (some #(exists? (str % basename)) kanban-folders))
+                  (conj acc path)
+                  (reduced nil))))
+            []
+            unstaged-lines)))
+
 (defn- ^{:stratum 1} gh-authenticated? []
   (and (command-available? "gh")
        (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
@@ -133,6 +170,29 @@
     :else (backend-keyword (settings-backend sources))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} git-clean?
+  "Returns {:clean? bool :kanban-moves vec-or-nil}.
+
+   :clean? is true when the working tree has no tracked changes, or when its
+   only unstaged changes are kanban moves (deletions of spec files under
+   work/ that have already been placed in a kanban folder).
+
+   :kanban-moves is a non-empty vector of the moved paths when the only
+   changes are kanban moves, nil in all other cases (clean tree with no
+   changes, or any non-kanban change present)."
+  []
+  (let [unstaged (-> (p/sh {:continue true :out :string :err :discard}
+                           "git" "diff" "--name-status")
+                     :out)
+        staged   (-> (p/sh {:continue true :out :string :err :discard}
+                           "git" "diff" "--cached" "--name-status")
+                     :out)
+        u-lines  (remove str/blank? (str/split-lines (or unstaged "")))
+        s-lines  (remove str/blank? (str/split-lines (or staged "")))
+        km       (kanban-moves u-lines s-lines fs/exists?)]
+    {:clean?       (some? km)
+     :kanban-moves (not-empty km)}))
 
 (defn ^{:stratum 2} stream-dump-path
   "Per-run timestamped path the LLM client tees every stream line to.

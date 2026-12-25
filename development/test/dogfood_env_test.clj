@@ -21,6 +21,7 @@
    values read the way the CLI reads them."
   (:require
    [babashka.fs :as fs]
+   [babashka.process :as p]
    [clojure.test :refer [deftest is testing]]
    [dogfood-env :as sut]))
 
@@ -58,13 +59,78 @@
 
 (def ^{:stratum 0} ^:private whitespace-value "  ")
 
-(deftest ^{:stratum 0} ^:integration test-shipped-default-backend-is-one-a-run-accepts
+(def ^{:stratum 0} ^:private d-line-work-spec "D\twork/a.spec.edn")
+
+(def ^{:stratum 0} ^:private d-line-failed-spec "D\twork/failed/b.spec.edn")
+
+(def ^{:stratum 0} ^:private m-line-work-spec "M\twork/a.spec.edn")
+
+(def ^{:stratum 0} ^:private d-line-outside-work "D\tother/a.spec.edn")
+
+(def ^{:stratum 0} ^:private d-line-staged "D\tsome/file.clj")
+
+(def ^{:stratum 0} ^:private exists-done #{"work/done/a.spec.edn"})
+
+(def ^{:stratum 0} ^:private exists-in-progress #{"work/in-progress/b.spec.edn"})
+
+(def ^{:stratum 0} ^:private exists-nothing (constantly false))
+
+(deftest ^{:stratum 0} test-shipped-default-backend-is-one-a-run-accepts
   (testing "given the shipped CLI catalog and runtime registry → the catalog's default is in the registry"
     (let [default-backend (get-in (sut/read-edn-file sut/backends-edn-path) [:backend/defaults :current])
           registry (sut/read-edn-file sut/runtime-backends-path)]
       (is (sut/known-backend? registry default-backend)))))
 
+(deftest ^{:stratum 0} test-git-clean-reports-status
+  (testing "clean tree → {:clean? true :kanban-moves nil}"
+    (with-redefs [p/sh      (fn [_opts & _cmd] {:exit 0 :out "" :err ""})
+                  fs/exists? (constantly false)]
+      (is (= {:clean? true :kanban-moves nil}
+             (sut/git-clean?)))))
+
+  (testing "only kanban moves → {:clean? true :kanban-moves [paths]}"
+    (with-redefs [p/sh      (fn [_opts & cmd]
+                               (if (some #{"--cached"} cmd)
+                                 {:exit 0 :out "" :err ""}
+                                 {:exit 0 :out "D\twork/a.spec.edn\n" :err ""}))
+                  fs/exists? #{"work/done/a.spec.edn"}]
+      (is (= {:clean? true :kanban-moves ["work/a.spec.edn"]}
+             (sut/git-clean?)))))
+
+  (testing "modified file → {:clean? false :kanban-moves nil}"
+    (with-redefs [p/sh      (fn [_opts & cmd]
+                               (if (some #{"--cached"} cmd)
+                                 {:exit 0 :out "" :err ""}
+                                 {:exit 0 :out "M\tsome/file.clj\n" :err ""}))
+                  fs/exists? (constantly false)]
+      (is (= {:clean? false :kanban-moves nil}
+             (sut/git-clean?))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-kanban-moves-identifies-spec-promotions
+  (testing "D of work/a.spec.edn with work/done/a.spec.edn existing → [path]"
+    (is (= ["work/a.spec.edn"]
+           (sut/kanban-moves [d-line-work-spec] [] exists-done))))
+
+  (testing "D of work/a.spec.edn with no kanban folder holding it → nil"
+    (is (nil? (sut/kanban-moves [d-line-work-spec] [] exists-nothing))))
+
+  (testing "D and M both unstaged → nil (modification is not a kanban move)"
+    (is (nil? (sut/kanban-moves [d-line-work-spec m-line-work-spec] [] exists-done))))
+
+  (testing "any staged change → nil, regardless of unstaged lines"
+    (is (nil? (sut/kanban-moves [d-line-work-spec] [d-line-staged] exists-done))))
+
+  (testing "D outside work/ → nil, even when a kanban folder holds the basename"
+    (is (nil? (sut/kanban-moves [d-line-outside-work] [] exists-done))))
+
+  (testing "no changes → [] (vacuously clean)"
+    (is (= [] (sut/kanban-moves [] [] exists-nothing))))
+
+  (testing "D of work/failed/b.spec.edn with work/in-progress/b.spec.edn existing → passes (re-running a failed spec)"
+    (is (= ["work/failed/b.spec.edn"]
+           (sut/kanban-moves [d-line-failed-spec] [] exists-in-progress)))))
 
 (deftest ^{:stratum 1} test-backend-label-shows-the-value-as-written
   (testing "given a keyword → its text without the colon, namespace kept"
