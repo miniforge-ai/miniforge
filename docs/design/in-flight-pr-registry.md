@@ -38,8 +38,10 @@ recovery find it, within the limits N2-delta §11 sets (below).
    run and does not ask what other runs landed.
 4. **One owner per run.** `ai.miniforge.workflow.run-owner-lock` holds an OS file lock on the run id for the run's
    lifetime, so a resume or launcher retry cannot run the same run twice. It keys on run id, not intent.
-5. **Open-PR discovery.** `pr-sync` `fetch-github-prs` and `fetch-open-github-prs` list a repo's PRs through `gh`.
-   Only the TUI uses them (`tui-views`), not the planner or release.
+5. **Open-PR discovery.** `pr-sync`'s interface functions `fetch-open-prs` and `fetch-prs-by-state` list one repo's
+   PRs, and `fetch-all-fleet-prs` lists them for every fleet repo. For a GitHub repo they wrap the core functions
+   `fetch-open-github-prs` and `fetch-github-prs`, which call `gh`. Only the TUI uses them (`tui-views` calls
+   `fetch-all-fleet-prs`), not the planner or release.
 6. **Planner.** `ai.miniforge.agent.planner.plan/parse-plan-response` parses the plan. No step consults open PRs or
    other runs.
 7. **Snowflake ids.** `ai.miniforge.event-stream.snowflake` generates time-sortable event ids: 41-bit milliseconds,
@@ -108,7 +110,7 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 
 1. **M1, observation only.** Component `pr-registry` with the snowflake generator, the L2 schema (mutable until the
    first full dogfood run, then frozen), and read-only `lookup-by-intent` and `lookup-by-branch`. On an L2 miss they
-   read through to GitHub with `pr-sync` `fetch-github-prs`. No consumer yields yet.
+   read through to GitHub with `pr-sync`'s interface function `fetch-prs-by-state`. No consumer yields yet.
 2. **M2, claims and write-through.** A `:claim` artifact, promoted like the phase artifacts
    (`ai.miniforge.agent.artifact-session`; the promotion message templates now live in `artifact-session.parsing`).
    The claim FSM in `ai.miniforge.pr-registry.claim`, with `:claim/id`, `:claim/spec-id`, `:claim/intent-hash`,

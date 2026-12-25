@@ -71,8 +71,10 @@ Documentation only. Each code reference was checked on `github/main`:
    `create-pr!` (`release-executor` `git.clj` and `sandbox.clj`),
    `restored-completed-dag-tasks` and `reconstruct-context`
    (`workflow-resume` `core.clj`), `parse-plan-response`
-   (`agent` `planner/plan.clj`), and `fetch-github-prs` and
-   `fetch-open-github-prs` (`pr-sync` `core.clj`).
+   (`agent` `planner/plan.clj`), and `fetch-open-prs`,
+   `fetch-prs-by-state` and `fetch-all-fleet-prs` (`pr-sync`
+   `interface.clj`), which wrap the core functions
+   `fetch-open-github-prs` and `fetch-github-prs`.
 2. The namespaces exist: `run-owner-lock`, `stream-watchdog`, both
    progress monitors, `artifact-session.parsing`, `release-executor`
    `effects`, the event-stream `snowflake` and `fleet` sink, and
