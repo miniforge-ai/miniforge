@@ -30,6 +30,19 @@
   "The size of a layer that does not fit in one buffer."
   (* 3 1024 1024))
 
+(def ^{:private true :stratum 0} hang-ms
+  "How long nothing may come before a test calls it hung: past every
+   timeout the tests set for a gateway they wait out."
+  10000)
+
+(def ^{:private true :stratum 0} end-wait-ms
+  "How long to wait for a client that itself gives up after `hang-ms`."
+  15000)
+
+(def ^{:private true :stratum 0} copy-ms
+  "How long a copy to a client that reads nothing gets."
+  200)
+
 (defn- ^{:stratum 0} scope []
   {:scope/tenant-id (random-uuid)
    :scope/run-id (random-uuid)
@@ -88,28 +101,6 @@
   [host scope]
   (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
-(defn- ^{:stratum 0} stalling!
-  "A client of the gateway at `host` that sends `request`, delivers
-   `answered` at the first byte back, and reads to the end, or to a reset.
-   The future gives what it read and when it ended, or `:hung` if nothing
-   comes for 10 s."
-  [host ^String request answered]
-  (let [[address port] (str/split host #":")
-        socket (doto (Socket. ^String address (int (parse-long port))) (.setSoTimeout 10000))
-        read (ByteArrayOutputStream.)
-        ended #(hash-map :answer (str read) :ended (System/nanoTime))]
-    (future
-      (with-open [socket socket]
-        (try+
-          (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
-          (let [in (.getInputStream socket)]
-            (loop [b (.read in)]
-              (when-not (neg? b)
-                (deliver answered true) (.write read b) (recur (.read in)))))
-          (ended)
-          (catch SocketTimeoutException _ :hung)
-          (catch IOException _ (ended)))))))
-
 (defn- ^{:stratum 0} status-or-refused
   "The status of a request with no credential to the gateway at `host`, or
    nil when its connection is closed, as while every place is taken."
@@ -126,14 +117,38 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} stalling!
+  "A client of the gateway at `host` that sends `request`, delivers
+   `answered` at the first byte back, and reads to the end, or to a reset.
+   The future gives what it read and when it ended, or `:hung` if nothing
+   comes for `hang-ms`."
+  [host ^String request answered]
+  (let [[address port] (str/split host #":")
+        socket (doto (Socket. ^String address (int (parse-long port))) (.setSoTimeout hang-ms))
+        read (ByteArrayOutputStream.)
+        ended #(hash-map :answer (str read) :ended (System/nanoTime))]
+    (future
+      (with-open [socket socket]
+        (try+
+          (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
+          (let [in (.getInputStream socket)]
+            (loop [b (.read in)]
+              (when-not (neg? b)
+                (deliver answered true) (.write read b) (recur (.read in)))))
+          (ended)
+          (catch SocketTimeoutException _ :hung)
+          (catch IOException _ (ended)))))))
+
 (defn- ^{:stratum 1} with-gateway
-  "`(f gateway registry)` with both running."
-  [f]
-  (let [registry (stub/registry!)
-        gateway (core/start! (options registry) #(Instant/now))]
-    (try
-      (f gateway registry)
-      (finally (core/stop! gateway) ((:stop! registry))))))
+  "`(f gateway registry)` with both running, the gateway's options with any
+   `changes`."
+  ([f] (with-gateway {} f))
+  ([changes f]
+   (let [registry (stub/registry!)
+         gateway (core/start! (merge (options registry) changes) #(Instant/now))]
+     (try
+       (f gateway registry)
+       (finally (core/stop! gateway) ((:stop! registry)))))))
 
 (defn- ^{:stratum 1} target
   "A target for one conformance check. `running` gets what stops it."
@@ -161,17 +176,6 @@
   [registry]
   (assoc (options registry) :registry/authorization "Basic b3RoZXI="))
 
-(deftest ^{:stratum 1} an-answer-that-stalls-ends-at-the-answer-timeout-test
-  (testing "given a registry that sends its headers and then nothing → the client gets an error once the answer timeout passes"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
-      (try
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/stalled)
-              pulled (future (try+ (http/send! credential "GET" uri) :whole (catch IOException _ :broken)))]
-          (is (= :broken (deref pulled 10000 :hung))))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
-
 (defn- ^{:stratum 1} copied-into!
   "How a copy of an endless body into `exchange`, as an answer of
    `unread-bytes`, ends: `:cut-off` at the timeout, `:whole`, or the
@@ -179,74 +183,72 @@
   [timer ^HttpExchange exchange]
   (.sendResponseHeaders exchange 200 unread-bytes)
   (try+
-    (forward/within! timer 200 #(io/copy (endless) (.getResponseBody exchange)) (partial forward/abort! exchange))
+    (forward/within! timer copy-ms #(io/copy (endless) (.getResponseBody exchange)) (partial forward/abort! exchange))
     :whole
     (catch IOException _ :cut-off)
     ;; Returned, so the assertion shows it, where a throw would read as hung.
     (catch Throwable e e)))
 
-(deftest ^{:stratum 1} requests-whose-bodies-never-come-end-at-the-timeout-test
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} an-answer-that-stalls-ends-at-the-answer-timeout-test
+  (testing "given a registry that sends its headers and then nothing → the client gets an error once the answer timeout passes"
+    (with-gateway {:registry/answer-timeout-ms 500}
+      (fn [gateway _]
+        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
+              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/stalled)
+              pulled (future (try+ (http/send! credential "GET" uri) :whole (catch IOException _ :broken)))]
+          (is (= :broken (deref pulled hang-ms :hung))))))))
+
+(deftest ^{:stratum 2} requests-whose-bodies-never-come-end-at-the-timeout-test
   (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the answer timeout, and a request in the meantime is answered first"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers))
-                               #(Instant/now))]
-      (try
+    (with-gateway {:registry/answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers)}
+      (fn [gateway _]
         (let [answered (vec (repeatedly (inc carriers) promise))
               clients (mapv (partial stalling! (:host gateway) unsent-body) answered)
-              _ (run! #(deref % 10000 nil) answered)
+              _ (run! #(deref % hang-ms nil) answered)
               asked (http/send! nil "GET" (str "http://" (:host gateway) "/v2/"))
               meanwhile (System/nanoTime)
-              ends (mapv #(deref % 15000 :hung) clients)]
+              ends (mapv #(deref % end-wait-ms :hung) clients)]
           (is (not-any? #{:hung} ends))
           (is (every? #(str/starts-with? (str (:answer %)) "HTTP/1.1 401") ends))
           (is (every? #(str/includes? (str (:answer %)) "Connection: close") ends))
           (is (= 401 (.statusCode asked)))
-          (is (every? #(< meanwhile (get % :ended Long/MIN_VALUE)) ends)))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
+          (is (every? #(< meanwhile (get % :ended Long/MIN_VALUE)) ends)))))))
 
-(deftest ^{:stratum 1} an-admitted-upload-whose-body-never-comes-ends-test
+(deftest ^{:stratum 2} an-admitted-upload-whose-body-never-comes-ends-test
   (testing "given a credential and a declared body that never comes, to a registry that waits for it → the connection closed unanswered once the answer timeout passes"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000) #(Instant/now))]
-      (try
+    (with-gateway {:registry/answer-timeout-ms 1000}
+      (fn [gateway _]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              ended (deref (stalling! (:host gateway) (upload-request credential (str prefix "app")) (promise)) 15000 :hung)]
-          (is (= "" (:answer ended))))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
+              ended (deref (stalling! (:host gateway) (upload-request credential (str prefix "app")) (promise)) end-wait-ms :hung)]
+          (is (= "" (:answer ended))))))))
 
-(deftest ^{:stratum 1} requests-past-the-limit-are-closed-unanswered-test
+(deftest ^{:stratum 2} requests-past-the-limit-are-closed-unanswered-test
   (testing "given as many held requests as the gateway serves at once → one more connection is closed unanswered while they are held"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :gateway/max-requests 2 :registry/answer-timeout-ms 30000) #(Instant/now))]
-      (try
+    (with-gateway {:gateway/max-requests 2 :registry/answer-timeout-ms 30000}
+      (fn [gateway _]
         (let [answered (vec (repeatedly 2 promise))
               held (mapv (partial stalling! (:host gateway) unsent-body) answered)
-              _ (run! #(deref % 10000 nil) answered)
-              past (deref (stalling! (:host gateway) unsent-body (promise)) 15000 :hung)]
+              _ (run! #(deref % hang-ms nil) answered)
+              past (deref (stalling! (:host gateway) unsent-body (promise)) end-wait-ms :hung)]
           (is (= "" (:answer past)))
-          (is (not-any? realized? held)))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
+          (is (not-any? realized? held)))))))
 
-(deftest ^{:stratum 1} a-request-whose-head-never-ends-frees-its-place-test
+(deftest ^{:stratum 2} a-request-whose-head-never-ends-frees-its-place-test
   (testing "given a gateway that serves one request at once, held by a request whose head never ends → its connection closed unanswered at the head's timeout, and the next request answered"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :gateway/max-requests 1 :gateway/head-timeout-ms 500) #(Instant/now))]
-      (try
-        (is (= "" (:answer (deref (stalling! (:host gateway) unsent-head (promise)) 15000 :hung))))
-        (is (= 401 (first (drop-while nil? (repeatedly 100 #(status-or-refused (:host gateway)))))))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
+    (with-gateway {:gateway/max-requests 1 :gateway/head-timeout-ms 500}
+      (fn [gateway _]
+        (is (= "" (:answer (deref (stalling! (:host gateway) unsent-head (promise)) end-wait-ms :hung))))
+        (is (= 401 (first (drop-while nil? (repeatedly 100 #(status-or-refused (:host gateway)))))))))))
 
-(deftest ^{:stratum 1} a-registry-that-sends-no-headers-is-reported-test
+(deftest ^{:stratum 2} a-registry-that-sends-no-headers-is-reported-test
   (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes, though the head's has too"
-    (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500 :gateway/head-timeout-ms 100) #(Instant/now))]
-      (try
+    (with-gateway {:registry/answer-timeout-ms 500 :gateway/head-timeout-ms 100}
+      (fn [gateway _]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
               uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/silent)]
-          (is (= 502 (.statusCode (http/send! credential "GET" uri)))))
-        (finally (core/stop! gateway) ((:stop! registry)))))))
-
-;------------------------------------------------------------------------------ Layer 2
+          (is (= 502 (.statusCode (http/send! credential "GET" uri)))))))))
 
 (deftest ^{:stratum 2} writes-to-clients-that-read-nothing-end-at-the-timeout-test
   (testing "given more clients that read none of an answer of stated length than there are carriers of virtual threads, over real sockets → each copy ends at the timeout, as the exchange is closed"
@@ -260,7 +262,7 @@
                    (.setExecutor executor)
                    (.start))
           sockets (mapv (fn [_] (never-reading! server)) copies)
-          until (+ (System/currentTimeMillis) 10000)]
+          until (+ (System/currentTimeMillis) hang-ms)]
       (try
         (is (= (repeat (count copies) :cut-off)
                (mapv #(deref % (max 0 (- until (System/currentTimeMillis))) :hung) copies)))

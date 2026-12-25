@@ -137,7 +137,7 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1068 of 600 reportable lines. The PR was at 599 when
+MINIFORGE_PR_BUDGET_OVERRIDE: 1067 of 600 reportable lines. The PR was at 599 when
 Copilot's reviews asked for twenty-one fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
@@ -146,8 +146,8 @@ not a map, a timer and aborts that such clients can starve, logins no header car
 answers sent outside the timeout, request bodies that never come, uploads that stall,
 heads that never end, hosts no client can name, no limit on requests served at once, and
 two catches with plain `try`. The rules review moved the default address and port to the
-config file and named the highest port and the tests' registry URL, which gave the address
-checks a file of their own.
+config file, and named the highest port, the tests' registry URL and their waits. That gave
+the address checks a file of their own. The HTTP tests now share one start and stop.
 The component is new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
