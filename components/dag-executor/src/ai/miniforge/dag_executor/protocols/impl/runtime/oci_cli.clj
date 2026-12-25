@@ -50,7 +50,7 @@
             exec-in-container inspect-container remove-attempt-containers remove-container stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
+    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
@@ -114,19 +114,17 @@
     (with-acquisition-timeout
       (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
       (fn []
-        ;; Lazy image build: ensure the image exists locally before creating the container.
-        ;; Looks up image in task-runner-images by name; builds from bundled Dockerfile if missing.
-        (when-not (image-exists? descriptor image)
-          (when-let [image-key (->> task-runner-images
-                                    (some (fn [[k v]] (when (= image (:image v)) k))))]
-            (ensure-image! descriptor image-key)))
+        ;; Lazy image build: a task image missing locally is built from its
+        ;; bundled Dockerfile and never pulled, so a failed build ends the
+        ;; acquire (`ensure-task-image!`).
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
         (let [session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (security-gate-check descriptor image session-config
-                                               resolve-image-digest! image-env)]
+              gate-result (result/and-then (ensure-task-image! descriptor image)
+                                           (fn [_] (security-gate-check descriptor image session-config
+                                                                        resolve-image-digest! image-env)))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
