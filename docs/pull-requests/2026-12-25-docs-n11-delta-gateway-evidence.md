@@ -84,6 +84,8 @@ Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, 
       a killed gateway and a count above or below the lines read give the marker; a line not written within
       `:drain-ms` leaves no drained line) and 50 (the order: capsule removal, sidecar `stop`, `logs`, sidecar
       removal).
+   7. Annex A's model gateway bullet: main implements none of the drain yet. No gateway program handles the stop
+      signal or writes the drained line, and no release stops a sidecar before reading it or checks that line.
 
 ## Testing Plan
 
@@ -135,18 +137,28 @@ Docs only. markdownlint passes. Each claim was checked against the code:
 
 ## Deployment Plan
 
-None. #3348 and #3329 implement the marker and the event bound. #3330 implements the gateway's drain, and #3348
-the stop and the count check.
+None. This PR changes only the spec. Its normative sections state what the code must do, and Annex A records
+that main implements none of the drain yet. The drain is pending in open PRs:
+
+1. #3348 implements the marker, and #3329 the event bound.
+2. #3348's `release!` reads `logs` without `stop` and checks no drained line. #3376, stacked on #3348, adds the
+   stop with its grace and the drained-line and count checks. It merges right after #3348, before the first
+   caller of `start!` and `release!`.
+3. #3330's server at bd23429ff has no stop-signal hook and writes no drained line. Its drain commit, the next
+   one on that branch, adds the drain on the stop signal and the drained line with its count.
 
 ## Related Issues/PRs
 
 1. #3315, the N11-delta-2 model gateway spec, merged.
-2. #3348, the sidecar's start and release, which records the marker and checks the drained line.
-3. #3330, the gateway server, which drains on the stop signal and writes the drained line.
+2. #3348, the sidecar's start and release, which records the marker. It does not stop the sidecar before
+   reading it or check the drained line; #3376 adds both.
+3. #3330, the gateway server. At bd23429ff it does not drain on the stop signal or write the drained line; its
+   drain commit adds both.
 4. #3329, the relay, which bounds server-sent events.
 5. #3340, the open-egress warning, merged.
 6. #2866, #3133, #3192 and #3253: the Kubernetes and label changes Annex A now records, merged.
 7. #3311 and #3318, which update the model gateway and backend data bullets for their own declarations.
+8. #3376, the executor's half of the drain, stacked on #3348.
 
 ## Checklist
 
