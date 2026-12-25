@@ -115,24 +115,23 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} with-run-time-limit-test
-  (testing "a governed run takes its workflow's :max-total-time-seconds"
+(deftest ^{:stratum 2} test-a-governed-run-takes-its-workflow-limit-else-the-runner-default
+  (testing "given a governed run whose workflow sets :max-total-time-seconds → that limit"
     (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
            (:run-time-limit (time-limit/with-run-time-limit
                              configured-workflow {:execution-mode :governed} start-ms)))))
-  (testing "without one it takes the runner default"
-    (is (= (* 60 60) (defaults/governed-time-limit-seconds))
-        "the shipped default is N11 §5.3's one hour")
+  (testing "given a governed run whose workflow sets none → the runner default, 6 hours"
+    (is (= (* 6 60 60) (defaults/governed-time-limit-seconds)))
     (is (= (* 1000 (defaults/governed-time-limit-seconds))
            (get-in (time-limit/with-run-time-limit
                     {:workflow/id :test} {:execution-mode :governed} start-ms)
                    [:run-time-limit :time-limit-ms]))))
-  (testing "an earlier deadline already in opts, such as the CLI's, is kept"
+  (testing "given an earlier deadline already in opts, such as the CLI's → it is kept"
     (is (= run-limit
            (:run-time-limit (time-limit/with-run-time-limit
                              configured-workflow {:execution-mode :governed :run-time-limit run-limit}
                              start-ms)))))
-  (testing "a local run has no limit, whatever its workflow sets"
+  (testing "given a local run → no limit, whatever its workflow sets"
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
     (is (= {} (time-limit/with-run-time-limit configured-workflow {} start-ms)))))

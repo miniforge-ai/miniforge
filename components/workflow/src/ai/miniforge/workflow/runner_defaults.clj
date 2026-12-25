@@ -75,9 +75,10 @@
 
 (defn ^{:stratum 1} governed-time-limit-seconds
   "Wall-clock limit of a governed run whose workflow sets no
-   [:workflow/config :max-total-time-seconds] (`runner-time-limit`). The
-   fallback is N11 §5.3's default :resources/timeout-seconds, one hour."
-  [] (get @defaults :governed-time-limit-seconds (* 60 60)))
+   [:workflow/config :max-total-time-seconds] (`runner-time-limit`):
+   6 hours, from defaults.edn. The fallback, for when the resource is
+   absent, is the same 6 hours."
+  [] (get @defaults :governed-time-limit-seconds (* 6 60 60)))
 
 (defn ^{:stratum 1} default-workdir      [] (get @defaults :default-workdir "/workspace"))
 

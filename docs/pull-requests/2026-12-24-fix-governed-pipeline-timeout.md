@@ -22,9 +22,8 @@ it is given.
 1. Before it acquires the capsule, the runner computes the run's
    deadline: the start time plus the workflow's
    `[:workflow/config :max-total-time-seconds]`, else the new runner
-   default `:governed-time-limit-seconds`, 3600. That is N11 §5.3's
-   default `:resources/timeout-seconds`. An earlier deadline already in
-   the run's opts is kept.
+   default `:governed-time-limit-seconds`, 21600 (6 hours). An earlier
+   deadline already in the run's opts is kept.
 2. The capsule is given the deadline as env-config `:deadline-ms`. Its
    executor turns it into the time left as the capsule launches
    (#3332). If the deadline has already passed, nothing is acquired and
@@ -225,7 +224,7 @@ MINIFORGE_PR_BUDGET_OVERRIDE: seven review fixes and their tests, each kept with
 | File | Change |
 |------|--------|
 | `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts, keeping an earlier deadline already there. `expired?`, `deadline-passed?` and `limit-seconds` read it. `bound-wait-ms` cuts a wait to the time left. |
-| `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 3600`. |
+| `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 21600`, 6 hours. |
 | `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`. The context gets `:execution/time-limit`. `resumed-or-new-context`, the restored or new context, is shared with `runner-session`. |
 | `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context is a resume's restored one, or a new one (`preparation/resumed-or-new-context`). It carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. |
 | `workflow/runner_phase_step.clj` | `apply-backoff-if-retrying!` cuts the retry backoff to the time left (`time-limit/bound-wait-ms`). |
@@ -245,9 +244,10 @@ see the deadline, and the runner starts no phase after it.
 
 ### Behaviour changes
 
-1. A governed run of any shipped workflow now fails after one hour,
+1. A governed run of any shipped workflow now fails after 6 hours,
    because none of them sets `:max-total-time-seconds`. The only override
-   is that workflow config key. There is no CLI flag.
+   in this PR is that workflow config key. A `--max-time` flag follows in
+   its own PR, stacked on #3339.
 2. A timed-out run ends `:failed`, not `:cancelled`.
 3. An agent call still running at the deadline is killed. Inside the
    phase it reports as a cancelled LLM call. The run's errors then end
@@ -286,8 +286,12 @@ This PR alone bounds a single run. Read with it: #3338 and #3339.
    place of the one already bound. #3338 fixes both, and stops the DAG
    from starting a new batch after the deadline.
 2. The Kubernetes capsule's own deadline still comes from its executor
-   config, not from the run's deadline. The runner's deadline applies to
-   a Kubernetes run too.
+   config, not from the run's deadline: `activeDeadlineSeconds` is
+   `:resources/timeout-seconds`, 3600 by default. So a 6-hour governed
+   run on Kubernetes is still cut at 1 hour, when its Job is stopped,
+   until #3370 lands. #3370 gives a task with no explicit
+   `:resources/timeout-seconds` the time left before the run's deadline.
+   The runner's deadline applies to a Kubernetes run too.
 3. `mf run --sandbox` acquires its capsule in the CLI
    (`workflow-runner.sandbox/prepare-sandbox`), before `run-pipeline`
    computes the run's limit. That capsule still runs `sleep infinity`
@@ -418,6 +422,15 @@ After the fifth review's fix: `runner-time-limit-test`,
 assertions, 0 failures, 0 errors. The changed and new time-limit tests
 take 3 ms or less. The source mutant that puts back `(= :completed ...)`
 fails 3 assertions.
+
+After the 6-hour default: `runner-time-limit-test` and
+`acquisition-deadline-test`, 22 tests and 88 assertions, 0 failures, 0
+errors.
+`test-a-governed-run-takes-its-workflow-limit-else-the-runner-default`
+takes under 1 ms. The mutant that sets defaults.edn's
+:governed-time-limit-seconds back to 3600 fails 1 assertion. clj-kondo:
+0 errors, 0 warnings; `bb lint:stratum-files` passes on the changed
+files.
 
 No test starts a real capsule.
 

@@ -46,10 +46,9 @@
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
   ;; Wall-clock limit of a governed run whose workflow sets no
-  ;; [:workflow/config :max-total-time-seconds]. Its capsule stops itself
-  ;; once the limit has passed (N11 §2.2); 3600 is N11 §5.3's default
-  ;; :resources/timeout-seconds.
-  :governed-time-limit-seconds 3600
+  ;; [:workflow/config :max-total-time-seconds]: 6 hours. Its capsule
+  ;; stops itself once the limit has passed (N11 §2.2).
+  :governed-time-limit-seconds 21600
 
   ;; Environment defaults
   :default-workdir        "/workspace"
