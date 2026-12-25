@@ -42,9 +42,18 @@ time limit or a deadline when it is given one:
    process. Cleanup runs out of reach of the interrupt, as it does for
    the acquisition timeout, and an acquire that still finishes is
    released. With the deadline already passed no step runs.
+5. A task's own `:resources/timeout-seconds`, under env-config's
+   `:resources` (N11 §5.1), bounds the capsule too. Its limit is the
+   soonest of the time left before `:deadline-ms`, a given
+   `:time-limit-ms` and that timeout, so a task without a timeout of its
+   own lives as long as its run. On main the OCI executor never read
+   the value. One that is not a positive whole number of seconds refuses
+   the acquire with `:invalid-capsule-deadline` and the catalog text
+   `:oci/invalid-timeout`; nothing is built or launched.
 
-No caller on main passes `:time-limit-ms` or `:deadline-ms` to an OCI
-capsule yet, so this PR changes nothing for any current run. #3328,
+No caller on main passes `:time-limit-ms`, `:deadline-ms` or a
+`:resources/timeout-seconds` to an OCI capsule yet, so this PR changes
+nothing for any current run. #3328,
 stacked on this PR, gives a governed run's capsule its deadline.
 
 ## Motivation
@@ -161,7 +170,14 @@ Its fourth review found two more:
 9. `dag-executor` `oci_cli/container.clj`: a time-limited plan's
    keep-alive is the container's entrypoint (`--entrypoint`), its
    arguments the command.
-10. `Dockerfile.task-runner` and `Dockerfile.task-runner-clojure`: the
+10. `dag-executor` `oci_cli/launch.clj`: `with-launch-time-limit` takes
+    the soonest of the time left, the given `:time-limit-ms` and the
+    task's `:resources/timeout-seconds`. New `invalid-timeout?` and
+    `invalid-timeout-result`; `acquire-by-deadline` returns that result
+    before the deadline check, without running the acquire.
+    `config/dag-executor/runtime/messages/en-US.edn`:
+    `:oci/invalid-timeout`.
+11. `Dockerfile.task-runner` and `Dockerfile.task-runner-clojure`: the
     HEALTHCHECK checks that PID 1 is the keep-alive, by reading
     `/proc/1/comm`: `sleep` when miniforge starts the container, with or
     without a limit, or `sh` under the image's own CMD, whose `wait`
@@ -186,8 +202,9 @@ the context's sha256, so the change applies on the next run.
 `keep-alive-command` returns `["sleep" "infinity"]` for a nil limit,
 which is the command main uses. The removed `--stop-timeout` was added
 only when the plan carried `:time-limit-ms`. `with-launch-time-limit`
-returns env-config unchanged when it has no `:deadline-ms`, so the gate
-sees the same config as on main. A caller that passes neither key gets
+returns env-config unchanged when it has no `:deadline-ms`,
+`:time-limit-ms` or task timeout, so the gate sees the same config as
+on main. A caller that passes neither key gets
 the same `run` argv as on main. The `oci-cli-test` case "without a plan
 the container keeps running until released" checks it. The digest is
 resolved by the same function as on main, once, after the task-image
@@ -209,9 +226,16 @@ Run with a temporary `MINIFORGE_HOME`:
    `create-container-stop-timeout-test`. A plan's limit reaches the
    container as its keep-alive, `--stop-timeout` is never passed, and a
    container without a plan runs `sleep infinity`.
-3. `oci-cli-security-gate-test`: `with-launch-time-limit-test` (time
-   left, an earlier given limit kept, unchanged without a deadline, nil
-   included), `deadline-passed?-test`, and
+3. `oci-cli-security-gate-test`:
+   `test-a-capsule-gets-the-soonest-of-its-deadline-limit-and-task-timeout`,
+   formerly `with-launch-time-limit-test` (time left, 6 h included; an
+   earlier given limit kept; a task timeout sooner than the time left
+   kept, a later one cut to the time left; without a deadline the task
+   timeout or the given limit, else unchanged, nil included),
+   `test-an-invalid-task-timeout-launches-nothing` (0, a negative, a
+   fraction, a string, nil and a value past the 64-bit range each give
+   `:invalid-capsule-deadline` with the catalog text, and the acquire
+   does not run), `deadline-passed?-test`, and
    `gate-before-deadline-test` (the gate sees the time left; a deadline
    passing while the gate runs, or before it, launches nothing), and
    `acquire-bounds-the-capsule-by-its-deadline-test`, on an atom clock
@@ -262,6 +286,8 @@ Run with a temporary `MINIFORGE_HOME`:
    A third source mutant removes the `future-cancel` from
    `with-acquisition-timeout`, so a step running at the deadline is
    not interrupted. `acquire-stops-at-the-deadline-test` must catch it.
+   For the task timeout: the timeout ignored; `max` for `min`; the
+   invalid-timeout refusal removed; and its range check removed.
 
 Results on this branch: the five namespaces above and #3326's
 `oci-cli-image-test`, 178 tests, 803 assertions, 0 failures, 0 errors.
@@ -290,6 +316,18 @@ After the HEALTHCHECK fix: `task-image-healthcheck-integration-test` and
 The HEALTHCHECK test takes 109 ms, so it is a project test. The source
 mutant that restores the `pgrep -f "sleep infinity"` check fails 3
 assertions.
+
+After the task timeout: `oci-cli-security-gate-test`, `oci-cli-test`,
+`oci-cli-container-test`, `oci-cli-image-test`,
+`oci-cli-fake-runtime-test`, `session-mount-test` and
+`environment-deadline-integration-test`, 171 tests, 825 assertions, 0
+failures, 0 errors. The two new tests take 2 ms or less. Each of the
+four mutants is caught: the timeout ignored, 2 failed assertions; `max`
+for `min`, 3; the refusal removed, 18; the range check removed, 3.
+After the test's numbers were named, `oci-cli-security-gate-test` ran 34
+tests and 191 assertions, 0 failures, 0 errors, with the same four
+mutants caught by the same counts. clj-kondo reports nothing, and `bb
+lint:stratum-files` passes on the changed files.
 
 ### Merge with #3326
 

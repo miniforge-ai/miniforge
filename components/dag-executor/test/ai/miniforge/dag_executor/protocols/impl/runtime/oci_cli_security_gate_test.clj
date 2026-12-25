@@ -94,17 +94,35 @@
         (proto/release-environment! executor "c1")
         (is (= {} @(:git-remotes executor)))))))
 
-(deftest ^{:stratum 0} with-launch-time-limit-test
-  (testing "a deadline becomes the time left at launch"
-    (is (= 30000 (:time-limit-ms (oci-gate/with-launch-time-limit {:deadline-ms 100000} 70000)))))
-  (testing "a given limit that ends sooner is kept, and a nil one is none"
-    (is (= 5000 (:time-limit-ms (oci-gate/with-launch-time-limit
-                                 {:deadline-ms 100000 :time-limit-ms 5000} 70000))))
-    (is (= 30000 (:time-limit-ms (oci-gate/with-launch-time-limit
-                                  {:deadline-ms 100000 :time-limit-ms nil} 70000)))))
-  (testing "without a deadline env-config is unchanged, nil included"
-    (is (= {:time-limit-ms 5000} (oci-gate/with-launch-time-limit {:time-limit-ms 5000} 70000)))
-    (is (nil? (oci-gate/with-launch-time-limit nil 70000)))))
+(def ^{:stratum 0} ^:private six-hours-ms (* 6 60 60 1000))
+
+(defn- ^{:stratum 0} task-timeout [seconds]
+  {:resources {:resources/timeout-seconds seconds}})
+
+(def ^{:stratum 0} ^:private launch-ms
+  "The clock at launch in the time-limit tests."
+  70000)
+
+(def ^{:stratum 0} ^:private launch-deadline-ms
+  "A run deadline `left-at-launch-ms` after `launch-ms`."
+  100000)
+
+(def ^{:stratum 0} ^:private left-at-launch-ms 30000)
+
+(def ^{:stratum 0} ^:private sooner-limit-ms 5000)
+
+(def ^{:stratum 0} ^:private short-task-seconds 10)
+
+(def ^{:stratum 0} ^:private short-task-ms 10000)
+
+(def ^{:stratum 0} ^:private long-task-seconds 7200)
+
+(def ^{:stratum 0} ^:private acquisition-default-ms 1000)
+
+(def ^{:stratum 0} ^:private invalid-task-seconds
+  "Task timeouts that are not a positive whole number of seconds within
+   the launch limit."
+  [0 -5 1.5 "60" nil (inc (quot Long/MAX_VALUE 1000))])
 
 (deftest ^{:stratum 0} deadline-passed?-test
   (is (false? (oci-gate/deadline-passed? {:deadline-ms 100000} 99999)))
@@ -164,6 +182,37 @@
                               [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-capsule-gets-the-soonest-of-its-deadline-limit-and-task-timeout
+  (let [limit #(:time-limit-ms (oci-gate/with-launch-time-limit % launch-ms))
+        due   {:deadline-ms launch-deadline-ms}]
+    (testing "given a deadline and no task timeout → the time left at launch, 6 h included"
+      (is (= left-at-launch-ms (limit due)))
+      (is (= six-hours-ms (limit {:deadline-ms (+ launch-ms six-hours-ms)}))))
+    (testing "given a given limit that ends sooner → it is kept, and a nil one is none"
+      (is (= sooner-limit-ms (limit (assoc due :time-limit-ms sooner-limit-ms))))
+      (is (= left-at-launch-ms (limit (assoc due :time-limit-ms nil)))))
+    (testing "given a task timeout sooner than the time left → the task's timeout"
+      (is (= short-task-ms (limit (merge (task-timeout short-task-seconds) due)))))
+    (testing "given a task timeout later than the time left → the time left"
+      (is (= left-at-launch-ms (limit (merge (task-timeout long-task-seconds) due)))))
+    (testing "given no deadline → the task's timeout or the given limit, else unchanged, nil included"
+      (is (= short-task-ms (limit (task-timeout short-task-seconds))))
+      (is (= {:time-limit-ms sooner-limit-ms}
+             (oci-gate/with-launch-time-limit {:time-limit-ms sooner-limit-ms} launch-ms)))
+      (is (= {:resources {}} (oci-gate/with-launch-time-limit {:resources {}} launch-ms)))
+      (is (nil? (oci-gate/with-launch-time-limit nil launch-ms))))))
+
+(deftest ^{:stratum 1} test-an-invalid-task-timeout-launches-nothing
+  (testing "given a task timeout that is not a positive whole number of seconds →
+            :invalid-capsule-deadline with the catalog text, and the acquire does not run"
+    (doseq [seconds invalid-task-seconds]
+      (let [ran? (atom false)
+            r    (oci-gate/acquire-by-deadline (task-timeout seconds) acquisition-default-ms launch-ms
+                                               #(reset! ran? true) (constantly nil))]
+        (is (= :invalid-capsule-deadline (get-in r [:error :code])) (pr-str seconds))
+        (is (= (messages/t :oci/invalid-timeout) (get-in r [:error :message])) (pr-str seconds))
+        (is (false? @ran?) (pr-str seconds))))))
 
 (def ^{:stratum 1} ^:private good-digest-fn (fn [_descriptor _image] valid-digest))
 
