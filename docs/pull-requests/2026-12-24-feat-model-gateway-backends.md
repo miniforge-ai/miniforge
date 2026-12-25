@@ -31,11 +31,19 @@ base-URL handling is checked.
       :error {:type "api_error"}}}`. The gateway puts its catalog text at `[:data :error :message]`, serializes
       `:data` as JSON, and writes the frame itself, with the two leading newlines that end an event the cut left
       open. No catalog text can break the JSON or the SSE framing.
-   4. A comment block describing the field.
+   4. `:provider-env`: the seven capsule variables that take Claude Code off the gateway, read from the
+      provider selection of the sha256-verified 2.1.332 linux-arm64-musl build, the task image's pin:
+      `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD` and `_MANTLE`
+      pick a cloud provider and ignore `ANTHROPIC_BASE_URL`; `CLAUDE_CODE_USE_GATEWAY` picks a cloud-gateway mode
+      with its own sign-in. The executor refuses a gateway launch whose capsule env sets one (#3331).
+   5. A comment block describing the field, with the rule that every `HEAD` route is `:local` and every
+      `:local` response is `204` (N11-delta-2 §5.8.1, §5.8.7 item 7).
 2. `components/llm/test/ai/miniforge/llm/backend_gateway_test.clj`: the credential is one `:claude` reads,
    the base-URL variable is the backend's own override, the upstream is `https`, header names are lower case,
    the routes are exactly the three declared ones, including the local `204`, the event is the declared data,
-   and `:codex` declares none. Test names follow `testing/standards.mdc`: `test-<behavior>`.
+   the `:provider-env` list is exactly the seven variables with none a credential or capsule variable, every
+   backend's `HEAD` routes are `:local` and its `:local` responses `204`, and `:codex` declares none. Test names
+   follow `testing/standards.mdc`: `test-<behavior>`.
 
 ## Testing Plan
 

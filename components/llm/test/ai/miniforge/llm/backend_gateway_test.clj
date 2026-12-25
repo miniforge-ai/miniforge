@@ -26,7 +26,7 @@
 
 (deftest ^{:stratum 0} test-claude-declares-its-gateway
   (let [{:keys [credential-env token-env base-url-env upstream client-header
-                credential-header auth-headers routes stream-interrupted]}
+                credential-header auth-headers routes stream-interrupted provider-env]}
         (get-in llm/backends [:claude :gateway])]
     (testing "the credential is one the backend reads, and the variables are its own"
       (is (contains? (llm/backend-credential-env :claude) credential-env))
@@ -45,7 +45,24 @@
               {:method "HEAD" :path "/api/hello" :local {:status 204}}]
              routes)))
     (testing "the interrupted-stream event is data, with room for the gateway's message"
-      (is (= {:event "error" :data {:type "error" :error {:type "api_error"}}} stream-interrupted)))))
+      (is (= {:event "error" :data {:type "error" :error {:type "api_error"}}} stream-interrupted)))
+    (testing "the provider selectors of Claude Code 2.1.332, none of them a credential or the base URL"
+      (is (= #{"CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_VERTEX" "CLAUDE_CODE_USE_FOUNDRY"
+               "CLAUDE_CODE_USE_ANTHROPIC_AWS" "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
+               "CLAUDE_CODE_USE_MANTLE" "CLAUDE_CODE_USE_GATEWAY"}
+             (set provider-env)))
+      (is (= (count provider-env) (count (set provider-env))))
+      (is (not-any? (conj (set (llm/backend-credential-env :claude)) token-env base-url-env) provider-env)))))
+
+(deftest ^{:stratum 0} test-every-head-route-is-local-and-every-local-answer-is-a-204
+  ;; http-kit adds `Content-Length: 0` to any other response to HEAD
+  ;; (N11-delta-2 §5.8.7 item 7).
+  (doseq [[backend {:keys [gateway]}] llm/backends
+          {:keys [method local] :as route} (:routes gateway)]
+    (when (= "HEAD" method)
+      (is (some? local) (pr-str backend route)))
+    (when local
+      (is (= {:status 204} local) (pr-str backend route)))))
 
 (deftest ^{:stratum 0} test-backends-without-a-gateway-declare-none
   (is (nil? (get-in llm/backends [:codex :gateway]))))
