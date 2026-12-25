@@ -94,13 +94,10 @@
   (proxy [InputStream] []
     (read ([] 0) ([^bytes buffer] (alength buffer)) ([_ _ length] length))))
 
-(defn- ^{:stratum 0} never-reading!
-  "A client of `server` that asks for its root over a socket that holds
-   almost nothing, and reads none of the answer."
-  ^Socket [^HttpServer server]
-  (let [socket (doto (Socket.) (.setReceiveBufferSize 1024) (.connect (.getAddress server)))]
-    (doto (.getOutputStream socket) (.write (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8")) (.flush))
-    socket))
+(defn- ^{:stratum 0} narrow
+  "A connection to `address` over a socket that holds almost nothing."
+  ^Socket [^InetSocketAddress address]
+  (doto (Socket.) (.setReceiveBufferSize 1024) (.connect address)))
 
 (def ^{:private true :stratum 0} unsent-head
   "A request whose head never ends."
@@ -143,14 +140,30 @@
   (try+ (.statusCode (http/send! nil "GET" (str "http://" host "/v2/")))
         (catch IOException _ (Thread/sleep 20) nil)))
 
-(defn- ^{:stratum 0} upload-request
-  "A request with `credential` that begins an upload to `repository` and
-   declares a body it never sends."
-  [credential repository]
-  (str "POST " (.getRawPath (URI/create (str (http/uri-of repository) "/blobs/uploads/"))) " HTTP/1.1\r\nHost: here\r\n"
-       "Authorization: " (http/authorization credential) "\r\nContent-Length: 10\r\n\r\n"))
+(def ^{:private true :stratum 0} undelivered
+  "The header that declares a body, for a request that never sends it."
+  "Content-Length: 10\r\n")
+
+(defn- ^{:stratum 0} request-head
+  "The head of a request with `credential` for `uri`, with any `more`
+   headers."
+  [credential method uri & more]
+  (str method " " (.getRawPath (URI/create uri)) " HTTP/1.1\r\nHost: here\r\n"
+       "Authorization: " (http/authorization credential) "\r\n" (str/join more) "\r\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} never-reading!
+  "A client of `server` that asks for its root and reads none of the answer."
+  ^Socket [^HttpServer server]
+  (let [socket (narrow (.getAddress server))]
+    (.write (.getOutputStream socket) (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8"))
+    socket))
+
+(defn- ^{:stratum 1} next-status
+  "The status of the first request the gateway at `host` answers, of 100."
+  [host]
+  (first (drop-while nil? (repeatedly 100 #(status-or-refused host)))))
 
 (defn- ^{:stratum 1} stalling!
   "A client of the gateway at `host` that sends `request`, delivers
@@ -255,7 +268,7 @@
     (with-gateway {:registry/answer-timeout-ms 1000}
       (fn [gateway _]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              ended (deref (stalling! (:host gateway) (upload-request credential (str prefix "app")) (promise)) end-wait-ms :hung)]
+              ended (deref (stalling! (:host gateway) (request-head credential "POST" (str (http/uri-of (str prefix "app")) "/blobs/uploads/") undelivered) (promise)) end-wait-ms :hung)]
           (is (= "" (:answer ended))))))))
 
 (deftest ^{:stratum 2} requests-past-the-limit-are-closed-unanswered-test
@@ -284,7 +297,7 @@
     (with-gateway {:gateway/max-requests 1 :gateway/head-timeout-ms 500}
       (fn [gateway _]
         (is (= "" (:answer (deref (stalling! (:host gateway) unsent-head (promise)) end-wait-ms :hung))))
-        (is (= 401 (first (drop-while nil? (repeatedly 100 #(status-or-refused (:host gateway)))))))))))
+        (is (= 401 (next-status (:host gateway))))))))
 
 (deftest ^{:stratum 2} a-registry-that-sends-no-headers-is-reported-test
   (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes, though the head's has too"
