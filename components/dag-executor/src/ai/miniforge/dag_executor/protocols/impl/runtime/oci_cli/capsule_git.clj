@@ -87,6 +87,30 @@
         (merge (combine-git-env container-config cred) git-trace-off-env))
       cred)))
 
+(defn ^{:stratum 0} clone-command
+  "The `git clone` argv for CLONE-URL into WORKDIR: of BRANCH, or, with no
+   BRANCH, with no --branch, so the clone checks out the remote's default,
+   the branch its HEAD names."
+  [branch clone-url workdir]
+  (-> ["git" "clone"]
+      (cond-> branch (into ["--branch" (str branch)]))
+      (into ["--" clone-url workdir])))
+
+(defn ^{:stratum 0} cloned-base-branch
+  "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
+   branch the clone checked out, read by SYMREF, the result of
+   `git symbolic-ref --quiet --short HEAD` in it. A clone of a remote
+   whose HEAD is detached at a commit no branch points to is detached too
+   and has no base branch: an error naming REPO-URL."
+  [branch symref repo-url]
+  (if-let [base (if branch
+                  (str branch)
+                  (when (result/ok? symref) (not-empty (str/trim (str (get-in symref [:data :stdout]))))))]
+    (result/ok base)
+    (result/err :capsule-default-branch-unresolved
+                (messages/t :oci/default-branch-unresolved {:repo repo-url})
+                {:repo-url repo-url})))
+
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
    credential, the recorded `remote`'s :https-url becomes its :clone-url,
@@ -135,7 +159,10 @@
 
 (defn ^{:stratum 1} bootstrap-workspace!
   "Clone a git repository into the container workspace after creation.
-   Runs git clone, configures git identity, and checks out the target branch.
+   Runs git clone, at env-config's :branch or, with none, at the remote's
+   default (`clone-command`), and configures git identity. The result's
+   :base-branch is that branch, read from the clone when none was named
+   (`cloned-base-branch`), never a fixed \"main\".
    Returns a result map with bootstrap metadata. No-op success when
    repo-url is nil (local mode / pre-existing workspace).
    Uses config-based token resolution (profile + env fallback) rather than
@@ -148,14 +175,14 @@
    fall back to when no credential resolves later (`workspace-exec-fn`)."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
-    (let [branch    (get env-config :branch "main")
+    (let [branch    (get env-config :branch)
           auth      (git-auth remote)
           clone-url (if auth https-url repo-url)
           exec!  (container-exec-fn descriptor container-name "/"
                                     :error-on-failure? true
                                     :error-prefix (messages/t :oci/bootstrap-failed)
                                     :sanitize? true)
-          clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
+          clone-cmd (clone-command branch clone-url workdir)
           result (-> (if auth (credential-git-check (exec! ["git" "--version"])) (result/ok nil))
                      (chain-container-command
                       #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth nil)))
@@ -166,10 +193,15 @@
                       #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"])))]
       (if (result/err? result)
         result
-        (let [sha-r (exec! ["git" "-C" workdir "rev-parse" "HEAD"])]
-          (if (result/ok? sha-r)
-            (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
-              (result/ok (cond-> {:base-branch (str branch) :clone-url clone-url}
-                           (seq base-sha) (assoc :base-sha base-sha))))
-            sha-r))))
+        (let [base  (cloned-base-branch branch
+                                        (when-not branch
+                                          (exec! ["git" "-C" workdir "symbolic-ref" "--quiet" "--short" "HEAD"]))
+                                        repo-url)
+              sha-r (when (result/ok? base) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
+          (cond
+            (result/err? base) base
+            (result/ok? sha-r) (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
+                                 (result/ok (cond-> {:base-branch (:data base) :clone-url clone-url}
+                                              (seq base-sha) (assoc :base-sha base-sha))))
+            :else sha-r))))
     (result/ok nil)))
