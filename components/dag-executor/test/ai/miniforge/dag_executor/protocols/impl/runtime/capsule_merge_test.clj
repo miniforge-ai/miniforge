@@ -102,10 +102,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} one-other-parent-is-merged-with-ort-by-commit-test
-  (testing "the second parent's commit is merged with ort, hooks off, in the
-            workspace, with LC_ALL=C and no other env; the message names
-            each parent and its commit"
+(deftest ^{:stratum 2} test-one-other-parent-is-merged-with-ort-by-commit
+  (testing "given two parents → the second parent's commit is merged with
+            ort, hooks off, in the workspace, with LC_ALL=C and no other
+            env, and the message names each parent and its commit"
     (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]
                                              :workspace/merge-message "Merge for task t"}
                                             (fake-git))
@@ -121,24 +121,26 @@
       (is (every? (fn [[_ o]] (and (= "/workspace" (:workdir o)) (= {"LC_ALL" "C"} (:env o)))) calls)
           "no credential reaches any command"))))
 
-(deftest ^{:stratum 2} two-other-parents-are-merged-with-octopus-test
-  (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2 p3]} (fake-git))
-        [cmd] (merge-call calls)]
-    (is (result/ok? result))
-    (is (= "octopus" (nth cmd 5)))
-    (is (= [(:commit-sha p2) (:commit-sha p3)] (take-last 2 cmd)))))
+(deftest ^{:stratum 2} test-two-other-parents-are-merged-with-octopus
+  (testing "given three parents → octopus merges both other commits"
+    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2 p3]} (fake-git))
+          [cmd] (merge-call calls)]
+      (is (result/ok? result))
+      (is (= "octopus" (nth cmd 5)))
+      (is (= [(:commit-sha p2) (:commit-sha p3)] (take-last 2 cmd))))))
 
-(deftest ^{:stratum 2} no-parent-runs-nothing-test
-  (doseq [parents [nil []]]
-    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents parents} (fake-git))]
-      (is (= (result/ok nil) result))
-      (is (empty? calls)))))
+(deftest ^{:stratum 2} test-no-parent-runs-nothing
+  (testing "given no parents, nil or empty → ok nil, and no command runs"
+    (doseq [parents [nil []]]
+      (let [{:keys [result calls]} (run-merge {:workspace/merge-parents parents} (fake-git))]
+        (is (= (result/ok nil) result))
+        (is (empty? calls))))))
 
-(deftest ^{:stratum 2} a-parent-list-it-cannot-use-is-refused-test
-  (testing "one parent; a branch with revision syntax, an option or a path
-            trick; a commit that is not a full id; a parent that is not a
-            map; a first parent that is not the checked-out branch. Each is
-            refused before any command runs"
+(deftest ^{:stratum 2} test-a-parent-list-it-cannot-use-is-refused
+  (testing "given one parent, a branch with revision syntax, an option or a
+            path trick, a commit that is not a full id, a parent that is not
+            a map, or a first parent that is not the checked-out branch →
+            each is refused before any command runs"
     (doseq [parents (concat [[p1] [p2 p1] [p1 "task/p2"]]
                             (for [bad ["main~1" "task/p2^" "a:b" "-x" "a..b" "@{-1}" "a b" "/a" "a/" "a.lock" "" nil :task]]
                               [p1 (assoc p2 :branch bad)])
@@ -148,9 +150,9 @@
         (is (= :merge-parent-invalid (get-in result [:error :code])) (pr-str parents))
         (is (empty? calls) (pr-str parents))))))
 
-(deftest ^{:stratum 2} a-parent-not-on-the-remote-is-unresolvable-test
-  (testing "a parent whose task never pushed: an error naming it, and
-            nothing is merged"
+(deftest ^{:stratum 2} test-a-parent-not-on-the-remote-is-unresolvable
+  (testing "given a parent whose task never pushed → an error naming it,
+            and nothing is merged"
     (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2 p3]}
                                             (fake-git :remote {"refs/remotes/origin/task/p2" (:commit-sha p2)}))]
       (is (= :merge-parent-unresolvable (get-in result [:error :code])))
@@ -158,11 +160,11 @@
       (is (str/includes? (get-in result [:error :message]) "task/p3"))
       (is (nil? (merge-call calls)) "nothing is merged"))))
 
-(deftest ^{:stratum 2} a-parent-at-another-commit-is-stale-test
-  (testing "a parent whose ref is not at the commit its task pushed, as when
-            its last push failed after an earlier one landed, and a
-            checked-out first parent at another commit: an error naming the
-            branch and both commits, and nothing is merged"
+(deftest ^{:stratum 2} test-a-parent-at-another-commit-is-stale
+  (testing "given a parent whose ref is not at the commit its task pushed,
+            as when its last push failed after an earlier one landed, or a
+            checked-out first parent at another commit → an error naming
+            the branch and both commits, and nothing is merged"
     (doseq [[git branch actual] [[(fake-git :remote {"refs/remotes/origin/task/p2" (sha "d")}) "task/p2" (sha "d")]
                                  [(fake-git :head (sha "e")) "task/p1" (sha "e")]]]
       (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]} git)
@@ -174,10 +176,11 @@
         (is (every? #(str/includes? (:message error) %) [branch expected actual]))
         (is (nil? (merge-call calls)) "nothing is merged")))))
 
-(deftest ^{:stratum 2} each-git-failure-has-its-own-error-test
-  (testing "ort conflict, octopus conflict without unmerged entries, octopus
-            conflict on the last head, unrelated histories, and any other
-            failure"
+(deftest ^{:stratum 2} test-each-git-failure-has-its-own-error
+  (testing "given an ort conflict, an octopus conflict without unmerged
+            entries, an octopus conflict on the last head, unrelated
+            histories, or any other failure → its own error code, the
+            conflict paths and the parents"
     (doseq [[parents merge unmerged code conflicts]
             [[[p1 p2] (ok 1 "CONFLICT (content): Merge conflict in f\n") "100644 x 1\tf\u0000100644 y 2\tf\u0000100644 z 3\tf\u0000"
               :merge-conflict ["f"]]
@@ -194,11 +197,11 @@
         (is (= conflicts (get-in error [:data :merge/conflicts])))
         (is (= parents (get-in error [:data :merge/parents])))))))
 
-(deftest ^{:stratum 2} bootstrap-merges-the-other-parents-after-the-git-identity-test
-  (testing "the clone fetches every branch, so each parent has a
-            remote-tracking ref; the merge runs after the clone and both
-            identity commands, so the merge commit has the workspace's own
-            author; :base-sha is the merge commit"
+(deftest ^{:stratum 2} test-bootstrap-merges-the-other-parents-after-the-git-identity
+  (testing "given a repo-url and two parents → the clone fetches every
+            branch, so each parent has a remote-tracking ref; the merge runs
+            after the clone and both identity commands, so the merge commit
+            has the workspace's own author; :base-sha is the merge commit"
     (let [calls (atom [])
           merge-sha (sha "f")]
       (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
@@ -220,21 +223,24 @@
                  (index #(= "user.name" (nth % 4 nil)))
                  (index #(some #{"merge"} %)))))))))
 
-(deftest ^{:stratum 2} bootstrap-returns-the-merge-s-error-test
-  (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
-                oci-ctr/container-git-count (fn [_ _ _] 0)
-                oci-ctr/exec-in-container   (bootstrap-fake (atom [])
-                                                            (fake-git :merge-result (ok 1 "CONFLICT\n") :unmerged "100644 x 1\tf\u0000")
-                                                            (sha "f"))]
-    (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                             {:repo-url "https://github.com/o/r.git" :branch "task/p1"
-                                              :workspace/merge-parents [p1 p2]})]
-      (is (= :merge-conflict (get-in r [:error :code])))
-      (is (= ["f"] (get-in r [:error :data :merge/conflicts]))))))
+(deftest ^{:stratum 2} test-bootstrap-returns-the-merge-s-error
+  (testing "given a merge that conflicts → the bootstrap's error is the
+            conflict, with its paths"
+    (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
+                  oci-ctr/container-git-count (fn [_ _ _] 0)
+                  oci-ctr/exec-in-container   (bootstrap-fake (atom [])
+                                                              (fake-git :merge-result (ok 1 "CONFLICT\n") :unmerged "100644 x 1\tf\u0000")
+                                                              (sha "f"))]
+      (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                               {:repo-url "https://github.com/o/r.git" :branch "task/p1"
+                                                :workspace/merge-parents [p1 p2]})]
+        (is (= :merge-conflict (get-in r [:error :code])))
+        (is (= ["f"] (get-in r [:error :data :merge/conflicts])))))))
 
-(deftest ^{:stratum 2} parents-to-merge-with-no-repository-are-an-error-test
-  (testing "with no repo-url there is no clone to merge into: an error, not
-            the no-op a workspace with nothing to clone gets"
+(deftest ^{:stratum 2} test-parents-to-merge-with-no-repository-are-an-error
+  (testing "given parents and no repo-url → an error, not the no-op a
+            workspace with nothing to clone gets, since there is no clone
+            to merge into"
     (let [calls (atom [])]
       (with-redefs [oci-ctr/exec-in-container (fn [_d _c cmd _opts _started] (swap! calls conj cmd) (ok 0 ""))]
         (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
