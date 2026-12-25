@@ -28,7 +28,13 @@
   and a function that says whether a path exists. It returns the deleted
   paths that are kanban moves when every change is one, and nil when any
   change is not. With no changes it returns an empty vector. `git-clean?`
-  runs the two git commands and calls it. The line that names the moves comes
+  runs the two git commands and calls it.
+
+  `prerequisite-status` in `tasks/dogfood.clj` is the only caller of
+  `git-clean?`. It puts the answer in `:checks`, which `run`, `check` and
+  `dry-run` read with `(every? val checks)`, so the `:git-clean` entry stays
+  true or false whatever `git-clean?` returns: a map there would always pass.
+  The moves to print travel beside `:checks`. The line that names the moves comes
   from the tasks' message catalog
   (`tasks/config/bb-tasks/messages/system.edn`, through `task-messages/t`)."
 
@@ -37,13 +43,18 @@
   :scope ["tasks/dogfood_env.clj"
           "tasks/dogfood.clj"
           "tasks/config/bb-tasks/messages/system.edn"
-          "development/test/dogfood_env_test.clj"]}
+          "development/test/dogfood_env_test.clj"
+          "development/test/dogfood_test.clj"]}
+
+ ;; bb test does not run development/test, so verify names bb test:dev too.
+ :spec/test-command "bb test && bb test:dev"
 
  :spec/constraints
- ["Only unstaged deletions (`D`) of tracked paths under work/ can pass; a staged change of any kind, a modification, or a deletion outside work/ fails the check"
+ ["This is one task: git-clean?, its caller in tasks/dogfood.clj and their tests change together, in one PR"
+  "Only unstaged deletions (`D`) of tracked paths under work/ can pass; a staged change of any kind, a modification, or a deletion outside work/ fails the check"
   "A deletion passes only when a file of the same name exists in work/in-progress/, work/done/ or work/failed/"
   "kanban-moves is pure: it does not shell git or touch the file system; the caller passes the git output and the exists check"
-  "Tests build name-status lines as data; they never run git or create files under the repository's work/"
+  "Tests build name-status lines as data; they never run git or create files under the repository's work/. Tests of git-clean? stub the process call"
   "No change to how the CLI moves spec files (spec_kanban.clj)"]
 
  :spec/acceptance-criteria
@@ -53,6 +64,8 @@
   "kanban-moves returns nil when any staged change is present"
   "kanban-moves returns nil for a deletion outside work/, even when a kanban folder holds a file of that name"
   "kanban-moves returns [] when there are no changes"
+  "git-clean? tells a clean tree, a tree whose only changes are kanban moves (naming them) and any other tree apart"
+  "The :git-clean entry of prerequisite-status's :checks is false for a modified tracked file and true for a tree with only kanban moves"
   "A deleted work/failed/b.spec.edn whose copy is in work/in-progress/ passes (re-running a failed spec)"]
 
  :spec/priority
