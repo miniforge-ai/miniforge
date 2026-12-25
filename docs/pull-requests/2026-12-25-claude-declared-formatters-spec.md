@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# chore(work): the policy-gate-compiler spec's `:format` runs declared formatters
+# chore(work): the policy-gate-compiler spec runs declared formatters and check-only commands
 
 ## Overview
 
@@ -12,7 +12,12 @@
 capability to cljfmt. The operator chose to declare formatters in config, as
 linters already are (#2807 re-scoped `:lint` the same way). The spec now has
 `:format` run the formatters a repository declares as `:format/formatters` in
-`.miniforge/config.edn`, and names no tool. It changes no code.
+`.miniforge/config.edn`, and names no tool.
+
+The spec's capabilities also must not rewrite the checkout (N4 §3.1.1), but
+this repository's declared stratum-lint command runs `--fix`. The operator
+chose a check-only command: a declared entry may name a `:check-command`, which
+the capabilities run in place of `:command`. The PR changes no code.
 
 ## Motivation
 
@@ -30,13 +35,25 @@ capability that cannot check its files.
    - Title: "Report declared-linter findings per finding, and run declared
      formatters for `:format`".
    - The header's "What remains" says `:format` runs no formatter, and a
-     repository has no way to declare one.
+     repository has no way to declare one. It now lists stratum-lint among
+     this repo's linters, and says gate `:lint` runs each linter's
+     `:command`, which may rewrite files (stratum-lint's runs `--fix`).
+   - New GROUP 2 bullet, `:check-command`:
+     - A declared linter may name a `:check-command`, an argv that only
+       checks. It joins `gate.lint.declaration`'s `Linter` schema as optional.
+     - The `:lint` and `:format` capabilities run `:check-command` when an
+       entry declares one, else `:command`. Gate `:lint` in implement and
+       verify keeps running `:command`, which may fix.
+     - An entry whose `:command` rewrites files must declare one. This repo's
+       stratum-lint entry declares one that runs stratum-lint's check
+       without `--fix` (`stratum/run-check-step!`, through a new bb task).
    - GROUP 2's `:format` bullet:
      - `:format` runs the formatters declared as `:format/formatters`, over
        the file a rule's artifact names, and never names a tool.
-     - A declared formatter has the shape of a `:lint/linters` entry. Its
-       `:command` only checks: it exits nonzero for an unformatted file and
-       never rewrites one.
+     - A declared formatter has the shape of a `:lint/linters` entry. The
+       command the capability runs (`:check-command`, else `:command`) only
+       checks: it exits nonzero for an unformatted file and never rewrites
+       one.
      - The declaration is read and run with gate `:lint`'s code
        (`gate.lint.declaration`, `gate.lint.command`, `gate.lint.base`)
        keyed on `:format/formatters`, not a second runner.
@@ -53,14 +70,20 @@ capability that cannot check its files.
      - The tool-gate constraint names gate `:lint`'s runner over the declared
        formatters instead of cljfmt.
      - "Never hard-code a linter" now covers formatters.
-     - New: a declared formatter's `:command` never rewrites a file.
+     - New: the command a capability runs (`:check-command`, else
+       `:command`) never rewrites a file, and an entry whose `:command`
+       rewrites files declares a `:check-command`.
    - Acceptance criteria:
      - The cljfmt criterion becomes one for a declared formatter, over an
        unformatted and a formatted file.
      - New: no formatter declared passes, unless `:format/required? true`.
+     - New: a `:capability :lint` rule over a file stratum-lint would fix
+       reports the finding and leaves the file unchanged, while gate `:lint`
+       still runs the `--fix` command.
      - The determinism and missing-tool criteria now name `:format` and
        formatters.
    - The rationale says `:format` runs no formatter a repository can declare.
+   - Scope adds `bb.edn` and `tasks`, for the check-only stratum-lint task.
 2. **`work/themes.edn`**: the `:policy-enforcement` completion criterion no
    longer binds `:format` to cljfmt. `:lint` and `:format` run the linters and
    formatters the repository declares.
@@ -87,6 +110,14 @@ covers any tool a repository declares; `:lint/linters` is its example.
     `gate/repair-gate`, which nothing in `components/*/src` or `bases/*/src`
     calls.
   - No `bb` task or `tasks/` script runs cljfmt.
+  - `.miniforge/config.edn` declares stratum-lint (`bb lint:stratum-files`)
+    and clj-kondo (`bb lint:kondo-files`).
+  - `stratum/lint-files!` runs `run-fix-step!` (`--fix`, which rewrites the
+    given files) and then `run-check-step!`. No bb task runs
+    `run-check-step!` alone today.
+  - `lint/kondo-files` builds its cache in a temp directory from
+    `fs/create-temp-dir` and deletes it afterwards, so clj-kondo's entry
+    already writes nothing in the checkout.
   - N4 §3.1.1's exception covers "a tool that the repository declares".
 
 ## Deployment Plan

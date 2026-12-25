@@ -43,15 +43,17 @@
 ;;
 ;; What remains: the :lint capability wraps gate :lint, which runs the
 ;; linters a repository declares as :lint/linters in .miniforge/config.edn
-;; over the checkout's changed files (this repo declares clj-kondo). It
-;; passes a repo that declares none unless that repo sets :lint/required?
-;; true. It reports a failing linter's output whole, not per-finding
-;; §3.3.1 maps. The :format capability compares against
-;; :artifact/formatted-content or an injected :format-check-fn that nothing
-;; in production supplies, so it runs no formatter, and a repository has no
-;; way to declare one. No pack rule can declare
-;; a capability: mdc_compiler.rule-config/build-detection-config emits only
-;; :content-scan or :custom.
+;; over the checkout's changed files (this repo declares stratum-lint and
+;; clj-kondo). It passes a repo that declares none unless that repo sets
+;; :lint/required? true. It reports a failing linter's output whole, not
+;; per-finding §3.3.1 maps. It runs each linter's :command, which may
+;; rewrite files: this repo's stratum-lint command,
+;; `bb lint:stratum-files`, runs --fix before its check. The :format
+;; capability compares against :artifact/formatted-content or an injected
+;; :format-check-fn that nothing in production supplies, so it runs no
+;; formatter, and a repository has no way to declare one. No pack rule
+;; can declare a capability: mdc_compiler.rule-config/build-detection-config
+;; emits only :content-scan or :custom.
 
 {:spec/title "Report declared-linter findings per finding, and run declared formatters for :format"
 
@@ -75,11 +77,20 @@
     no mapping that fails reports its output whole as one finding, as gate
     :lint does now. A linter that passes reports no finding, mapped or
     not. The gate runtime completes each finding into a violation.
+  - A declared linter may also name a :check-command: an argv like
+    :command that only checks and never rewrites a file. Add it to
+    gate.lint.declaration's Linter schema as optional. The :lint and
+    :format capabilities run an entry's :check-command when it declares
+    one, else its :command. Gate :lint in implement and verify keeps
+    running :command, which may fix. An entry whose :command rewrites
+    files must declare a :check-command: this repo's stratum-lint entry
+    declares one that runs stratum-lint's check without --fix
+    (stratum/run-check-step!, through a new bb task).
   - :format runs the formatters the repository declares as
     :format/formatters in .miniforge/config.edn, over the file a rule's
     artifact names. It never names a tool. A declared formatter has the
-    shape of a :lint/linters entry (:id, :extensions, :command,
-    :timeout-ms, :max-runs), and its :command only checks: it exits
+    shape of a :lint/linters entry, and the command the capability runs
+    (its :check-command, else its :command) only checks: it exits
     nonzero when a file is not formatted and never rewrites one (for
     example `cljfmt check`, or `markdownlint` without --fix). Read and
     run the declaration with gate :lint's code (gate.lint.declaration,
@@ -113,6 +124,8 @@
           "components/gate/src"
           "components/connector-linter/src"
           ".miniforge/config.edn"
+          "bb.edn"
+          "tasks"
           "components/loop/src"
           "components/semantic-analyzer/src"
           "components/phase/resources/packs"
@@ -127,7 +140,7 @@
   "Rule :severity is preserved end-to-end onto the produced violations (no downgrade in the compiler)"
   "Mechanical capabilities wrap the EXISTING tool gates (gate :lint over the declared linters, gate :lint's runner over the declared formatters, poly, bb-load, no-secrets) — do not reimplement linters, formatters or their output parsers"
   "Never hard-code a linter or formatter: what :lint and :format run comes only from the repository's :lint/linters and :format/formatters declarations"
-  "A declared formatter's :command checks and never rewrites a file (N4 §3.1.1)"
+  "The command the :lint or :format capability runs, an entry's :check-command or else its :command, checks and never rewrites a file (N4 §3.1.1); an entry whose :command rewrites files declares a :check-command"
   "Compiler changes are additive: do not break the existing :behavioral gate / policy-pack check-artifact callers"
   "Exceptions are data at component interfaces — the compiler returns anomalies, not throws, except at boundaries"]
 
@@ -135,6 +148,7 @@
  ["A unit test feeds a sample artifact with a DRY/duplication violation to one of the shipped pack's rules (not a literal-text content-scan fixture) and its check-fn returns :passed? false with a violation naming the rule-id"
   "In a repository that declares clj-kondo with `:output :clj-kondo`, a :capability :lint rule turns each clj-kondo error in the named file into its own N4 violation with the rule's :severity and the error's file and line"
   "A :capability :lint rule over a declared linter with no output mapping yields one violation carrying the linter's whole output when the linter fails, and no violation when it passes"
+  "A :capability :lint rule runs a declared linter's :check-command when it has one: over a file this repository's stratum-lint would fix, the rule reports the finding and leaves the file unchanged, while gate :lint still runs the entry's --fix :command"
   "In a repository that declares a formatter under :format/formatters, a :capability :format rule yields one violation carrying the formatter's output for an unformatted named file, and none for a formatted one"
   "With no formatter declared, a :capability :format rule passes, unless the repository sets :format/required? true, which makes it a violation"
   "The compiled standards pack contains at least one enabled :capability :lint rule and one :capability :format rule"
