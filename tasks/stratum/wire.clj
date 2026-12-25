@@ -43,7 +43,21 @@
 (defn- ^{:stratum 0} valid-fixes? [files fixed]
   (and (vector? fixed) (= files (count fixed)) (every? string? fixed)))
 
+(defn- ^{:stratum 0} encode [value]
+  (.getBytes (json/generate-string value) StandardCharsets/UTF_8))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} append-source [limit count-limit header [size groups] [_ body :as source]]
+  (let [group (peek groups)
+        length (alength ^bytes (encode body))
+        single (+ header length)
+        delimiter (if (seq group) 1 0)
+        total (+ size delimiter length)]
+    (check! (<= single limit) :stratum/frame-size)
+    (if (or (> total limit) (= count-limit (count group)))
+      [single (conj groups [source])]
+      [total (conj (pop groups) (conj group source))])))
 
 (defn ^{:stratum 1} request! [[fix? contents :as request]]
   (check! (and (vector? request) (= request [fix? contents])
@@ -63,7 +77,7 @@
 
 (defn ^{:stratum 1} send! [socket value]
   (let [out (DataOutputStream. (Channels/newOutputStream socket))
-        data (.getBytes (json/generate-string value) StandardCharsets/UTF_8)
+        data (encode value)
         size (alength data)]
     (check! (<= size (:stratum/max-frame-bytes @policy/settings)) :stratum/frame-size)
     (.writeInt out size)
@@ -78,6 +92,15 @@
     value))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} batches
+  "Count the enclosing JSON arrays and commas as well as each escaped UTF-8 source."
+  [fix? sources]
+  (let [{:stratum/keys [batch-files max-frame-bytes]} @policy/settings
+        header (alength ^bytes (encode [fix? []]))
+        add (partial append-source max-frame-bytes batch-files header)]
+    (check! (seq sources) :stratum/no-files)
+    (second (reduce add [header [[]]] sources))))
 
 (defn ^{:stratum 2} receive! [socket]
   (let [in (DataInputStream. (Channels/newInputStream socket))

@@ -35,7 +35,10 @@ socket even when the connection fails. The listener loads the public parser
 functions before binding. Each request runs on a daemon thread with a deadline.
 A stuck parser terminates the listener after the configured shutdown grace.
 There are no tool subprocesses. The client checks sources before each rewrite
-and verifies every expected file after the last batch.
+and verifies every expected file after the last batch. Each batch must fit
+the file count and the encoded UTF-8 JSON limit. A single oversized file
+fails before sending any requests. On shutdown the listener removes only
+its own socket, checking its filesystem identity without following links.
 
 ## Testing plan
 

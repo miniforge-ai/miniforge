@@ -17,15 +17,21 @@
 ;; limitations under the License.
 (ns stratum-lifecycle-test
   (:require [clojure.test :refer [deftest is testing]]
+            [stratum-fixtures :as fixtures]
             [stratum.lifecycle :as lifecycle]
             [stratum.policy :as policy])
   (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} startup-ms
-  "Give the worker time to signal readiness even on busy CI machines."
-  10000)
+(defn- ^{:stratum 0} await-worker! [started mode worker]
+  (let [shortest-deadline-ms 1]
+    (is (= worker (deref started fixtures/startup-ms nil)))
+    (when (= mode :deadline) (.join ^Thread worker shortest-deadline-ms))))
+
+(defn- ^{:stratum 0} ignore-interrupt! [started ^CompletableFuture release]
+  (deliver started true)
+  (.join release))
 
 (defn- ^{:stratum 0} signal-and-wait! [started done]
   (try
@@ -38,19 +44,15 @@
 (deftest ^{:stratum 1 :integration true} test-normal-exit-deadline-and-shutdown
   (testing "given a successful parser → its thread exits before returning"
     (let [finished (promise)]
-      (lifecycle/within! startup-ms #(deliver finished (Thread/currentThread)))
+      (lifecycle/within! fixtures/startup-ms #(deliver finished (Thread/currentThread)))
       (is (realized? finished))
       (is (false? (some-> (deref finished 0 nil) .isAlive)))))
   (doseq [mode [:deadline :shutdown]]
     (testing (str "given an active parser → " mode " waits for cleanup")
       (let [started (promise)
             done (promise)
-            shortest-deadline-ms 1
             task (partial signal-and-wait! started done)]
-        (lifecycle/with-worker! task
-          (fn [worker]
-            (is (= worker (deref started startup-ms nil)))
-            (when (= mode :deadline) (.join ^Thread worker shortest-deadline-ms))))
+        (lifecycle/with-worker! task (partial await-worker! started mode))
         (is (realized? done))
         (is (false? (some-> (deref started 0 nil) .isAlive)))))))
 
@@ -63,6 +65,6 @@
       (with-redefs [policy/settings (delay settings)]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"shutdown-timeout"
               (lifecycle/with-worker!
-                #(do (deliver started true) (.join release))
-                (fn [_] (is (true? (deref started startup-ms false))))))))
+                (partial ignore-interrupt! started release)
+                (fn [_] (is (true? (deref started fixtures/startup-ms false))))))))
       (finally (.complete release true)))))

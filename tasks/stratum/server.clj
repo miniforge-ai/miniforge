@@ -30,7 +30,7 @@
     (wire/check! (or (seq (:findings result))
                      (if fix? (string? (:source result)) (sequential? (:findings result))))
                  :stratum/invalid-result)
-    (assoc result :source (or (:source result) body))))
+    (assoc result :source (get result :source body))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -19,6 +19,7 @@
   (:require [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is testing]]
+            [stratum-fixtures :as fixtures]
             [stratum.client :as client]
             [stratum.lifecycle :as lifecycle]
             [stratum.policy :as policy]
@@ -51,9 +52,12 @@
       (= -1 (.read (Channels/newInputStream channel))))))
 
 (defn- ^{:stratum 0} ready! [bound exercise! _thread]
-  (let [startup-ms 5000]
-    (is (true? (deref bound startup-ms false)))
-    (exercise!)))
+  (is (true? (deref bound fixtures/startup-ms false)))
+  (exercise!))
+
+(defn- ^{:stratum 0} replace-socket! [socket replacement]
+  (fs/delete socket)
+  (spit socket replacement))
 
 (deftest ^{:stratum 0} test-client-bootstrap-failure-is-not-a-finding
   (let [socket "fixture.sock"
@@ -68,7 +72,7 @@
 (defn- ^{:stratum 1} with-service! [socket tool exercise!]
   (let [bound (promise)
         signal! #(deliver bound true)]
-    (lifecycle/with-worker! #(service/serve! socket tool signal!) (partial ready! bound exercise!))))
+    (lifecycle/with-worker! #(service/serve! [socket] tool signal!) (partial ready! bound exercise!))))
 
 (defn- ^{:stratum 1} bad-frames [valid]
   (let [body (json/generate-string valid)
@@ -82,8 +86,9 @@
 
 (defn- ^{:stratum 1} fake-tool [observed]
   (let [diagnostic {:row 1 :col 2 :code "SL003" :msg "private"}]
-    {:lint (fn [body label] (swap! observed conj [:lint body label]) [diagnostic])
-     :fix (fn [body label] (swap! observed conj [:fix body label]) {:source correction})}))
+    (letfn [(lint! [body label] (swap! observed conj [:lint body label]) [diagnostic])
+            (fix! [body label] (swap! observed conj [:fix body label]) {:source correction})]
+      {:lint lint! :fix fix!})))
 
 (defn- ^{:stratum 1} round-trip! [file invoke]
   (let [expected (str file ":1:2: SL003\n")]
@@ -99,6 +104,22 @@
     (is (= [1 [["0" "1" "2" "SL000"]] [source]] (server/inspect refused [true [source]])))
     (doseq [fix? [true false]]
       (is (thrown? Exception (server/inspect failed [fix? [source]]))))))
+
+(deftest ^{:stratum 1 :integration true} test-json-byte-budget
+  (fs/with-temp-dir [root {}]
+    (let [body "中\n\""
+          files (mapv #(str (fs/path root %)) ["a" "b"])
+          limit (alength ^bytes (bytes-of (json/generate-string [false [body]])))
+          settings (assoc @policy/settings :stratum/max-frame-bytes limit)
+          calls (atom [])]
+      (run! #(spit % body) files)
+      (with-redefs [policy/settings (delay settings)]
+        (letfn [(check! [request] (swap! calls conj request) [0 [] nil])]
+          (is (= 0 (client/status check! files)))
+          (is (= [[false [body]] [false [body]]] @calls))
+          (spit (first files) (str body body))
+          (is (= policy/tool-error (client/status check! files)))
+          (is (= 2 (count @calls))))))))
 
 (deftest ^{:stratum 1 :integration true} test-source-race
   (fs/with-temp-dir [root {:prefix "st-"}]
@@ -135,6 +156,18 @@
           (is (= policy/tool-error (client/status edit-prior! files))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-service-releases-only-its-own-socket
+  (fs/with-temp-dir [root {:prefix "st-"}]
+    (let [socket (str (fs/path root "s"))
+          replacement "another owner"
+          start! (partial with-service! socket {})]
+      (start! #(is (fs/exists? socket)))
+      (is (not (fs/exists? socket)))
+      (start! (partial replace-socket! socket replacement))
+      (is (= replacement (slurp socket)))
+      (is (thrown? Exception (service/serve! [socket] {} (constantly nil))))
+      (is (= replacement (slurp socket))))))
 
 (deftest ^{:stratum 2 :integration true} test-broken-frames-do-not-poison-the-next-request
   (fs/with-temp-dir [root {:prefix "st-"}]

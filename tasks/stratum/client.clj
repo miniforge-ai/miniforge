@@ -42,9 +42,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} batch! [exchange fix? paths]
-  (let [files (mapv fs/path paths)
-        contents (mapv #(Files/readString %) files)
+(defn- ^{:stratum 1} batch! [exchange fix? sources]
+  (let [paths (mapv first sources)
+        files (mapv fs/path paths)
+        contents (mapv second sources)
         reply (exchange [fix? contents])
         [exit issues fixed] (wire/response! fix? (count files) reply)]
     (run! (partial report! paths) issues)
@@ -73,8 +74,7 @@
   (try
     (let [fix? (= policy/fix-flag (first args))
           files (if fix? (next args) args)
-          batches (partition-all (:stratum/batch-files @policy/settings) files)
-          inspect (comp (partial batch! exchange fix?) vec)]
-      (wire/check! (seq files) :stratum/no-files)
-      (verified-status (mapv inspect batches)))
+          sources (map #(vector % (Files/readString (fs/path %))) files)
+          batches (wire/batches fix? sources)]
+      (verified-status (mapv (partial batch! exchange fix?) batches)))
     (catch Exception _ policy/tool-error)))

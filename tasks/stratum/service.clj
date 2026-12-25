@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns stratum.service
   "An interrupted listener closes the active request before releasing its socket."
-  (:require [stratum.lifecycle :as lifecycle]
+  (:require [babashka.fs :as fs]
+            [stratum.lifecycle :as lifecycle]
             [stratum.policy :as policy]
             [stratum.server :as server]
             [stratum.wire :as wire])
@@ -26,19 +27,43 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} serve! [socket-path tool ready!]
+(defn- ^{:stratum 0} socket-key [path]
+  (try
+    (let [keys "basic:fileKey,isOther,creationTime"
+          attrs (fs/read-attributes path keys {:nofollow-links true})]
+      (when (and (:isOther attrs) (:fileKey attrs)) attrs))
+    (catch java.nio.file.NoSuchFileException _ nil)))
+
+(defn- ^{:stratum 0} accept! [^ServerSocketChannel listener tool ready!]
   (let [timeout (:stratum/tool-timeout-ms @policy/settings)]
-    (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
-      (.bind listener (UnixDomainSocketAddress/of (str socket-path)))
-      (ready!)
-      (while (.isOpen listener)
-        (with-open [socket (.accept listener)]
-          (lifecycle/within! timeout #(server/respond! socket tool)))))))
+    (ready!)
+    (while (.isOpen listener)
+      (with-open [socket (.accept listener)]
+        (lifecycle/within! timeout #(server/respond! socket tool))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} listen!
-  "Serve the named Unix socket using a fixed local tool until the task stops."
-  [tool [socket-path & extra]]
+(defn- ^{:stratum 1} release! [^ServerSocketChannel listener path owner]
+  (locking listener
+    (.close listener)
+    (when (and owner (= owner (socket-key path)))
+      (fs/delete-if-exists path))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} serve!
+  "Serve the named Unix socket with the startup tool until the task stops."
+  [[socket-path & extra] tool ready!]
   (wire/check! (and socket-path tool (empty? extra)) :stratum/invalid-arguments)
-  (serve! socket-path tool (constantly nil)))
+  (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
+    (.bind listener (UnixDomainSocketAddress/of (str socket-path)))
+    (let [owner (socket-key socket-path)
+          runtime (Runtime/getRuntime)
+          cleanup (partial release! listener socket-path owner)
+          hook (Thread. ^Runnable cleanup)]
+      (.addShutdownHook runtime hook)
+      (try
+        (accept! listener tool ready!)
+        (finally
+          (cleanup)
+          (try (.removeShutdownHook runtime hook) (catch IllegalStateException _ nil)))))))
