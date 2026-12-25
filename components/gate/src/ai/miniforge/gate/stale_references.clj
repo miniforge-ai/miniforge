@@ -49,8 +49,12 @@
   #"(?<![\w:]):[A-Za-z](?:[A-Za-z0-9*+!?_<>=./-]*(?:[A-Za-z0-9*+!?_<>=.-]|//))?")
 
 (def ^{:stratum 0} def-name-pattern
-  "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."
-  #"\(def(?:n-?|macro|multi)?\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
+  "Names bound by def/defn/defn-/defmacro/defmulti at any nesting. The
+   name's metadata is skipped whole, a `^{...}` map tried before a bare
+   `^tag`, and never searched for the name: in `(def ^{:private true} cap
+   3)` the name is `cap`, not the map's `true`, and a name the capture
+   cannot match, such as `*depth*`, gives none."
+  #"\(def(?:n-?|macro|multi)?\s+(?>(?:\^\{[^}]*\}\s+|\^\S+\s+)*)([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
 
 (def ^{:stratum 0} alias-qualifier
   "The `p/` of a qualified symbol such as `(p/read-ledger)` or
@@ -64,8 +68,9 @@
   #"((?:^|[\s,()\[\]{}\"`@^~;])(?:#?')?)[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
-  "The name bound by a file's (ns ...) form."
-  #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
+  "The name bound by a file's (ns ...) form, its metadata skipped as
+   `def-name-pattern` skips a def's."
+  #"\(ns\s+(?>(?:\^\{[^}]*\}\s+|\^\S+\s+)*)([A-Za-z][\w.*+!?<>=-]*)")
 
 (defn- ^{:stratum 0} prose-blank
   "What `code-text` leaves of a `lexical/prose-pattern` match: an empty
