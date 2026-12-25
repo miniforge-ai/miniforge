@@ -29,7 +29,7 @@
 
 (defn ^{:stratum 0} exchange! [path request]
   (with-open [socket (SocketChannel/open (UnixDomainSocketAddress/of (str path)))]
-    (wire/send! socket request)
+    (wire/send! socket :request request)
     (wire/receive! socket)))
 
 (defn- ^{:stratum 0} check-source! [file expected]
@@ -42,11 +42,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} batch! [exchange fix? sources]
+(defn- ^{:stratum 1} batch! [fix? sources reply]
   (let [paths (mapv first sources)
         files (mapv fs/path paths)
         contents (mapv second sources)
-        reply (exchange [fix? contents])
         [exit issues fixed] (wire/response! fix? (count files) reply)]
     (run! (partial report! paths) issues)
     (doseq [[file before after] (map vector files contents fixed) :when (not= before after)]
@@ -76,5 +75,10 @@
           files (if fix? (next args) args)
           sources (map #(vector % (Files/readString (fs/path %))) files)
           batches (wire/batches fix? sources)]
-      (verified-status (mapv (partial batch! exchange fix?) batches)))
+      (letfn [(inspect! [group]
+                (let [reply (exchange [fix? (mapv second group)])]
+                  (if (and (= wire/split-reply reply) (next group))
+                    (mapcat inspect! (split-at (quot (count group) 2) group))
+                    [(batch! fix? group reply)])))]
+        (verified-status (into [] (mapcat inspect!) batches))))
     (catch Exception _ policy/tool-error)))

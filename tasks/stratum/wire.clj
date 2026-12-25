@@ -26,6 +26,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} split-reply
+  "The parser cannot fit its result. Only smaller groups may be retried."
+  ["split"])
+
 (def ^{:stratum 0} encoding
   "Read and write source in the wire encoding on both sides, even on non-UTF-8 hosts."
   (.name StandardCharsets/UTF_8))
@@ -75,11 +79,13 @@
           :stratum/invalid-response)
   response)
 
-(defn ^{:stratum 1} send! [socket value]
+(defn ^{:stratum 1} send! [socket direction value]
   (let [out (DataOutputStream. (Channels/newOutputStream socket))
-        data (encode value)
+        payload (encode value)
+        limit (:stratum/max-frame-bytes @policy/settings)
+        data (if (and (= :reply direction) (> (alength ^bytes payload) limit)) (encode split-reply) payload)
         size (alength data)]
-    (check! (<= size (:stratum/max-frame-bytes @policy/settings)) :stratum/frame-size)
+    (check! (<= size limit) :stratum/frame-size)
     (.writeInt out size)
     (.write out data)
     (.flush out)))

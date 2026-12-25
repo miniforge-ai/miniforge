@@ -45,4 +45,4 @@
 
 (defn ^{:stratum 2} respond! [socket tool]
   (let [request (wire/request! (wire/receive! socket))]
-    (wire/send! socket (inspect tool request))))
+    (wire/send! socket :reply (inspect tool request))))

@@ -16,7 +16,17 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns stratum
-  "Run one lint transport for both the staging hook and explicit file gate."
+  "Stratum-lint autofix mechanics, split out of `lint` (rule 210: a
+   namespace wanting a fourth real layer is the signal to split it).
+   `lint/stratum-staged` is the dispatcher; it calls `autofix-and-restage!`
+   for fully-staged files or `lint-only-and-fail!` for partially-staged
+   ones. `autofix-and-restage!` composes `restage!` and `post-fix-lint!`,
+   which runs `stratum-lint-subprocess` — the genuine 3-deep layer chain
+   that no longer fits alongside the dispatcher in one file.
+
+   `lint-files!` is the `bb lint:stratum-files` entry point the `:lint`
+   gate runs (declared in `.miniforge/config.edn`): the same --fix and
+   check over explicit paths, without staging."
   (:require
    [babashka.process :as p]
    [clojure.string :as str]
@@ -25,7 +35,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} stratum-lint-subprocess [mode files]
+(defn- ^{:stratum 0} stratum-lint-subprocess
+  "Run stratum-lint over `files`, with --fix when `mode` is :fix and as a
+   plain check when it is :check, and return the process result map
+   {:exit :out :err}. Every stratum-lint call in this namespace goes
+   through here. Only an explicit socket changes the pinned local invocation.
+   Failure to connect must never cause the worker to fetch the private tool."
+  [mode files]
   (let [socket (System/getenv policy/socket-env)
         command (policy/command (:stratum/revision @policy/settings) socket)
         args (if (= :fix mode) (cons policy/fix-flag files) files)

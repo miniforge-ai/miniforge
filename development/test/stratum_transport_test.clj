@@ -105,22 +105,6 @@
     (doseq [fix? [true false]]
       (is (thrown? Exception (server/inspect failed [fix? [source]]))))))
 
-(deftest ^{:stratum 1 :integration true} test-json-byte-budget
-  (fs/with-temp-dir [root {}]
-    (let [body "中\n\""
-          files (mapv #(str (fs/path root %)) ["a" "b"])
-          limit (alength ^bytes (bytes-of (json/generate-string [false [body]])))
-          settings (assoc @policy/settings :stratum/max-frame-bytes limit)
-          calls (atom [])]
-      (run! #(spit % body) files)
-      (with-redefs [policy/settings (delay settings)]
-        (letfn [(check! [request] (swap! calls conj request) [0 [] nil])]
-          (is (= 0 (client/status check! files)))
-          (is (= [[false [body]] [false [body]]] @calls))
-          (spit (first files) (str body body))
-          (is (= policy/tool-error (client/status check! files)))
-          (is (= 2 (count @calls))))))))
-
 (deftest ^{:stratum 1 :integration true} test-source-race
   (fs/with-temp-dir [root {:prefix "st-"}]
     (let [file (str (fs/path root "scratch.clj"))
@@ -156,6 +140,34 @@
           (is (= policy/tool-error (client/status edit-prior! files))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-json-byte-budget
+  (fs/with-temp-dir [root {:prefix "st-"}]
+    (let [body "中\n\""
+          files (mapv #(str (fs/path root %)) ["a" "b"])
+          limit (alength ^bytes (bytes-of (json/generate-string [false [body]])))
+          settings (assoc @policy/settings :stratum/max-frame-bytes limit)
+          calls (atom [])]
+      (run! #(spit % body) files)
+      (with-redefs [policy/settings (delay settings)]
+        (letfn [(check! [request] (swap! calls conj request) [0 [] nil])]
+          (is (= 0 (client/status check! files)))
+          (is (= [[false [body]] [false [body]]] @calls))
+          (spit (first files) (str body body))
+          (is (= policy/tool-error (client/status check! files)))
+          (is (= 2 (count @calls)))))
+      (let [socket (str (fs/path root "s"))
+            fix (partial client/status (partial client/connect! socket))
+            fits-one (alength ^bytes (bytes-of (json/generate-string [0 [] [correction]])))
+            args (cons policy/fix-flag files)]
+        (run! #(spit % "") files)
+        (with-redefs [policy/settings (delay (assoc settings :stratum/max-frame-bytes fits-one))]
+          (with-service! socket (fake-tool (atom [])) #(is (= 0 (fix args))))
+          (is (= [correction correction] (mapv slurp files))))
+        (with-redefs [policy/settings (delay (assoc settings :stratum/max-frame-bytes (dec fits-one)))]
+          (spit (first files) "")
+          (with-service! socket (fake-tool (atom [])) #(is (= policy/tool-error (fix (butlast args)))))
+          (is (= "" (slurp (first files)))))))))
 
 (deftest ^{:stratum 2 :integration true} test-service-releases-only-its-own-socket
   (fs/with-temp-dir [root {:prefix "st-"}]
