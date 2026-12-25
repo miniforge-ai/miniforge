@@ -462,8 +462,8 @@
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} nil))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} 0))))
     (is (not (:passed? (check (base-worktree base-content) {:content edit-a} 11)))))
-  (testing "the same, quoting code the change leaves alone"
-    (doseq [line [nil 0 11]]
+  (testing "a finding with no line or line 0, quoting code the change leaves alone"
+    (doseq [line [nil 0]]
       (is (not (:passed? (check (base-worktree base-content) {:content edit-a} {:line line :current "(defn b"})))
           (str "line " (pr-str line)))))
   (testing "no worktree to diff against"

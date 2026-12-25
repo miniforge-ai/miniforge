@@ -267,7 +267,8 @@
    - :poll-interval-ms - Polling interval (default 30000)
    - :required-approvals - Number of required approvals (default 1)
    - :event-bus - Event bus for publishing events
-   - :triage-policy - Comment triage policy (default :actionable-only)
+   - :self-author - Login whose comments are never acted on (default: gh's)
+   - :trusted-authors - Logins that count whatever access GitHub shows
 
    Example:
      (def monitor (create-review-monitor dag-id run-id task-id 123 \"/path/to/repo\"
@@ -276,7 +277,7 @@
 
 (def ^{:stratum 0} poll-review-status
   "Poll review status once.
-   Returns {:status keyword :reviews {...} :new-comments [...] :events [...]}"
+   Returns {:status keyword :reviews {...} :actionable-comments [...] :events [...]}"
   review/poll-review-status)
 
 (def ^{:stratum 0} run-review-monitor

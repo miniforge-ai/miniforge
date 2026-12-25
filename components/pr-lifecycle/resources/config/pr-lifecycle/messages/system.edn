@@ -77,6 +77,26 @@
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
 
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
+  :review/no-comments-list
+  "gh api returned no list of pages of comments"
+
+  ;; review-monitor — reviews, comments or the signed-in login unreadable
+  :review/poll-failed
+  "Could not read the PR's reviews, its comments or the signed-in login"
+
+  ;; review-monitor — a poll produced review or comment events
+  :review/events-generated
+  "Review events generated"
+
+  ;; review-monitor — the polling loop started
+  :review/monitor-started
+  "Review monitor started"
+
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading
   "Failed job logs:"
