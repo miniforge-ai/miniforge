@@ -10,11 +10,12 @@
    [ai.miniforge.registry-gateway.http-fixture :as http]
    [ai.miniforge.registry-gateway.image-fixture :as image]
    [ai.miniforge.registry-gateway.registry-stub :as stub]
+   [ai.miniforge.registry-gateway.server :as server]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [slingshot.slingshot :refer [try+]])
   (:import
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -109,6 +110,28 @@
   "A request with no credential that declares a body it never sends."
   "POST /v2/app/blobs/uploads/ HTTP/1.1\r\nHost: here\r\nContent-Length: 10\r\n\r\n")
 
+(defn- ^{:stratum 0} gateway-first
+  "Start a gateway before any test's registry. The registry is a JDK server
+   too, and a process's first one reads the cap on connections for all."
+  [run-tests]
+  (core/stop! (core/start! {:registry/url "http://127.0.0.1"} #(Instant/now)))
+  (run-tests))
+
+(defn- ^{:stratum 0} connected
+  "A connection to the gateway at `host` that has sent nothing."
+  ^Socket [host]
+  (let [[address port] (str/split host #":")]
+    (Socket. ^String address (int (parse-long port)))))
+
+(defn- ^{:stratum 0} open?
+  "True when the far end of `socket`, which has sent nothing, has not
+   closed it."
+  [^Socket socket]
+  (.setSoTimeout socket 1)
+  (try+ (.read (.getInputStream socket)) false
+        (catch SocketTimeoutException _ true)
+        (catch IOException _ false)))
+
 (defn- ^{:stratum 0} token-refused
   [host scope]
   (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
@@ -135,8 +158,7 @@
    The future gives what it read and when it ended, or `:hung` if nothing
    comes for `hang-ms`."
   [host ^String request answered]
-  (let [[address port] (str/split host #":")
-        socket (doto (Socket. ^String address (int (parse-long port))) (.setSoTimeout hang-ms))
+  (let [socket (doto (connected host) (.setSoTimeout hang-ms))
         read (ByteArrayOutputStream.)
         ended #(hash-map :answer (str read) :ended (System/nanoTime))]
     (future
@@ -246,6 +268,16 @@
               past (deref (stalling! (:host gateway) unsent-body (promise)) end-wait-ms :hung)]
           (is (= "" (:answer past)))
           (is (not-any? realized? held)))))))
+
+(deftest ^{:stratum 2} connections-past-the-cap-are-closed-unanswered-test
+  (testing "given as many connections that send nothing as the server holds → one more is closed unanswered while they stay open"
+    (with-gateway
+      (fn [{:keys [host]} _]
+        (let [held (vec (repeatedly server/most-connections #(connected host)))]
+          (try
+            (is (= "" (:answer (deref (stalling! host unsent-body (promise)) end-wait-ms :hung))))
+            (is (every? open? held))
+            (finally (run! #(.close ^Socket %) held))))))))
 
 (deftest ^{:stratum 2} a-request-whose-head-never-ends-frees-its-place-test
   (testing "given a gateway that serves one request at once, held by a request whose head never ends → its connection closed unanswered at the head's timeout, and the next request answered"
@@ -384,3 +416,5 @@
         (core/stop! gateway)
         (is (= [:unavailable :unavailable]
                (map :anomaly/type [(protocol/issue! gateway (scope)) (protocol/probe gateway)])))))))
+
+(use-fixtures :once gateway-first)

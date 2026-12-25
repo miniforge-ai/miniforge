@@ -10,6 +10,7 @@
    [ai.miniforge.registry-gateway.forward :as forward]
    [ai.miniforge.registry-gateway.interface :as sut]
    [ai.miniforge.registry-gateway.options :as options]
+   [ai.miniforge.registry-gateway.server :as server]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
@@ -79,8 +80,8 @@
                            ["a timeout that is not a count" (in-front :registry/answer-timeout-ms 0)]
                            ["no time for a request's head" (in-front :gateway/head-timeout-ms 0)]
                            ["no request taken at once" (in-front :gateway/max-requests 0)]
-                           ["more requests at once than a thread pool counts"
-                            (in-front :gateway/max-requests (inc Integer/MAX_VALUE))]
+                           ["more requests at once than the server holds connections"
+                            (in-front :gateway/max-requests (inc server/most-connections))]
                            ["an empty address to listen on" (in-front :gateway/address "")]
                            ["an empty host for clients" (in-front :gateway/host "")]
                            ["a host for clients with a path" (in-front :gateway/host "gateway:5000/v2")]

@@ -36,6 +36,12 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    The JDK's server reads a request's head on that request's thread, before any handler.
    So a head that has not come within `:gateway/head-timeout-ms`, 10 s by default, gets
    its thread interrupted, and that closes the connection it reads.
+   A connection that has sent nothing has no thread, so neither limit reaches it. The
+   JDK's server closes it once it has been silent for 30 s, but holds any number of them,
+   each a file descriptor of the process. `jdk.httpserver.maxConnections` caps that. It
+   is one setting for the whole process, read when its first JDK server is made. So a
+   gateway sets it to 512 before it makes its server, unless the process has set its own.
+   Nothing else in this repository uses the JDK's server.
 2. `forward.clj`: passes an admitted request on and the answer back.
    1. Bodies are streamed, so a layer of any size is never held in memory.
    2. Only named headers pass, in either direction. The run's credential never reaches the
@@ -92,9 +98,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 1. `components/registry-gateway/test`, without serving: options that are not valid start
    nothing, among them options that are not a map, a host with a space, a port that is
    not a number or out of range, a path and a login, a registry login that ends in a
-   line break, no time for a head, a request limit of 0 or past a thread pool's, an empty
-   address, and a host for clients that is empty or has a path. A valid host is kept. With
-   no address or port given it listens on the local machine alone, on any free port.
+   line break, no time for a head, a request limit of 0 or past the 512 connections, an
+   empty address, and a host for clients that is empty or has a path. A valid host is kept.
+   With no address or port given it listens on the local machine alone, on any free port.
    A registry URL ending in a slash is asked at `/v2/`. The shipped timeout and one the
    options give are used. An IPv6 address is advertised in brackets, and a `Link` to the
    registry's own address becomes the gateway's.
@@ -138,22 +144,24 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    10. Over real sockets, a request whose head never ends takes the one place a gateway
        has. Its connection is closed unanswered at the head's timeout, and the next
        request is answered. A request whose head has come may outlast that timeout.
+   11. Over real sockets, 512 connections send nothing. One more is closed unanswered
+       while they stay open. Without the cap it gets its 401 and hangs.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1105 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for twenty-two fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 1154 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for twenty-three fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
 not a map, a timer and aborts that such clients can starve, logins no header carries,
 answers sent outside the timeout, request bodies that never come, uploads that stall,
-heads that never end, hosts no client can name, no limit on requests served at once, two
-catches with plain `try`, and dropped encodings. The rules review moved the default
-address and port to the config file, and named the highest port, the tests' registry URL
-and their waits. That gave the address checks a file of their own. The HTTP tests now
-share one start and stop. The component is new, so a split would ship a gateway with
-these faults.
+heads that never end, hosts no client can name, no limit on requests served at once or
+on silent connections, two catches with plain `try`, and dropped encodings. The rules
+review moved the default address and port to the config file, and named the highest
+port, the tests' registry URL and their waits. That gave the address checks a file of
+their own. The HTTP tests now share one start and stop. The component is new, so a split
+would ship a gateway with these faults.
 
 ## Deployment Plan
 
@@ -175,7 +183,11 @@ Merge to main. Nothing starts a gateway by itself.
    the request first, so the abort waits on it. The registry must answer such a request
    without reading its body, and the client must have credentials.
 7. Clients that hold `:gateway/max-requests` requests open refuse every other client until
-   their head or answer timeout runs out.
+   their head or answer timeout runs out. So do clients that hold 512 connections open and
+   send nothing, until the JDK's server closes those: after 30 s, checked every 10 s.
+8. The cap on connections has no effect in a process that made a JDK server before its
+   first gateway. Such a process sets `jdk.httpserver.maxConnections` itself, as a JVM
+   option.
 
 ## Related Issues/PRs
 

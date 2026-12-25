@@ -31,7 +31,9 @@
    within the answer timeout too. `:gateway/max-requests` replaces the
    number it serves at once, and `:gateway/head-timeout-ms` the wait for a
    request's head; it closes a connection past either unanswered. It speaks
-   plain HTTP, so a client on another machine needs TLS in front of it."
+   plain HTTP, so a client on another machine needs TLS in front of it.
+   Unless the process sets `jdk.httpserver.maxConnections`, its first
+   gateway does: each JDK server in it then holds at most 512 connections."
   [options]
   (core/start! options #(Instant/now)))
 

@@ -18,6 +18,16 @@
   "Tells the server to let the system choose how many connections may wait."
   0)
 
+(def ^{:stratum 0} most-connections
+  "How many connections the server holds open, those that have sent nothing
+   included. The server closes one that stays silent, but only after 30 s."
+  512)
+
+(def ^{:private true :stratum 0} connections-property
+  "The JDK's cap on the open connections of each of its servers. Without it
+   there is none. It is read once, when a process makes its first server."
+  "jdk.httpserver.maxConnections")
+
 (def ^{:private true :stratum 0} idle-seconds
   "How long a worker with no request waits for one before it ends."
   60)
@@ -69,6 +79,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} cap-connections!
+  "Cap the connections of the process's JDK servers, unless it has its own
+   cap: each holds a file descriptor of the process, and one that has sent
+   nothing has no worker, so neither limit on requests reaches it."
+  []
+  (when-not (System/getProperty connections-property)
+    (System/setProperty connections-property (str most-connections))))
+
 (defn- ^{:stratum 1} workers
   "At most `most` daemon platform threads, one per request. Past that the
    executor refuses a request, and the server then closes its connection
@@ -107,6 +125,7 @@
    request's head has not come within `head-timeout-ms`: the server reads
    it on the request's thread, before any handler."
   [address port {:gateway/keys [max-requests head-timeout-ms]} {:keys [timer] :as context}]
+  (cap-connections!)
   (let [server (HttpServer/create (InetSocketAddress. ^String address (int port)) default-backlog)
         pool (workers max-requests)]
     (doto server
