@@ -1,0 +1,9 @@
+{:paths [".."]
+ :tasks
+ {check {:doc "Check or fix explicit files through an isolated stratum socket"
+         :requires ([stratum.client])
+         :task (let [[path & files] *command-line-args*]
+                 (System/exit (stratum.client/status (partial stratum.client/connect! path) files)))}
+  serve {:doc "Serve bounded stratum requests using a local tool checkout"
+         :requires ([stratum.service])
+         :task (stratum.service/listen! *command-line-args*)}}}

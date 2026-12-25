@@ -1,0 +1,9 @@
+{:tasks
+ {hold {:doc "Stay alive until the test terminates the process tree"
+        :task (deref (promise))}
+  parent {:doc "Report the child's PID and wait for it"
+          :requires ([babashka.process :as p])
+          :task (let [child (p/process "bb" "hold")]
+                  (println (.pid (:proc child)))
+                  (flush)
+                  (deref child))}}}
