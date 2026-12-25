@@ -179,6 +179,13 @@
            (deliver-to-sink! throwing-sink (evt) nil))
         "exception from sink must not propagate; the outcome records the failure")))
 
+(deftest ^{:stratum 1} deliver-to-sink!-swallows-an-ex-info-and-lets-an-error-it-caused-through
+  (let [failure      (ex-info "sink failed" {:reason :fixture})
+        ex-info-sink (fn [_] (throw failure))
+        error-sink   (fn [_] (throw (AssertionError. "fatal" failure)))]
+    (is (= {:sink/durable? false :sink/persisted? false} (deliver-to-sink! ex-info-sink (evt) nil)))
+    (is (thrown? AssertionError (deliver-to-sink! error-sink (evt) nil)))))
+
 (deftest ^{:stratum 1} deliver-to-sink!-reports-whether-a-durable-sink-persisted
   (is (= {:sink/durable? true :sink/persisted? true}
          (deliver-to-sink! (durability/durable-sink (fn [_] nil)) (evt) nil)))
@@ -218,6 +225,14 @@
   (let [throwing-cb (fn [_] (throw (RuntimeException. "cb failed")))]
     (is (nil? (deliver-to-subscriber! :sub-1 throwing-cb (constantly true) (evt) nil))
         "callback exception must not propagate")))
+
+(deftest ^{:stratum 1} deliver-to-subscriber!-swallows-an-ex-info-and-lets-an-error-it-caused-through
+  (let [failure    (ex-info "cb failed" {:reason :fixture})
+        ex-info-cb (fn [_] (throw failure))
+        error-cb   (fn [_] (throw (AssertionError. "fatal" failure)))
+        accept-all (constantly true)]
+    (is (nil? (deliver-to-subscriber! :sub-1 ex-info-cb accept-all (evt) nil)))
+    (is (thrown? AssertionError (deliver-to-subscriber! :sub-1 error-cb accept-all (evt) nil)))))
 
 ;------------------------------------------------------------------------------ deliver-to-subscribers!
 (deftest ^{:stratum 1} deliver-to-subscribers!-applies-filters-and-isolates-failures
