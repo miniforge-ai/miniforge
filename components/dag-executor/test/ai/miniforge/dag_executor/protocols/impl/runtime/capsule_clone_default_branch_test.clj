@@ -45,8 +45,21 @@
                     (result/ok {:stdout "\n"})]]
       (let [r (capsule-git/cloned-base-branch nil symref "https://h/r.git")]
         (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
-        (is (= (messages/t :oci/default-branch-unresolved {:repo "https://h/r.git"})
-               (get-in r [:error :message])))))))
+        (is (= (messages/t :oci/default-branch-unresolved {:repo "h/r.git"})
+               (get-in r [:error :message])))
+        (is (= {:repo "h/r.git"} (get-in r [:error :data])))))))
+
+(deftest ^{:stratum 0} the-error-names-the-repository-by-host-and-path-test
+  (testing "no userinfo, query or fragment reaches the error"
+    (doseq [[url shown] [["https://h/o/r.git" "h/o/r.git"]
+                         ["ssh://user:pass-4242@h/o/r.git" "h/o/r.git"]
+                         ["https://h/o/r.git?access_token=tok-4242#frag" "h/o/r.git"]
+                         ["git@h:o/r.git" "h:o/r.git"]
+                         ["/tmp/work/origin" "/tmp/work/origin"]]]
+      (let [r (capsule-git/cloned-base-branch nil (result/ok {:stdout ""}) url)]
+        (is (= (messages/t :oci/default-branch-unresolved {:repo shown}) (get-in r [:error :message])) url)
+        (is (= {:repo shown} (get-in r [:error :data])) url)
+        (is (not (re-find #"4242|tok-|pass" (pr-str r))) url)))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.capsule-clone-default-branch-test))

@@ -21,6 +21,11 @@ If the clone has no branch checked out, the bootstrap fails with
 happens when the remote's HEAD is detached at a commit no branch points
 to. As with any failed bootstrap, the container is removed.
 
+The error names the repository by host and path only (`repo-name`), in
+its text and its `:repo` data. `git-remote` already strips userinfo
+from http(s) URLs, but not from an `ssh://user:password@` URL, and no
+URL's query or fragment, which can hold a token.
+
 ## Motivation
 
 A governed run of a repository whose default branch is not "main"
@@ -38,7 +43,7 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `cloned-base-branch`: the named branch, else the one the clone checked out, else the typed error. `bootstrap-workspace!` uses both and no longer defaults to "main". |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `cloned-base-branch`: the named branch, else the one the clone checked out, else the typed error. `repo-name`: a URL's host and path, for the error. `bootstrap-workspace!` uses them and no longer defaults to "main". |
 | `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`. |
 | `capsule_clone_default_branch_test.clj` (new) | Two tests of the two functions. |
 | `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `symbolic-ref` with "main", since its clone names no branch. |
@@ -63,7 +68,10 @@ is: no system config and no `init.defaultBranch`.
 1. `capsule-clone-default-branch-test` (new): `clone-command` has
    `--branch` only for a named branch; `cloned-base-branch` returns the
    named branch, the cloned one, or the typed error with the catalog
-   text for a failed or empty `symbolic-ref`.
+   text for a failed or empty `symbolic-ref`. The error names an https,
+   ssh (with a password), query-carrying, scp-style or local-path
+   repository by host and path, and no password or token appears in
+   it.
 2. `capsule-clone-default-branch-integration-test` (new, under
    `projects/miniforge/test`, since it runs real git). The container is
    replaced by the host: `container/exec-in-container` runs each command
@@ -81,8 +89,9 @@ is: no system config and no `init.defaultBranch`.
 4. Mutants, each a replaced function that must be caught:
    `clone-command` cloning "main" when no branch is named,
    `cloned-base-branch` returning "main" when none is named, and
-   `cloned-base-branch` accepting a detached clone as "HEAD". A source
-   mutant restores `(get env-config :branch "main")`.
+   `cloned-base-branch` accepting a detached clone as "HEAD", and
+   `repo-name` returning the URL unchanged. A source mutant restores
+   `(get env-config :branch "main")`.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -99,6 +108,12 @@ and the source mutant failed 6 assertions with 2 errors. The new
 component tests take under 1 ms and the three integration tests 547 to
 771 ms.
 
+After `repo-name` was added, the same namespaces ran 124 tests and 549
+assertions, 0 failures, 0 errors. The four var mutants, `repo-name`
+returning the URL included, were caught (7 failures and 2 errors, 21,
+18 and 14), and the source mutant failed 6 assertions with 2 errors.
+The integration tests took 371 to 586 ms.
+
 ## Deployment Plan
 
 None. A run that names its branch is unchanged. A governed run that
@@ -112,6 +127,13 @@ default for, now clones the remote's default rather than "main".
    the "main" defaults left.
 2. `fix/worktree-base-fail-closed`: the worktree executor's base.
 3. N11 §4.2: the capsule's workspace bootstrap.
+4. PR #3361, open: `bootstrap-workspace!` calls `merge-parents!` with
+   `(assoc env-config :branch branch)`, where `branch` was "main" when
+   the run named none. After this PR `branch` is nil then, and #3361
+   fails closed with `:merge-parent-invalid`, so nothing merges at the
+   wrong base. #3361 merges first; this PR then merges main and passes
+   `merge-parents!` the branch the clone read back, the `:base-branch`
+   the result reports, with tests of a no-branch run with two parents.
 
 ## Checklist
 
@@ -119,4 +141,4 @@ default for, now clones the remote's default rather than "main".
 2. [x] User-facing text in the message catalog.
 3. [x] Failure returned as a typed error, not thrown.
 4. [x] Real-git test under `projects/miniforge/test`.
-5. [ ] Results recorded above.
+5. [x] Results recorded above.

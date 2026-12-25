@@ -96,20 +96,17 @@
       (cond-> branch (into ["--branch" (str branch)]))
       (into ["--" clone-url workdir])))
 
-(defn ^{:stratum 0} cloned-base-branch
-  "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
-   branch the clone checked out, read by SYMREF, the result of
-   `git symbolic-ref --quiet --short HEAD` in it. A clone of a remote
-   whose HEAD is detached at a commit no branch points to is detached too
-   and has no base branch: an error naming REPO-URL."
-  [branch symref repo-url]
-  (if-let [base (if branch
-                  (str branch)
-                  (when (result/ok? symref) (not-empty (str/trim (str (get-in symref [:data :stdout]))))))]
-    (result/ok base)
-    (result/err :capsule-default-branch-unresolved
-                (messages/t :oci/default-branch-unresolved {:repo repo-url})
-                {:repo-url repo-url})))
+(defn ^{:stratum 0} repo-name
+  "REPO-URL as text may show it: its host and path, with no scheme,
+   userinfo, query or fragment. `git-remote` strips userinfo from http(s)
+   URLs only; an ssh:// URL can still carry a password, and any URL a
+   token in its query."
+  [repo-url]
+  (let [url     (first (str/split (str repo-url) #"[?#]" 2))
+        no-auth (fn [s] (str/replace-first s #"^[^/]*@" ""))]
+    (if-let [[_ after-scheme] (re-matches #"(?i)[a-z][a-z0-9+.-]*://(.*)" url)]
+      (no-auth after-scheme)
+      (no-auth url))))
 
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
@@ -127,6 +124,23 @@
   (some-> (git-remote env-config) (assoc :clone-url clone-url)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cloned-base-branch
+  "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
+   branch the clone checked out, read by SYMREF, the result of
+   `git symbolic-ref --quiet --short HEAD` in it. A clone of a remote
+   whose HEAD is detached at a commit no branch points to is detached too
+   and has no base branch: an error naming the repository by its
+   `repo-name`, in its text and its data."
+  [branch symref repo-url]
+  (if-let [base (if branch
+                  (str branch)
+                  (when (result/ok? symref) (not-empty (str/trim (str (get-in symref [:data :stdout]))))))]
+    (result/ok base)
+    (let [repo (repo-name repo-url)]
+      (result/err :capsule-default-branch-unresolved
+                  (messages/t :oci/default-branch-unresolved {:repo repo})
+                  {:repo repo}))))
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
@@ -157,7 +171,9 @@
     (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote) until)
     {}))
 
-(defn ^{:stratum 1} bootstrap-workspace!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} bootstrap-workspace!
   "Clone a git repository into the container workspace after creation.
    Runs git clone, at env-config's :branch or, with none, at the remote's
    default (`clone-command`), and configures git identity. The result's
