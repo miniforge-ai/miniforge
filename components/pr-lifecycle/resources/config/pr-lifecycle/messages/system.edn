@@ -33,6 +33,14 @@
   :loop/stopped
   "PR monitor loop stopped"
 
+  ;; monitor-loop — one PR's time budget ran out; the loop goes on
+  :loop/pr-budget-stopped
+  "PR #{pr-number} stopped: {reason}"
+
+  ;; monitor-loop — one PR's cycle threw; the loop goes on
+  :loop/cycle-error
+  "Error in monitor cycle"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"

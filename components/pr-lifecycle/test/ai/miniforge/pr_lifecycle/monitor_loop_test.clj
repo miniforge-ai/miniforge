@@ -18,21 +18,17 @@
 (ns ai.miniforge.pr-lifecycle.monitor-loop-test
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-loop :as sut]
    [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Pure data, constants, simple-unit tests, and stubs whose implementations
-;; call nothing internal to this namespace (computed stratum 0).
-;;
-;; Note: stubs use dag/ok and dag/err (the same constructors as production
-;; code) to build result maps.  dag/* are external namespace calls and do
-;; not add an internal layer, so every stub stays at computed stratum 0.
 (deftest ^{:stratum 0} actionable-comments-test
   (testing "change requests and questions are routed, approvals are not"
     (let [classified {:change-requests [{:comment {:id 1}}]
@@ -40,11 +36,11 @@
                       :approvals [{:comment {:id 3}}]}]
       (is (= [1 2]
              (mapv #(get-in % [:comment :id])
-                   (mlc/actionable-comments classified)))))))
+                   (#'mlc/actionable-comments classified)))))))
 
 (deftest ^{:stratum 0} time-budget-stop-result-test
   (testing "time budget exhaustion yields a stopped cycle result"
-    (let [result (mlc/time-budget-stop-result 42)]
+    (let [result (#'mlc/time-budget-stop-result)]
       (is (= 0 (:processed result)))
       (is (true? (:stopped? result)))
       (is (= :time-budget-exhausted (:stop-reason result))))))
@@ -88,10 +84,6 @@
                   :fixes-pushed       []
                   :questions-answered []}})))
 
-;; Stubs for the poll-open-prs (author) path.
-;; All use dag/ok / dag/err — the same constructors production code uses —
-;; so the shape stays stable across refactors.  dag/* are external calls;
-;; computed stratum stays at 0.
 (defn- ^{:stratum 0} no-prs
   "poll-open-prs stub that always returns an empty PR list."
   [_worktree-path _author]
@@ -102,16 +94,13 @@
   [_worktree-path _pr-number _watermarks _logger]
   (dag/ok {:new-comments [] :watermarks {}}))
 
-;; Stubs for the poll-prs (pr-numbers) path
 (defn- ^{:stratum 0} poll-prs-no-prs
   "poll-prs stub that always returns an empty PR list."
   [_worktree-path _pr-numbers]
   (dag/ok {:prs []}))
 
 (defn- ^{:stratum 0} poll-prs-error-then-empty
-  "Returns a poll-prs stub that fails once then returns empty on subsequent calls.
-   Uses dag/err — the same constructor as production poller code — so the shape
-   stays stable across refactors."
+  "Returns a poll-prs stub that fails once then returns empty on subsequent calls."
   []
   (let [call-count (atom 0)]
     (fn [_worktree-path _pr-numbers]
@@ -132,8 +121,6 @@
             (dag/ok {:prs [fake-pr]}))
         (dag/ok {:prs []})))))
 
-;; Unit tests that call layer-0 helpers, and run-with-stubs orchestration
-;; helpers (themselves calling layer-0 stubs). Computed stratum 1.
 ;; ---------------------------------------------------------------------------
 ;; Manual stop reason (unit-level, no loop needed)
 (deftest ^{:stratum 1} manual-stop-reason-test
@@ -203,7 +190,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Without :pr-numbers config: poll-open-prs is called (smoke test).
-;; Computed stratum 1 (calls make-test-monitor and no-new-comments at s0).
 (deftest ^{:stratum 1} pr-numbers-absent-uses-poll-open-prs-test
   (testing "without :pr-numbers config, poll-open-prs is called and poll-prs is not"
     (let [poll-open-called (atom false)
@@ -223,10 +209,40 @@
       (is (false? @poll-prs-called)
           "poll-prs must NOT be called when :pr-numbers is absent"))))
 
+;; ---------------------------------------------------------------------------
+;; (9) One PR's error does not stop the loop
+(deftest ^{:stratum 1} a-pr-whose-cycle-throws-does-not-stop-the-loop-test
+  (doseq [[thrown throw!] {"an exception" #(throw (ex-info "no reply" {}))
+                           "a thrown map" #(throw+ {:anomaly/category :fault} "no reply")}]
+    (testing (str "given two PRs, the first's cycle ending in " thrown)
+      (let [bus           (events/create-event-bus)
+            [logger logs] (log/collecting-logger)
+            monitor       (make-test-monitor {:event-bus bus :logger logger})
+            polls         (atom 0)
+            failing-pr    (assoc fake-pr :pr/number 98)]
+        (with-redefs [poller/poll-open-prs
+                      (fn [& _] (dag/ok {:prs (if (= 1 (swap! polls inc)) [failing-pr fake-pr] [])}))
+                      poller/poll-pr-for-new-comments
+                      (fn [worktree-path pr-number watermarks logger]
+                        (if (= 98 pr-number)
+                          (throw!)
+                          (no-new-comments worktree-path pr-number watermarks logger)))
+                      poller/save-watermarks! (constantly nil)]
+          (sut/run-monitor-loop monitor "bot"))
+        (let [emitted (:events @bus)
+              of-type (fn [event-type] (filter #(= event-type (:event/type %)) emitted))
+              errors  (filter #(= :loop/cycle-error (:log/event %)) @logs)]
+          (testing "→ the other PR's cycle still runs, and both count as polled"
+            (is (= [99] (keep :pr/id (of-type :pr-monitor/poll-completed))))
+            (is (= [2] (keep :prs-polled (of-type :pr-monitor/cycle-completed)))))
+          (testing "→ the loop polls again and ends as usual"
+            (is (= 2 @polls))
+            (is (= 1 (count (of-type :pr-monitor/loop-stopped)))))
+          (testing "→ the error is logged with its PR"
+            (is (= [{:pr-number 98 :error "no reply"}] (map :data errors)))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
-;; Integration tests that call layer-1 run-with-stubs* helpers.
-;; Computed stratum 2.
 ;; ---------------------------------------------------------------------------
 ;; (1) Loop start emission
 (deftest ^{:stratum 2} loop-started-event-emitted-test

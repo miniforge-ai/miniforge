@@ -16,10 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-loop
-  "PR monitor loop orchestration.
-
-   Cycle machinery (CycleResult, run-cycle, classify/route helpers) lives in
-   monitor-loop-cycle; this namespace contains only the loop driver (3 layers)."
+  "PR monitor loop: which PRs to watch, how often to poll them, and when to
+   stop. One PR's cycle is in monitor-loop-cycle."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
@@ -27,7 +25,8 @@
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
    [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
-   [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
+   [ai.miniforge.pr-lifecycle.pr-poller :as poller]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,9 +44,8 @@
   state/create-monitor)
 
 (def ^{:stratum 0} run-cycle
-  "Run one poll → classify → route cycle for a single PR.
-   Delegates to monitor-loop-cycle/run-cycle; re-exported here for callers
-   (including tests) that import monitor-loop directly."
+  "Run one poll → classify → route cycle for a single PR; see
+   `monitor-loop-cycle/run-cycle`."
   mlc/run-cycle)
 
 (defn- ^{:stratum 0} retry-after-poll-error!
@@ -70,13 +68,23 @@
   (swap! monitor assoc :running? false :stop-reason :no-open-prs)
   false)
 
-(defn- ^{:stratum 0} log-cycle-stop
-  [logger pr cycle-result]
-  (when (and (:stopped? cycle-result) logger)
-    (log/info logger :pr-monitor :loop/pr-budget-stopped
-              {:message (str "PR #" (:pr/number pr)
-                             " stopped: "
-                             (:stop-reason cycle-result))})))
+(defn- ^{:stratum 0} run-pr-cycle!
+  "Run one cycle for PR, and log why its budget stopped it when it did.
+   Anything thrown in the cycle is logged and ends only this cycle: the
+   loop goes on to the other PRs, and polls this one again next time."
+  [monitor logger {:pr/keys [number] :as pr}]
+  (try+
+    (let [{:keys [stopped? stop-reason]} (mlc/run-cycle monitor pr)]
+      (when (and stopped? logger)
+        (log/info logger :pr-monitor :loop/pr-budget-stopped
+                  {:message (msg/system-t :loop/pr-budget-stopped
+                                          {:pr-number number :reason stop-reason})})))
+    (catch Object _
+      (when logger
+        (log/error logger :pr-monitor :loop/cycle-error
+                   {:message (msg/system-t :loop/cycle-error {})
+                    :data {:pr-number number
+                           :error (ex-message (:throwable &throw-context))}})))))
 
 (defn- ^{:stratum 0} finalize-loop-iteration!
   "Advance cycle counter, record timestamp, and emit an iteration-level heartbeat.
@@ -122,17 +130,10 @@
   "Poll PRs once and run a cycle for each. Returns true when the loop
    should poll again.
 
-   Which PRs are watched:
-   - When :pr-numbers is present in the monitor config (a non-nil set), only
-     those specific PR numbers are fetched — closed/merged PRs are dropped
-     automatically by poller/poll-prs.
-   - Otherwise all open PRs authored by `author` are watched via
-     poller/poll-open-prs.
-
-   In both cases: a failed poll goes to retry-after-poll-error!, an empty
-   :prs result stops the loop via stop-when-no-open-prs!, and a non-empty
-   :prs result runs a cycle for each PR then finalize-loop-iteration!
-   and continue-loop!."
+   With `:pr-numbers` (a set) in the monitor config, it watches the PRs
+   with those numbers that are still open. Without it, it watches every
+   open PR AUTHOR wrote. A failed poll is tried again; one that finds no
+   open PR stops the loop."
   [monitor author]
   (let [{:keys [poll-interval-ms logger worktree-path pr-numbers]} (:config @monitor)]
     (when (:running? @monitor)
@@ -153,16 +154,7 @@
           (let [prs       (:prs (:data pr-result))
                 processed (reduce (fn [n pr]
                                     (if (:running? @monitor)
-                                      (do
-                                        ;; Inlined from run-pr-cycle! to stay
-                                        ;; within the 3-layer SL003 budget.
-                                        ;; run-cycle returns anomaly/error values
-                                        ;; on failure; no try/catch here — that
-                                        ;; would be exception-as-control-flow in
-                                        ;; a non-boundary function.
-                                        (when (:running? @monitor)
-                                          (log-cycle-stop logger pr (run-cycle monitor pr)))
-                                        (inc n))
+                                      (do (run-pr-cycle! monitor logger pr) (inc n))
                                       (reduced n)))
                                   0 prs)]
             (finalize-loop-iteration! monitor processed)
@@ -183,9 +175,7 @@
     (swap! monitor assoc :running? true :started-at (java.util.Date.) :stop-reason nil)
     (state/log-loop-start! monitor author)
     (state/emit! monitor (mevents/loop-started nil (:config @monitor)))
-    ;; Inline of run-steps!: repeat step-monitor-loop! with recur until it
-    ;; returns falsy. The named-loop form avoids stack growth (the original
-    ;; recursive step-chain would overflow on long-running monitors).
+    ;; `recur`, so a monitor that polls for days does not grow the stack.
     (loop []
       (when (step-monitor-loop! monitor author)
         (recur)))

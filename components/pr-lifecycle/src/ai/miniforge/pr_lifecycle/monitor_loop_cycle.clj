@@ -16,11 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-loop-cycle
-  "Cycle machinery for the PR monitor loop: per-PR poll → classify → route.
-
-   Extracted from monitor-loop to keep each namespace under the 3-layer
-   stratified-design budget (SL003). monitor-loop imports run-cycle and
-   actionable-comments from here; everything else is private."
+  "One PR's cycle in the PR monitor loop: poll its comments, classify the
+   new ones, and route those that ask for something."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
@@ -65,9 +62,7 @@
              :untrusted 0
              :noise 0}}))
 
-(defn ^{:stratum 0} actionable-comments
-  "Return the comments that should be routed to handlers (change requests
-   and questions). Public so monitor-loop-test can reach it directly."
+(defn- ^{:stratum 0} actionable-comments
   [classified]
   (concat (:change-requests classified)
           (:questions classified)))
@@ -94,11 +89,8 @@
                (mevents/poll-completed pr-number
                                        {:new-comment-count (count new-comments)})))
 
-;; Result constructors — data is valid by construction, no runtime validation.
-(defn ^{:stratum 0} time-budget-stop-result
-  "Build a cycle result map representing a time-budget exhaustion stop.
-   Public so monitor-loop-test can reach it directly."
-  [_pr-number]
+(defn- ^{:stratum 0} time-budget-stop-result
+  []
   {:processed    0
    :results      []
    :new-comments 0
@@ -143,7 +135,7 @@
     (if (budget/time-budget-exhausted? pr-budget)
       (do
         (emit-time-budget-stop! monitor pr-number pr-budget)
-        (time-budget-stop-result pr-number))
+        (time-budget-stop-result))
       (let [poll-result (poller/poll-pr-for-new-comments
                          worktree-path pr-number watermarks logger)]
         (if (dag/err? poll-result)
