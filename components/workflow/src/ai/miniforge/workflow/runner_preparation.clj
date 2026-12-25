@@ -9,6 +9,7 @@
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.workflow.context :as ctx]
+            [ai.miniforge.workflow.default-branch :as default-branch]
             [ai.miniforge.workflow.fsm :as workflow-fsm]
             [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
@@ -46,7 +47,10 @@
    one that also needs an environment is refused
    (`refuse-skipped-environment-conflict!`). A governed capsule acquired
    before the run is warned about for its egress here
-   (`env/warn-pre-acquired-egress!`), since its acquisition did not."
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not.
+   The run starts from the branch OPTS or INPUT names, else from the
+   repository's default (`default-branch/resolve-default`); the opts
+   returned record which as :branch-source."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -58,8 +62,13 @@
           (env/warn-pre-acquired-egress! opts))
         [nil opts])
     (let [repo-url (get opts :repo-url (get input :repo-url))
-          branch   (get opts :branch (get input :branch "main"))
           repo-path (get opts :repo-path (get input :repo-path "."))
+          named    (get opts :branch (get input :branch))
+          ;; No branch named: the repository's default, not "main".
+          resolved (if named
+                     {:branch named :source :named}
+                     (default-branch/resolve-default repo-path (:execution-mode opts)))
+          branch   (:branch resolved)
           acquired (env/acquire-execution-environment!
                     (:workflow/id workflow)
                     {:repo-url        repo-url
@@ -73,7 +82,7 @@
                      :run-id          (:workflow-id opts)})
           _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
-                  (merge opts {:branch branch} acquired)
+                  (merge opts {:branch branch :branch-source (:source resolved)} acquired)
                   opts)])))
 
 (defn ^{:stratum 0} admit-input

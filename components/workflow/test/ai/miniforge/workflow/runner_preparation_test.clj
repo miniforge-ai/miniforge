@@ -5,6 +5,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.llm.interface :as llm]
             [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.default-branch :as default-branch]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
             [clojure.test :refer [deftest is]]))
@@ -50,6 +51,19 @@
             (is (thrown? Exception (invoke))))
           (is (= (if (and acquired (not accepted?)) [[:fixture :fixture]] []) @released)))))))
 
+(defn- ^{:stratum 0} acquired-from
+  "The branch preparation acquires from for INPUT and OPTS, the opts'
+   :branch and :branch-source after it, and the repositories whose default
+   was asked for, with that default stubbed as DEFAULT."
+  [input opts default]
+  (let [asked (atom []) seen (atom nil)]
+    (with-redefs [default-branch/resolve-default (fn [repo mode] (swap! asked conj [repo mode]) default)
+                  environment/acquire-execution-environment!
+                  (fn [_ config] (reset! seen config) {:executor :fixture :environment-id "env"})]
+      (let [[_ opts'] (preparation/acquire-environment {:workflow/id :test} input opts)]
+        {:acquired-from (:branch @seen) :opts (select-keys opts' [:branch :branch-source])
+         :asked @asked}))))
+
 (defn- ^{:stratum 0} counting-client
   "A claude client whose exec functions count their calls in `calls` and
    start nothing."
@@ -78,6 +92,25 @@
     (constantly nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-named-branch-is-the-run-s-base-test
+  (is (= {:acquired-from "release" :opts {:branch "release" :branch-source :named} :asked []}
+         (acquired-from {} {:branch "release"} {:branch "develop" :source :origin-head})))
+  (is (= {:acquired-from "release" :opts {:branch "release" :branch-source :named} :asked []}
+         (acquired-from {:branch "release"} {} {:branch "develop" :source :origin-head}))
+      "the input's branch, when the opts name none"))
+
+(deftest ^{:stratum 1} with-no-branch-named-the-run-starts-from-the-repository-s-default-test
+  (is (= {:acquired-from "develop" :opts {:branch "develop" :branch-source :origin-head}
+          :asked [["/repo" :local]]}
+         (acquired-from {} {:repo-path "/repo" :execution-mode :local}
+                        {:branch "develop" :source :origin-head})))
+  (is (= [["." :governed]] (:asked (acquired-from {} {:execution-mode :governed}
+                                                  {:branch "trunk" :source :current-branch})))
+      "the repository is the working directory when none is given, asked for the run's mode")
+  (is (= {:acquired-from nil :opts {:branch nil :branch-source nil} :asked [["/repo" nil]]}
+         (acquired-from {} {:repo-path "/repo"} nil))
+      "no default: no branch is passed, and the executor's own default applies"))
 
 (deftest ^{:stratum 1} a-governed-run-context-carries-a-governed-client
   (let [calls (atom 0)
