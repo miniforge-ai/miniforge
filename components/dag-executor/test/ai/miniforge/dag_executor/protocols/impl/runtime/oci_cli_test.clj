@@ -25,6 +25,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
@@ -122,7 +123,7 @@
 
 (deftest ^{:stratum 0} descriptor-validation-result-returns-anomaly-test
   (testing "constructed descriptor schema drift returns a canonical anomaly"
-    (let [result (@#'descriptor/validate-descriptor-result
+    (let [result (descriptor-schema/validate-descriptor-result
                   {:runtime/kind :docker})]
       (is (anomaly/anomaly? result))
       (is (= :invalid-input (:anomaly/type result)))
