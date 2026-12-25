@@ -8,19 +8,19 @@
 
 ## Overview
 
-PR 4i of 27 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has `release/run-bounded`
-kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's base is PR 4f's branch,
-so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and an interface export, and
-the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and `policy-eval.git-dir`) now run under
-a deadline through it (`bounded-git/run`): 60 seconds as shipped in `config/pr-lifecycle/bounded-git.edn`. The push's
-config listing and `get-url` calls already have PR 4f's 30-second deadline, and the gates' git gets one in PR 4h
-(Known Limits 3). The agent session that writes the fix runs its own `git status` and `git diff`
-(`agent/file_artifacts`, through `clojure.java.shell`); those are outside this PR. A FIFO in place of the repository's
-config, a file it includes, the index or an object file then ends the step that reads it, instead of holding the fix
-loop with no end. An interrupt fails the step with the thread's flag left set, so the fix path's next git call starts
-no git. When the interrupt stops the apply step, the loop tries to take the fix back; a path whose check fails is left
-as the fix wrote it. Once the commit step has started, nothing is taken back (Known Limits 7). The next PR, 4h
-(`fix/pr-fix-bounded-gates`), bounds the gates' git and pr-lifecycle's gh calls.
+PR 4i of 27 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303, merged), which has
+`release/run-bounded` kill its child on an interrupt and return the interrupt as data; this PR's base is main.
+`run-bounded` gets `:env`, `:in` and `:out` options and an interface export, and the fix loop's own local git calls
+(in `fix-head`, `fix-objects`, `fix-stage` and `policy-eval.git-dir`) now run under a deadline through it
+(`bounded-git/run`): 60 seconds as shipped in `config/pr-lifecycle/bounded-git.edn`. The push's config listing and
+`get-url` calls already have PR 4f's 30-second deadline, and the gates' git gets one in PR 4h (Known Limits 3). The
+agent session that writes the fix runs its own `git status` and `git diff` (`agent/file_artifacts`, through
+`clojure.java.shell`); those are outside this PR. A FIFO in place of the repository's config, a file it includes, the
+index or an object file then ends the step that reads it, instead of holding the fix loop with no end. An interrupt
+fails the step with the thread's flag left set, so the fix path's next git call starts no git. When the interrupt
+stops the apply step, the loop tries to take the fix back; a path whose check fails is left as the fix wrote it. Once
+the commit step has started, nothing is taken back (Known Limits 7). The next PR, 4h (`fix/pr-fix-bounded-gates`),
+bounds the gates' git and pr-lifecycle's gh calls.
 
 ## Motivation
 
@@ -187,8 +187,8 @@ credentials or the remote.
 ## Related Issues/PRs
 
 Part of a stack of 27 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-The code comes from PR #2263's last head, with review fixes added. This is PR 4i, stacked on PR 4f (#3303); PR 4h,
-stacked on this one, bounds the gates' git and the gh calls.
+The code comes from PR #2263's last head, with review fixes added. This is PR 4i, stacked on PR 4f (#3303, merged); PR
+4h, stacked on this one, bounds the gates' git and the gh calls.
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -214,9 +214,9 @@ stacked on this one, bounds the gates' git and the gh calls.
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
     base (#3300, merged).
 14. PR 4f0, `fix/event-sink-interrupted-write`: an event published on an interrupted thread keeps its file
-    (#3349).
+    (#3349, merged).
 15. PR 4f, `fix/pr-fix-bounded-git`: run-bounded kills its child on an interrupt and returns the interrupt as data
-    (#3303).
+    (#3303, merged).
 16. PR 4i, `fix/pr-fix-git-deadline`: the fix path's local git calls run with a deadline (this PR).
 17. PR 4h, `fix/pr-fix-bounded-gates`: the gates' git and pr-lifecycle's gh calls run with a deadline.
 18. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
