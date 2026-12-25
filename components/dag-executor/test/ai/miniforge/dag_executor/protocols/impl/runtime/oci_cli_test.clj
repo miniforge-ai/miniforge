@@ -54,6 +54,15 @@
    (if (string? cmd) cmd (clojure.string/join " " cmd))
    s))
 
+(defn- ^{:stratum 0} await-true
+  "Whether PRED became true within two seconds."
+  [pred]
+  (let [deadline (+ (System/nanoTime) 2000000000)]
+    (loop []
+      (cond (pred) true
+            (< (System/nanoTime) deadline) (do (Thread/sleep 1) (recur))
+            :else false))))
+
 ;; Default descriptor used by tests that exercise CLI argument shaping
 ;; rather than runtime selection. `make-descriptor` defaults to :docker.
 (defn- ^{:stratum 0} docker-descriptor
@@ -850,6 +859,24 @@
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
+  (testing "given an interrupt while this thread waits for (f) → (f) finishes
+            without seeing it, its value is returned, and the interrupt is
+            set again after"
+    (let [^Thread waiter (Thread/currentThread)
+          run  (oci-acq/without-interrupt
+                (fn []
+                  (let [waiting? (await-true #(= "WAITING" (str (.getState waiter))))]
+                    (.interrupt waiter)
+                    ;; The wait clears the flag as it ends with the interrupt.
+                    {:waiting? waiting?
+                     :taken?   (await-true #(not (.isInterrupted waiter)))
+                     :seen?    (.isInterrupted (Thread/currentThread))})))
+          ;; Read before `is`, which clears a pending interrupt.
+          flag (Thread/interrupted)]
+      (is (= {:waiting? true :taken? true :seen? false} run))
+      (is (true? flag)))))
 
 (defn- ^{:stratum 1} cancel-once-started
   "A `future-cancel` that cancels only once STARTED is delivered. The
