@@ -266,6 +266,40 @@
       (is (true? (:execution/completed-with-warnings? result)))
       (is (some #(= :dag-combined-output-unavailable (:type %)) (:execution/errors result))))))
 
+(deftest ^{:stratum 2} one-task-same-tree-sets-one-task-mark-test
+  (testing "one leaf, HEAD is the merge base — the task was verified against the same tree"
+    (task-branch! "task-one" "main" {"src/one.txt" "one\n"})
+    ;; HEAD stays on main at the commit task-one branched from, so
+    ;; merge-base(HEAD, task-one) == HEAD.
+    (let [output (combined/combine! (run-context {:a "task-one"}) {:a {:task/id :a}} #{:a})
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= [:a] (:combined/leaves output)))
+      (is (true? (:combined/one-task? landed)))
+      (is (= ["src/one.txt"] (:combined/files landed))))))
+
+(deftest ^{:stratum 2} two-leaves-do-not-set-one-task-mark-test
+  (testing "two leaves — the combined result spans more than one task"
+    (task-branch! "task-p" "main" {"src/p.txt" "p\n"})
+    (task-branch! "task-q" "main" {"src/q.txt" "q\n"})
+    (let [output (combined/combine! (run-context {:p "task-p" :q "task-q"})
+                                    {:p {:task/id :p} :q {:task/id :q}} #{:p :q})
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= 2 (count (:combined/leaves output))))
+      (is (not (contains? landed :combined/one-task?))))))
+
+(deftest ^{:stratum 2} one-task-head-advanced-does-not-set-one-task-mark-test
+  (testing "one leaf but HEAD has commits the task's branch lacks — not the same tree"
+    (task-branch! "task-old" "main" {"src/old.txt" "old\n"})
+    ;; Advance main past the point where task-old branched. Now
+    ;; merge-base(HEAD, task-old) is the old HEAD, not the new HEAD.
+    (commit-file! *repo* "src/newer.txt" "newer\n" "advance main")
+    (let [output (combined/combine! (run-context {:a "task-old"}) {:a {:task/id :a}} #{:a})
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (not (contains? landed :combined/one-task?))))))
+
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support
   repo-fixture)

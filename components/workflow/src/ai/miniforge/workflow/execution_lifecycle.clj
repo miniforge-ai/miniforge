@@ -92,14 +92,29 @@
   (get-in ctx [:phase]))
 
 (defn- ^{:stratum 0} skipped-after-dag?
-  "True when INTERCEPTOR's pipeline entry says each DAG task already did its
-   phase's work (`:skip-after-dag? true`) and CTX's run executed a DAG whose
-   tasks opened their own pull requests: the run does not do that work again
-   for the tasks combined. When the tasks opened none, the run does the work
-   itself, as it does for any change its own implement phase makes."
+  "True when INTERCEPTOR's pipeline entry and CTX's context indicate the
+   DAG tasks already did this phase's work. The pipeline config controls
+   which conditions apply:
+
+   - `:skip-after-dag? true`:      skip when the run has
+     `:execution/dag-pr-infos` (the tasks opened pull requests covering
+     review and release). The run does not do that work again for the
+     combined result.
+   - `:skip-after-dag? :one-task`: skip when BOTH `:execution/dag-pr-infos`
+     is present AND `:execution/dag-one-task?` is true on CTX (single task
+     that landed on the same tree as the checkout's HEAD before the DAG
+     ran — the task already verified the same tree).
+   - Any other truthy value: do not skip (reserved for future dispatch tags).
+
+   When the tasks opened no pull requests the run always does the phase
+   itself, whatever value the entry carries."
   [interceptor ctx]
-  (and (true? (get-in interceptor [:config :skip-after-dag?]))
-       (boolean (seq (:execution/dag-pr-infos ctx)))))
+  (let [config-val (get-in interceptor [:config :skip-after-dag?])
+        has-prs?   (boolean (seq (:execution/dag-pr-infos ctx)))]
+    (cond
+      (true? config-val)       has-prs?
+      (= :one-task config-val) (and has-prs? (true? (:execution/dag-one-task? ctx)))
+      :else                    false)))
 
 (defn- ^{:stratum 0} skip-after-dag
   "CTX holding PHASE-NAME's result as a skip: its enter, gates and leave do

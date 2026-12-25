@@ -244,7 +244,13 @@
    the pipeline's next phase, a synthesized :implement result is recorded
    and that phase is skipped (plan → verify → review → release). Any other
    next phase runs as usual, and no :implement result is recorded for a
-   pipeline that has no such phase there."
+   pipeline that has no such phase there.
+
+   When the landed result carries `:combined/one-task? true` (the combined
+   output had exactly one leaf and the merge base equalled the checkout's
+   HEAD before the DAG ran), assocs `:execution/dag-one-task? true` on the
+   context so pipeline entries with `:skip-after-dag? :one-task` can skip
+   their work (the task already verified the same tree)."
   [ctx dag-result pipeline transition-to-completed-fn transition-to-failed-fn]
   (let [artifacts    (:artifacts dag-result)
         task-count   (count artifacts)
@@ -280,6 +286,8 @@
             ctx-ready (cond-> ctx-with-dag
                         (= :unavailable (:combined/status landed))
                         (record-combined-unavailable landed)
+                        (:combined/one-task? landed)
+                        (assoc :execution/dag-one-task? true)
                         implement-next?
                         (assoc-in [:execution/phase-results :implement]
                                   synthesized-implement-result))

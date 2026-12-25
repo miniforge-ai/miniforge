@@ -23,7 +23,15 @@
    dependencies' work) into one commit, with the merge a task with several
    dependencies gets (`dag-merge`). `land!` applies that commit's changes
    to the run's checkout, all or nothing, so the phases after the DAG check
-   what the tasks built together."
+   what the tasks built together.
+
+   `land!` also detects the one-task same-tree case: when the combined
+   output has exactly one leaf and the merge base of the checkout's HEAD and
+   the combined commit equals HEAD (the task branched from, and was verified
+   against, the same tree as the checkout), it assocs
+   `:combined/one-task? true` into the result alongside `:combined/files`.
+   Phases that want to skip their work in this case can rely on that key
+   (see `execution-lifecycle/skipped-after-dag?`)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -93,6 +101,17 @@
                      (messages/t :dag/combined-submodule-change {:paths (str/join ", " paths)})
                      {:combined/submodules (vec paths)})))
 
+(defn ^{:stratum 0} one-task-same-tree?
+  "True when COMBINED has exactly one leaf, FROM is the merge base of the
+   checkout's HEAD and the combined commit, and HEAD equals FROM: the task
+   branched from, and was verified against, the same tree as the checkout.
+   HEAD-SHA is nil when `git rev-parse HEAD` failed — in that case the
+   predicate returns false so the caller omits the mark and proceeds."
+  [combined from head-sha]
+  (and (some? head-sha)
+       (= from head-sha)
+       (= 1 (count (:combined/leaves combined)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} combine!
@@ -133,13 +152,22 @@
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
-   left as it was. Returns `{:combined/files paths}` or an anomaly."
+   left as it was. Returns `{:combined/files paths}` or an anomaly.
+
+   Also detects the one-task same-tree case: when COMBINED has exactly one
+   leaf and the checkout's HEAD equals the merge base (`from`), assocs
+   `:combined/one-task? true` into the result alongside `:combined/files`.
+   When `git rev-parse HEAD` fails (non-zero exit), the key is omitted and
+   landing proceeds normally."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
       (let [from    (str/trim (:out base))
+            head-r  (merge-git/run-git worktree "rev-parse" "HEAD")
+            head    (when (zero? (:exit head-r)) (str/trim (:out head-r)))
+            one-t?  (one-task-same-tree? combined from head)
             raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
                            (conj config-proof-diff-args from sha))
             entries (raw-entries (:out raw))
@@ -150,7 +178,8 @@
         (cond
           (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
           (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
-          (empty? entries)            {:combined/files []}
+          (empty? entries)            (cond-> {:combined/files []}
+                                        one-t? (assoc :combined/one-task? true))
           blocked                     blocked
           :else
           (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
@@ -158,7 +187,8 @@
               (git-failure :conflict :dag/combined-does-not-apply {} check)
               (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
                 (if (zero? (:exit applied))
-                  {:combined/files (mapv :path entries)}
+                  (cond-> {:combined/files (mapv :path entries)}
+                    one-t? (assoc :combined/one-task? true))
                   (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
