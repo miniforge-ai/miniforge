@@ -20,23 +20,21 @@
    commit the change is measured from, the paths changed against it, a
    path's content at that commit and in the worktree, the files that
    mention a string, and the first line of a file that references a token.
-   `git` is nil when the command fails or git is missing."
+   `git` is nil when the command fails, git is missing, or it does not
+   finish (it runs under `git-change/run`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
-            [clojure.java.shell :as shell]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} git
-  "Stdout of a git command in `dir`, untrimmed, or nil on any failure."
+  "Stdout of a git command in `dir`, untrimmed, or nil on any failure. It
+   runs in this process's directory under `git-change/run`'s deadline and
+   interrupt handling, so a git that cannot finish, or a missing git,
+   degrades to the gate's fail-open warning."
   [dir & args]
-  ;; Plain try, class-only catch at an absolute boundary (std 211 ex. a):
-  ;; a missing git binary must degrade to the gate's fail-open warning.
-  (try
-    (let [{:keys [exit out]} (apply shell/sh "git" "-C" (str dir) args)]
-      (when (zero? exit) (str out)))
-    (catch Exception _ nil)))
+  (git-change/run {} (into ["git" "-C" (str dir)] args)))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]

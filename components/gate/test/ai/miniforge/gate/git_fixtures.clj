@@ -106,16 +106,18 @@
    when `interrupted?`; flag is whether the flag was set when f returned.
    The flag is cleared afterwards, also when f throws, so the pooled
    thread does not keep it. [::hung false] when f has not returned within
-   `thread-deadline-ms`."
+   `thread-deadline-ms`; the call is then cancelled, which interrupts it."
   [interrupted? f]
-  (deref (future
-           (when interrupted? (.interrupt (Thread/currentThread)))
-           (try
-             (let [result (f)]
-               [result (Thread/interrupted)])
-             (finally (Thread/interrupted))))
-         thread-deadline-ms
-         [::hung false]))
+  (let [call (future
+               (when interrupted? (.interrupt (Thread/currentThread)))
+               (try
+                 (let [result (f)]
+                   [result (Thread/interrupted)])
+                 (finally (Thread/interrupted))))
+        out  (deref call thread-deadline-ms ::hung)]
+    (if (= ::hung out)
+      (do (future-cancel call) [::hung false])
+      out)))
 
 (defn ^{:stratum 1} without-blocking
   "F's result, or ::blocked when it has not returned within
