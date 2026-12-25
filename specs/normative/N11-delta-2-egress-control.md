@@ -808,14 +808,16 @@ runner's capture limit. The reason holds none of the runtime's stderr. When the 
 before the gateway does, the gateway stops waiting on the upstream, closes the upstream response, and records
 `client-closed`, one line for the request as always.
 
-On the runtime's stop signal (SIGTERM) the gateway stops accepting connections and waits up to `:drain-ms` for
-each request in flight to write its line. When none remains, it writes a last line,
+On the runtime's stop signal (SIGTERM) the gateway stops its server, which accepts no more connections and
+closes those of requests in flight. Each such request's relay then ends and writes its line, with reason
+`client-closed`. The gateway waits up to `:drain-ms` for every request in flight to write its line. When none
+remains, it writes a last line,
 `{:model-gateway/drained true :model-gateway/requests N}`, where N counts the requests that ended, each of which
-it gave a line, a line whose write failed included, and exits. The lines are whole only when that line ends the
-output and exactly N request lines precede it. Without it,
-release records the marker with reason `:not-drained`; with a count that differs from the request lines read,
-with `:count-mismatch`. A gateway the runtime kills at the end of the grace writes no last line, so its
-evidence is marked missing, never cut short.
+it gave a line, a line whose write failed included, and exits. When `:drain-ms` passes with a request still in
+flight, it exits without that line. The lines are whole only when that line ends the output and exactly N request
+lines precede it. Without it, release records the marker with reason `:not-drained`; with a count that differs
+from the request lines read, with `:count-mismatch`. A gateway the runtime kills at the end of the grace writes no
+last line either, so its evidence is marked missing, never cut short.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1626,9 +1628,11 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     terminators, give one outcome per event: the first reaches the client whole and the second ends the stream
     with `:stream-interrupted`.
 49. A request in flight when release begins, held by a stub upstream until after the capsule is removed, has
-    its line in the evidence, followed by the drained line whose count includes it. A gateway killed before it
-    drains gives `:not-drained`, and a drained line whose count differs from the request lines gives
-    `:count-mismatch`. Each still removes the sidecar and its networks.
+    its line in the evidence, followed by the drained line whose count includes it. So does a request the stub
+    holds past `:drain-ms`, with reason `client-closed`, while the capsule is still connected. A gateway killed
+    before it drains gives `:not-drained`. A drained line whose count is above the request lines read, and one
+    whose count is below them, each give `:count-mismatch`. Each still removes the sidecar and its networks. In
+    the gateway's own tests, a request whose line is not written within `:drain-ms` leaves no drained line.
 50. In a release traced through the runtime CLI, the capsule's removal precedes the sidecar's `stop`, and the
     sidecar's `stop` precedes its `logs` and its removal.
 

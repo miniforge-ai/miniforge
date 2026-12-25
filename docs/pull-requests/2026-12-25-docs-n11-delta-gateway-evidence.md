@@ -73,11 +73,17 @@ Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, 
    2. §5.8.9: the capsule is removed before the sidecar is stopped; the stop's grace is longer than `:drain-ms`,
       and its command timeout is derived from that grace; the stopped sidecar's stdout is read, then it is
       removed.
-   3. §5.8.10: the gateway's drain on SIGTERM, the last line and its count, and the reasons `:not-drained` and
-      `:count-mismatch`.
-   4. Conformance: N11D2.EG.50.
-   5. Test Obligations 49 (a request in flight at release keeps its line; a killed gateway and a wrong count
-      give the marker) and 50 (the order: capsule removal, sidecar `stop`, `logs`, sidecar removal).
+   3. §5.8.10: the gateway's drain on SIGTERM, in which stopping its server closes the connections of requests
+      in flight so their relays end and write their lines; the last line and its count, which counts a line whose
+      write failed; the exit without that line when `:drain-ms` passes with a request in flight; and the reasons
+      `:not-drained` and `:count-mismatch`.
+   4. §5.8.4 item 4: the gateway's config file carries `:drain-ms`, which the executor takes from the
+      declaration. The gateway has no value of its own and does not start without a positive one.
+   5. Conformance: N11D2.EG.50.
+   6. Test Obligations 49 (a request in flight at release keeps its line, and so does one held past `:drain-ms`;
+      a killed gateway and a count above or below the lines read give the marker; a line not written within
+      `:drain-ms` leaves no drained line) and 50 (the order: capsule removal, sidecar `stop`, `logs`, sidecar
+      removal).
 
 ## Testing Plan
 
