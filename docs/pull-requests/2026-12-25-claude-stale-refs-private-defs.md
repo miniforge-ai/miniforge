@@ -19,13 +19,15 @@ name. The gate still counted a private def's name as produced, and when a
 change removed it, any importer that held the same name for its own reasons
 was listed as a stale reference.
 
-`produced/tokens` now leaves out the names a content defs privately: a
-`defn-`'s name, and the name a `def`, `defn`, `defmacro` or `defmulti`
-gives `:private` metadata, written `^:private` or in a metadata map.
-A new layer-0 function, `private-name`, reads that from one form, and
-`tokens` collects it over every form the content holds, reader
-conditionals included. Public def names and keywords are produced as
-before.
+`produced/tokens` now leaves out the names a content defs only privately.
+A def is private when it is a `defn-`, when its name carries `:private`
+metadata (`^:private` or a metadata map), or when a `defn`, `defmacro` or
+`defmulti` attr map holds `:private true`. Two new functions do the
+reading. `def-visibility` (layer 0) gives one form's name and whether it is
+private. `private-names` (layer 1) collects the private names over every
+form the content holds, reader conditionals included, except a name the
+content also defs publicly, which stays produced. `tokens` moves to
+layer 2. Public def names and keywords are produced as before.
 
 ## Motivation
 
@@ -42,10 +44,10 @@ lint denial, so this denial did not cost a round on its own.
 
 | File | Change |
 |------|--------|
-| `gate/stale_references/produced.clj` | New `private-name`: the name a form defs privately, as a string, or nil. `tokens` drops those names from its def-name candidates. Docstring and rich comment updated. |
+| `gate/stale_references/produced.clj` | New `def-visibility`: a def form's name, as a string, and whether it is private, or nil for any other form. New `private-names`: the names forms def only privately. `tokens` drops those names from its def-name candidates. Docstrings and rich comment updated. |
 | `gate/stale_references/check.clj` | Namespace docstring says the gate denies a removed public name. |
-| `gate/stale_references_produced_test.clj` | `private-def-names-are-not-produced`: `defn-`, `^:private` after other metadata, a map holding `:private true`, `defn ^:private` and a `defn-` inside a reader conditional are not produced; a public `defn` beside them is. |
-| `gate/stale_references_test.clj` | `check-removed-retry-cap` builds the run's shape: `family-importer`, in another component, defs its own var of the removed name. `check-passes-a-removed-private-def`: a private def's removal passes, written either way; the same removal of a public def is denied and lists the importer. |
+| `gate/stale_references_produced_test.clj` | `private-def-names-are-not-produced`: these are not produced: `defn-`, `^:private` after other metadata, a metadata map holding `:private true`, `defn ^:private`, an attr map holding `:private true` (after a docstring or not) and a `defn-` inside a reader conditional. These are produced: a public `defn` beside them, a name another branch defs publicly, a public def beside a quoted private def form, and a `def` whose value is a map holding `:private`. In `read-keywords-are-not-produced`, the attr-map example becomes `{:no-doc true}`, since `{:private true}` now makes the fn private. |
+| `gate/stale_references_test.clj` | `check-removed-retry-cap` takes the removed def form and builds the run's shape: `family-importer`, in another component, defs its own var of the removed name. `check-passes-a-removed-private-def`: removing a def made private by name metadata or by an attr map passes. The same removal of a public def is denied and lists the importer. |
 
 Edge cases:
 
@@ -56,9 +58,14 @@ Edge cases:
   Loading that file then fails at compile time, as it does for any var that
   does not exist. Tests, which use var quotes most, were already outside the
   gate's consumer search.
-- The private names are collected per file, so a name one reader
-  conditional branch defs privately is left out even where another branch
-  defs it publicly (`#?(:clj (defn- f []) :cljs (defn f []))`).
+- A name the content defs privately in one place and publicly in another
+  stays produced: in two reader-conditional branches
+  (`#?(:clj (defn- f []) :cljs (defn f []))`), or a public def beside a
+  quoted private def form (`'(defn- f [])`).
+- A private def form that appears only in quoted data is not produced
+  either. The file has no var of that name, so no other file can read one.
+- A plain `def` takes no attr map. In `(def cap {:private true})` the map
+  is the value, so `cap` stays public.
 - `defonce` is not among the def forms `stale/def-name-pattern` reads, so
   its name was never a candidate.
 - `stale/def-name-pattern` misreads a metadata map whose first value is a
@@ -71,14 +78,18 @@ Edge cases:
 ## Testing Plan
 
 - The two new tests cover the cases in the table. On main's `produced.clj`,
-  all four assertions of `private-def-names-are-not-produced` fail, and so
-  do both private-def assertions of `check-passes-a-removed-private-def`;
-  its public-def assertion passes there, as it should.
+  every private-def assertion fails: six in
+  `private-def-names-are-not-produced` and three in
+  `check-passes-a-removed-private-def`. Every public-def assertion passes
+  there, as it should.
+- On the first revision of this PR's `produced.clj`, the assertions for
+  attr maps, for a name another branch defs publicly, and for a quoted
+  private def form fail. They pass with this revision.
 - The removal from the dogfood run, checked against its commits: the round
   removed only the `^:private` var; the public `default-max-total-ms` in
   `stream_exec.clj` stayed. With this change, the gate would not have listed
   the agent component's file.
-- All 31 gate test namespaces: 378 tests, 1611 assertions, 0 failures.
+- All 31 gate test namespaces: 378 tests, 1617 assertions, 0 failures.
 
 ## Deployment Plan
 

@@ -361,10 +361,10 @@
 
 (defn ^{:stratum 1} check-removed-retry-cap
   "Run the gate on a change that removes the monitor's `retry-cap`, def'd
-   with DEF-HEAD, while `family-importer` defs a `retry-cap` of its own."
-  [def-head]
+   by DEF-FORM, while `family-importer` defs a `retry-cap` of its own."
+  [def-form]
   (let [producer "components/llm/src/ai/m/llm/monitor.clj"
-        before (str "(ns ai.m.llm.monitor)\n(" def-head " retry-cap 3)\n(defn create [] retry-cap)")
+        before (str "(ns ai.m.llm.monitor)\n" def-form "\n(defn create [] retry-cap)")
         after "(ns ai.m.llm.monitor)\n(defn create [] 3)"
         importer (str "(ns ai.m.agent.meta (:require [ai.m.llm.monitor :as m]))\n"
                       "(def retry-cap 3)\n(defn start [] (m/create))")
@@ -421,7 +421,8 @@
   (testing "given a removed private def and an importer of its family that
             defs its own var of that name → nothing is listed, where the
             same change to a public def is denied"
-    (is (= {:passed? true} (check-removed-retry-cap "def ^:private")))
-    (is (= {:passed? true} (check-removed-retry-cap "def ^{:stratum 0 :private true}")))
+    (is (= {:passed? true} (check-removed-retry-cap "(def ^:private retry-cap 3)")))
+    (is (= {:passed? true} (check-removed-retry-cap "(def ^{:stratum 0 :private true} retry-cap 3)")))
+    (is (= {:passed? true} (check-removed-retry-cap "(defn retry-cap {:private true} [] 3)")))
     (is (= [["retry-cap" [family-importer]]]
-           (mapv (juxt :token :files) (:errors (check-removed-retry-cap "def")))))))
+           (mapv (juxt :token :files) (:errors (check-removed-retry-cap "(def retry-cap 3)")))))))

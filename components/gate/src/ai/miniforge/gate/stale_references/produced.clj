@@ -44,19 +44,31 @@
         destructured (mapcat positions/entry-keys (mapcat seq (filter map? nodes)))]
     (filter keyword? (concat nodes destructured))))
 
-(defn ^{:stratum 0} private-name
-  "The name FORM defs privately, as a string: a `defn-`'s, or the name a
-   `def`, `defn`, `defmacro` or `defmulti` gives `:private` metadata
-   (`^:private`). Nil for any other form."
+(defn ^{:stratum 0} def-visibility
+  "The name a def FORM gives, as a string, and whether the var is private,
+   as [name private?]. Private: a `defn-`, `:private` metadata on the name
+   (`^:private`, `^{:private true}`), or a `defn`, `defmacro` or `defmulti`
+   attr map holding `:private true`, after an optional docstring. Nil for a
+   form that is no `def`, `defn`, `defn-`, `defmacro` or `defmulti`, or
+   whose name is no symbol."
   [form]
-  (when (and (seq? form) (symbol? (second form)))
-    (let [[head def-name] form]
-      (when (or (= 'defn- head)
-                (and (contains? '#{def defn defmacro defmulti} head)
-                     (:private (meta def-name))))
-        (str def-name)))))
+  (when (and (seq? form) (contains? '#{def defn defn- defmacro defmulti} (first form)) (symbol? (second form)))
+    (let [[head def-name & more] form
+          attrs    (when-not (= 'def head) (if (string? (first more)) (second more) (first more)))
+          private? (or (= 'defn- head) (:private (meta def-name)) (and (map? attrs) (:private attrs)))]
+      [(str def-name) (boolean private?)])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} private-names
+  "The names FORMS def only privately (`def-visibility`), at any depth and
+   in any reader-conditional branch. A name def'd publicly anywhere in
+   FORMS, such as in another platform's branch or in quoted data, is left
+   out: some reader may still refer to it."
+  [forms]
+  (let [defs   (keep def-visibility (tree-seq platform/nested? platform/elements forms))
+        public (into #{} (comp (remove second) (map first)) defs)]
+    (into #{} (comp (filter second) (map first) (remove public)) defs)))
 
 (defn ^{:stratum 1} names
   "The keywords CONTENT names (`named-keywords`), as written and as each
@@ -67,10 +79,12 @@
   (let [forms (platform/read-forms content)]
     (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
 
-(defn ^{:stratum 1} tokens
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
-   keywords and def'd names found in it) but those it defs privately
-   (`private-name`), which no other file can refer to, and each keyword
+   keywords and def'd names found in it) but those it defs only privately
+   (`private-names`), which no other file can refer to, and each keyword
    `form-keywords` finds in CONTENT as some platform reads it
    (`platform/platform-forms`), named in its text or not
    (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
@@ -80,7 +94,7 @@
   (if-let [forms (platform/read-forms content)]
     (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms forms)))
           produced (remove #(str/starts-with? % "::") keywords)
-          private  (into #{} (keep private-name) (tree-seq platform/nested? platform/elements forms))]
+          private  (private-names forms)]
       (into (set produced) (remove #(or (str/starts-with? % ":") (contains? private %))) candidates))
     candidates))
 
@@ -105,6 +119,10 @@
   ;; A private def's name is no other file's to refer to
   (tokens "(defn- helper [] 1)\n(defn run [] (helper))" #{"helper" "run"})
   ;; => #{"run"}
+
+  ;; ... unless another platform's branch defs it publicly
+  (tokens "#?(:clj (defn- helper [] 1) :cljs (defn helper [] 1))" #{"helper"})
+  ;; => #{"helper"}
 
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})

@@ -164,8 +164,15 @@
     (is (= #{"run-all"} (produced-in "(defn- helper [] 1)\n(defn run-all [] (helper))")))
     (is (= #{"run-all"} (produced-in "(def ^{:stratum 0} ^:private cap 3)\n(defn run-all [] cap)")))
     (is (= #{"run-all"} (produced-in "(def ^{:stratum 0 :private true} cap 3)\n(defn ^:private load! [] cap)\n(defn run-all [] (load!))"))))
+  (testing "given a fn made private by its attr map, after a docstring or not → it is not produced"
+    (is (= #{"run-all"} (produced-in "(defn helper {:private true} [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defmacro helper \"Doc.\" {:private true} [] 1)\n(defn run-all [] (helper))"))))
   (testing "given a private def inside a reader conditional → it is not produced"
-    (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)")))))
+    (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)"))))
+  (testing "given a name also def'd publicly, in another branch or beside quoted data, or a def whose value is a map → it is produced"
+    (is (= #{"helper"} (produced-in "#?(:clj (defn- helper [] 1) :cljs (defn helper [] 1))")))
+    (is (= #{"helper" "example"} (produced-in "(defn helper [] 1)\n(def example '(defn- helper [] 2))")))
+    (is (= #{"cap" ":private"} (produced-in "(def cap {:private true})")))))
 
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
@@ -193,7 +200,7 @@
     (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))")))
     (is (= #{} (produced-in "(defn f [k] (contains? #my/statuses (:alpha :beta) k))"))))
   (testing "given a fn's attr map and condition map → their keys are not produced"
-    (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
+    (is (= #{"check"} (produced-in "(defn check {:no-doc true} [x] x)")))
     (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
 
 (deftest ^{:stratum 1} rich-comment-produces-nothing
