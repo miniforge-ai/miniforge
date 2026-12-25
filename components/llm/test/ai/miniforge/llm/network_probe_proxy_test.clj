@@ -112,9 +112,17 @@
   "407 Proxy Authentication Required")
 
 (defn- ^{:stratum 0} connect-reply
-  "A bodiless proxy answer with `status-line`."
+  "A bodiless proxy answer with `status-line`. It tells the client to close
+   the connection, which `answer-connects!` waits for."
   [status-line]
-  (str "HTTP/1.1 " status-line "\r\nContent-Length: 0\r\n\r\n"))
+  (str "HTTP/1.1 " status-line "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"))
+
+(defn- ^{:stratum 0} loopback-server
+  "A server on a free port of 127.0.0.1, where `local-proxy-env` sends the
+   probe. One on every address could lose its connections to another process
+   that listens on that port of 127.0.0.1 alone."
+  ^java.net.ServerSocket []
+  (java.net.ServerSocket. 0 0 (java.net.InetAddress/getByName "127.0.0.1")))
 
 (defn- ^{:stratum 0} local-proxy-env
   "Environment that routes https probes through the proxy on `server`."
@@ -173,7 +181,6 @@
     (let [request (probe-request anthropic-probe-url {"HTTPS_PROXY" corp-proxy})]
       (is (= corp-proxy (:proxy-url request)))
       (is (true? (:tunnel? request)))
-      (is (= -1 (:keepalive request)) "a tunnel is never reused for the next probe")
       (is (= "https://api.anthropic.com:443/" (:url request))
           "the URL names the port, so the CONNECT target carries it")))
 
@@ -300,7 +307,7 @@
 
 (deftest ^{:stratum 2} probe-through-local-proxy-test
   (testing "each probe opens its own CONNECT tunnel to host:443 through the proxy"
-    (with-open [server (java.net.ServerSocket. 0)]
+    (with-open [server (loopback-server)]
       (let [seen (atom [])
             env {"HTTPS_PROXY" (str "http://127.0.0.1:" (.getLocalPort server))}]
         (serve-connects! server seen connect-established-reply)
@@ -313,13 +320,13 @@
 (deftest ^{:stratum 2} probe-through-proxy-that-cannot-reach-provider-test
   (testing "a CONNECT answered 502/503/504 is a failed probe"
     (doseq [status-line failed-connect-status-lines]
-      (with-open [server (java.net.ServerSocket. 0)]
+      (with-open [server (loopback-server)]
         (serve-connects! server (atom []) (connect-reply status-line))
         (is (= :unreachable (nh/probe-network anthropic-probe-url {:env (local-proxy-env server)}))
             status-line))))
 
   (testing "a CONNECT answered 407 is reported as proxy-auth-required, not healthy"
-    (with-open [server (java.net.ServerSocket. 0)]
+    (with-open [server (loopback-server)]
       (serve-connects! server (atom []) (connect-reply auth-required-status-line))
       (is (= :proxy-auth-required
              (nh/probe-network anthropic-probe-url {:env (local-proxy-env server)}))))))

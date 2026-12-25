@@ -42,8 +42,8 @@ permissions:
 jobs:
   # Refuses to release a commit that is not on main, or whose newest
   # ci.yml push run on main did not pass. Tag pushes and manual
-  # dispatches release github.sha; a CI run releases main's tip (the
-  # commit it tested, or a newer green one; see the last step). Every
+  # dispatches release github.sha; a CI run releases the commit it
+  # tested or main's newer green tip (see the last step). Every
   # later job builds and tags the `sha`
   # output. `bb release` (tasks/release.clj) applies the same CI rule
   # before it tags. No checkout or toolchain: `gh` is preinstalled on
@@ -111,12 +111,14 @@ jobs:
       # A tag push or dispatch is someone's decision to release, so it
       # always proceeds. A continuous release skips, without failing,
       # while an open issue carries the release-blocker label (or the
-      # label lookup fails). It releases main's newest commit, never an
-      # older one: when main has moved past the commit this CI run
-      # tested, it releases the newer tip instead if the tip's own CI
-      # push run has passed, and otherwise leaves the release to the
-      # tip's run. It also skips when a v* tag already names the commit
-      # it would release.
+      # label lookup fails). It releases main's tip when the tip's own CI
+      # push run has already passed, and otherwise the commit this CI run
+      # tested. Either way the commit must be newer than the newest
+      # release (that release's commit is its ancestor), so a green
+      # commit ships even while newer merges are still in CI, and older
+      # code never ships after newer code. A commit a v* tag already
+      # names is skipped. If the tags or the comparison cannot be read,
+      # the run fails rather than guess.
       - name: Decide whether to release
         id: release
         run: |
@@ -132,35 +134,41 @@ jobs:
             blockers=${blockers//[[:space:]]/}
             tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
             if [[ -n "$tip" && "$tip" != "$SHA" ]]; then
-              # CI runs finish out of order, and a waiting release can be
-              # displaced by an older commit's run, so look at the tip.
               tip_ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$tip&event=push&branch=main&per_page=100" \
                 --jq '.workflow_runs | sort_by(.id) | last | "\(.status) \(.conclusion)"') || tip_ci=unknown
               echo "main is at $tip, past $SHA; tip's newest ci.yml push run: $tip_ci"
+              [[ "$tip_ci" == "completed success" ]] && release_sha=$tip
             fi
             if [[ "$blockers" != "0" ]]; then
               echo "::warning::Release blockers open (${blockers}); not releasing."
               proceed=false
-            elif [[ -z "$tip" ]]; then
-              echo "::warning::Could not read main's tip; not releasing."
-              proceed=false
-            elif [[ "$tip" != "$SHA" ]]; then
-              if [[ "$tip_ci" == "completed success" ]]; then
-                release_sha=$tip
-              else
-                echo "Leaving the release to $tip's own CI run."
-                proceed=false
-              fi
             fi
             if [[ "$proceed" == true ]]; then
-              tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
-                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || {
-                echo "::error::Could not check existing tags for $release_sha; refusing to release."
+              tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*') || {
+                echo "::error::Could not read existing tags; refusing to release."
                 exit 1
               }
+              tagged=$(printf '%s\n' "$tags" |
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }')
+              latest_tag=$(printf '%s\n' "$tags" |
+                sed -nE 's#^[0-9a-f]+\trefs/tags/(v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)(\^\{\})?$#\1#p' |
+                sort -uV | tail -n1)
               if [[ -n "$tagged" ]]; then
                 echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
                 proceed=false
+              elif [[ -n "$latest_tag" ]]; then
+                # An annotated tag's ^{} line names its commit.
+                latest_sha=$(printf '%s\n' "$tags" | awk -v t="refs/tags/$latest_tag" \
+                  '$2 == t "^{}" { peeled = $1 } $2 == t { plain = $1 } END { print (peeled != "" ? peeled : plain) }')
+                order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$latest_sha...$release_sha" --jq .status) || {
+                  echo "::error::Could not compare $release_sha with $latest_tag; refusing to release."
+                  exit 1
+                }
+                echo "$release_sha against $latest_tag ($latest_sha): $order"
+                if [[ "$order" != "ahead" ]]; then
+                  echo "$latest_tag already ships this code or newer; nothing to do."
+                  proceed=false
+                fi
               fi
             fi
           fi
@@ -333,7 +341,9 @@ jobs:
 
       # setup-clojure stalled saving its tool caches in release run 50395917993.
       # Install the pinned binaries directly. Java ProcessBuilder needs an
-      # executable on PATH, so deps.clj supplies both CLI names.
+      # executable on PATH, so deps.clj supplies both CLI names. Each zip is
+      # checked against the sha256 pinned in tool-versions.json, not one from
+      # the same release, which could be replaced with it.
       - name: Install Babashka and deps.clj (Windows)
         id: windows-tools
         timeout-minutes: 5
@@ -342,24 +352,22 @@ jobs:
           $tools = Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json
           $bin = Join-Path $env:RUNNER_TEMP 'windows-tools'
           New-Item -ItemType Directory -Force -Path $bin | Out-Null
-          function Install-ReleaseTool($repo, $version, $exe) {
+          function Install-ReleaseTool($repo, $version, $expected, $exe) {
             $name = $repo.Split('/')[-1]
             $asset = "$name-$version-windows-amd64.zip"
+            if ([string]::IsNullOrWhiteSpace($expected)) { throw "No pinned sha256 for $asset" }
             $url = "https://github.com/$repo/releases/download/v$version/$asset"
             $zip = Join-Path $env:RUNNER_TEMP $asset
-            foreach ($suffix in @('', '.sha256')) {
-              curl.exe -fsSL --retry 2 --max-time 45 "$url$suffix" -o "$zip$suffix"
-              if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset$suffix" }
-            }
-            $expected = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
+            curl.exe -fsSL --retry 2 --max-time 45 $url -o $zip
+            if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset" }
             if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
               throw "Checksum mismatch for $asset"
             }
             Expand-Archive -Path $zip -DestinationPath $bin -Force
             if (!(Test-Path "$bin\$exe" -PathType Leaf)) { throw "Missing $exe in $asset" }
           }
-          Install-ReleaseTool 'babashka/babashka' $tools.babashka 'bb.exe'
-          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' 'deps.exe'
+          Install-ReleaseTool 'babashka/babashka' $tools.babashka $tools.'babashka-windows-amd64-sha256' 'bb.exe'
+          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' $tools.'deps-clj-windows-amd64-sha256' 'deps.exe'
           Copy-Item "$bin\deps.exe" "$bin\clojure.exe"
           Copy-Item "$bin\deps.exe" "$bin\clj.exe"
           $bin >> $env:GITHUB_PATH
@@ -491,25 +499,53 @@ jobs:
           fi
           echo "Tag $TAG points at the gated commit $SHA."
 
-      # GitHub refuses a release body over 125000 characters, and the
-      # notes it generates list every PR since the last published release:
-      # after a long gap they alone run past that. When they would not fit
-      # beside the template below (about 3000 characters), or cannot be
-      # measured, leave them out and link the comparison with the last
-      # release instead: a failed measurement does not stop the release.
+      # GitHub refuses a release body over 125000 characters, and the notes
+      # it generates list every PR since the last published release: after a
+      # long gap they alone run past that. `release:notes-fit`
+      # (tasks/release_notes.clj) decides whether they fit and writes the
+      # Changes line. The tag is already pushed, so none of these three steps
+      # may stop the release: if one fails or times out, the release goes out
+      # without the notes, linking the tag's commits. Exact toolchain versions
+      # live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        continue-on-error: true
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
+      # A run: step, not setup-clojure: the runner downloads a job's actions
+      # before any step runs, where continue-on-error cannot catch a failure.
+      # The archive is checked against the sha256 pinned in tool-versions.json,
+      # not one from the same release, which could be replaced with it.
+      - name: Install bb
+        id: bb
+        if: steps.tools.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BB_VERSION: ${{ steps.tools.outputs.babashka }}
+          BB_SHA256: ${{ steps.tools.outputs.babashka-linux-amd64-static-sha256 }}
+        run: |
+          set -euo pipefail
+          : "${BB_SHA256:?no pinned sha256 for the babashka archive}"
+          asset="babashka-${BB_VERSION}-linux-amd64-static.tar.gz"
+          url="https://github.com/babashka/babashka/releases/download/v${BB_VERSION}/${asset}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 45 "$url" -o "$asset"
+          echo "${BB_SHA256}  ${asset}" | sha256sum -c -
+          mkdir -p bb-bin
+          tar -xzf "$asset" -C bb-bin
+          test -x bb-bin/bb
+          echo "$RUNNER_TEMP/bb-bin" >> "$GITHUB_PATH"
+
       - name: Check the generated notes fit
         id: notes
+        if: steps.bb.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          length=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq '.body | length') || length=unknown
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || previous=""
-          if [[ "$length" =~ ^[0-9]+$ ]] && (( length <= 120000 )); then fits=true; else fits=false; fi
-          echo "Generated notes: $length characters; fit: $fits; last release: ${previous:-none}."
-          echo "fits=$fits" >> "$GITHUB_OUTPUT"
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+        run: bb release:notes-fit
 
       - name: Create Release
         id: create_release
@@ -587,7 +623,7 @@ jobs:
             ```
 
             ### Changes
-            ${{ steps.notes.outputs.fits == 'true' && 'See the release notes below for details.' || (steps.notes.outputs.previous != '' && format('Too many changes to list here; see https://github.com/{0}/compare/{1}...{2}', github.repository, steps.notes.outputs.previous, needs.version.outputs.release_tag) || format('Too many changes to list here; see https://github.com/{0}/commits/{1}', github.repository, needs.version.outputs.release_tag)) }}
+            ${{ steps.notes.outputs.changes || format('See https://github.com/{0}/commits/{1}', github.repository, needs.version.outputs.release_tag) }}
 
   homebrew:
     name: Update Homebrew Formula

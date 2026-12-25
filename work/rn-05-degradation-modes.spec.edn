@@ -28,7 +28,7 @@
 
  :gap-analysis-ref "gap-analysis-reliability-nines.md #4"
  :dag/id :rn-05
- :dag/depends-on [:rn-01 :rn-02 :rn-03 :rn-04]
+ :dag/depends-on [:rn-01 :rn-02 :rn-03 :rn-03b :rn-04]
  :dag/blocks [:rn-07 :rn-08]
 
  :current-state
@@ -112,4 +112,17 @@
    :verification "Auto-recovery from safe-mode prevented"}]
 
  :estimated-effort "3-5 days"
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness}
+  :theme :reliability-taxonomy
+  :rationale "RN-07 and RN-08 build on the degradation modes this spec specifies, so it keeps the spec's own :priority :high."
+  :blocks ["rn-07-autonomy-model.spec.edn"
+           "rn-08-safe-mode.spec.edn"]
+  :blocked-by ["rn-01-failure-taxonomy.spec.edn"
+               "rn-02-workflow-tiers.spec.edn"
+               "rn-03-reliability-events.spec.edn"
+               "rn-03b-reliability-deployment-id.spec.edn"]}
+
  :workflow/type :simple}

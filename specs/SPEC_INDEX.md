@@ -6,15 +6,15 @@
 
 # miniforge Specification Index
 
-**Version:** 0.32.0-draft
-**Date:** 2026-12-13
+**Version:** 0.33.0-draft
+**Date:** 2026-12-19
 **Status:** Living specification during OSS development
 
 ---
 
-## Three-Product Architecture
+## Product Architecture
 
-These specifications define three products built on a shared kernel:
+These specifications describe products built on a shared kernel:
 
 - **MiniForge Core** (N1-N6 plus applicable indexed amendments) — the governed workflow engine contract shared by all
   products.
@@ -22,6 +22,7 @@ These specifications define three products built on a shared kernel:
   amendments in the applicability table below.
 - **Data Foundry** — a generic ETL product. Consumes Core plus only the indexed amendments that declare applicability to
   its workflow/runtime capabilities.
+- **Miniforge Sandbox** (proposed N16) — independent environment service and optional client integrations.
 
 ---
 
@@ -68,6 +69,7 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 | N12-N13 + rule-graph delta | Miniforge agent context and policy-guidance runtime |
 | N14 | Experimental Miniforge deliberation runs, scoped by N14 §0.4 |
 | N15 | minibench/workbench evaluation protocol and N14 promotion gates |
+| N16 and N3/N5/N6 Sandbox deltas | Opt-in Sandbox and declared clients only |
 
 ### N1 — Core Architecture & Concepts ✅
 
@@ -509,6 +511,17 @@ Defines:
 
 ---
 
+### N16 — Miniforge Sandbox
+
+**Status:** Proposed draft. The following indexed amendments apply only to N16 features.
+
+- [N16 product and authority](normative/N16-sandbox.md)
+- [N3 delta — Sandbox observations](normative/N3-delta-sandbox.md)
+- [N5 delta — Sandbox controls](normative/N5-delta-sandbox.md)
+- [N6 delta — Sandbox evidence](normative/N6-delta-sandbox.md)
+
+---
+
 ## Informative Documentation (Non-Normative)
 
 [informative/I-policy-compilation-contract.md](informative/I-policy-compilation-contract.md) — policy candidate
@@ -526,6 +539,7 @@ These documents provide guidance, examples, and context but do NOT define contra
 
 ### Design and Contract Notes
 
+- [Sandbox walkthrough](informative/I-SANDBOX.md) - Local orders example and server revocation scenario for N16
 - [informative/CONFIG-SYSTEM.md](informative/CONFIG-SYSTEM.md) - Configuration precedence and ownership
 - [informative/tool-registry.md](informative/tool-registry.md) - Tool registry guidance
 - [Workflow supervision architecture](informative/I-WORKFLOW-SUPERVISION-MACHINE-ARCHITECTURE.md) - Design note
@@ -702,6 +716,8 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.33.0-draft** (2026-12-19) - Propose N16 and scoped Sandbox amendments to N3, N5 and N6.
 
 - **0.32.0-draft** (2026-12-13) - Define attested workflow run identity in N1 §2.34 and apply it to
   recovery, event/evidence provenance, authorization, controls, effect dispatch and capsule isolation.

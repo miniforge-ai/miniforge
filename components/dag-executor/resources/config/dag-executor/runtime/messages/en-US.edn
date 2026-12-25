@@ -44,11 +44,20 @@
   :kubernetes/pod-lookup-deadline "The call's deadline passed while looking up its pod"
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
+  :kubernetes/container-ended "Pod container {container} ended with exit code {exit}"
+  :kubernetes/containers-not-ready "Pod task and session-writer containers were not both ready when admission read the Pod"
+  :kubernetes/workdir-refused "Kubernetes capsule workdir {workdir} must be an absolute path that is not one of the capsule's own mounts ({mounts}), not above one, and not under the read-only session mount"
   :kubernetes/invalid-defaults "Invalid packaged Kubernetes projection defaults"
   :kubernetes/exec-deadline "kubectl exec passed its {ms}ms bound — process stopped"
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
   :kubernetes/exec-interrupted "kubectl exec was interrupted"
   :kubernetes/exec-failed "kubectl exec failed: {reason}"
+  :kubernetes/kubectl-stopped "kubectl {op} stopped ({reason}); its bound is {ms}ms"
+
+  ;; Session files (write-session-files!)
+  :executor/session-names-invalid "Session ids and session file names must be plain names ([A-Za-z0-9][A-Za-z0-9._-]*); refused: {names}"
+  :executor/session-mount-missing "Environment {environment-id} has no session mount: it was not acquired by this executor"
+  :executor/session-files-host "A worktree environment runs on this host, so it has no read-only session mount"
 
   ;; State management
   :state/task-not-found          "Task {task-id} not found"

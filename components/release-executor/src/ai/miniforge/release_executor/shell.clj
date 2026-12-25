@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.shell
   "Deadline-bounded runner for the host-mode release calls that talk to a
-   remote: git fetch, git push, and gh.
+   remote: git fetch, git push, and gh; and for the push's config listing,
+   which a FIFO in the config can block.
 
    `babashka.process/shell` waits for the child with no deadline and
    inherits stdin. A stalled connection, or a credential prompt in an

@@ -126,7 +126,7 @@
   ;; ──────────────────────────────────────────────────────────────────────────
 
   qualify
-  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name> <arguments>. Gates are listed in resources/qualification/gates.edn."
    :requires ([ai.miniforge.bb-qualify.interface :as qualify])
    :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
 
@@ -418,6 +418,11 @@
   {:doc  "Check, compile and test the workspace, then tag it stable if green (for poly change detection)"
    :requires ([release])
    :task (release/stable!)}
+
+  release:notes-fit
+  {:doc  "Measure the notes GitHub would generate for TAG and write release.yml's fits/changes outputs to GITHUB_OUTPUT"
+   :requires ([release-notes])
+   :task (release-notes/check!)}
 
   stable:ci-tag
   {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
@@ -1151,7 +1156,7 @@
                 clj-statecharts/clj-statecharts {:mvn/version "0.1.5"}
                 aero/aero        {:mvn/version "1.1.6"}
                 io.github.lispyclouds/bblgum {:git/sha "df647fb50f32e05b26e46e58d7249b4798e469e6"}
-                http-kit/http-kit {:mvn/version "2.8.0"}
+                http-kit/http-kit {:mvn/version "2.9.0"}
                 hiccup/hiccup     {:mvn/version "2.0.0-RC3"}
                 slingshot/slingshot {:mvn/version "0.12.2"}
                 org.clojure/data.json {:mvn/version "2.4.0"}}

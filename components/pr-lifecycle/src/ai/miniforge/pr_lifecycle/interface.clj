@@ -440,7 +440,7 @@
 
 (def ^{:stratum 0} with-pr-worktree
   "Bracketing helper: fetch PR head, create an ephemeral detached
-   worktree at `sha` under `/tmp/mf-review-<sha>`, invoke `f` with
+   worktree at `sha` under `/tmp/mf-review-<sha>-<uuid>`, invoke `f` with
    `{:worktree-path string :sha string}`, then clean up. Returns
    `(dag/ok {:result <f-return> :sha <sha>})` on success or the
    failing DAG result on setup failure."
@@ -590,9 +590,11 @@
   policy-fs/safe-worktree-entry-path)
 
 (def ^{:stratum 0} hooks-disabled-git-args
-  "Global git options that stop every hook from running. The fix loop
-   puts them before each git command it issues after writing generated
-   files; other writers of agent output can do the same."
+  "Global git options that stop the hooks directory's hooks and the
+   fsmonitor hook from running and refuse the ext:: transport; a hook the
+   config defines (hook.<name>.command) still runs. The fix loop puts them
+   before each git command it issues after writing generated files; other
+   writers of agent output can do the same."
   git-dir/hooks-disabled-args)
 
 ;; Fix loop

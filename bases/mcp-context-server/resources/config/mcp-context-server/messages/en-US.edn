@@ -8,6 +8,7 @@
   :cache/loaded                "Context cache loaded: {count} files"
   :cache/load-failed           "WARN: failed to load context cache: {error}"
   :cache/saved                 "Context cache persisted: {count} files to {path}"
+  :cache/linked                "WARN: context cache not kept across phases: {path} is a symbolic link"
   :cache/save-failed           "WARN: failed to persist context cache: {error}"
   :cache/misses-written        "Context misses written: {count} misses to {path}"
 

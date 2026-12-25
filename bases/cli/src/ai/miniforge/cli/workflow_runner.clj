@@ -49,17 +49,77 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Meta-loop context — process-scoped, accumulates metrics across workflows
+(defn- ^{:stratum 0} thrown-spec-filer
+  "An `:on-run-thrown` callback, which run-pipeline calls while the run still
+   holds its owner lock: files the spec of a run that threw a classified
+   failure under work/failed/ and points the run's manifest there, and
+   records in OUTCOME that the run threw as its owner, so the runner's catch
+   leaves the spec alone. A throw with no class (an interruption) is a
+   cancellation, and its spec stays."
+  [provenance outcome]
+  (fn [run-id root thrown throwable]
+    (reset! outcome {:run/threw-as-owner? true})
+    (when (execution/thrown-failure-class thrown throwable)
+      (spec-kanban/finish-spec-on-throw! provenance {:run-id (str run-id) :checkpoint-root root}))))
+
+(defn- ^{:stratum 0} result-recorder
+  "RUN-PIPELINE, recording in OUTCOME the result it returned, for a throw
+   that comes after the run returned (publishing or printing the result)."
+  [run-pipeline outcome]
+  (fn [workflow input opts]
+    (let [result (run-pipeline workflow input opts)]
+      (reset! outcome {:run/result result})
+      result)))
+
+(defn- ^{:stratum 0} cycle-runs?
+  "Whether the meta-loop cycle runs after a run that ended as OUTCOME (see
+   `settle-spec!`): not after a cancel (a returned cancelled result, or an
+   interrupt, whose failed event names no class). N3: consumers that count
+   failures do not count it; its entries wait for the next run's cycle."
+  [{:run/keys [result thrown throwable]}]
+  (if result
+    (not= :cancelled (workflow/run-outcome result))
+    (some? (execution/thrown-failure-class thrown throwable))))
+
+(defn- ^{:stratum 0} settle-spec!
+  "Settle a run's work spec from OUTCOME, how the run ended: the result it
+   returned (`:run/result`), or what it threw (`:run/thrown`, carried by
+   `:run/throwable`) and whether it threw as its owner
+   (`:run/threw-as-owner?`). A returned run's spec is finished from its
+   result, also when publishing or printing it threw afterwards. An
+   interrupted run's spec stays; one that threw as its owner was filed under
+   the owner lock (`thrown-spec-filer`); the lock's busy refusal leaves it to
+   the live run. A run that threw before taking the lock has no manifest of
+   its own, so only the file moves."
+  [provenance {:run/keys [result thrown throwable threw-as-owner?]}]
+  (cond
+    result (spec-kanban/finish-spec! provenance result)
+    (or threw-as-owner?
+        (workflow/run-owner-busy? thrown)
+        (not (execution/thrown-failure-class thrown throwable))) nil
+    :else (spec-kanban/finish-spec-on-throw! provenance nil)))
+
 (defn- ^{:stratum 0} trigger-meta-loop-after-workflow!
-  "Record workflow outcome and run a background meta-loop cycle.
-   Failures are swallowed — the meta-loop must never crash the workflow runner."
-  [workflow-id status failure-class]
-  (future
-    (try
-      (let [ctx (control/meta-loop-context!)]
-        (agent/record-workflow-outcome! ctx workflow-id status failure-class)
-        (agent/run-cycle-from-context! ctx))
-      (catch Exception _e nil))))
+  "Run a meta-loop cycle over the metrics the run's events fed through the
+   subscription `run-workflow-from-spec!` attaches, and wait up to
+   `control/meta-loop-cycle-wait-ms` for it. Failures are swallowed — the
+   meta-loop must never crash the workflow runner; a wait that cannot be read starts none."
+  []
+  (try
+    (let [wait-ms (control/meta-loop-cycle-wait-ms)]
+      (deref (future (agent/run-cycle-from-context! (control/meta-loop-context!))) wait-ms nil))
+    (catch InterruptedException _interrupted
+      (.interrupt (Thread/currentThread)))
+    (catch Exception _failed nil)))
+
+(defn- ^{:stratum 0} attach-meta-loop-feed!
+  "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
+   under SUBSCRIBER-ID. Failures are swallowed — the meta-loop must never
+   crash the workflow runner."
+  [event-stream subscriber-id]
+  (try
+    (agent/attach-run-stream! (control/meta-loop-context!) event-stream subscriber-id)
+    (catch Exception _e nil)))
 
 ;; Workflow interface resolution and pipeline helpers
 (defn- ^{:stratum 0} enqueue-workflow-gc-best-effort!
@@ -236,6 +296,9 @@
           ;; Control state the governed operator channel flips for
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
+          ;; The meta loop's subscription to this run's events, which feed
+          ;; its SLI metrics. Removed in the finally below.
+          sli-subscriber [::sli-feed workflow-id]
           ;; Create workflow-specific LLM client for execution
           llm-client (context/client-for-mode
                       mode (context/create-llm-client workflow spec quiet backend-override
@@ -281,6 +344,7 @@
         ;; its cleanups even if registration fails. The consumer is
         ;; process-scoped; this workflow only registers its live handles.
         (control/register-workflow-control! workflow-id control-state event-stream)
+        (attach-meta-loop-feed! event-stream sli-subscriber)
         (when-not quiet
           (display/print-workflow-header (keyword (str "adhoc-" (hash spec))) "adhoc" quiet))
         (dashboard/print-dashboard-status! quiet)
@@ -289,26 +353,38 @@
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                                (:spec/provenance enriched-spec))
-              result (execution/execute-with-events {:run-pipeline run-pipeline
-                                           :workflow workflow
-                                           :workflow-input run-input
-                                           :context context
-                                           :artifact-store artifact-store
-                                           :event-stream event-stream
-                                           :workflow-id workflow-id
-                                           :sandbox-cleanup sandbox-cleanup
-                                           :opts opts
-                                           :usage-ledger usage-ledger})
-              status (workflow/run-outcome result)]
-          (spec-kanban/finish-spec! provenance result)
-          ;; Trigger meta-loop learning cycle in background. A cancel is
-          ;; neither outcome, and counting it as a failure would skew the
-          ;; learning (N3: consumers that count failures do not count it).
-          (when-not (= :cancelled status)
-            (trigger-meta-loop-after-workflow! workflow-id status nil))
+              ;; What the run recorded: that it threw as its owner (the
+              ;; :on-run-thrown callback, called under the owner lock), or
+              ;; the result it returned.
+              outcome (atom nil)
+              result (try+
+                       (execution/execute-with-events {:run-pipeline (result-recorder run-pipeline outcome)
+                                                       :workflow workflow
+                                                       :workflow-input run-input
+                                                       :context (assoc context :on-run-thrown
+                                                                       (thrown-spec-filer provenance outcome))
+                                                       :artifact-store artifact-store
+                                                       :event-stream event-stream
+                                                       :workflow-id workflow-id
+                                                       :sandbox-cleanup sandbox-cleanup
+                                                       :opts opts
+                                                       :usage-ledger usage-ledger})
+                       (catch Object thrown
+                         ;; A failure settling the spec is warned about, and
+                         ;; the run's own exception is still rethrown.
+                         (let [ended (assoc @outcome :run/thrown thrown
+                                            :run/throwable (:throwable &throw-context))]
+                           (spec-kanban/try-filing! (partial settle-spec! provenance ended))
+                           (when (cycle-runs? ended)
+                             (trigger-meta-loop-after-workflow!)))
+                         (throw+)))]
+          (settle-spec! provenance {:run/result result})
+          (when (cycle-runs? {:run/result result})
+            (trigger-meta-loop-after-workflow!))
           result)
         (finally
           (progress-cleanup)
+          (es/unsubscribe! event-stream sli-subscriber)
           (control/release-workflow-control! workflow-id)
           ;; Schedule deferred GC for this workflow's scratch ref — in finally
           ;; so it fires on both normal completion and exception exit paths.

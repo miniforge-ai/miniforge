@@ -47,4 +47,6 @@
   (release-environment! [_this _environment-id] (selection-failure error))
   (environment-status [_this _environment-id] (selection-failure error))
   (persist-workspace! [_this _environment-id _opts] (selection-failure error))
-  (restore-workspace! [_this _environment-id _opts] (selection-failure error)))
+  (restore-workspace! [_this _environment-id _opts] (selection-failure error))
+  (write-session-files! [_this _environment-id _session-id _files] (selection-failure error))
+  (remove-session-files! [_this _environment-id _session-id] (selection-failure error)))

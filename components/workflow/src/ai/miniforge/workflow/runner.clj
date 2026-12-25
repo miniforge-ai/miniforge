@@ -20,6 +20,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.workflow.boundary.runner-lifetime :as lifetime]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
+            [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.run-owner-lock :as owner]
             [ai.miniforge.workflow.runner-callbacks :as callbacks]
             [ai.miniforge.workflow.runner-cleanup :as cleanup]
@@ -28,7 +29,7 @@
             [ai.miniforge.workflow.runner-outcome :as outcome]
             [ai.miniforge.workflow.runner-preparation :as preparation]
             [ai.miniforge.workflow.runner-session :as session]
-            [slingshot.slingshot :refer [throw+]]))
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -83,12 +84,19 @@
 (defn ^{:stratum 1} run-pipeline
   "Execute a workflow pipeline.
 
-   Pipeline: claim the run (owner lock; `:on-run-owned`) -> acquire environment
+   Pipeline: check restore eligibility -> claim the run (owner lock; `:on-run-owned`) -> acquire environment
            -> build context -> admit start -> execute phases -> validate
            -> admit terminal publication -> checkpoint -> cleanup (always).
 
    `:on-run-owned`, when given, is called with the run id once the owner
    lock is held, before anything else. A refused run never calls it.
+
+   `:on-run-thrown`, when given, is called as
+   `(on-run-thrown run-id checkpoint-root thrown throwable)` when the run,
+   or its `:on-run-owned` callback, throws after taking the owner lock, with
+   the root's pinned physical path,
+   while the lock is still held, so no retry can claim the run first. It
+   must not throw. The run's own exception is then rethrown.
 
    Returns final execution context."
   ([workflow input]
@@ -102,7 +110,8 @@
    ;; Its physical path is pinned here for the lock, the context and a
    ;; restored snapshot alike: an alias of the root retargeted mid-run
    ;; cannot move the checkpoints away from the lock.
-   (let [run-id (effective-run-id opts)
+   (let [_ (when-let [refusal (host-restore/refusal workflow input opts :execute)] (throw+ refusal))
+         run-id (effective-run-id opts)
          restored? (and (:resume-machine-snapshot opts) (:resume-phase-results opts))
          root (owner/physical-root run-id (checkpoint-paths/resolve-checkpoint-root
                                            (cond-> opts
@@ -118,21 +127,27 @@
         ;; Held, and nothing acquired yet: what a caller may publish only
         ;; as the run's owner (a resume's event) is published here, so a
         ;; refused start publishes nothing.
-        (when-let [on-run-owned (:on-run-owned opts)]
-          (on-run-owned run-id))
-        (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
-              owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
-                                    build-pipeline extract-output)
-              execute (partial session/execute! workflow input opts owned run-pipeline)
-              release (partial lifetime/release! opts workflow acquired-env owned)]
-          (lifetime/protect! owned execute release)))))))
+        (try+
+          (when-let [on-run-owned (:on-run-owned opts)]
+            (on-run-owned run-id))
+          (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
+                owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
+                                      build-pipeline extract-output)
+                execute (partial session/execute! workflow input opts owned run-pipeline)
+                release (partial lifetime/release! opts workflow acquired-env owned)]
+            (lifetime/protect! owned execute release))
+          (catch Object thrown
+            (when-let [on-run-thrown (:on-run-thrown opts)]
+              (on-run-thrown run-id root thrown (:throwable &throw-context)))
+            (throw+))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} build-initial-context
   "Build the initial execution context from workflow, input, and opts.
 
-   Returns the assembled execution context on success, or an
+   Returns an `:unauthorized` anomaly for controller-only or inconsistent history,
+   the assembled execution context on success, or an
    `:invalid-input` anomaly when `:governed` mode is requested but no
    capsule executor + `:environment-id` were supplied in `opts`. Governed
    mode forbids worktree fallback (N11 §7.4).

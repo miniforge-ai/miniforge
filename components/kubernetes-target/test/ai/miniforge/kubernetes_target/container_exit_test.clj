@@ -42,4 +42,16 @@
                      (assoc-in pod ["status" "containerStatuses"] [(exit "task") (exit "task")])]]
       (is (false? (confirmed? unknown))))))
 
+(deftest ^{:stratum 2} test-pods-cannot-share-exit-evidence
+  (let [pod (observed-pod)
+        other (-> pod
+                  (assoc "spec" {"restartPolicy" "Never" "containers" [{"name" "task"}]})
+                  (assoc-in ["status" "containerStatuses"] [(assoc (exit "other") "name" "task")])
+                  (update "status" dissoc "initContainerStatuses" "ephemeralContainerStatuses"))
+        exited? #(target/pod-group-exited? % "task")]
+    (is (exited? [pod other]))
+    (is (not (exited? [])))
+    (is (not (exited? [pod pod])))
+    (is (not (exited? [pod (assoc-in other ["status" "phase"] "Running")])))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.kubernetes-target.container-exit-test))

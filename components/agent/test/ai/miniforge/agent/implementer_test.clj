@@ -151,7 +151,6 @@
           agent (implementer/create-implementer {:logger logger})]
       (is (some? (:logger agent))))))
 
-;------------------------------------------------------------------------------ Layer 3b
 ;; Session checkpoint — iter-24 regression
 (deftest ^{:stratum 0} session-checkpoint-is-stored-under-gitignored-directory
   (testing "the checkpoint lives under .miniforge/, not at the worktree root"

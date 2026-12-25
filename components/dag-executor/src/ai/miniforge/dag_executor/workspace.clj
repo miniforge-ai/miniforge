@@ -58,9 +58,74 @@
     (not (zero? (get-in r [:data :exit-code] 0))) (get-in r [:data :stderr] fallback)
     :else nil))
 
+;; The capsule's workdir mount is not always the capsule user's: Podman
+;; rejects uid= on a tmpfs, so there the workdir is a root-owned tmpfs while
+;; the capsule runs as uid 1000.
+(defn ^{:stratum 0} safe-workdir-env
+  "`env`, a string->string env, plus one git config entry in command scope
+   (GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n) that sets
+   safe.directory to `workdir` and to nothing wider. git refuses a worktree
+   another user owns (the CVE-2022-24765 check); the exact path keeps that
+   check for every other directory. The entry is numbered after env's
+   GIT_CONFIG_COUNT, else `image-env`'s, so the entries either sets stay in
+   effect. An empty or non-numeric count counts as 0."
+  [env image-env workdir]
+  (let [n (or (parse-long (get (merge image-env env) "GIT_CONFIG_COUNT" "")) 0)]
+    (assoc env
+           "GIT_CONFIG_COUNT" (str (inc n))
+           (str "GIT_CONFIG_KEY_" n) "safe.directory"
+           (str "GIT_CONFIG_VALUE_" n) workdir)))
+
+(defn- ^{:stratum 0} exact-ref-sha
+  "The sha of one `git ls-remote` LINE, `<sha>\\t<ref>`, when its ref is
+   exactly TARGET and its sha is not empty; nil otherwise."
+  [target line]
+  (let [[sha ref] (str/split line #"\t" 2)]
+    (when (= ref target)
+      (not-empty sha))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} git-persist!
+(defn ^{:stratum 1} ls-remote-sha
+  "The parser behind the interface's `ls-remote-sha`, whose docstring holds
+   the contract. Nil output reads as empty."
+  [out branch]
+  (some (partial exact-ref-sha (str "refs/heads/" branch))
+        (str/split-lines (str out))))
+
+(defn ^{:stratum 1} git-restore!
+  "Restore workspace via git fetch + checkout.
+
+   Arguments:
+   - exec-fn: (fn [cmd] -> result-map) — executes a command in the environment;
+              cmd may be a string (passed to sh -c) or a vector (exec'd directly,
+              no shell — preferred for user-supplied values to avoid injection)
+   - opts: {:branch string, :remote string}; :remote is the remote name or
+           URL to fetch from (default \"origin\")
+
+   Returns result monad with {:restored? bool :commit-sha string :branch string}"
+  [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
+  (if (not (safe-branch? branch))
+    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
+    (try
+      (let [fetch-r (exec-fn (fetch-cmd remote branch))]
+        (if-let [e (failed-step fetch-r "git fetch failed")]
+          (result/err :restore-fetch-failed e)
+          (let [co-r (exec-fn ["git" "checkout" branch])]
+            (if-let [e (failed-step co-r "git checkout failed")]
+              (result/err :restore-checkout-failed e)
+              (let [sha-r (exec-fn "git rev-parse HEAD")]
+                (if-let [e (failed-step sha-r "git rev-parse failed")]
+                  (result/err :restore-sha-failed e)
+                  (result/ok {:restored? true
+                              :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
+                              :branch branch})))))))
+      (catch Exception e
+        (result/err :restore-failed (.getMessage e))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} git-persist!
   "Persist workspace via git commit + push.
 
    Arguments:
@@ -94,7 +159,9 @@
             ;; base, a parent task) says nothing about this one.
             remote-r (when (and push? (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
-            remote-sha (or (first (str/split (str/trim (get-in remote-r [:data :stdout] "")) #"\s+")) "")
+            ;; ls-remote-sha performs an exact ref-column match so a decoy ref
+            ;; that merely ends with refs/heads/<branch> is ignored.
+            remote-sha (or (ls-remote-sha (get-in remote-r [:data :stdout] "") branch) "")
             head-r (when (and remote-r (not has-changes?) (not (failed-step remote-r "")))
                      (exec-fn "git rev-parse HEAD"))
             pending-r (or (when (failed-step remote-r "") remote-r) head-r)
@@ -137,33 +204,3 @@
                                 :branch branch})))))
       (catch Exception e
         (result/err :persist-failed (.getMessage e))))))
-
-(defn ^{:stratum 1} git-restore!
-  "Restore workspace via git fetch + checkout.
-
-   Arguments:
-   - exec-fn: (fn [cmd] -> result-map) — executes a command in the environment;
-              cmd may be a string (passed to sh -c) or a vector (exec'd directly,
-              no shell — preferred for user-supplied values to avoid injection)
-   - opts: {:branch string, :remote string}; :remote is the remote name or
-           URL to fetch from (default \"origin\")
-
-   Returns result monad with {:restored? bool :commit-sha string :branch string}"
-  [exec-fn {:keys [branch remote] :or {branch "task/unknown" remote "origin"}}]
-  (if (not (safe-branch? branch))
-    (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
-    (try
-      (let [fetch-r (exec-fn (fetch-cmd remote branch))]
-        (if-let [e (failed-step fetch-r "git fetch failed")]
-          (result/err :restore-fetch-failed e)
-          (let [co-r (exec-fn ["git" "checkout" branch])]
-            (if-let [e (failed-step co-r "git checkout failed")]
-              (result/err :restore-checkout-failed e)
-              (let [sha-r (exec-fn "git rev-parse HEAD")]
-                (if-let [e (failed-step sha-r "git rev-parse failed")]
-                  (result/err :restore-sha-failed e)
-                  (result/ok {:restored? true
-                              :commit-sha (str/trim (get-in sha-r [:data :stdout] ""))
-                              :branch branch})))))))
-      (catch Exception e
-        (result/err :restore-failed (.getMessage e))))))

@@ -226,6 +226,17 @@
                               :execution-mode execution-mode
                               :config/key [:llm :codex :network-access?]})))
 
+(def ^{:stratum 0} ^:private environment-options
+  "Run options that need an execution environment, each with the test for
+   a value that needs one."
+  [[:execution-mode #{:governed}]
+   [:executor some?]
+   [:environment-id some?]
+   [:worktree-path some?]
+   [:sandbox-workdir some?]
+   [:resume-workspace some?]
+   [:expected-start-commit some?]])
+
 (defn- ^{:stratum 0} pin-checkpoint-commit!
   "For a CHECKPOINT that recorded its commit, the result of putting its
    branch at that commit; otherwise RESTORED, the bundle restore's result.
@@ -289,6 +300,21 @@
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} refuse-skipped-environment-conflict!
+  "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
+   environment (`:skip-environment?`) and also carry an option that needs
+   one (`environment-options`): a governed run, an executor, environment or
+   workspace path the caller supplied, a workspace to restore or a start
+   commit to check. Running would ignore one of the two, or hand phases a
+   workspace whose work is never persisted."
+  [workflow-id opts]
+  (when-let [option (when (:skip-environment? opts)
+                      (some (fn [[k needs?]] (when (needs? (get opts k)) k)) environment-options))]
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/skip-conflict {:workflow-id (str workflow-id)
+                                                             :option (str option)})
+                             {:workflow/id workflow-id :option option})))
 
 (defn- ^{:stratum 1} started-at-checkpoint
   "ENVIRONMENT when its worktree's HEAD is the commit its CHECKPOINT was
@@ -401,6 +427,7 @@
         ;; requires a worktree.
         skip     (cond
                    (= :secrets-detected denial) :secrets-detected
+                   (get-in context [:execution/opts :skip-environment?]) :environment-skipped
                    (nil? executor) :no-executor
                    (nil? env-id) :no-environment-id
                    (not (or (= :governed mode) workdir)) :no-worktree
@@ -412,12 +439,14 @@
       ;; A skipped persist is a silent loss of work unless it is said out
       ;; loud: trap-bench series 4/5 read an allowed implement whose fix
       ;; was never on the task branch, with nothing in the log or events.
-      (do (log/warn env-logger :workflow :workflow/persist-skipped
-                    {:message (messages/t :env/persist-skipped
-                                          {:phase (name phase) :reason (name skip)})
-                     :data {:phase phase :reason skip :mode mode
-                            :environment-id? (some? env-id)
-                            :worktree? (some? workdir)}})
+      ;; A run that skipped its environment has no workspace to lose.
+      (do ((if (= :environment-skipped skip) log/info log/warn)
+           env-logger :workflow :workflow/persist-skipped
+           {:message (messages/t :env/persist-skipped
+                                 {:phase (name phase) :reason (name skip)})
+            :data {:phase phase :reason skip :mode mode
+                   :environment-id? (some? env-id)
+                   :worktree? (some? workdir)}})
           nil)
       (try
         (let [;; Unscanned work is committed but held back from the remote

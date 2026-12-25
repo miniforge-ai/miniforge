@@ -41,12 +41,12 @@
 
 (defn ^{:stratum 1} extract-output
   "Synthesize :execution/output from completed pipeline context.
-   Includes N11 §9.1 evidence fields."
+   Includes N11 §9.1 evidence fields. Returns the `ctx/returned-context`."
   [ctx]
   (let [phase-results (:execution/phase-results ctx)
         current-phase (ctx/active-or-last-phase ctx)
         image-digest  (get-in ctx [:execution/environment-metadata :image-digest])]
-    (assoc ctx :execution/output
+    (assoc (ctx/returned-context ctx) :execution/output
            (cond-> {:artifacts              (:execution/artifacts ctx)
                     :phase-results          phase-results
                     :last-phase-result      (get phase-results current-phase)

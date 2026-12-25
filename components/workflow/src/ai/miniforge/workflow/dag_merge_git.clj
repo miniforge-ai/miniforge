@@ -26,6 +26,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} gitlink-mode
+  "The mode git records for a submodule's revision, in a tree or a diff."
+  "160000")
+
 (defn ^{:stratum 0} run-git
   "Invoke git in `cwd` with `args`. Returns `{:exit :out :err}` matching
    `clojure.java.shell/sh`. Defensive against shell exceptions so callers
