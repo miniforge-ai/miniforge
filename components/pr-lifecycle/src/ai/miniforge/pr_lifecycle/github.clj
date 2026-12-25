@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.github-review-threads :as review-threads]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]))
@@ -37,21 +38,26 @@
    - args: Command arguments as vector
    - worktree-path: Path to git worktree
 
-   Returns DAG result with :output or :error"
+   It runs under `release/run-bounded`'s default deadline, with prompts off,
+   empty stdin, git's trace variables dropped (gh carries a credential) and
+   no repository variables such as GIT_DIR, so `git` calls it makes read the
+   worktree's repository.
+
+   Returns DAG result with :output or :error. A nonzero exit, the deadline
+   and an interrupt are :gh-command-failed with :exit-code and :command,
+   plus run-bounded's :timed-out? or :interrupted?; after an interrupt the
+   thread's interrupt flag stays set. A gh that cannot start is
+   :gh-exception."
   [args worktree-path]
   (try
-    (let [result (apply process/shell
-                        {:dir (str worktree-path)
-                         :out :string
-                         :err :string
-                         :continue true}
-                        args)]
+    (let [result (release/run-bounded (vec args) {:dir (str worktree-path) :no-trace? true})]
       (if (zero? (:exit result))
         (dag/ok {:output (str/trim (:out result ""))})
         (dag/err :gh-command-failed
                  (str/trim (:err result ""))
-                 {:exit-code (:exit result)
-                  :command args})))
+                 (merge {:exit-code (:exit result)
+                         :command args}
+                        (select-keys result [:timed-out? :interrupted?])))))
     (catch Exception e
       (dag/err :gh-exception (.getMessage e)))))
 

@@ -22,7 +22,8 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.pr-lifecycle.github :as github]))
+            [ai.miniforge.pr-lifecycle.github :as github]
+            [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,6 +86,28 @@
       (is (dag/err? result))
       (is (not (str/includes? (get-in result [:error :message])
                               "secret-token"))))))
+
+(deftest ^{:stratum 0} run-gh-command-runs-gh-bounded-in-the-worktree-test
+  (let [calls (atom [])]
+    (with-redefs [release/run-bounded (fn [args opts]
+                                        (swap! calls conj [args opts])
+                                        {:exit 0 :out " out \n" :err ""})]
+      (is (= {:output "out"} (:data (github/run-gh-command '("gh" "api" "x") "/repo")))))
+    (is (= [[["gh" "api" "x"] {:dir "/repo" :no-trace? true}]] @calls)
+        "run-bounded's default deadline, in the worktree, with git's trace variables dropped")))
+
+(deftest ^{:stratum 0} run-gh-command-returns-a-deadline-or-an-interrupt-as-a-failure-test
+  (doseq [[result flag] [[{:exit 124 :out "" :err "timed out" :timed-out? true} :timed-out?]
+                         [{:exit -1 :out "" :err "interrupted" :interrupted? true} :interrupted?]]]
+    (with-redefs [release/run-bounded (constantly result)]
+      (let [r (github/run-gh-command ["gh" "api" "x"] "/repo")]
+        (is (= :gh-command-failed (get-in r [:error :code])))
+        (is (= (:exit result) (get-in r [:error :data :exit-code])))
+        (is (true? (get-in r [:error :data flag])) (name flag))))))
+
+(deftest ^{:stratum 0} run-gh-command-returns-a-gh-that-cannot-start-as-data-test
+  (with-redefs [release/run-bounded (fn [& _] (throw (java.io.IOException. "Cannot run program \"gh\"")))]
+    (is (= :gh-exception (get-in (github/run-gh-command ["gh" "api" "x"] "/repo") [:error :code])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
