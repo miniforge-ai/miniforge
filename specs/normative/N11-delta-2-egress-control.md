@@ -1007,9 +1007,16 @@ The gateway program is the `model-gateway` component. Its interface lists the cl
 program: its own namespaces and catalog, and the `messages` component it reads the catalog with. The executor
 copies those files from its classpath, in every launch mode, and mounts them read-only into the sidecar, which
 runs them with the image's babashka. The program uses only libraries bundled in babashka: http-kit's server for
-the listener, `java.net.http` for the upstream, and `java.util.zip` for decoding. It runs under every babashka the
-repo's CI runs, down to bb.edn's `:min-bb-version`, and its tests run under bb in `bb test:graalvm` as well as on
-the JVM. One JVM test drives it against an HTTPS stub upstream, which babashka cannot serve.
+the listener, `java.net.http` for the upstream, and `java.util.zip` for decoding. Two kinds of test cover it:
+
+1. **Compatibility.** Its namespaces load, and its unit tests (request checks, redaction, response planning, the
+   relay against in-memory streams, no live socket) pass under every babashka the repo's CI runs, down to
+   bb.edn's `:min-bb-version`, in `bb test:graalvm`, and on the JVM.
+2. **Wire conformance.** TO 30's framing assertions (bodyless responses, `Content-Length`, chunking, the
+   interrupted event) run against the gateway on the pinned image's babashka, 1.13.231, the only one that
+   serves capsule traffic. An older server library frames some responses differently (§5.8.7 item 7).
+
+One JVM test drives it against an HTTPS stub upstream, which babashka cannot serve.
 
 Alternatives considered:
 
@@ -1483,7 +1490,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 29. A forwarded request reaches the stub upstream with the value in `x-api-key` and without `authorization`,
     `Cookie`, `Accept-Encoding`, `Range` or `If-Range`. Its method, path, query, body, `anthropic-version` and
     `anthropic-beta` arrive unchanged.
-30. A stub upstream that sends one server-sent event, waits, and sends a second: the first reaches the client
+30. Run against the gateway in the pinned image (§8.3): a stub upstream that sends one server-sent event, waits,
+    and sends a second: the first reaches the client
     before the second is sent. A complete event stream reaches the client byte for byte apart from redaction. A
     stream cut mid-event, parsed as server-sent events, is whole events only: the partial event is absent and the
     last event is the parsed `:stream-interrupted` event, with no bytes after it. An event that grows past 1 MiB

@@ -80,7 +80,9 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    8. §8.3: the gateway image `docker.io/miniforge/task-gateway:latest`, built locally from the pinned
       eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. The sidecar
       runs only the id the executor's own `--iidfile` build produced, never an image found by name. Records the
-      Java source, JVM Clojure, Node and capsule-image babashka alternatives with their measurements.
+      Java source, JVM Clojure, Node and capsule-image babashka alternatives with their measurements. The
+      gateway's unit tests run under every supported babashka and the JVM; TO 30's wire framing runs against
+      the gateway on the image's babashka 1.13.231, the only one that serves capsule traffic.
    9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.48 and Test Obligations 27–46.
       Annex A and Open Questions updated.
 2. `specs/SPEC_INDEX.md`: 0.34.0-draft, summary bullet and version history.
