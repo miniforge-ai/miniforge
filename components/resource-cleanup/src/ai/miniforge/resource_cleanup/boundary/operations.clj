@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.resource-cleanup.boundary.operations
-  "Run owned cleanup without masking primary, fatal or structured failures."
+  "Run owned cleanup without masking primary, fatal or structured failures,
+   and run a call with a pending interrupt held off (`holding-interrupt`)."
   (:require [ai.miniforge.resource-cleanup.boundary.critical :as critical]
             [ai.miniforge.resource-cleanup.boundary.throwable-graph :as graph]
             [slingshot.slingshot :refer [try+]]))

@@ -9,14 +9,13 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
-            [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]])
-  (:import [java.io File]
-           [java.nio.file Files]))
+            [ai.miniforge.interrupt-test-support :as support]
+            [babashka.fs :as fs]
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} permit-seconds
+(def ^:private ^{:stratum 0} permit-seconds
   "How long the fixture's admission permit lasts past the fixture clock: long
    enough that only the interrupt can stop the commit."
   25)
@@ -51,10 +50,6 @@
   (.interrupt (Thread/currentThread))
   permit)
 
-(defn- ^{:stratum 0} delete-tree! [dir]
-  (doseq [file (reverse (file-seq (io/file dir)))]
-    (Files/deleteIfExists (.toPath ^File file))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-interrupted-commit [dir]
@@ -63,8 +58,8 @@
         fired (atom false)
         admit! #(% g (partial interrupt-then-permit (owner-store-permit permit-seconds)))
         effect! (fn [_] (fixture/record-success! fired))
-        result (fx/commit-guarded! dir proposed (constantly fixture/now) admit! effect!)
-        flag? (Thread/interrupted)]
+        commit! (partial fx/commit-guarded! dir proposed (constantly fixture/now) admit! effect!)
+        [result flag?] (support/outcome-and-flag (constantly nil) commit!)]
     (is (= :proposed (:effect/state proposed)))
     (is (true? flag?) "the thread is still interrupted")
     (is (= :fault (:anomaly/type result)) "the claim's write failed, as on main")
@@ -75,9 +70,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} an-interrupted-guarded-commit-leaves-the-proposal-test
-  (let [dir (fixture/tmp-dir)]
-    (try (check-interrupted-commit dir)
-         (finally (Thread/interrupted) (delete-tree! dir)))))
+  (fs/with-temp-dir [dir {:prefix "mf-interrupted-commit-"}]
+    (check-interrupted-commit (str dir))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.effect-transaction.interrupted-commit-integration-test))
