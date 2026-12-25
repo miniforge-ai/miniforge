@@ -173,6 +173,12 @@ have `realpath` and `head -c` (checked in both with `podman run --pull=never --n
    and search results are used.
 3. #3377 passes a DAG task's own `:files-in-scope` to implement. This PR merges first.
 4. Copilot's threads on #3365 that found the reader's gaps: 5055258994 and 5055259025.
+5. #3380 reads the file-loading limits from config. It deletes `file-context/defaults`, and its
+   `load-files-in-scope` merges `file-context-config/limits`. If #3380 merges first, merge main here:
+   1. Point `phase/file-context-limits` and `load-files-with`'s merge at `file-context-config/limits`.
+   2. Keep this PR's `load-files-in-scope`, which calls `load-files-with`, over #3380's body, and take #3380's ns
+      docstring line and require.
+   3. Run the suites again. The interface line does not conflict as text; it fails only to compile.
 
 ## Checklist
 
