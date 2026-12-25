@@ -4,17 +4,22 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# docs(N11-delta-2): missing gateway evidence, the server-sent event bound, and Annex A on main
+# docs(N11-delta-2): gateway evidence at release, the server-sent event bound, and Annex A on main
 
 ## Overview
 
-Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, and a correction of Annex A:
+Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, and a correction of Annex A:
 
 1. §5.8.10: when release cannot read the gateway's request lines whole, it still removes the sidecar and
    records `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`.
 2. §5.8.7 item 4: an event's size, which the 1 MiB bound limits, is its bytes without line terminators.
 3. Annex A now records the code on main, and each PR that changes a recorded behavior updates its bullet. Six
    bullets that code merged since 2026-12-09 had made false are corrected.
+4. §5.8.9 and §5.8.10: release removes the capsule, then stops the sidecar with a grace longer than the new
+   `:drain-ms` field, and reads its lines only once it has stopped. The gateway drains on the stop signal and
+   ends its output with `{:model-gateway/drained true :model-gateway/requests N}`. The lines count as whole only
+   when exactly N request lines precede that line; otherwise the evidence is marked missing with `:not-drained`
+   or `:count-mismatch`.
 
 ## Motivation
 
@@ -31,6 +36,10 @@ Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, an
    at a time, so its date no longer held. Several bullets also no longer matched main: #3340 added the
    open-egress warning the annex said no code emits, and #2866, #3133, #3192 and #3253 changed what it says
    about Kubernetes and container labels.
+4. Release read the gateway's lines while it was still running. The gateway writes a request's line when its
+   relay finishes, so a request in flight at the read lost its line, and release still reported the list as
+   whole. Review of #3348 found this. A last line that carries the count closes it: a missing last line shows
+   the gateway did not drain, and a wrong count shows a line was lost.
 
 ## Changes in Detail
 
@@ -59,6 +68,16 @@ Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, an
    7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false` and checks the server's Job and
       Pod (#3192). `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for
       hosted placements (#3133), and `projects/job-service` also uses it.
+8. Drained evidence:
+   1. §5.8.1: the `:drain-ms` field, `5000` for `:claude`.
+   2. §5.8.9: the capsule is removed before the sidecar is stopped; the stop's grace is longer than `:drain-ms`,
+      and its command timeout is derived from that grace; the stopped sidecar's stdout is read, then it is
+      removed.
+   3. §5.8.10: the gateway's drain on SIGTERM, the last line and its count, and the reasons `:not-drained` and
+      `:count-mismatch`.
+   4. Conformance: N11D2.EG.50.
+   5. Test Obligations 49 (a request in flight at release keeps its line; a killed gateway and a wrong count
+      give the marker) and 50 (the order: capsule removal, sidecar `stop`, `logs`, sidecar removal).
 
 ## Testing Plan
 
@@ -69,7 +88,13 @@ Docs only. markdownlint passes. Each claim was checked against the code:
    checks.
 2. `podman logs` writes the container's stderr to its own stderr, so a reason that copied the runtime's stderr
    could carry the sidecar's output.
-3. Each Annex A bullet, against main at `7597449ee`:
+3. The drain rule, measured on Podman 5.8.3 with `docker.io/miniforge/task-gateway:latest`:
+   1. bb 1.13.231 runs as PID 1 under the image's entrypoint, which execs it. `podman stop -t 10` delivers
+      SIGTERM, a JVM shutdown hook runs, and its output reaches `podman logs`; the exit code is 143.
+   2. http-kit's `server-stop!` with a 3 s `:timeout` returned after 1 ms while an `as-channel` response was
+      still pending, and the client got no response. Stopping the server therefore does not wait for a relay,
+      so the gateway counts its requests in flight itself.
+4. Each Annex A bullet, against main at `7597449ee`:
    1. Profiles: `build-security-args` adds `--network=none` only for `:none` and `:restricted`; `network-profiles`
       is unchanged; `--pids-limit` comes from the registry's `:defaults`. Unchanged.
    2. Governed default: `acquire-execution-environment!` builds an env-config of `:repo-url`, `:branch` and
@@ -104,16 +129,18 @@ Docs only. markdownlint passes. Each claim was checked against the code:
 
 ## Deployment Plan
 
-None. #3348 and #3329 implement it.
+None. #3348 and #3329 implement the marker and the event bound. #3330 implements the gateway's drain, and #3348
+the stop and the count check.
 
 ## Related Issues/PRs
 
 1. #3315, the N11-delta-2 model gateway spec, merged.
-2. #3348, the sidecar's start and release, which records the marker.
-3. #3329, the relay, which bounds server-sent events.
-4. #3340, the open-egress warning, merged.
-5. #2866, #3133, #3192 and #3253: the Kubernetes and label changes Annex A now records, merged.
-6. #3311 and #3318, which update the model gateway and backend data bullets for their own declarations.
+2. #3348, the sidecar's start and release, which records the marker and checks the drained line.
+3. #3330, the gateway server, which drains on the stop signal and writes the drained line.
+4. #3329, the relay, which bounds server-sent events.
+5. #3340, the open-egress warning, merged.
+6. #2866, #3133, #3192 and #3253: the Kubernetes and label changes Annex A now records, merged.
+7. #3311 and #3318, which update the model gateway and backend data bullets for their own declarations.
 
 ## Checklist
 

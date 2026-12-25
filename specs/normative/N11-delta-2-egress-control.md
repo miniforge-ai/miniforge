@@ -447,6 +447,7 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -615,7 +616,9 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
 3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
-   Its non-secret configuration (upstream, routes, headers, port) reaches it as a read-only mounted EDN file.
+   Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
+   EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
+   start without a positive one.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
@@ -777,6 +780,12 @@ The ownership id is the acquisition's attempt UUID, which the executor already s
 when its label holds this id, a network without detaching or removing a container. A network still in use
 fails release with `:egress/network-in-use`.
 
+Release removes the capsule before it stops the sidecar. No request can start after that, and a request in
+flight ends as soon as the gateway sees its client close (§5.8.10), so the sidecar's grace can be short. Release
+then stops the sidecar with the runtime's `stop` and a grace longer than the declaration's `:drain-ms`, so the
+gateway's own wait ends before the runtime kills it, and the stop command's timeout is derived from that grace.
+It reads the stopped sidecar's stdout (§5.8.10) and then removes it.
+
 Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
 from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
 name, and its label would then authorize removing that acquisition's sidecar and networks. With no record,
@@ -790,13 +799,23 @@ The gateway writes one line to stdout per request: the route, the status, the re
 duration. The route is the matched declared route's method and path, or a fixed placeholder: `unmatched-method`
 for a method no route declares, `unmatched-route` for a declared method on an undeclared path. The client's own
 method, path and header names never reach a log line, so a token or value a capsule puts in them is not
-recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it
-removes the sidecar and records them under `:evidence/model-gateway` (§9). When release cannot read them whole, it
-still removes the sidecar and records `:evidence/model-gateway-unavailable` with the reason in place of
-`:evidence/model-gateway`, never an empty list. That happens when no sidecar holds the ownership id, or when the
-read fails, times out or passes the runner's capture limit. The reason holds none of the runtime's stderr. When the
-capsule closes the connection before the gateway does, the gateway stops waiting on the upstream, closes the
-upstream response, and records `client-closed`, one line for the request as always.
+recorded. The gateway never writes a header, body, query, token or value. Release reads these lines after it
+stops the sidecar and before it removes it (§5.8.9), and records them under `:evidence/model-gateway` (§9).
+When release cannot read them whole, it still removes the sidecar and records
+`:evidence/model-gateway-unavailable` with the reason in place of `:evidence/model-gateway`, never an empty
+list. That happens when no sidecar holds the ownership id, or when the read fails, times out or passes the
+runner's capture limit. The reason holds none of the runtime's stderr. When the capsule closes the connection
+before the gateway does, the gateway stops waiting on the upstream, closes the upstream response, and records
+`client-closed`, one line for the request as always.
+
+On the runtime's stop signal (SIGTERM) the gateway stops accepting connections and waits up to `:drain-ms` for
+each request in flight to write its line. When none remains, it writes a last line,
+`{:model-gateway/drained true :model-gateway/requests N}`, where N counts the requests that ended, each of which
+it gave a line, a line whose write failed included, and exits. The lines are whole only when that line ends the
+output and exactly N request lines precede it. Without it,
+release records the marker with reason `:not-drained`; with a count that differs from the request lines read,
+with `:count-mismatch`. A gateway the runtime kills at the end of the grace writes no last line, so its
+evidence is marked missing, never cut short.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1371,6 +1390,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
 | N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
+| N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
 
 ### Test Obligations
 
@@ -1605,6 +1625,12 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     reads split at points across it, every point among its line terminators included, with LF and with CRLF
     terminators, give one outcome per event: the first reaches the client whole and the second ends the stream
     with `:stream-interrupted`.
+49. A request in flight when release begins, held by a stub upstream until after the capsule is removed, has
+    its line in the evidence, followed by the drained line whose count includes it. A gateway killed before it
+    drains gives `:not-drained`, and a drained line whose count differs from the request lines gives
+    `:count-mismatch`. Each still removes the sidecar and its networks.
+50. In a release traced through the runtime CLI, the capsule's removal precedes the sidecar's `stop`, and the
+    sidecar's `stop` precedes its `logs` and its removal.
 
 ---
 
