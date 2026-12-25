@@ -72,14 +72,15 @@
 (deftest ^{:stratum 1} change-requests-test
   (let [asks (comment-by "ann" "MEMBER" "Please fix the null check")
         remark (comment-by "ann" "MEMBER" "This leaks the handle.")
+        question (comment-by "ann" "MEMBER" "Why is the handle never closed?")
         approval (comment-by "ann" "MEMBER" "LGTM")
         opts {:self-author "miniforge-runner" :trusted-authors #{"dana"}}
         answered (fn [comments requesters] (bodies (sut/change-requests comments requesters opts)))]
-    (testing "given a trusted request for a change → the fix answers it"
-      (is (= ["Please fix the null check"] (answered [asks remark approval] []))))
-    (testing "given a reviewer who requests changes → their remarks too, not their approval"
-      (is (= ["Please fix the null check" "This leaks the handle."]
-             (answered [asks remark approval] ["ann"]))))
+    (testing "given a trusted request for a change → the fix answers it, not the remark or question"
+      (is (= ["Please fix the null check"] (answered [asks remark question approval] []))))
+    (testing "given a reviewer who requests changes → their remarks and questions too, not their approval"
+      (is (= ["Please fix the null check" "This leaks the handle." "Why is the handle never closed?"]
+             (answered [asks remark question approval] ["ann"]))))
     (testing "given a passer-by, a bot or miniforge's own login, even as a requester → nothing"
       (doseq [[author association] [["passer-by" "NONE"] ["renovate[bot]" "MEMBER"]
                                     ["miniforge-runner" "OWNER"]]]
