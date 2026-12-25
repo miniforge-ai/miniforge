@@ -24,7 +24,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} claude-declares-its-gateway
+(deftest ^{:stratum 0} test-claude-declares-its-gateway
   (let [{:keys [credential-env token-env base-url-env upstream client-header
                 credential-header auth-headers routes stream-interrupted]}
         (get-in llm/backends [:claude :gateway])]
@@ -43,9 +43,8 @@
       (doseq [{:keys [method path]} routes]
         (is (= method (str/upper-case method)))
         (is (str/starts-with? path "/"))))
-    (testing "the interrupted-stream event takes the gateway's message"
-      (is (str/includes? stream-interrupted "{message}"))
-      (is (str/starts-with? stream-interrupted "\n\nevent: error\n")))))
+    (testing "the interrupted-stream event is data, with room for the gateway's message"
+      (is (= {:event "error" :data {:type "error" :error {:type "api_error"}}} stream-interrupted)))))
 
-(deftest ^{:stratum 0} backends-without-a-gateway-declare-none
+(deftest ^{:stratum 0} test-backends-without-a-gateway-declare-none
   (is (nil? (get-in llm/backends [:codex :gateway]))))

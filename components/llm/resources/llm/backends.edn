@@ -40,8 +40,10 @@
 ;; credential the gateway holds, the capsule variables for the token and
 ;; the gateway's URL, the upstream, the headers, the routes the gateway
 ;; accepts (a :local route it answers itself), and the event that ends a
-;; stream the upstream cut ({message} is the gateway's catalog text). A
-;; backend without one cannot run its CLI in a governed capsule.
+;; stream the upstream cut, as data: the gateway puts its catalog text at
+;; [:data :error :message] and serializes :data as JSON itself, so no text
+;; can break the event's framing. A backend without one cannot run its CLI
+;; in a governed capsule.
 ;;
 ;; :catalog-backend names the model-catalog backend whose models a
 ;; single-provider backend serves (the Anthropic API serves the catalog's
@@ -95,8 +97,8 @@
                                 {:method "HEAD" :path "/api/hello" :local {:status 204}}]
            ;; Anthropic's own streaming error form. The leading blank
            ;; lines end an event the cut left open.
-           :stream-interrupted
-           "\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"{message}\"}}\n\n"}}
+           :stream-interrupted {:event "error"
+                                :data  {:type "error" :error {:type "api_error"}}}}}
 
  :codex {:cmd "codex"
          :streaming? true

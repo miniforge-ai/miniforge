@@ -27,12 +27,15 @@ base-URL handling is checked.
       with scheme `Bearer`; credential header `x-api-key`; auth headers `authorization` and `x-api-key`.
    2. Routes: `POST /v1/messages`, `POST /v1/messages/count_tokens`, and `HEAD /api/hello`, which the
       gateway answers itself with `204`.
-   3. `:stream-interrupted`: Anthropic's streaming error event, with a `{message}` placeholder for the
-      gateway's catalog text and two leading newlines that end an event the cut left open.
+   3. `:stream-interrupted`: Anthropic's streaming error event as data, `{:event "error" :data {:type "error"
+      :error {:type "api_error"}}}`. The gateway puts its catalog text at `[:data :error :message]`, serializes
+      `:data` as JSON, and writes the frame itself, with the two leading newlines that end an event the cut left
+      open. No catalog text can break the JSON or the SSE framing.
    4. A comment block describing the field.
 2. `components/llm/test/ai/miniforge/llm/backend_gateway_test.clj`: the credential is one `:claude` reads,
    the base-URL variable is the backend's own override, the upstream is `https`, header names are lower case,
-   routes are exact, the event takes the message, and `:codex` declares none.
+   routes are exact, the event is data with an `:error` map for the message, and `:codex` declares none. Test
+   names follow `testing/standards.mdc`: `test-<behavior>`.
 
 ## Testing Plan
 
@@ -44,7 +47,8 @@ No runtime change: the executor reads the declaration in a later PR.
 
 ## Related Issues/PRs
 
-1. N11-delta-2 §5.8 spec PR (docs/n11-delta-model-gateway).
+1. N11-delta-2 §5.8 spec PR #3315 (docs/n11-delta-model-gateway). Merge it first: this PR implements §5.8.1,
+   which is not on main until #3315 merges.
 2. The model-gateway component PRs (feat/model-gateway-core and the server PR stacked on it).
 
 ## Checklist
