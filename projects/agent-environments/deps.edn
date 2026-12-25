@@ -38,6 +38,7 @@
         ai.miniforge/schema {:local/root "../../components/schema"}
         ai.miniforge/redaction {:local/root "../../components/redaction"}
         ai.miniforge/registry-admission {:local/root "../../components/registry-admission"}
+        ai.miniforge/registry-gateway {:local/root "../../components/registry-gateway"}
         ai.miniforge/registry-scope {:local/root "../../components/registry-scope"}
         ai.miniforge/response {:local/root "../../components/response"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}

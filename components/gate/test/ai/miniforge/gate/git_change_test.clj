@@ -118,8 +118,14 @@
   (is (= [[3 "x"] [4 "+y"] [9 "z"]] (git-change/added-lines diff-text))))
 
 (deftest ^{:stratum 1} touched-lines-covers-additions-and-the-sides-of-removals-test
-  (is (= #{3 4 8 9 10} (git-change/touched-lines diff-text))
-      "lines 3-4 added; line 8 the removal's line before, 9 after it and changed, 10 after the change")
+  (is (= #{3 4 8 9} (git-change/touched-lines diff-text))
+      "lines 3-4 added; line 8 the removal's line before, 9 after it and changed")
+  (is (= #{5} (git-change/touched-lines "@@ -5 +5 @@\n-old\n+new\n"))
+      "a replaced line touches neither line beside it")
+  (is (= #{5 6} (git-change/touched-lines "@@ -5 +5,2 @@\n-old\n+new\n+more\n"))
+      "nor does one replaced by two")
+  (is (= #{4 5 6} (git-change/touched-lines "@@ -5,2 +5 @@\n-old\n-gone\n+new\n"))
+      "two lines replaced by one leave one removed, so the lines beside them are touched")
   (is (= #{1} (git-change/touched-lines "@@ -1,2 +0,0 @@\n-a\n-b\n"))
       "a removal at the top touches the new first line")
   (is (= #{} (git-change/touched-lines "")) "no hunks"))

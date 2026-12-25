@@ -9,7 +9,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} unknown {:termination/status :unconfirmed})
+(def ^{:stratum 0} unknown {:termination/status :unconfirmed})
 
 (defn- ^{:stratum 0} identity-fields [stored]
   (select-keys stored [:capsule/id :capsule/generation :job-uid :pod-uid]))
