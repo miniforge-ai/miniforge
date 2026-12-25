@@ -139,6 +139,13 @@ No runtime change: nothing calls `start!` or `release!` yet.
 Known limit: a sidecar log past the runner's 64 MiB capture limit is recorded as unavailable (`:capture-limit`),
 not cut short. The runner stops the `logs` call there and drops its output.
 
+Known limit, closed by #3376: release reads the gateway's lines while the gateway still runs. The gateway writes a
+request's line when its relay finishes, so a request in flight at that read loses its line, and release still
+returns the list as whole. #3376, stacked on this PR, stops the sidecar first and keeps the lines only when the
+gateway's drained line and its count show every line was read (#3359's §5.8.9 and §5.8.10). It merges right after
+this PR, and S2b-3, the first caller of `start!` and `release!`, stacks on it, so no caller reaches main without
+it.
+
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 spec.
@@ -147,6 +154,7 @@ not cut short. The runner stops the `logs` call there and drops its output.
 4. #3334, #3331: the topology, the gate and the launch plan this PR runs.
 5. #3325, #3329 and #3330: the gateway program the sidecar runs.
 6. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+7. #3376: the drain fix, stacked on this PR. It merges right after this PR.
 
 ## Checklist
 
