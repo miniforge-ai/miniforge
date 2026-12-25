@@ -22,6 +22,7 @@
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
+   [ai.miniforge.cli.worktree :as worktree]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.automation-edge-correlator.interface :as correlator]
@@ -46,7 +47,9 @@
   "Execute a pre-planned DAG or plan file directly via dag-orchestrator.
 
    Normalizes DAG format to plan format if needed, sets up execution context,
-   and delegates to execute-plan-as-dag."
+   and delegates to execute-plan-as-dag. `:spec` in `opts` is the path the
+   plan was read from: its tasks run in the repository holding that file, or
+   in the working directory's when the file is in none."
   [parsed opts]
   (let [format-type (plan-format/detect-plan-format parsed)
         plan (case format-type
@@ -78,13 +81,18 @@
                                              :quiet quiet
                                              :spec-title (:plan/title plan)
                                              :control-state control-state
+                                             :source-dir (some-> (:spec opts) worktree/worktree-root)
                                              :skip-lifecycle-events false})
+        repo-path (:source-root ctx)
         ;; Enrich context with workflow definition for sub-workflow construction,
         ;; and the pipeline each task's sub-workflow runs through. A spec run gets
         ;; :execution/run-pipeline-fn from the runner's initial context; this
         ;; path never builds one, so it supplies the same runner here.
         ctx (cond-> (assoc ctx :execution/workflow workflow
                                :execution/run-pipeline-fn workflow/run-pipeline
+                               ;; Parent-branch merges read this one, a task's own run the next.
+                               :execution/repo-path repo-path
+                               :execution/opts {:repo-path repo-path}
                                :workflow-id workflow-id
                                :pre-completed-ids (get opts :pre-completed-dag-tasks #{}))
               ;; Each task's sub-workflow takes its PR choice from here.
