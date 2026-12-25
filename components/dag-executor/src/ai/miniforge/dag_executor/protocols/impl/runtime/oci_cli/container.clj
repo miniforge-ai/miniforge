@@ -178,10 +178,12 @@
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
                 env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
+    (env-deadline/mark-timed-out
+     (result/ok {:exit-code (:exit result)
+                 :stdout (:out result)
+                 :stderr (:err result)
+                 :duration-ms (- (System/currentTimeMillis) start-time)})
+     close-at)))
 
 (defn ^{:stratum 0} copy-to-container
   "Copy files from host to container."
@@ -282,6 +284,14 @@
   "The container a task's capsule runs in."
   [task-id]
   (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
+
+(defn ^{:stratum 1} open-egress?
+  "True when a capsule launched from `execution-plan` has open egress: its
+   security args (`build-security-args`) carry no `--network=none`, so it is
+   on the runtime's default network and can reach any host. Read from the
+   args the run gets, so it cannot disagree with them."
+  [descriptor execution-plan]
+  (not-any? #{"--network=none"} (build-security-args descriptor execution-plan)))
 
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.

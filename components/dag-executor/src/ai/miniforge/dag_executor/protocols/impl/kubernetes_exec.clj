@@ -92,7 +92,9 @@
         reply (if close-at
                 (command/run-held! until close-at argv)
                 (command/run! until argv))]
-    (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
+    (env-deadline/mark-timed-out
+     (exec-result reply bound-ms (- (System/currentTimeMillis) start))
+     close-at)))
 
 (comment
   (exec-argv "kubectl" "default" "task-pod" 30000 "make test")
