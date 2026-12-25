@@ -20,12 +20,15 @@
    new ones, and route those that ask for something."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
-   [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
+   [ai.miniforge.pr-lifecycle.pr-poller :as poller]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -111,12 +114,27 @@
    :new-comments     (count new-comments)
    :classified-stats (:stats classified)})
 
+(defn- ^{:stratum 0} handle-comment
+  "The result of CLASSIFIED's handler. Anything it throws is logged and
+   counts as a failed attempt, so the batch's other comments still get
+   theirs."
+  [monitor {:pr/keys [number] :as pr-info} classified]
+  (try+
+    (handlers/route-comment monitor pr-info classified)
+    (catch Object _
+      (when-let [logger (get-in @monitor [:config :logger])]
+        (log/error logger :pr-monitor :handler/threw
+                   {:message (msg/system-t :handler/threw {:pr-number number})
+                    :data {:pr-number number
+                           :comment-id (get-in classified [:comment :comment/id])
+                           :error (ex-message (:throwable &throw-context))}}))
+      {:success? false :reason :handler-threw})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} route-actionable-comments
   [monitor pr-info classified]
-  (into [] (map #(handlers/route-comment monitor pr-info %))
-        (actionable-comments classified)))
+  (mapv #(handle-comment monitor pr-info %) (actionable-comments classified)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -126,7 +144,11 @@
    Reads `:trusted-authors` from the monitor config: logins whose comments
    are acted on even without an OWNER, MEMBER or COLLABORATOR author
    association (a bot account, say). Everyone else without one is
-   classified `:untrusted` and never routed."
+   classified `:untrusted` and never routed.
+
+   The watermark moves past the new comments once they are classified and
+   before any is handled: a handler pushes commits and posts replies, so
+   none may run twice for one comment."
   [monitor pr-info]
   (let [{:keys [worktree-path self-author generate-fn logger trusted-authors]} (:config @monitor)
         pr-number  (:pr/number pr-info)
@@ -141,9 +163,9 @@
         (if (dag/err? poll-result)
           (poll-error-result poll-result)
           (let [{:keys [new-comments watermarks]} (:data poll-result)
-                _          (persist-poll-state! monitor pr-number watermarks new-comments)
                 classified (classify-comments new-comments generate-fn self-author
                                               trusted-authors)
+                _          (persist-poll-state! monitor pr-number watermarks new-comments)
                 _          (emit-classification-events! monitor pr-number classified)
                 results    (route-actionable-comments monitor pr-info classified)]
             (state/emit! monitor

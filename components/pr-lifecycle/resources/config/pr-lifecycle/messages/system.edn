@@ -41,6 +41,10 @@
   :loop/cycle-error
   "Error in monitor cycle"
 
+  ;; monitor-loop — one comment's handler threw; the PR's other comments still get theirs
+  :handler/threw
+  "A comment handler threw on PR #{pr-number}"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"

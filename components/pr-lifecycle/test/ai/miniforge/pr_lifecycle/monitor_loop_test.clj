@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-loop :as sut]
@@ -83,6 +84,13 @@
                   :comments-addressed 0
                   :fixes-pushed       []
                   :questions-answered []}})))
+
+(defn- ^{:stratum 0} change-request
+  "A trusted reviewer's change request, as the poller returns one."
+  [id]
+  {:comment/id id :comment/body "Please fix the null check" :comment/author "alice"
+   :comment/author-association "MEMBER" :comment/created-at "2026-10-28T00:00:00Z"
+   :comment/type :issue-comment})
 
 (defn- ^{:stratum 0} no-prs
   "poll-open-prs stub that always returns an empty PR list."
@@ -165,6 +173,42 @@
         (testing "it is still recorded as classified :untrusted"
           (is (= :untrusted (get categories 1)))
           (is (= 1 (get-in result [:classified-stats :untrusted]))))))))
+
+(deftest ^{:stratum 1} a-handler-that-throws-does-not-take-the-batch-with-it-test
+  (doseq [[thrown throw!] {"an exception" #(throw (ex-info "push refused" {}))
+                           "a thrown map" #(throw+ {:anomaly/category :fault} "push refused")}]
+    (testing (str "given two change requests, the first's handler ending in " thrown)
+      (let [[logger logs] (log/collecting-logger)
+            monitor       (make-test-monitor {:logger logger})
+            routed        (atom [])
+            result        (with-redefs [poller/poll-pr-for-new-comments
+                                        (fn [& _]
+                                          (dag/ok {:new-comments [(change-request 1) (change-request 2)]
+                                                   :watermarks   {}}))
+                                        poller/save-watermarks! (constantly nil)
+                                        handlers/route-comment
+                                        (fn [_ _ classified]
+                                          (let [id (get-in classified [:comment :comment/id])]
+                                            (swap! routed conj id)
+                                            (if (= 1 id) (throw!) {:success? true})))]
+                            (sut/run-cycle monitor fake-pr))]
+        (testing "→ the second is handled in the same cycle, and the first counts as failed"
+          (is (= [1 2] @routed))
+          (is (= [{:success? false :reason :handler-threw} {:success? true}] (:results result))))
+        (testing "→ the error is logged with its PR and comment"
+          (is (= [{:pr-number 99 :comment-id 1 :error "push refused"}]
+                 (map :data (filter #(= :handler/threw (:log/event %)) @logs)))))))))
+
+(deftest ^{:stratum 1} comments-that-could-not-be-classified-stay-new-test
+  (testing "given a batch whose classification throws → the watermark does not move past it"
+    (let [monitor (make-test-monitor)
+          saved   (atom [])]
+      (with-redefs [poller/poll-pr-for-new-comments
+                    (fn [& _] (dag/ok {:new-comments [(change-request 1)] :watermarks {:moved true}}))
+                    poller/save-watermarks!     #(swap! saved conj %)
+                    classifier/classify-comments (fn [& _] (throw (ex-info "no category" {})))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no category" (sut/run-cycle monitor fake-pr))))
+      (is (= [{} []] [(:watermarks @monitor) @saved])))))
 
 (defn- ^{:stratum 1} run-with-stubs
   "Run run-monitor-loop inside with-redefs that replace all I/O-touching poller
@@ -328,20 +372,19 @@
 (deftest ^{:stratum 2} pr-numbers-present-uses-poll-prs-test
   (testing "with :pr-numbers config, poll-prs is called instead of poll-open-prs"
     (let [pr-numbers      #{42 99}
-          poll-prs-calls  (atom 0)
+          polled          (atom [])
           monitor         (make-test-monitor {:pr-numbers pr-numbers})]
       ;; run-with-stubs-pr-numbers throws if poll-open-prs is accidentally called.
       (run-with-stubs-pr-numbers
        monitor
-       (fn [_worktree-path _nums]
-         (swap! poll-prs-calls inc)
-         (if (= 1 @poll-prs-calls)
+       (fn [_worktree-path nums]
+         (if (= 1 (count (swap! polled conj nums)))
            ;; First call: return fake-pr so at least one cycle runs.
            (dag/ok {:prs [fake-pr]})
            ;; Subsequent calls: empty to let the loop stop cleanly.
            (dag/ok {:prs []}))))
-      (is (pos? @poll-prs-calls)
-          "poll-prs must be called at least once"))))
+      (is (= [pr-numbers pr-numbers] @polled)
+          "every poll asks for exactly the configured numbers"))))
 
 ;; ---------------------------------------------------------------------------
 ;; (7) pr-numbers dispatch: empty poll stops with :no-open-prs
