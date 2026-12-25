@@ -727,11 +727,12 @@ events and reads every other response to its end before sending any of it.
    out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
-7. **Bodyless responses.** A `204`, a `304` and a response to `HEAD` get no body and no `Content-Length`
-   (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers. Measured: the server
-   library in babashka 1.13.231, the image's (§8.3), sends neither for a `204` or `304` whose body is nil, but
-   adds `Content-Length: 0` to any other response to `HEAD`; §5.8.1 keeps `HEAD` routes `:local`. The one in
-   babashka 1.12.217 also adds it to every `304` and to a `204` whose body is empty.
+7. **Bodyless responses.** A relayed `204`, `304` or response to `HEAD`, and a `:local` `204`, get no body and no
+   `Content-Length` (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers.
+   Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for a `204` or `304` whose
+   body is nil, but adds `Content-Length` to any other response to `HEAD`: `0` for a nil body, else the body's
+   length; §5.8.1 keeps `HEAD` routes `:local`, and §5.8.11 item 9 covers a refusal. The one in babashka 1.12.217
+   also adds it to every `304` and to a `204` whose body is empty.
 
 The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
 an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
@@ -817,8 +818,10 @@ declares, such as `GET`.
    fails the run.
 8. The server library adds `Content-Type: text/html; charset=utf-8` to a relayed response other than a `304`
    that has none, such as an upstream `204` without one.
-9. The provider check (§5.8.1) reads the capsule's env only. A settings file the agent writes inside the capsule
-   can still set a `:provider-env` variable, and its run then fails with the provider's error.
+9. A refusal to `HEAD` has no body but carries the server library's `Content-Length` of its refusal text, which a
+   `GET` of the same request need not match (measured in babashka 1.13.231).
+10. The provider check (§5.8.1) reads the capsule's env only. A settings file the agent writes inside the capsule
+    can still set a `:provider-env` variable, and its run then fails with the provider's error.
 
 ---
 
@@ -996,14 +999,18 @@ with the same pins and download checks as the clojure task image:
    are never committed.
 3. Nothing else: no Node, Clojure CLI or agent CLI.
 
-The image's name proves nothing: a registry image can carry the same name, and an image pulled under it is
-local. The executor runs the sidecar only from an image id that its own build of the bundled Dockerfile
-produced. At the first gateway acquisition of the miniforge process it builds the image from the bundled
-context, with the runtime's `--iidfile` option, and keeps the id that file holds, keyed by the sha256 of the
-bundled context. Later acquisitions in the process reuse it. The runtime's layer cache makes a repeat build
-fast, and nothing persists the id across processes. The sidecar runs with that id and `--pull=never`. An image
-found by name is never run, whether a build made it or a pull did. A build that fails, or writes no id, fails the
-acquisition with `:egress/gateway-image-failed` before anything else of the launch exists.
+The image's name proves nothing: a registry image can carry the same name, and an image pulled under it is local.
+The executor runs the sidecar only from an image id that its own build of the bundled Dockerfile produced. At the
+first gateway acquisition of the miniforge process it builds the image from the bundled context, with the runtime's
+`--iidfile` option, and keeps the id that file holds, keyed by the runtime kind, its executable and the sha256 of
+the bundled context. The descriptor names no store, and an image can be removed while the process runs, so a later
+acquisition reuses an id only after `image inspect` finds it in the store the runtime reaches then; a miss drops the
+id and builds again. The runtime's layer cache makes a repeat build fast, and nothing persists the id across
+processes. One build runs per key at a time, on its own thread. An acquisition that has waited its share of the
+deadline fails with `:egress/gateway-image-building`; the build goes on while the process runs, and the layers it
+fetched stay cached. The sidecar runs with that id and `--pull=never`. An image found by name is never run, whether
+a build made it or a pull did. A build that fails, or writes no id, fails the acquisition with
+`:egress/gateway-image-failed` before anything else of the launch exists.
 
 The gateway program is the `model-gateway` component. Its interface lists the classpath files that make up the
 program: its own namespaces and catalog, and the `messages` component it reads the catalog with. The executor
@@ -1508,7 +1515,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     gateway's text. A `302` arrives as `302` and is not followed. A failure inside the gateway after a streamed
     response's headers are out ends the stream with the parsed `:stream-interrupted` event and records
     `gateway-error`; one before the headers gives `502` with `gateway-error`. A `204`, and a `304` with `ETag` and
-    `Cache-Control`, arrive with no body and no `Content-Length`, the `304` keeping both headers. An upstream that
+    `Cache-Control`, arrive with no body and no `Content-Length`, the `304` keeping both headers. A `HEAD` outside
+    `:routes` gets `403`, no body, and the `Content-Length` of its refusal text (§5.8.11 item 9). An upstream that
     sends no headers within a shortened response timeout gets `502` with `upstream-unavailable`. A capsule that
     disconnects while the gateway waits on the upstream ends that wait, and its one evidence line records
     `client-closed`.
