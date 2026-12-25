@@ -144,13 +144,13 @@
 (defn ^{:stratum 2} emit-phase-decision!
   "Publish the :gate/decision event for a gated transition. Returns the
    acknowledged receipt, or an anomaly when there is no envelope or no event
-   stream, when the thread is interrupted before publication (nothing is
-   built or published) or after an acknowledged one, when construction or
-   publication returns an anomaly, when the
-   decision was not persisted, when the receipt is rejected or does not match
-   the decision, or when publication throws. The interrupt checks read the flag and leave it set.
-   Errors propagate; an interrupt is restored on the thread. Stream
-   and workflow id come from the same resolvers as phase telemetry."
+   stream, when the thread is interrupted before publication (nothing is built
+   or published) or after an acknowledged one, when construction or publication
+   returns an anomaly, when the decision was not persisted, when the receipt is
+   rejected or does not match the decision, or when publication throws. The
+   interrupt checks read the flag and leave it set. Errors propagate; an
+   interrupt is restored on the thread. Stream and workflow id come from the
+   same resolvers as phase telemetry."
   [ctx phase-result envelope]
   (let [stream (resolve-event-stream ctx)]
     (cond
