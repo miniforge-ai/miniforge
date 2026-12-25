@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
   "Task-runner images for the OCI-CLI executor: digests, existence, pull and
-   build."
+   build. Task images are built here and never pulled."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [env-inspect-format parse-inspected-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
@@ -121,14 +122,94 @@
     (catch Exception _e
       nil)))
 
+(defn ^{:stratum 0} image-repository
+  "The repository image reference `image` names, without its tag or digest,
+   in one spelling per repository. A colon before the last slash belongs to
+   a registry port, as in `localhost:5000/x:tag`. The host is lower-cased
+   in the root locale, and the path kept. Docker Hub is docker.io under any
+   of its names (index.docker.io, registry-1.docker.io,
+   registry.hub.docker.com), with or without port 443, and for a short
+   name, and a one-part path there is under library/: `alpine`,
+   `docker.io/alpine` and `index.docker.io:443/library/alpine:3` are all
+   docker.io/library/alpine. It decides which repository a reference
+   names, never whether it is pulled (`pullable-reference?`)."
+  [image]
+  (let [named (first (str/split (str image) #"@" 2))
+        slash (str/last-index-of named "/")
+        colon (str/last-index-of named ":")
+        repo  (if (and colon (or (nil? slash) (> colon slash))) (subs named 0 colon) named)
+        parts (str/split repo #"/")
+        head  (.toLowerCase ^String (first parts) java.util.Locale/ROOT)
+        host? (and (next parts)
+                   (or (str/includes? head ".") (str/includes? head ":") (= "localhost" head)))
+        host  (if host? head "docker.io")
+        hub?  (contains? #{"docker.io" "index.docker.io" "registry-1.docker.io" "registry.hub.docker.com"}
+                         (str/replace host #":443$" ""))
+        path  (if host? (rest parts) parts)]
+    (str/join "/" (concat [(if hub? "docker.io" host)]
+                          (when (and hub? (= 1 (count path))) ["library"])
+                          path))))
+
+(def ^{:stratum 0} ^:private qualified-name-pattern
+  ;; host[:port]/path, as a regex source: the host has a dot or a port, or
+  ;; is localhost; a port has no leading zero, so each port has one
+  ;; spelling; each path component is lower-case, as the OCI distribution
+  ;; spec requires. No transport prefix fits it.
+  (str "(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[1-9][0-9]{0,4})?|[A-Za-z0-9-]+:[1-9][0-9]{0,4}|localhost)"
+       "/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"))
+
+(defn ^{:stratum 0} build-by-digest-refusal
+  "err :image-ref-not-buildable for buildable images.edn entry `image` given
+   by digest. A build names the image it makes by tag (`build -t`), so
+   `ensure-task-image!` and `ensure-image!` refuse such an entry without
+   running a build."
+  [image]
+  (result/err :image-ref-not-buildable
+              (messages/t :oci/buildable-image-pinned {:image image})
+              {:image image}))
+
 (defn ^{:stratum 0} pull-image!
-  "Pull `image` via the runtime. Best-effort: a failed pull (e.g. a
-   locally-built image with no registry) leaves the image absent, which the
-   caller surfaces as a nil digest."
+  "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
+   plain, fully qualified digest reference outside the task images'
+   repositories (`pullable-reference?`).
+   Best-effort: a failed pull leaves the image absent, which the caller
+   surfaces as a nil digest."
   [descriptor image]
   (try (run-runtime descriptor "pull" image) (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} task-image-key
+  "The images.edn key of task image `image`, or nil when `image` is not a
+   task image. Task images are built here from their bundled Dockerfiles
+   (`ensure-image!`) and never pulled."
+  [image]
+  (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
+
+(defn ^{:stratum 1} task-repository-image
+  "The images.edn reference of the task image whose repository `image`
+   names (`image-repository`), by any tag or digest, or nil. Task images are
+   built here and never pulled, so no reference to their repositories is
+   pulled either."
+  [image]
+  (let [repository (image-repository image)]
+    (some #(when (= repository (image-repository %)) %) (map :image (vals task-runner-images)))))
+
+(defn ^{:stratum 1} pullable-reference?
+  "True when `image` may be pulled: a plain, fully qualified
+   `host[:port]/path@sha256:<64 hex>` (`qualified-name-pattern`), with no
+   transport prefix, no tag beside the digest and nothing after it. Every
+   other reference is never pulled. `resolve-image-digest!` also refuses a
+   task image's repository."
+  [image]
+  (boolean (re-matches (re-pattern (str qualified-name-pattern "@sha256:[a-f0-9]{64}")) (str image))))
+
+(defn ^{:stratum 1} qualified-tag-reference?
+  "True when `image` is a plain, fully qualified `host[:port]/path`, with an
+   optional tag and no digest: the form an operator can pull by hand."
+  [image]
+  (boolean (re-matches (re-pattern (str qualified-name-pattern "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"))
+                       (str image))))
 
 (defn ^{:stratum 1} container-image-digest
   "Return the SHA256 image digest for a container, or nil on failure."
@@ -185,15 +266,38 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} resolve-image-digest!
-  "Resolve the pinned `sha256:<64hex>` digest for `image`, pulling it first when
-   it is not present locally so `image inspect` can read it (inspect does not
-   pull). Returns nil only when the image cannot be resolved even after a pull —
-   a genuinely unpinnable image, which the security gate then blocks. This is
-   the production digest resolver injected into `security-gate-check`."
+  "Resolve the pinned `sha256:<64hex>` digest of local image `image`: the
+   production digest resolver injected into `security-gate-check`. Inspect
+   does not pull, so a missing image is pulled first only when it is a
+   plain, fully qualified digest reference (`pullable-reference?`) outside
+   every task image's repository (`task-repository-image`). nil when the
+   image is not local, which the security gate blocks."
   [descriptor image]
-  (when-not (image-exists? descriptor image)
+  (when (and (pullable-reference? image)
+             (nil? (task-repository-image image))
+             (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
   (image-config-digest descriptor image))
+
+(defn ^{:stratum 2} ensure-task-image!
+  "Build task image `image` from its bundled Dockerfile when it is not
+   present locally. A task image is never pulled, so a build that fails is
+   err :image-not-built, whose message says the image must be built
+   locally. A task image given by digest is refused unbuilt
+   (`build-by-digest-refusal`). ok when the image is present, or when it is
+   not a task image, which `resolve-image-digest!` resolves."
+  [descriptor image]
+  (let [image-key (task-image-key image)]
+    (cond
+      (nil? image-key)                 (result/ok {:image image})
+      (str/includes? image "@")        (build-by-digest-refusal image)
+      (image-exists? descriptor image) (result/ok {:image image :existed? true})
+      :else
+      (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
+                      (fn [error]
+                        (result/err :image-not-built
+                                    (messages/t :oci/image-not-built {:image image})
+                                    {:image image :cause error}))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.
@@ -203,15 +307,18 @@
    - image-key: Key from task-runner-images (:minimal or :clojure)
    - opts: {:force? bool} - force rebuild even if exists
 
-   Returns result monad with image info."
+   Returns result monad with image info. An entry given by digest is
+   refused unbuilt (`build-by-digest-refusal`)."
   [descriptor image-key & {:keys [force?] :or {force? false}}]
   (if-let [image-spec (get task-runner-images image-key)]
     (let [{:keys [image dockerfile]} image-spec]
-      (if (and (not force?) (image-exists? descriptor image))
+      (cond
+        (str/includes? image "@") (build-by-digest-refusal image)
+        (and (not force?) (image-exists? descriptor image))
         (result/ok {:image image
                     :dockerfile dockerfile
                     :built? false
                     :existed? true})
-        (build-image! descriptor image dockerfile)))
+        :else (build-image! descriptor image dockerfile)))
     (result/err :unknown-image-key {:key image-key
                                     :available (keys task-runner-images)})))

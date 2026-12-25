@@ -283,6 +283,14 @@
   [task-id]
   (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
 
+(defn ^{:stratum 1} open-egress?
+  "True when a capsule launched from `execution-plan` has open egress: its
+   security args (`build-security-args`) carry no `--network=none`, so it is
+   on the runtime's default network and can reach any host. Read from the
+   args the run gets, so it cannot disagree with them."
+  [descriptor execution-plan]
+  (not-any? #{"--network=none"} (build-security-args descriptor execution-plan)))
+
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.
    Merges provided resources with the runtime's per-kind defaults from the
@@ -359,6 +367,9 @@
    With `attempt`, the container carries it as its `attempt-label`, so
    `remove-attempt-containers` can find a container a failed launch left.
 
+   The run passes the runtime's `:no-pull` flag (registry): a missing image
+   fails the run instead of being pulled.
+
    Returns {:container-id string :container-name string} on success."
   [descriptor container-name image workdir env-map resources network
    & {:keys [execution-plan attempt]}]
@@ -385,6 +396,7 @@
         stop-timeout  (when-let [ms (get-in execution-plan [:time-limit-ms])]
                         (max default-stop-timeout (quot ms 1000)))
         cmd-args      (concat ["run" "-d"
+                               (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
                                "-w" workdir]
                               (when attempt

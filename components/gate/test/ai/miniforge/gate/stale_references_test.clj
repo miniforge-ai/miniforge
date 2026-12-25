@@ -82,6 +82,18 @@
       (is (stale/token-present? content token)
           (str token " is extracted from but not present in " (pr-str content))))))
 
+(deftest ^{:stratum 0} content-tokens-skip-a-def-metadata-map
+  (testing "a value in the def's metadata map is not its name"
+    (let [tokens (stale/content-tokens "(def ^{:private true :stratum 0} ledger-cap 3)")]
+      (is (contains? tokens "ledger-cap"))
+      (is (not (contains? tokens "true")))))
+  (testing "a map before a bare tag is skipped as well"
+    (is (contains? (stale/content-tokens "(defn ^{:stratum 1} ^:private ledger-fold [] 1)")
+                   "ledger-fold")))
+  (testing "a name the capture cannot read gives none, not the map's value"
+    (is (not (contains? (stale/content-tokens "(def ^{:dynamic true} *depth* 0)")
+                        "true")))))
+
 (deftest ^{:stratum 0} token-present?-boundaries
   (is (true? (stale/token-present? "(get r :skipped 0)" ":skipped")))
   (is (false? (stale/token-present? "(get r :skipped 0)" ":skip")))
@@ -402,7 +414,11 @@
     (is (= [] (stale/removed-tokens [prose-keyword-src]
                                     [(str/replace prose-keyword-src
                                                   ":completed/:failed"
-                                                  "the terminal status")])))))
+                                                  "the terminal status")]))))
+  (testing "deleting a def with a metadata map does not remove the map's value"
+    (is (not-any? #{"true"}
+                  (stale/removed-tokens ["(def ^{:private true :stratum 0} ledger-cap 3)"]
+                                        [""])))))
 
 (deftest ^{:stratum 1} content-tokens-scans-each-distinct-candidate-once
   (let [scanned (atom [])
