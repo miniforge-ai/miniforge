@@ -21,6 +21,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
    [babashka.process :as process]
+   [cheshire.core :as json]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,7 +50,55 @@
              (mapv :comment/id
                    (sut/comments-since comments "2026-04-01T12:00:00Z")))))))
 
+(defn- ^{:stratum 0} gh-pr
+  "PR `pr-number` in `state`, with the fields gh can tell about it."
+  [pr-number state]
+  {:number pr-number :url (str "https://github.com/acme/app/pull/" pr-number)
+   :title "Add a poller" :headRefName "feat/poller" :headRefOid "abc123"
+   :updatedAt "2026-12-01T00:00:00Z" :state state})
+
+(defn- ^{:stratum 0} gh-viewing
+  "A `run-gh` stand-in for `gh pr view <number> --json <fields>`: answers
+   with the asked-for fields of that PR in `prs`, or with the text `prs`
+   holds for it, and fails for any other number."
+  [prs]
+  (fn [[_gh _pr _view pr-number _json fields] _worktree-path]
+    (let [pr (get prs pr-number)]
+      (cond
+        (nil? pr)    (dag/err :gh-command-failed (str "no PR " pr-number))
+        (string? pr) (dag/ok {:output pr})
+        :else        (dag/ok {:output (json/generate-string
+                                       (select-keys pr (map keyword (str/split fields #","))))})))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-poll-prs-returns-the-open-ones-or-fails
+  (let [poll (fn [prs pr-numbers]
+               (with-redefs [sut/run-gh (gh-viewing prs)]
+                 (sut/poll-prs "/tmp/repo" pr-numbers)))]
+    (testing "given an open, a closed and a merged PR → the open one, in poll-open-prs's shape"
+      (let [prs    {"1" (gh-pr 1 "OPEN") "2" (gh-pr 2 "CLOSED") "3" (gh-pr 3 "MERGED")}
+            listed (with-redefs [sut/run-gh (fn [_args _worktree-path]
+                                              (dag/ok {:output (json/generate-string [(gh-pr 1 "OPEN")])}))]
+                     (sut/poll-open-prs "/tmp/repo" "octocat"))]
+        (is (dag/ok? listed))
+        (is (= listed (poll prs #{1 2 3})))))
+    (testing "given no numbers → no PRs"
+      (is (= (dag/ok {:prs []}) (poll {} #{}))))
+    (testing "given a lookup that fails → gh's error, not the PRs that were found"
+      (is (= (dag/err :gh-command-failed "no PR 2")
+             (poll {"1" (gh-pr 1 "OPEN")} #{1 2}))))
+    (testing "given a reply that cannot be read → an error naming the PR, not a closed PR"
+      (doseq [[reply pr] {"not JSON"          "<html>"
+                          "blank"             ""
+                          "missing a field"   (dissoc (gh-pr 2 "OPEN") :url)
+                          "missing the state" (dissoc (gh-pr 2 "OPEN") :state)
+                          "a null state"      (gh-pr 2 nil)
+                          "an unknown state"  (gh-pr 2 "DRAFT")}]
+        (testing reply
+          (let [result (poll {"1" (gh-pr 1 "OPEN") "2" pr} #{1 2})]
+            (is (dag/err? result))
+            (is (= {:pr-number 2} (get-in result [:error :data])))))))))
 
 (deftest ^{:stratum 1} test-a-poll-reads-both-comment-lists-or-fails
   (let [watermarks (sut/empty-watermarks "acme/app")
