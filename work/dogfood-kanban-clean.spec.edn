@@ -34,7 +34,9 @@
   `git-clean?`. It puts the answer in `:checks`, which `run`, `check` and
   `dry-run` read with `(every? val checks)`, so the `:git-clean` entry stays
   true or false whatever `git-clean?` returns: a map there would always pass.
-  The moves to print travel beside `:checks`. The line that names the moves comes
+  The moves to print travel beside `:checks`. The
+  tests of `prerequisite-status` go in a new file,
+  `development/test/dogfood_test.clj`. The line that names the moves comes
   from the tasks' message catalog
   (`tasks/config/bb-tasks/messages/system.edn`, through `task-messages/t`)."
 
@@ -55,7 +57,8 @@
   "A deletion passes only when a file of the same name exists in work/in-progress/, work/done/ or work/failed/"
   "kanban-moves is pure: it does not shell git or touch the file system; the caller passes the git output and the exists check"
   "Tests build name-status lines as data; they never run git or create files under the repository's work/. Tests of git-clean? stub the process call"
-  "No change to how the CLI moves spec files (spec_kanban.clj)"]
+  "No change to how the CLI moves spec files (spec_kanban.clj)"
+  "Change only the lines this needs. Leave existing printed text in tasks/dogfood.clj as it is, even where a rule would move it to the catalog: work/bb-task-message-catalog.spec.edn does that"]
 
  :spec/acceptance-criteria
  ["kanban-moves returns [\"work/a.spec.edn\"] for the unstaged line \"D\\twork/a.spec.edn\" when work/done/a.spec.edn exists"
