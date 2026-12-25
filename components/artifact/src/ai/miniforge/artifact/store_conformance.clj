@@ -1,0 +1,167 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.artifact.store-conformance
+  "The checks every artifact store must pass (hosting-target contract, need
+   3): what `interface.protocols.artifact-store` promises, and refusal of
+   other identities. Each check uses artifacts of its own, so a target may
+   hold others."
+  (:require
+   [ai.miniforge.artifact.interface.protocols.artifact-store :as p]
+   [ai.miniforge.artifact.publication-conformance.trial :as publication]
+   [ai.miniforge.artifact.store-conformance.trial :as t]
+   [ai.miniforge.conformance.interface :as conformance]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} unsaved-absent
+  "An id nothing is saved under loads as nil and is found by no query."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [id (random-uuid)
+            detail {:nothing? (nil? (p/load-artifact store id)) :found (t/found store {:artifact/id id} [id])}]
+        [(= {:nothing? true :found [0]} detail) detail]))))
+
+(defn ^{:stratum 0} read-back
+  "A save returns the artifact's id, and the artifact loads as it was
+   saved, one with a nil field included."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [artifacts [(t/artifact {}) (t/artifact {:artifact/content nil})]
+            ids? (= (map :artifact/id artifacts) (t/saved-ids store artifacts))
+            detail {:ids? ids? :read? (mapv (partial t/holds? store) artifacts)}]
+        [(= {:ids? true :read? [true true]} detail) detail]))))
+
+(defn ^{:stratum 0} save-replaces
+  "A second save replaces the artifact, a field it no longer has included.
+   Its links are the ones both saves gave it."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [[parent-1 parent-2 child] (repeatedly random-uuid)
+            before (t/artifact {:artifact/metadata {:language :clojure}
+                                :artifact/parents [parent-1] :artifact/children [child]})
+            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-2])
+                      (dissoc :artifact/metadata :artifact/children))
+            merged (assoc after :artifact/parents [parent-1 parent-2] :artifact/children [child])
+            _ (t/saved-ids store [before after])
+            detail {:replaced? (t/holds? store merged)}]
+        [(:replaced? detail) detail]))))
+
+(defn ^{:stratum 0} queries-match
+  "A query finds each artifact whose fields equal all that it names, once,
+   and no other. One that names none finds every artifact."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [ids (t/saved-ids store [(t/artifact {}) (t/artifact {:artifact/type :spec}) (t/artifact {:artifact/version "2.0.0"})])
+            queries [[{} [1 1 1]]
+                     [{:artifact/id (first ids)} [1 0 0]]
+                     [{:artifact/type :code} [1 0 1]]
+                     [{:artifact/version "1.0.0"} [1 1 0]]
+                     [{:artifact/type :code :artifact/version "2.0.0"} [0 0 1]]
+                     [{:artifact/type :spec :artifact/version "2.0.0"} [0 0 0]]]
+            found (mapv (fn [[criteria _]] (t/found store criteria ids)) queries)]
+        [(= (map peek queries) found) {:found found}]))))
+
+(defn ^{:stratum 0} links-both-sides
+  "A link is listed once by the parent and once by the child, and linking
+   the two again changes nothing."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [[parent child] [(t/artifact {}) (t/artifact {})]
+            [parent-id child-id] (t/saved-ids store [parent child])
+            linked (vec (repeatedly 2 #(p/link store parent-id child-id)))
+            detail {:linked linked
+                    :parent? (t/holds? store (assoc parent :artifact/children [child-id]))
+                    :child? (t/holds? store (assoc child :artifact/parents [parent-id]))}]
+        [(= {:linked [true true] :parent? true :child? true} detail) detail]))))
+
+(defn ^{:stratum 0} refused-link
+  "A link to an artifact that is not saved, from one, or from an artifact
+   to itself is refused, and changes nothing."
+  [{:keys [open]}]
+  (t/using open
+    (fn [store]
+      (let [artifact (t/artifact {})
+            [id] (t/saved-ids store [artifact])
+            missing (random-uuid)
+            answers (mapv (fn [[parent child]] (p/link store parent child)) [[id missing] [missing id] [id id]])
+            detail {:answers answers :kept? (t/holds? store artifact) :missing? (nil? (p/load-artifact store missing))}]
+        [(= {:answers [false false false] :kept? true :missing? true} detail) detail]))))
+
+(defn ^{:stratum 0} changes-outlive-the-store
+  "Once `close` returns true, a store opened next has every save and link,
+   and its queries find them."
+  [{:keys [open]}]
+  (let [store (open)
+        [parent child] [(t/artifact {}) (t/artifact {:artifact/type :spec})]
+        [parent-id child-id :as ids] (t/saved-ids store [parent child])
+        linked (p/link store parent-id child-id)
+        closed (p/close store)]
+    (t/using open
+      (fn [reopened]
+        (let [detail {:linked linked :closed closed
+                      :parent? (t/holds? reopened (assoc parent :artifact/children [child-id]))
+                      :child? (t/holds? reopened (assoc child :artifact/parents [parent-id]))
+                      :found (t/found reopened {:artifact/type :spec} ids)}]
+          [(= {:linked true :closed true :parent? true :child? true :found [0 1]} detail) detail])))))
+
+(defn- ^{:stratum 0} confirmed?
+  "Whether `store` saves `artifact` and then says that it kept it."
+  [store artifact]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency.
+  (try
+    (p/save store artifact)
+    (true? (p/close store))
+    (catch Exception _ false)))
+
+(defn ^{:stratum 0} others-refused
+  "Another identity can neither replace an artifact nor save one. Nil when
+   the target has no `save-as-other!`."
+  [{:keys [open save-as-other!]}]
+  (when save-as-other!
+    (let [[artifact unsaved] [(t/artifact {}) (t/artifact {})]
+          _ (t/using open #(p/save % artifact))
+          answers (mapv save-as-other! [(assoc artifact :artifact/content "other") unsaved])]
+      (t/using open
+        (fn [store]
+          (let [detail {:refused? (mapv #(= publication/refused %) answers)
+                        :kept? (t/holds? store artifact)
+                        :unsaved? (nil? (p/load-artifact store (:artifact/id unsaved)))}]
+            [(= {:refused? [true true] :kept? true :unsaved? true} detail) detail]))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} lost-change-told
+  "A store cut off from its storage does not say it kept a save: the save
+   throws, or `close` does not return true. Nil when the target has no
+   `disconnect!`."
+  [{:keys [open disconnect!]}]
+  (when disconnect!
+    (let [store (open)
+          _ (disconnect!)
+          detail {:confirmed? (confirmed? store (t/artifact {}))}]
+      [(not (:confirmed? detail)) detail])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run
+  [{:keys [make-target]}]
+  (conformance/run [[:check/unsaved-artifact-absent unsaved-absent]
+                    [:check/artifacts-read-back read-back]
+                    [:check/save-replaces-all-but-links save-replaces]
+                    [:check/queries-find-what-matches queries-match]
+                    [:check/links-listed-on-both-sides links-both-sides]
+                    [:check/refused-link-changes-nothing refused-link]
+                    [:check/changes-outlive-the-store changes-outlive-the-store]
+                    [:check/lost-change-is-not-confirmed lost-change-told]
+                    [:check/save-refused-to-others others-refused]]
+                   make-target))
+
+(comment
+  (run {:make-target (constantly {})}))
