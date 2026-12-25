@@ -179,14 +179,24 @@
    {:available? false :reason <string>} on failure.
 
    Reads the `<exe> info --format` template from the registry so a future
-   runtime that needs a different probe template just adds an entry."
-  [descriptor]
-  (let [runtime-kind (kind descriptor)
-        exe          (executable descriptor)
-        template     (registry/flag runtime-kind :info-format-template)
-        result       (run-probe exe template probe-timeout-ms)]
-    (if (zero? (:exit result))
-      {:available?      true
-       :runtime-version (str/trim (:out result))}
-      {:available? false
-       :reason     (:err result)})))
+   runtime that needs a different probe template just adds an entry.
+
+   DEADLINE-MS, the epoch millisecond a governed run's deadline falls at,
+   or nil, cuts the probe's 5 s timeout to the time left. Once it has
+   passed no probe runs and the runtime is reported unavailable (N11
+   §2.2)."
+  ([descriptor] (runtime-info descriptor nil))
+  ([descriptor deadline-ms]
+   (let [left (some-> deadline-ms (- (System/currentTimeMillis)))]
+     (if (and left (<= left 0))
+       {:available? false
+        :reason     (messages/t :descriptor/probe-deadline-passed)}
+       (let [runtime-kind (kind descriptor)
+             exe          (executable descriptor)
+             template     (registry/flag runtime-kind :info-format-template)
+             result       (run-probe exe template (min probe-timeout-ms (or left probe-timeout-ms)))]
+         (if (zero? (:exit result))
+           {:available?      true
+            :runtime-version (str/trim (:out result))}
+           {:available? false
+            :reason     (:err result)}))))))

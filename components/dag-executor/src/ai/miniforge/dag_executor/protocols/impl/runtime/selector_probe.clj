@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.selector-probe
   "The runtime probes behind `selector/select-runtime` (N11-delta §3): one
-   kind's probe, and the auto-probe over the supported probe order."
+   kind's probe, and the auto-probe over the supported probe order. A
+   :deadline-ms in the config, a governed run's deadline, bounds every
+   probe by the time left (`descriptor/runtime-info`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]))
@@ -33,17 +35,20 @@
 
 (defn ^{:stratum 0} probe-kind!
   "Build a descriptor for `kind` from `config` and run the runtime-info
-   probe. Returns {:kind :descriptor :probe-result} so callers can surface
-   every part (the descriptor for the chosen runtime, the probe-result for
-   the doctor's per-kind report).
+   probe, ending by the config's :deadline-ms when it has one. Returns
+   {:kind :descriptor :probe-result} so callers can surface every part
+   (the descriptor for the chosen runtime, the probe-result for the
+   doctor's per-kind report).
 
    The explicit-selection path passes the caller's full config so overrides
-   like :executable reach the probe; the auto-probe path passes {} — an
-   :executable override is per-kind and has no meaning when several kinds
-   are being tried."
+   like :executable reach the probe; the auto-probe path passes only the
+   deadline — an :executable override is per-kind and has no meaning when
+   several kinds are being tried."
   [config kind]
   (let [d            (descriptor/make-descriptor (assoc config :runtime-kind kind))
-        probe-result (descriptor/runtime-info d)]
+        probe-result (if-let [deadline-ms (:deadline-ms config)]
+                       (descriptor/runtime-info d deadline-ms)
+                       (descriptor/runtime-info d))]
     {:kind         kind
      :descriptor   d
      :probe-result probe-result}))
@@ -71,11 +76,12 @@
 
 ;; Auto-probe
 (defn ^{:stratum 2} run-auto-probe
-  "Walk the supported probe-order, building a per-kind summary list.
-   Returns {:probed [...] :winner {...|nil}} where :winner is the first
-   summary with :available? true plus the descriptor."
-  []
-  (let [probes  (mapv #(probe-kind! {} %) (supported-probe-order))
+  "Walk the supported probe-order, building a per-kind summary list, each
+   probe ending by DEADLINE-MS when given. Returns {:probed [...] :winner
+   {...|nil}} where :winner is the first summary with :available? true
+   plus the descriptor."
+  [deadline-ms]
+  (let [probes  (mapv #(probe-kind! {:deadline-ms deadline-ms} %) (supported-probe-order))
         probed  (mapv probe-summary probes)
         winner  (some (fn [{:keys [probe-result] :as p}]
                         (when (:available? probe-result) p))

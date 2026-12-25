@@ -103,7 +103,10 @@
 
   (available? [_this]
     (try
-      (result/ok (descriptor/runtime-info descriptor))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (if-let [deadline-ms (:deadline-ms config)]
+                   (descriptor/runtime-info descriptor deadline-ms)
+                   (descriptor/runtime-info descriptor)))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 

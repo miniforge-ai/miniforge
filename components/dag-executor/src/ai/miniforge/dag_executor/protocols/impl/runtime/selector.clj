@@ -64,9 +64,10 @@
                      :reason (:reason probe-result)})))))
 
 (defn- ^{:stratum 0} select-auto
-  "Auto-probe selection per N11-delta §3 step 2."
-  []
-  (let [{:keys [probed winner]} (probe/run-auto-probe)]
+  "Auto-probe selection per N11-delta §3 step 2, its probes ending by
+   DEADLINE-MS when given."
+  [deadline-ms]
+  (let [{:keys [probed winner]} (probe/run-auto-probe deadline-ms)]
     (if winner
       (result/ok {:descriptor      (:descriptor winner)
                   :kind            (:kind winner)
@@ -105,7 +106,10 @@
    disambiguate.
 
    Errors include a human-readable, localized message (via runtime messages);
-   callers should still rely on :code/:data for structured handling."
+   callers should still rely on :code/:data for structured handling.
+
+   A :deadline-ms in `config`, a governed run's deadline, bounds every
+   probe by the time left (`descriptor/runtime-info`)."
   [config]
   (let [kind     (:runtime-kind config)
         override (or (:executable config) (:docker-path config))]
@@ -114,4 +118,4 @@
       override (result/err :runtime/executable-requires-kind
                            (messages/t :selector/executable-requires-kind)
                            {:executable override})
-      :else    (select-auto))))
+      :else    (select-auto (:deadline-ms config)))))
