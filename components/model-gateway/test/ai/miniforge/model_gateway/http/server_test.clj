@@ -56,23 +56,26 @@
 (defn- ^{:stratum 0} accepted
   "Runs the handler on an accepted request whose relay is `relay-fn`, with
    the channel's callbacks driven by `drive` (given on-open and on-close).
-   A closing send calls on-close, as http-kit's does. Returns the evidence
-   entries logged within a second."
+   A closing send and a close call on-close, as http-kit's do. Returns the
+   evidence entries logged within a second, with metadata `:closes`, the
+   number of closing sends and closes."
   [relay-fn drive]
   (let [logged    (atom [])
         one       (promise)
-        callbacks (atom nil)]
+        callbacks (atom nil)
+        closes    (atom 0)]
     (with-redefs [hk/as-channel (fn [_req cbs] (reset! callbacks cbs) (drive cbs) {:status 200})
                   hk/send!      (fn [ch _data close?]
-                                  (when close? ((:on-close @callbacks) ch :server-close))
+                                  (when close? (swap! closes inc) ((:on-close @callbacks) ch :server-close))
                                   true)
+                  hk/close      (fn [ch] (swap! closes inc) ((:on-close @callbacks) ch :server-close) true)
                   relay/relay!  relay-fn]
       ((server/handler {:declaration fixture/declaration :token fixture/token}
                        #(do (swap! logged conj %) (deliver one true)))
        {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
       (deref one 1000 nil)
       (Thread/sleep 20) ; time for a second entry, which must not come
-      @logged)))
+      (with-meta @logged {:closes @closes}))))
 
 (deftest ^{:stratum 0} test-an-accepted-request-is-relayed-with-its-query-and-logged-without-it
   ;; Claude Code 2.1.332 sends `POST /v1/messages?beta=true`; a capsule can
@@ -196,6 +199,22 @@
                                  (on-open ::channel)))]
     (is (deref interrupted? 1000 false))
     (is (= ["client-closed"] (map :reason entries)))))
+
+(deftest ^{:stratum 1} test-a-relay-thread-that-cannot-start-still-writes-its-line
+  ;; Each request `start!` counts must write a line, or `drain!` waits out
+  ;; `:drain-ms` and release reports `:not-drained` for a run that lost none.
+  (let [entries (with-redefs-fn {#'server/start-relay! (fn [_state _f] (throw (Error. "FAKE thread failure")))}
+                  #(accepted (fn [_ctx _send! _req] {:status 200 :reason nil})
+                             (fn [{:keys [on-open]}] (on-open ::channel))))]
+    (is (= [{:route "POST /v1/messages" :status 502 :reason "gateway-error"}] (map #(dissoc % :ms) entries)))
+    (is (= 1 (:closes (meta entries))) "the capsule gets its 502 and the channel closes")))
+
+(deftest ^{:stratum 1} test-a-failure-answer-that-throws-still-writes-the-line
+  (let [entries (with-redefs-fn {#'relay/gateway-response (fn [& _] (throw (ex-info "FAKE answer failure" {})))}
+                  #(accepted (fn [_ctx _send! _req] (throw (ex-info "FAKE relay failure" {})))
+                             (fn [{:keys [on-open]}] (on-open ::channel))))]
+    (is (= [{:route "POST /v1/messages" :status 502 :reason "gateway-error"}] (map #(dissoc % :ms) entries)))
+    (is (= 1 (:closes (meta entries))) "the channel closes, so the capsule's request ends")))
 
 (deftest ^{:stratum 1} test-the-gateways-own-close-is-no-disconnect
   (let [entries (accepted (fn [_ctx send! _req]

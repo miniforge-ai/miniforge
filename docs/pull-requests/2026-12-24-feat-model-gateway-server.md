@@ -21,6 +21,22 @@ A governed capsule's agent CLI holds a run-scoped token in place of the provider
 the key (operator decision, 2026-12-24). With this PR the gateway program is complete and can run under
 babashka in its sidecar. The OCI executor starts it in a later PR.
 
+### Size
+
+This PR is 601 reportable lines against #3329, one over the 600-line budget. The reviewed server and entry point
+came to 476. Two later commits added the rest:
+
+1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
+   `start!`, the `:drain-ms` check, and their tests.
+2. The fix for two paths that started a request and wrote no line, 27 lines: a relay thread that cannot start,
+   and a failure answer that throws, with their tests.
+
+Tests are 385 of the 765 lines added, before the budget's exclusions. Both commits change `server.clj`, which
+this PR adds, and the second fixes code the first added, so neither can move to a PR of its own without the code
+it changes. Only the docstrings could have been cut to fit, and they say what each path guarantees.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the drain and the fix for two lost lines, each kept with the server code it changes
+
 ## Changes in Detail
 
 1. `http/server`, new:
@@ -38,10 +54,16 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
       headers or body; the relay then closes the upstream body as it returns, and the one evidence entry records
       `client-closed`. `start-relay!` gives each relay a daemon thread of its own, not a pooled one, so a relay
       interrupted before it starts still reaches its evidence line and a late interrupt reaches no other request.
+      A relay thread that cannot start gets a `502` and its line, `gateway-error`. So each request the server
+      counts as started writes one line, and `drain!` never waits out `:drain-ms` for a run that lost nothing.
+      http-kit runs `:on-open` within `as-channel` for an HTTP request, so a request whose capsule disconnected
+      first still starts its relay, which the close interrupts.
    4. `relayed!`: a failure inside the gateway (`gateway-error`) gets the gateway's own `502` when nothing was
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
-      looks complete (§7.1, §5.8.7). Every send, the failure's included, goes through one wrapper that marks the
-      gateway's own close before http-kit's `:on-close` runs, so that close is not logged as `client-closed`.
+      looks complete (§7.1, §5.8.7). A failure answer that throws too closes the channel, so `relayed!` always
+      returns an outcome for the evidence line. Every send, the failure's included, goes through one wrapper that
+      marks the gateway's own close before http-kit's `:on-close` runs, so that close is not logged as
+      `client-closed`.
       A send http-kit rejects before the gateway has closed the response is logged as `client-closed`: http-kit
       rejects a send on a channel the client closed, and runs `:on-close` after releasing its lock, so that
       callback can come after the gateway's closing send.
@@ -94,9 +116,12 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
    deadline. A server from `start!` counts a `:local` request and a refused one whose line write throws as two
    started and two written, with one line printed. A request in flight when the server stops gets its line, with
    reason `client-closed`, before the drained line counts it: stopping http-kit closes the pending channel, and its
-   `:on-close` interrupts the relay. These mutants each failed the tests: a line counted only when its write
-   succeeds, a request start not counted, no wait for a request in flight, a drained line printed at the
-   deadline, and an `:on-close` that does not interrupt the relay.
+   `:on-close` interrupts the relay. A relay thread that cannot start gives one `gateway-error` line and a closing
+   `502`; a relay failure whose `502` answer throws as well gives one `gateway-error` line and closes the channel.
+   These mutants each failed the tests: a line counted only when its write succeeds, a request start not counted,
+   no wait for a request in flight, a drained line printed at the deadline, an `:on-close` that does not interrupt
+   the relay, no catch for a relay thread that cannot start, no `502` after it, no catch for a failure answer
+   that throws, and no close after it.
 3. Entry point: a config whose `:drain-ms` is missing, zero, negative, fractional or a string does not start, and
    5000 does; the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context, and neither

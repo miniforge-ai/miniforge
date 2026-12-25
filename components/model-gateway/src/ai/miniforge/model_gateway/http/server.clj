@@ -100,7 +100,9 @@
    has closed the response marks the request `:client-closed?`: http-kit
    rejects a send on a channel the client closed, and runs `:on-close`
    only after releasing its lock, so that callback can come after the
-   gateway's own close and find :done? set. The catch is plain `try` for
+   gateway's own close and find :done? set. A failure answer that throws
+   too closes the channel, so `relayed!` always returns an outcome and the
+   request still gets its evidence line. The catches are plain `try` for
    the reason `relay` gives."
   [ctx ch req state]
   (let [sent  (atom nil)
@@ -113,7 +115,10 @@
     (try (relay/relay! ctx send! req)
          (catch Throwable _
            (let [status @sent]
-             (send! (if status (:interrupted-event ctx) (relay/gateway-response 502 :gateway-error)) true)
+             (try (send! (if status (:interrupted-event ctx) (relay/gateway-response 502 :gateway-error)) true)
+                  (catch Throwable _
+                    (swap! state assoc :done? true)
+                    (hk/close ch)))
              {:status (or status 502) :reason :gateway-error})))))
 
 (defn- ^{:stratum 0} closed-by-client!
@@ -160,7 +165,9 @@
    request's evidence entry, exactly one. A declared `:local` route is
    answered at once (§5.8.5); an accepted request is relayed on its own
    thread, which a capsule disconnect interrupts and records as
-   `client-closed`."
+   `client-closed`. A relay thread that cannot start gets a `502` and its
+   line, `gateway-error`, so `drain!` never waits for a request that has
+   no relay to write it."
   [{:keys [declaration token] :as ctx} log!]
   (fn [req]
     (let [start                   (System/nanoTime)
@@ -173,13 +180,18 @@
         :else
         (let [state (atom {})]
           (hk/as-channel req {:on-open  (fn [ch]
-                                          (start-relay! state
-                                                        (fn []
-                                                          (let [out (relayed! ctx ch req state)]
-                                                            (Thread/interrupted)
-                                                            (done! (cond-> out
-                                                                     (:client-closed? @state)
-                                                                     (assoc :reason :client-closed)))))))
+                                          (try
+                                            (start-relay! state
+                                                          (fn []
+                                                            (let [out (relayed! ctx ch req state)]
+                                                              (Thread/interrupted)
+                                                              (done! (cond-> out
+                                                                       (:client-closed? @state)
+                                                                       (assoc :reason :client-closed))))))
+                                            (catch Throwable _
+                                              (done! {:status 502 :reason :gateway-error})
+                                              (swap! state assoc :done? true)
+                                              (hk/send! ch (relay/gateway-response 502 :gateway-error) true))))
                               :on-close (fn [_ch _status] (closed-by-client! state))}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
