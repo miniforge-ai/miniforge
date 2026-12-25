@@ -24,6 +24,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.execution-plan :as execution-plan]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
@@ -183,7 +184,62 @@
     (let [r (gate-check-without-image-env rootless-descriptor "img" base-env (fn [_ _] nil))]
       (is (result/err? r))
       (is (= :security-policy-violation (get-in r [:error :code])))
-      (is (contains? (err-rules r) :std/runtime-require-image-digest-pin)))))
+      (is (contains? (err-rules r) :std/runtime-require-image-digest-pin))))
+  (testing "for an image given by tag the message names the image and says to
+            pull it or give it by digest, since it is never pulled"
+    (let [message (get-in (gate-check-without-image-env rootless-descriptor "docker.io/library/alpine:3.19"
+                                                        base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/image-not-local {:image "docker.io/library/alpine:3.19"}) message))
+      (is (str/includes? message "docker.io/library/alpine:3.19"))
+      (is (str/includes? message "never pulled"))
+      (is (str/includes? message "@sha256:"))))
+  (testing "for a reference that is not plain and fully qualified, which is
+            never pulled, the message says to give it in that form or pull
+            it by hand"
+    (doseq [image [(str "docker://docker.io/library/alpine@" valid-digest)
+                   (str "alpine@" valid-digest)
+                   (str "docker.io/library/alpine:3@" valid-digest)
+                   (str "docker.io:0443/library/alpine@" valid-digest)
+                   "alpine:3.25"]]
+      (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
+                            [:error :message])]
+        (is (= (messages/t :oci/image-ref-not-plain {:image image}) message) image)
+        (is (str/includes? message "never pulled"))
+        (is (str/includes? message "or pull it yourself")))))
+  (testing "for another image given by digest the message says to check the
+            digest and registry access, not to pull it or pin it"
+    (let [image   (str "docker.io/library/alpine@" valid-digest)
+          message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/pinned-image-not-local {:image image}) message))
+      (is (str/includes? message image))
+      (is (str/includes? message "registry"))
+      (is (not (str/includes? message "Pull it yourself")))))
+  (testing "for a task image's catalog reference the message says it is built
+            locally and never pulled, and to rebuild it, not to pull it"
+    (let [catalog (:image (val (first oci-img/task-runner-images)))
+          message (get-in (gate-check-without-image-env rootless-descriptor catalog base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/task-image-not-local {:image catalog}) message))
+      (is (str/includes? message catalog))
+      (is (str/includes? message "never pulled"))
+      (is (str/includes? message "Rebuild"))
+      (is (not (str/includes? message "Pull it yourself")))))
+  (testing "for another tag or a digest in a task image's repository, which a
+            rebuild does not make, the message names the catalog reference to
+            use and does not say to rebuild or pull"
+    (let [catalog    (:image (val (first oci-img/task-runner-images)))
+          repository (oci-img/image-repository catalog)]
+      (doseq [image [(str repository ":other") (str repository "@" valid-digest)]]
+        (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
+                              [:error :message])]
+          (is (= (messages/t :oci/task-repository-ref-not-local {:image image :catalog catalog}) message) image)
+          (is (str/includes? message image))
+          (is (str/includes? message (str "catalog reference " catalog)))
+          (is (str/includes? message "never pulled"))
+          (is (not (str/includes? message "Rebuild")))
+          (is (not (str/includes? message "Pull it yourself"))))))))
 
 (deftest ^{:stratum 1} unpinned-digest-hard-stops-test
   (testing "a tag / non-sha256 digest is a hard-stop"
