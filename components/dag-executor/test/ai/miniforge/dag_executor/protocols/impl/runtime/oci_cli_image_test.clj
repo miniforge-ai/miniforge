@@ -126,7 +126,8 @@
             Docker Hub's host names"
     (doseq [[_ {:keys [image]}] oci-img/task-runner-images
             host                ["docker.io" "index.docker.io" "registry-1.docker.io"
-                                 "registry.hub.docker.com" "Docker.IO"]]
+                                 "registry.hub.docker.com" "Docker.IO" "registry-1.docker.io:443"
+                                 "docker.io:443"]]
       (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
             pinned (str host "/" path "@" digest)
             calls  (atom [])]
@@ -134,6 +135,41 @@
         (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
           (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
           (is (= [] (pulls @calls)) pinned))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-plain-qualified-digest-test
+  (testing "only a plain, fully qualified host/path@sha256 reference outside
+            the task repositories is pulled when missing; a transport prefix,
+            a short name, a tag beside the digest or anything after it is
+            never pulled"
+    (doseq [[image pulled?] [[(str "ghcr.io/example/tool@" digest)               true]
+                             [(str "localhost:5000/example/tool@" digest)        true]
+                             [(str "docker://docker.io/library/alpine@" digest)  false]
+                             [(str "containers-storage:docker.io/library/alpine@" digest) false]
+                             [(str "alpine@" digest)                             false]
+                             [(str "library/alpine@" digest)                     false]
+                             [(str "docker.io/library/alpine:3@" digest)         false]
+                             [(str "docker.io/library/alpine@" digest ":x")      false]
+                             [(str "docker.io/Library/alpine@" digest)           false]]]
+      (let [calls (atom [])]
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/resolve-image-digest! (docker) image)
+          (is (= (if pulled? [["pull" image]] []) (pulls @calls)) image))))))
+
+(deftest ^{:stratum 1} task-repository-under-a-turkish-locale-is-never-pulled-test
+  (testing "the host folds in the root locale, so Docker.IO is docker.io under
+            a Turkish default locale, where I lower-cases to a dotless i"
+    (let [default (java.util.Locale/getDefault)
+          [_ {:keys [image]}] (first oci-img/task-runner-images)
+          pinned  (str "Docker.IO/" (subs (oci-img/image-repository image) (count "docker.io/")) "@" digest)
+          calls   (atom [])]
+      (try
+        (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+        (is (= image (oci-img/task-repository-image pinned)))
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
+          (is (= [] (pulls @calls))))
+        (finally
+          (java.util.Locale/setDefault default))))))
 
 (deftest ^{:stratum 1} image-repository-test
   (testing "the repository drops the tag or digest, keeps a registry port and
@@ -151,7 +187,9 @@
                                 ["docker.io/alpine"                        "docker.io/library/alpine"]
                                 ["index.docker.io/library/alpine:3"        "docker.io/library/alpine"]
                                 ["registry.hub.docker.com/alpine"          "docker.io/library/alpine"]
-                                ["Registry-1.Docker.IO/a/b"                "docker.io/a/b"]]]
+                                ["Registry-1.Docker.IO/a/b"                "docker.io/a/b"]
+                                ["registry-1.docker.io:443/a/b"            "docker.io/a/b"]
+                                ["ghcr.io:443/a/b"                         "ghcr.io:443/a/b"]]]
       (is (= repository (oci-img/image-repository image)) image)))
   (testing "a reference to a task image's repository, by any tag or digest,
             gives that task image's catalog reference; any other gives nil"
@@ -178,12 +216,21 @@
             (is (= resolved (oci-img/resolve-image-digest! (docker) image)) image)
             (is (= pulled (pulls @calls)) image)))))))
 
-(deftest ^{:stratum 1} digest-pinned-test
-  (testing "only a reference ending in @sha256:<64 hex> is digest-pinned"
-    (is (oci-img/digest-pinned? (str "docker.io/library/alpine@" digest)))
-    (is (not (oci-img/digest-pinned? "docker.io/library/alpine:latest")))
-    (is (not (oci-img/digest-pinned? "docker.io/library/alpine@sha256:abc")))
-    (is (not (oci-img/digest-pinned? nil)))))
+(deftest ^{:stratum 1} pullable-and-qualified-tag-reference-test
+  (testing "a pullable reference is a plain, fully qualified digest reference;
+            a qualified tag reference is the same name with an optional tag
+            and no digest"
+    (is (oci-img/pullable-reference? (str "docker.io/library/alpine@" digest)))
+    (is (oci-img/pullable-reference? (str "Registry-1.Docker.IO:443/a/b@" digest)))
+    (is (not (oci-img/pullable-reference? "docker.io/library/alpine:latest")))
+    (is (not (oci-img/pullable-reference? "docker.io/library/alpine@sha256:abc")))
+    (is (not (oci-img/pullable-reference? (str "oci:docker.io/a@" digest))))
+    (is (not (oci-img/pullable-reference? nil)))
+    (is (oci-img/qualified-tag-reference? "docker.io/library/alpine:3.25"))
+    (is (oci-img/qualified-tag-reference? "localhost:5000/x"))
+    (is (not (oci-img/qualified-tag-reference? "alpine:3.25")))
+    (is (not (oci-img/qualified-tag-reference? "docker://docker.io/library/alpine:3.25")))
+    (is (not (oci-img/qualified-tag-reference? (str "docker.io/library/alpine@" digest))))))
 
 (deftest ^{:stratum 1} find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test
   (testing "a Dockerfile read from a JAR is extracted into a directory holding

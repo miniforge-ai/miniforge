@@ -26,7 +26,7 @@
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [digest-pinned? task-image-key task-repository-image]]
+    :refer [pullable-reference? qualified-tag-reference? task-image-key task-repository-image]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -113,10 +113,12 @@
    (`:oci/task-image-not-local`); for another reference to a task image's
    repository, which a rebuild does not make, use the catalog reference or
    make this one local (`:oci/task-repository-ref-not-local`). For another
-   image given by digest, whose pull or inspect failed, check the digest and
-   registry access (`:oci/pinned-image-not-local`); for one given by tag,
-   which is never pulled, pull it or give it by digest
-   (`:oci/image-not-local`).
+   plain, fully qualified digest reference, whose pull or inspect failed,
+   check the digest and registry access (`:oci/pinned-image-not-local`); for
+   a plain, fully qualified tag reference, which is never pulled, pull it or
+   give it by digest (`:oci/image-not-local`); for any other reference,
+   which is never pulled, give it in one of those forms or make it local
+   (`:oci/image-ref-not-plain`).
 
    A passing result also carries the checked `:launch-plan`;
    `acquire-environment!` creates the container FROM that plan — its digest as
@@ -146,10 +148,11 @@
       (result/err :security-policy-violation
                   (let [catalog (task-repository-image image)]
                     (messages/t (cond
-                                  (task-image-key image) :oci/task-image-not-local
-                                  catalog                :oci/task-repository-ref-not-local
-                                  (digest-pinned? image) :oci/pinned-image-not-local
-                                  :else                  :oci/image-not-local)
+                                  (task-image-key image)           :oci/task-image-not-local
+                                  catalog                          :oci/task-repository-ref-not-local
+                                  (pullable-reference? image)      :oci/pinned-image-not-local
+                                  (qualified-tag-reference? image) :oci/image-not-local
+                                  :else                            :oci/image-ref-not-plain)
                                 {:image image :catalog catalog}))
                   {:security/findings (:security/findings decision)})
 

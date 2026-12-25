@@ -28,18 +28,26 @@ Task images are built locally and must never be pulled. Before this change two p
 ## Changes in Detail
 
 1. `oci_cli/image.clj`:
-   1. `digest-pinned?` (layer 0): true for a reference ending in `@sha256:<64 hex>`.
+   1. `pullable-reference?` (layer 1), the only way to a pull: true for a plain, fully qualified
+      `host[:port]/path@sha256:<64 hex>`. The host has a dot or a port, or is `localhost`, and each path component
+      is lower-case. A transport prefix (`docker://`, `containers-storage:`), a short name, a tag beside the digest
+      or anything after it does not match, so it is never pulled. This is an allowlist: a pull happens only for
+      the one form it names, rather than for everything a list of known cases fails to catch.
+      `qualified-tag-reference?` (layer 1) is the same name with an optional tag and no digest. Both build their
+      regex from `qualified-name-pattern` (layer 0).
    2. `task-image-key` (layer 1): the images.edn key of a task image, or nil. It reads every entry but `:default`, so
       a task image added to images.edn later is covered without a code change.
    3. `image-repository` (layer 0): the repository a reference names, without its tag or digest, in one spelling.
-      A colon before the last slash is a registry port, as in `localhost:5000/x:tag`. The host is lower-cased and
-      the path kept. Docker Hub is `docker.io` under any of its host names (`index.docker.io`,
-      `registry-1.docker.io`, `registry.hub.docker.com`) and for a short name, and a one-part path there is under
-      `library/`. `task-image-repository?` (layer 1) is true for any reference, by tag or digest, to a
-      task image's repository.
-   4. `resolve-image-digest!` (layer 2): pulls only a missing, digest-pinned reference outside every task image's
-      repository. A digest reference to a task image's repository is never pulled, though images.edn lists that
-      repository by tag. Build selection (`task-image-key`) and the digest lookup still use the exact reference.
+      A colon before the last slash is a registry port, as in `localhost:5000/x:tag`. The host is lower-cased in
+      the root locale (`Locale/ROOT`, as `push_auth.clj` does) and the path kept. Docker Hub is `docker.io` under
+      any of its host names (`index.docker.io`, `registry-1.docker.io`, `registry.hub.docker.com`), with or
+      without `:443`, and for a short name, and a one-part path there is under `library/`. It decides which
+      repository a reference names, never whether it is pulled. `task-repository-image` (layer 1) gives the
+      catalog reference of the task image whose repository a reference names, by any tag or digest, or nil.
+   4. `resolve-image-digest!` (layer 2): pulls only a missing reference that `pullable-reference?` accepts and
+      whose repository is not a task image's. A digest reference to a task image's repository is never pulled,
+      though images.edn lists that repository by tag. Build selection (`task-image-key`) and the digest lookup
+      still use the exact reference.
    5. `ensure-task-image!` (layer 2): builds a missing task image from its bundled Dockerfile, and returns
       `:image-not-built` when the build fails, with the build's error as `:cause`. A present image, or one that is
       not a task image, is ok.
@@ -54,49 +62,64 @@ Task images are built locally and must never be pulled. Before this change two p
    line for it in the header. The spelling was checked against `podman run --help` (Podman 5.8.2), `docker run
    --help` (Docker client 29.4.0) and nerdctl's command reference, which all document `--pull=never`. There is no
    branch on `:runtime/kind`.
-5. `runtime/messages/en-US.edn`: `:oci/image-not-built`, `:oci/buildable-image-pinned`, and the three refusals
-   below: `:oci/image-not-local`, `:oci/pinned-image-not-local` and `:oci/task-image-not-local`.
+5. `runtime/messages/en-US.edn`: `:oci/image-not-built`, `:oci/buildable-image-pinned`, and the five refusals
+   below.
 6. `oci_cli/launch.clj`: when no digest resolves, `security-gate-check` refuses with a message that says what to do.
    The refusal was "Execution plan violates a hard-stop capsule-isolation policy". The code
    (`:security-policy-violation`) and the findings are unchanged.
-   1. A reference to a task image's repository (`task-image-repository?`), by tag or digest:
-      `:oci/task-image-not-local`. Task images are built locally and never pulled, so the operator should rebuild it
-      and check that the runtime can inspect it. It never says to pull a task image.
-   2. Another image given by digest, whose pull or inspect failed: `:oci/pinned-image-not-local`. The operator should
-      check that the digest exists in that registry and that the host can reach the registry and pull from it.
-   3. Another image given by tag: `:oci/image-not-local`. An image given by tag is never pulled, so the operator
-      should pull it first or give it by digest.
+   1. A task image's catalog reference (`task-image-key`): `:oci/task-image-not-local`. Task images are built
+      locally and never pulled, so the operator should rebuild it and check that the runtime can inspect it.
+   2. Another tag or a digest in a task image's repository (`task-repository-image`):
+      `:oci/task-repository-ref-not-local`. It is never pulled, and a rebuild makes only the catalog reference, so
+      the operator should use that reference, which the message names, or make this exact reference local.
+   3. Another plain, fully qualified digest reference, whose pull or inspect failed: `:oci/pinned-image-not-local`.
+      The operator should check that the digest exists in that registry and that the host can reach the registry
+      and pull from it.
+   4. A plain, fully qualified tag reference: `:oci/image-not-local`. An image given by tag is never pulled, so the
+      operator should pull it first or give it by digest.
+   5. Any other reference, such as one with a transport prefix, a short name or a tag beside a digest:
+      `:oci/image-ref-not-plain`. It is never pulled, so the operator should give it in one of the two plain forms
+      or make that exact reference local.
 7. `runtime/images.edn`: `:default`, the image a launch that names no `:image` uses, is
-   `docker.io/library/alpine@sha256:6baf4358…`, the Alpine 3.19 index `Dockerfile.task-runner` builds from and the
-   Docker tests use. It was `docker.io/library/alpine:latest`, which is no longer pulled, so a default launch on a
-   host without it would be refused. Pinned by digest, it is pulled when missing. Nothing else reads the old
-   string: the Kubernetes executor has its own default in `kubernetes-defaults.edn`, and the governed default is a
-   task image.
+   `docker.io/library/alpine@sha256:deacde40…`, the multi-arch index of Alpine 3.25, the newest stable branch, in
+   support until 2028-11-01. The index has `linux/amd64` and `linux/arm64` entries, read with `podman manifest
+   inspect`. The Docker tests use the same digest. It was `docker.io/library/alpine:latest`, which is no longer
+   pulled, so a default launch on a host without it would be refused. Pinned by digest, it is pulled when missing.
+   Nothing else reads the old string: the Kubernetes executor has its own default in `kubernetes-defaults.edn`, and
+   the governed default is a task image.
 8. Tests:
-   1. `oci_cli_image_test`: no task image missing locally is pulled; a task image pinned by digest is not pulled; a
-      digest reference to each task image's repository is not pulled, under each of Docker Hub's host names and an
-      upper-case host; `image-repository` on tags, digests, a registry port, `localhost`, short names and the Docker
-      Hub aliases, and `task-image-repository?`; every images.edn entry with a
-      `:dockerfile` is given by tag; `ensure-task-image!` and `ensure-image!` refuse a buildable entry given by
-      digest as `:image-ref-not-buildable`, with no runtime call; a
-      missing digest-pinned remote image is pulled and a missing tag reference is not; `digest-pinned?`;
-      `ensure-task-image!` builds a missing task image, skips a present one and leaves other images alone, without
-      a pull; a failed build gives `:image-not-built` with the catalog message; `acquire-environment!` on a task
-      image whose build fails returns `:image-not-built` and creates no container. The runtime CLI is stubbed by
-      one `runtime-stub` that models a local image store. These replace
-      `resolve-image-digest-pulls-only-a-missing-image-test`.
+   1. `oci_cli_image_test`, with the runtime CLI stubbed by one `runtime-stub` that models a local image store:
+      1. No task image missing locally is pulled, nor one pinned by digest in images.edn, nor a digest reference to
+         a task image's repository under each Docker Hub host name, with and without `:443`, or with an upper-case
+         host, including under a Turkish default locale.
+      2. Of missing references, only a plain, fully qualified digest outside the task repositories is pulled
+         (`ghcr.io/...@sha256`, `localhost:5000/...@sha256`). A transport prefix, a short name, a tag beside the
+         digest, anything after it, or an upper-case path is not. A missing tag reference is not pulled, and a
+         local image is not pulled again.
+      3. `pullable-reference?`, `qualified-tag-reference?`, `image-repository` and `task-repository-image` on
+         those forms.
+      4. Every images.edn entry with a `:dockerfile` is given by tag. `ensure-task-image!` and `ensure-image!`
+         refuse a buildable entry given by digest as `:image-ref-not-buildable`, with no runtime call.
+      5. `ensure-task-image!` builds a missing task image, skips a present one and leaves other images alone,
+         without a pull. A failed build gives `:image-not-built` with the catalog message, and
+         `acquire-environment!` on a task image whose build fails returns it and creates no container.
+      6. These replace `resolve-image-digest-pulls-only-a-missing-image-test`.
    2. `oci_cli_test`: `create-container-never-pulls-test`: the run argv of every runtime in the registry starts
       `run -d --pull=never`.
-   3. `oci_cli_security_gate_test`: the nil-digest refusal carries `:oci/image-not-local` for an image given by tag,
-      `:oci/pinned-image-not-local` for another image given by digest, and `:oci/task-image-not-local` for a task
-      image by tag or by a digest of its repository. The last two do not say to pull.
+   3. `oci_cli_security_gate_test`: the nil-digest refusal carries each of the five messages for its case: a
+      qualified tag reference, a qualified digest reference, a task image's catalog reference, another tag or
+      digest in a task repository (naming the catalog reference), and a reference with a transport prefix, a short
+      name or a tag beside a digest. Only the first says to pull.
    4. `registry_test`: every runtime declares `:no-pull` in its own `:flags`, not by fallback to Docker's. The
       fallback test's comment no longer says `:nerdctl` has empty `:flags`.
 9. `projects/miniforge/test/.../executor_test.clj`: the Docker lifecycle tests that acquire a capsule used
    `alpine:latest`. They now acquire from the digest-pinned Alpine above, which is still pulled. `docker-available?`
    used to acquire and release a capsule, so a failed acquisition on a host with Docker read as "Docker not
    available" and skipped. It now checks only that the daemon answers, and an acquisition failure fails the test.
-   The tests that only construct an executor keep the tag.
+   The env-vars, workdir, resource-limits, invalid-command and copy-nonexistent tests asserted only inside their
+   `with-environment` callback, so a failed acquisition asserted nothing. Each callback now returns `(result/ok {})`
+   and the test asserts that `with-environment` is ok. The other tests there already assert on the acquire or on
+   the callback's result. The tests that only construct an executor keep the tag.
 
 ### Behavior change for remote images given by tag
 
@@ -111,12 +134,13 @@ staging it makes the pre-commit stratum autofix relabel the whole file.
 
 ## Testing Plan
 
-1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 625
-   tests, 3060 assertions, no failure. Each new test takes under 4 ms.
+1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 627
+   tests, 3150 assertions, no failure. Each new test takes under 4 ms.
 2. The project's `executor-test` under `:integration`, as CI's integration job runs it: 20 tests, 22 assertions, no
    failure. Its Docker tests skip on a host with no Docker daemon, so CI is where they run. CI's Test job runs on
    `ubuntu-latest`, which has Docker: in main's last green run this namespace printed only "SKIPPED: Kubernetes not
-   available", so its Docker tests ran. The pinned Alpine digest is a multi-arch index with a `linux/amd64` entry.
+   available", so its Docker tests ran. The pinned Alpine 3.25 digest is a multi-arch index with a `linux/amd64`
+   entry.
 3. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning. The pre-commit hooks of both commits passed.
 4. By hand on Podman 5.8.2: `run --pull=never` starts a local image given as `sha256:<id>`, and for a missing image
@@ -130,13 +154,15 @@ No configuration change by operators. They should know of these behavior changes
 
 1. A capsule image that is not a task image, configured by tag and not present locally, was pulled before. It is
    not pulled now, and the acquire is refused with a message that names the image and says to pull it first or give
-   it by digest (`<repo>@sha256:<digest>`). An image given by digest is still pulled when missing. When that pull
-   fails, the refusal says to check the digest and registry access.
+   it by digest (`<repo>@sha256:<digest>`). An image given as a plain, fully qualified digest reference is still
+   pulled when missing. When that pull fails, the refusal says to check the digest and registry access. Any other
+   form, such as a short name, a transport prefix or a tag beside a digest, is never pulled, and the refusal says
+   to give it in a plain form.
 2. Task images are built from their bundled Dockerfiles when missing, as before. A failed build now ends the acquire
    with `:image-not-built` instead of falling back to a pull. No reference to a task image's repository is pulled,
    by tag or by digest. An images.edn entry with a Dockerfile must name its image by tag; one given by digest is
    refused as `:image-ref-not-buildable`.
-3. A launch that names no `:image` now runs Alpine 3.19 pinned by digest, pulled when missing, instead of
+3. A launch that names no `:image` now runs Alpine 3.25 pinned by digest, pulled when missing, instead of
    `alpine:latest`.
 
 ## Related Issues/PRs

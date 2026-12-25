@@ -125,33 +125,37 @@
 (defn ^{:stratum 0} image-repository
   "The repository image reference `image` names, without its tag or digest,
    in one spelling per repository. A colon before the last slash belongs to
-   a registry port, as in `localhost:5000/x:tag`. The host is lower-cased,
-   and the path kept. Docker Hub is docker.io under any of its names
-   (index.docker.io, registry-1.docker.io, registry.hub.docker.com) and for
-   a short name, and a one-part path there is under library/: `alpine`,
-   `docker.io/alpine` and `index.docker.io/library/alpine:3` are all
-   docker.io/library/alpine."
+   a registry port, as in `localhost:5000/x:tag`. The host is lower-cased
+   in the root locale, and the path kept. Docker Hub is docker.io under any
+   of its names (index.docker.io, registry-1.docker.io,
+   registry.hub.docker.com), with or without port 443, and for a short
+   name, and a one-part path there is under library/: `alpine`,
+   `docker.io/alpine` and `index.docker.io:443/library/alpine:3` are all
+   docker.io/library/alpine. It decides which repository a reference
+   names, never whether it is pulled (`pullable-reference?`)."
   [image]
   (let [named (first (str/split (str image) #"@" 2))
         slash (str/last-index-of named "/")
         colon (str/last-index-of named ":")
         repo  (if (and colon (or (nil? slash) (> colon slash))) (subs named 0 colon) named)
         parts (str/split repo #"/")
-        head  (str/lower-case (first parts))
+        head  (.toLowerCase ^String (first parts) java.util.Locale/ROOT)
         host? (and (next parts)
                    (or (str/includes? head ".") (str/includes? head ":") (= "localhost" head)))
         host  (if host? head "docker.io")
-        hub?  (contains? #{"docker.io" "index.docker.io" "registry-1.docker.io" "registry.hub.docker.com"} host)
+        hub?  (contains? #{"docker.io" "index.docker.io" "registry-1.docker.io" "registry.hub.docker.com"}
+                         (str/replace host #":443$" ""))
         path  (if host? (rest parts) parts)]
     (str/join "/" (concat [(if hub? "docker.io" host)]
                           (when (and hub? (= 1 (count path))) ["library"])
                           path))))
 
-(defn ^{:stratum 0} digest-pinned?
-  "True when image reference `image` names its content by digest
-   (`<repo>@sha256:<64hex>`)."
-  [image]
-  (boolean (re-find #"@sha256:[a-f0-9]{64}$" (str image))))
+(def ^{:stratum 0} ^:private qualified-name-pattern
+  ;; host[:port]/path, as a regex source: the host has a dot or a port, or
+  ;; is localhost; each path component is lower-case, as the OCI
+  ;; distribution spec requires. No transport prefix fits it.
+  (str "(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[0-9]+)?|[A-Za-z0-9-]+:[0-9]+|localhost)"
+       "/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"))
 
 (defn ^{:stratum 0} build-by-digest-refusal
   "err :image-ref-not-buildable for buildable images.edn entry `image` given
@@ -165,7 +169,8 @@
 
 (defn ^{:stratum 0} pull-image!
   "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
-   digest-pinned reference outside the task images' repositories.
+   plain, fully qualified digest reference outside the task images'
+   repositories (`pullable-reference?`).
    Best-effort: a failed pull leaves the image absent, which the caller
    surfaces as a nil digest."
   [descriptor image]
@@ -188,6 +193,22 @@
   [image]
   (let [repository (image-repository image)]
     (some #(when (= repository (image-repository %)) %) (map :image (vals task-runner-images)))))
+
+(defn ^{:stratum 1} pullable-reference?
+  "True when `image` may be pulled: a plain, fully qualified
+   `host[:port]/path@sha256:<64 hex>` (`qualified-name-pattern`), with no
+   transport prefix, no tag beside the digest and nothing after it. Every
+   other reference is never pulled. `resolve-image-digest!` also refuses a
+   task image's repository."
+  [image]
+  (boolean (re-matches (re-pattern (str qualified-name-pattern "@sha256:[a-f0-9]{64}")) (str image))))
+
+(defn ^{:stratum 1} qualified-tag-reference?
+  "True when `image` is a plain, fully qualified `host[:port]/path`, with an
+   optional tag and no digest: the form an operator can pull by hand."
+  [image]
+  (boolean (re-matches (re-pattern (str qualified-name-pattern "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"))
+                       (str image))))
 
 (defn ^{:stratum 1} container-image-digest
   "Return the SHA256 image digest for a container, or nil on failure."
@@ -247,11 +268,11 @@
   "Resolve the pinned `sha256:<64hex>` digest of local image `image`: the
    production digest resolver injected into `security-gate-check`. Inspect
    does not pull, so a missing image is pulled first only when it is a
-   digest-pinned reference (`digest-pinned?`) outside every task image's
-   repository (`task-repository-image`). nil when the image is not local,
-   which the security gate blocks."
+   plain, fully qualified digest reference (`pullable-reference?`) outside
+   every task image's repository (`task-repository-image`). nil when the
+   image is not local, which the security gate blocks."
   [descriptor image]
-  (when (and (digest-pinned? image)
+  (when (and (pullable-reference? image)
              (nil? (task-repository-image image))
              (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
