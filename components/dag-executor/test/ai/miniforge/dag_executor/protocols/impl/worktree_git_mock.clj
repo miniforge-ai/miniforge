@@ -30,3 +30,27 @@
     (if (= "-c" (first tail))
       (recur (drop 2 tail))
       tail)))
+
+(defn ^{:stratum 0} base-lookup
+  "The `run-git` subcommand args that resolve BRANCH as a base, locally
+   (`worktree/resolve-branch-sha`)."
+  [branch]
+  ["rev-parse" "--verify" "--quiet" "--end-of-options" (str branch "^{commit}")])
+
+(def ^{:stratum 0} base-sha
+  "The commit a mock from `with-base` gives every base it is asked for."
+  "0123456789012345678901234567890123456789")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} with-base
+  "MOCK, a `run-git` stand-in, with each `rev-parse` of a revision
+   answered with `base-sha`, so `create-worktree` finds its base. MOCK
+   still sees every call, so a test that records calls records these."
+  [mock]
+  (fn [& args]
+    (let [result (apply mock args)
+          sub    (subcommand args)]
+      (if (and (= "rev-parse" (first sub)) (not-any? #{"--git-common-dir"} sub))
+        {:exit 0 :out (str base-sha "\n") :err ""}
+        result))))

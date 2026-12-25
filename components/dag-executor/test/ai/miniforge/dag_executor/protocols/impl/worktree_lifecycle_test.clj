@@ -25,6 +25,7 @@
    [clojure.test :refer [deftest is testing]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.worktree-git-mock :as git-mock]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree-executor]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as worktree-paths]
    [ai.miniforge.dag-executor.protocols.impl.worktree.registry :as worktree-registry]
@@ -260,7 +261,7 @@
 (deftest ^{:stratum 1} acquire-environment-registers-workflow-when-id-provided-test
   (testing "acquire-environment! registers worktree in lifecycle registry when :workflow-id is in env-config"
     (try
-      (with-redefs [worktree/run-git       (fn [& _] {:exit 0 :out "" :err ""})
+      (with-redefs [worktree/run-git       (git-mock/with-base (fn [& _] {:exit 0 :out "" :err ""}))
                     worktree/run-shell     (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)]
         (let [executor (worktree-executor/create-worktree-executor {:base-path "/tmp/base"})

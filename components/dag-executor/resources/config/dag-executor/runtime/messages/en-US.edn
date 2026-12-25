@@ -47,7 +47,12 @@
   ;; worktree provisioning
   :worktree/deadline-passed  "The run's deadline passed before its worktree was ready"
   :worktree/lock-interrupted "Interrupted while waiting to create the worktree"
+  :worktree/base-missing     "The base branch {branch} resolves neither in {repo} nor on its origin remote, so no worktree was made for the task"
+  :worktree/base-missing-no-origin "The base branch {branch} does not resolve in {repo}, which has no origin remote to look it up on, only {remotes}, so no worktree was made for the task"
+  :worktree/branch-locked    "The task branch {task-branch} could not be created: its ref lock {lock} exists, perhaps left by a git that was killed. Remove it once no git is running in the repository."
+  :worktree/branch-create-failed "The task branch {task-branch} could not be created at {branch}: {error}"
   :worktree/base-interrupted "Interrupted while resolving {branch}, the worktree's base"
+  :worktree/create-interrupted "Interrupted while creating the task branch {task-branch}"
 
   ;; Kubernetes observations
   :kubernetes/pod-not-found "No pod found for job"

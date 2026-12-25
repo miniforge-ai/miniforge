@@ -64,16 +64,17 @@
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy
 ;; ============================================================================
-(deftest ^{:stratum 0} resolve-branch-sha-rejects-unusable-output-test
-  (testing "successful rev-parse with absent, blank, or malformed stdout remains unresolved"
-    (doseq [output [nil false :not-a-sha 42 " \n"]]
+(deftest ^{:stratum 0} test-a-base-lookup-resolves-only-a-full-object-id
+  (testing "given a lookup that exits 0 with no output, blank output, a path
+            or an abbreviated sha → nothing resolves"
+    (doseq [output [nil false :not-a-sha 42 " \n" "docs\n" "/tmp/repo\n" "abc1234\n"]]
       (with-redefs [worktree/run-git (fn [& _] {:exit 0 :out output :err ""})]
         (is (nil? (#'worktree/resolve-branch-sha "/tmp/repo" "main" nil))
             (str "ignored " (pr-str output)))))))
 
 (deftest ^{:stratum 0} create-worktree-succeeds-on-first-attempt-test
   (testing "returns ok with worktree-path when git worktree add -b succeeds immediately"
-    (with-redefs [worktree/run-git     (fn [& _] {:exit 0 :out "" :err ""})
+    (with-redefs [worktree/run-git     (git-mock/with-base (fn [& _] {:exit 0 :out "" :err ""}))
                   worktree/run-shell   (fn [& _] {:exit 0 :out "" :err ""})
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
@@ -92,7 +93,7 @@
 
 (deftest ^{:stratum 0} test-pinned-submodules-are-ready-before-acquisition-succeeds
   (let [calls (atom [])]
-    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+    (with-redefs [worktree/run-git (git-mock/with-base (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""}))
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)))
@@ -104,10 +105,10 @@
 
 (deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
   (let [rolled-back (atom nil)]
-    (with-redefs [worktree/run-git (fn [& args]
+    (with-redefs [worktree/run-git (git-mock/with-base (fn [& args]
                                  (if (= "submodule" (first (git-mock/subcommand args)))
                                    {:exit 1 :out "" :err "pinned revision unavailable"}
-                                   {:exit 0 :out "" :err ""}))
+                                   {:exit 0 :out "" :err ""})))
                 worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
                 worktree-paths/ensure-directory (fn [_] nil)
                 worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
@@ -125,8 +126,8 @@
                     (fn [& args]
                       (let [tail (git-mock/subcommand args)]
                         (cond
-                          (= ["rev-parse" "main"] tail)
-                          {:exit 0 :out "abc1234deadbeef\n" :err ""}
+                          (= (git-mock/base-lookup "main") tail)
+                          {:exit 0 :out (str git-mock/base-sha "\n") :err ""}
 
                           ;; Tight match on `worktree add` specifically —
                           ;; `(some #{"worktree" "add"} args)` would also
@@ -145,14 +146,14 @@
         ;; not the literal branch name. Without this, `git worktree add -b
         ;; new path main` fails when main is already checked out in another
         ;; worktree (the common case for `bb dogfood` from a feature branch).
-        (is (= "abc1234deadbeef" (last @add-args))
+        (is (= git-mock/base-sha (last @add-args))
             "create-worktree must pass the resolved sha to `worktree add`, not the branch name")))))
 
 (deftest ^{:stratum 0} create-worktree-retries-after-cleanup-on-first-failure-test
   (testing "cleans up stale branch/dir and retries -b when first add fails"
     (let [add-b-calls (atom 0)]
       (with-redefs [worktree/run-git
-                    (fn [& args]
+                    (git-mock/with-base (fn [& args]
                       (if (some #{"add"} args)
                         (if (zero? (swap! add-b-calls inc))
                           {:exit 0 :out "" :err ""}
@@ -160,7 +161,7 @@
                           (if (= 1 @add-b-calls)
                             {:exit 1 :out "" :err "fatal: branch already exists"}
                             {:exit 0 :out "" :err ""}))
-                        {:exit 0 :out "" :err ""}))
+                        {:exit 0 :out "" :err ""})))
                     worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
@@ -168,33 +169,54 @@
           (is (result/ok? r))
           (is (= "/tmp/base/task-abc" (:worktree-path (:data r)))))))))
 
-(deftest ^{:stratum 0} create-worktree-falls-back-to-detach-when-both-branch-attempts-fail-test
-  (testing "falls back to --detach when both -b attempts fail"
-    (let [git-calls (atom [])]
-      (with-redefs [worktree/run-git
-                    (fn [& args]
-                      (swap! git-calls conj (vec args))
-                      (cond
-                        ;; Both worktree add -b attempts fail
-                        (and (some #{"add"} args) (some #{"-b"} args))
-                        {:exit 1 :out "" :err "fatal: branch already exists"}
-                        ;; worktree add --detach succeeds
-                        (and (some #{"add"} args) (some #{"--detach"} args))
-                        {:exit 0 :out "" :err ""}
-                        ;; All other git calls (prune, branch -D) succeed
-                        :else
-                        {:exit 0 :out "" :err ""}))
-                    worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
-                    worktree-paths/ensure-directory (fn [_] nil)
-                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
-          (is (result/ok? r))
-          (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))
-          ;; Verify --detach was attempted
-          (is (some #(some #{"--detach"} %) @git-calls)))))))
+(defn- ^{:stratum 0} add-b-failing
+  "`create-worktree` for task-abc at main, OPTS its options, with every
+   `git worktree add -b` failing with GIT-ERROR, main's rev-parse giving
+   BASE-SHA (nil: main does not resolve, here or on origin), and the
+   repository's common git dir COMMON-DIR. Returns [result git-calls]."
+  [opts git-error base-sha common-dir]
+  (let [git-calls (atom [])]
+    (with-redefs [worktree/run-git
+                  (fn [& args]
+                    (swap! git-calls conj (vec args))
+                    (cond
+                      (and (some #{"add"} args) (some #{"-b"} args)) {:exit 128 :out "" :err git-error}
+                      (some #{"--git-common-dir"} args)              {:exit 0 :out (str common-dir "\n") :err ""}
+                      (and (some #{"rev-parse"} args) (nil? base-sha)) {:exit 128 :out "" :err "fatal: bad revision"}
+                      (some #{"rev-parse"} args)                     {:exit 0 :out (str base-sha "\n") :err ""}
+                      (some #{"remote"} args)                        {:exit 0 :out "origin\n" :err ""}
+                      :else                                          {:exit 0 :out "" :err ""}))
+                  worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" opts) @git-calls])))
 
-(deftest ^{:stratum 0} create-worktree-returns-error-when-all-attempts-fail-test
-  (testing "returns err when -b retry and --detach all fail"
+(def ^{:stratum 0} ^:private a-sha "0123456789012345678901234567890123456789")
+
+(defn- ^{:stratum 0} resolving
+  "`create-worktree` for task-abc at develop with `git worktree add`
+   succeeding, where REV-PARSE maps each rev-parse's last argument to its
+   sha (absent: it does not resolve) and REMOTES are the repo's remotes.
+   Returns [result git-calls]."
+  [rev-parse remotes]
+  (let [git-calls (atom [])]
+    (with-redefs [worktree/run-git
+                  (fn [& args]
+                    (swap! git-calls conj (vec args))
+                    (cond
+                      (some #{"rev-parse"} args)
+                      (if-let [sha (get rev-parse (last args))]
+                        {:exit 0 :out (str sha "\n") :err ""}
+                        {:exit 128 :out "" :err "fatal: bad revision"})
+                      (some #{"remote"} args) {:exit 0 :out (apply str (map #(str % "\n") remotes)) :err ""}
+                      :else                   {:exit 0 :out "" :err ""}))
+                  worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "develop" {}) @git-calls])))
+
+(deftest ^{:stratum 0} test-a-governed-placeholder-fails-when-every-add-fails
+  (testing "given a governed placeholder whose -b retry and --detach adds all fail → :worktree-create-failed"
     (with-redefs [worktree/run-git
                   (fn [& args]
                     (if (some #{"add"} args)
@@ -203,7 +225,8 @@
                   worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
+      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                  {:detached-fallback? true})]
         (is (not (result/ok? r)))
         (is (= :worktree-create-failed (get-in r [:error :code])))))))
 
@@ -221,7 +244,7 @@
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                  (System/currentTimeMillis))]
+                                                  {:deadline-ms (System/currentTimeMillis)})]
         (is (= :timeout (get-in r [:error :code])))
         (is (empty? @calls))))))
 
@@ -243,7 +266,7 @@
         (try
           (let [started (System/currentTimeMillis)
                 r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                      (+ started 50))]
+                                                      {:deadline-ms (+ started 50)})]
             (is (= :timeout (get-in r [:error :code])))
             (is (< (- (System/currentTimeMillis) started) 1000))
             (is (empty? @calls)))
@@ -267,7 +290,7 @@
                        (lock [] (deliver b-waiting true) (proxy-super lock)))
           bound-ms   5000]
       (with-redefs [worktree-provision/worktree-lock watched
-                    worktree/run-git (fn [& args]
+                    worktree/run-git (git-mock/with-base (fn [& args]
                                        (when (= ["worktree" "add"] (take 2 (git-mock/subcommand args)))
                                          (let [task (some #{"task-a" "task-b"} args)]
                                            (swap! events conj [task :start])
@@ -275,11 +298,11 @@
                                              (deliver a-in-add true)
                                              (deref release-a bound-ms nil))
                                            (swap! events conj [task :end])))
-                                       {:exit 0 :out "" :err ""})
+                                       {:exit 0 :out "" :err ""}))
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
         (let [create (fn [task deadline]
-                       (future (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" task "main" deadline)))
+                       (future (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" task "main" {:deadline-ms deadline})))
               a (create "task-a" (+ (System/currentTimeMillis) 60000))]
           (is (true? (deref a-in-add bound-ms false)))
           (let [b (create "task-b" nil)]
@@ -291,13 +314,13 @@
 
 (deftest ^{:stratum 0} create-worktree-under-a-held-lock-is-reentrant-test
   (let [lock ^ReentrantLock @#'worktree-provision/worktree-lock]
-    (with-redefs [worktree/run-git (fn [& _] {:exit 0 :out "" :err ""})
+    (with-redefs [worktree/run-git (git-mock/with-base (fn [& _] {:exit 0 :out "" :err ""}))
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (.lock lock)
       (try
         (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                            (+ (System/currentTimeMillis) 60000))))
+                                                            {:deadline-ms (+ (System/currentTimeMillis) 60000)})))
         (is (= 1 (.getHoldCount lock)) "it released its own hold and no other")
         (finally
           (.unlock lock))))
@@ -305,14 +328,14 @@
 
 (deftest ^{:stratum 0} create-worktree-bounds-git-by-the-deadline-test
   (let [calls (atom [])]
-    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+    (with-redefs [worktree/run-git (git-mock/with-base (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""}))
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                          (+ (System/currentTimeMillis) 60000))))
-      (let [timeout-of (fn [sub] (some #(when (= sub (take 2 (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
+                                                          {:deadline-ms (+ (System/currentTimeMillis) 60000)})))
+      (let [timeout-of (fn [sub] (some #(when (= sub (take (count sub) (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
                                        @calls))]
-        (is (<= 1 (timeout-of ["rev-parse" "main"]) 60000) "resolving the base ends by the deadline")
+        (is (<= 1 (timeout-of (git-mock/base-lookup "main")) 60000) "resolving the base ends by the deadline")
         (is (<= 1 (timeout-of ["worktree" "add"]) 60000) "the add ends by the deadline")
         (is (<= 1 (timeout-of ["submodule" "update"]) 60000)
             "the submodules get the time left, not the configured 120 s")))))
@@ -321,16 +344,20 @@
   "`create-worktree` for task-abc with a deadline that passes during the
    git command WHEN matches, or once the lock is taken when it matches
    [:lock]. EXITS maps a git subcommand's first two words to its exit, 0
-   for the rest. Returns [result git-and-shell-calls]."
-  [when? exits]
+   for the rest. OPTS are create-worktree's, besides the deadline.
+   Returns [result git-and-shell-calls]."
+  [when? exits opts]
   (let [calls    (atom [])
         expired? (atom false)
         lock-by! deadline/lock-by!
         record   (fn [& args]
-                   (let [sub (vec (take 2 (git-mock/subcommand args)))]
+                   (let [whole (vec (git-mock/subcommand args))
+                         sub   (if (= "rev-parse" (first whole)) whole (vec (take 2 whole)))]
                      (swap! calls conj (if (= "rm" (first args)) ["rm"] sub))
                      (when (when? sub) (reset! expired? true))
-                     {:exit (get exits sub 0) :out "" :err "git error"}))]
+                     {:exit (get exits sub 0)
+                      :out  (if (= (git-mock/base-lookup "main") sub) (str git-mock/base-sha "\n") "")
+                      :err  "git error"}))]
     (with-redefs [deadline/past? (fn [deadline-ms] (and (some? deadline-ms) @expired?))
                   deadline/lock-by! (fn [lock deadline-ms]
                                       (let [taken (lock-by! lock deadline-ms)]
@@ -341,7 +368,7 @@
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                           (+ (System/currentTimeMillis) 60000))
+                                           (assoc opts :deadline-ms (+ (System/currentTimeMillis) 60000)))
        @calls])))
 
 (def ^{:stratum 0} ^:private removal
@@ -353,12 +380,17 @@
        (= (messages/t :worktree/deadline-passed) (get-in r [:error :message]))))
 
 (deftest ^{:stratum 0} acquire-gives-the-worktree-the-runs-deadline-test
-  (let [seen (atom nil)]
-    (with-redefs [worktree-provision/create-worktree (fn [& args] (reset! seen (last args))
+  (let [seen (atom [])]
+    (with-redefs [worktree-provision/create-worktree (fn [& args] (swap! seen conj (last args))
                                                        (result/err :worktree-create-failed "stub"))]
-      (proto/acquire-environment! (worktree-executor/create-worktree-executor {:base-path "/tmp/base"})
-                                  (random-uuid) {:deadline-ms 42})
-      (is (= 42 @seen)))))
+      (doseq [env-config [{:deadline-ms 42 :execution-mode :governed} {:deadline-ms 42} {}]]
+        (proto/acquire-environment! (worktree-executor/create-worktree-executor {:base-path "/tmp/base"})
+                                    (random-uuid) env-config))
+      (is (= [{:deadline-ms 42 :detached-fallback? true}
+              {:deadline-ms 42 :detached-fallback? false}
+              {:deadline-ms nil :detached-fallback? false}]
+             @seen)
+          "only a governed run's worktree may fall back to a detached HEAD"))))
 
 ;; ============================================================================
 ;; persist-workspace! / restore-workspace! (no-op for worktree)
@@ -927,7 +959,7 @@
     (reset! worktree-paths/legacy-tmp-warned? false)
     (let [warned? (atom false)]
       (with-redefs [worktree-paths/legacy-tmp-worktrees-exist? (constantly true)
-                    worktree/run-git          (fn [& _] {:exit 0 :out "" :err ""})
+                    worktree/run-git          (git-mock/with-base (fn [& _] {:exit 0 :out "" :err ""}))
                     worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)]
         (binding [worktree-paths/*warn-fn* (fn [_] (reset! warned? true))]
@@ -944,7 +976,10 @@
             :exec-interrupted with the flag kept, and no add or removal starts"
     (let [calls  (atom [])
           record (fn [& args]
-                   (let [sub (if (= "rm" (first args)) ["rm"] (vec (take 2 (git-mock/subcommand args))))]
+                   (let [whole (vec (git-mock/subcommand args))
+                         sub   (cond (= "rm" (first args))       ["rm"]
+                                     (= "rev-parse" (first whole)) whole
+                                     :else                        (vec (take 2 whole)))]
                      (swap! calls conj sub)
                      (if (= "rev-parse" (first sub))
                        (do (.interrupt (Thread/currentThread))
@@ -955,65 +990,218 @@
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
         (let [[r interrupted?] (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                                         (+ (System/currentTimeMillis) 60000))
+                                                                         {:deadline-ms (+ (System/currentTimeMillis) 60000)})
                                      (.isInterrupted (Thread/currentThread))]
                                     (finally (Thread/interrupted)))]
           (is (= :exec-interrupted (get-in r [:error :code])))
           (is (= (messages/t :worktree/base-interrupted {:branch "main"}) (get-in r [:error :message])))
           (is (true? interrupted?))
-          (is (= [["rev-parse" "main"]] @calls)))))))
+          (is (= [(git-mock/base-lookup "main")] @calls)
+              "no origin lookup, add or removal runs after the interrupted lookup"))))))
+
+(deftest ^{:stratum 0} test-an-interrupted-origin-lookup-lists-no-remotes
+  (testing "given a local lookup that finds nothing and an interrupted origin
+            lookup → :exec-interrupted with the flag kept, and no remote
+            listing or add runs"
+    (let [calls  (atom [])
+          origin ["rev-parse" "--verify" "--quiet" "refs/remotes/origin/main^{commit}"]
+          record (fn [& args]
+                   (let [whole (vec (git-mock/subcommand args))]
+                     (swap! calls conj whole)
+                     (if (= origin whole)
+                       (do (.interrupt (Thread/currentThread))
+                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+                       {:exit 1 :out "" :err ""})))]
+      (with-redefs [worktree/run-git record
+                    worktree/run-shell record
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [[r interrupted?] (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                                         {:deadline-ms (+ (System/currentTimeMillis) 60000)})
+                                     (.isInterrupted (Thread/currentThread))]
+                                    (finally (Thread/interrupted)))]
+          (is (= :exec-interrupted (get-in r [:error :code])))
+          (is (true? interrupted?))
+          (is (= [(git-mock/base-lookup "main") origin] @calls)))))))
+
+(defn- ^{:stratum 0} interrupting-at
+  "`create-worktree` for task-abc at main, with each `git worktree add -b`
+   failing and the thread interrupted by the git call whose args
+   INTERRUPTS? matches, as a cancelled timed git leaves it. Returns
+   [result interrupted? git-calls]; the flag is cleared after."
+  [interrupts?]
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args]
+                                     (swap! calls conj (vec args))
+                                     (cond
+                                       (and (some #{"add"} args) (some #{"-b"} args))
+                                       {:exit 128 :out "" :err "fatal: cannot lock ref"}
+
+                                       (interrupts? args)
+                                       (do (.interrupt (Thread/currentThread))
+                                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+
+                                       :else {:exit 0 :out (str git-mock/base-sha "\n") :err ""}))
+                  worktree/run-shell (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)
+            (.isInterrupted (Thread/currentThread))
+            @calls]
+           (finally (Thread/interrupted))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
   (testing "once the lock is taken: no git runs"
-    (let [[r calls] (expiring-at #{[:lock]} {})]
+    (let [[r calls] (expiring-at #{[:lock]} {} {})]
       (is (deadline-error? r))
       (is (empty? calls))))
   (testing "during the base's rev-parse: no add starts and nothing is removed"
-    (let [[r calls] (expiring-at #{["rev-parse" "main"]} {["rev-parse" "main"] 124})]
+    (let [[r calls] (expiring-at #{(git-mock/base-lookup "main")} {(git-mock/base-lookup "main") 124} {})]
       (is (deadline-error? r))
       (is (nil? (get-in r [:error :data :cause])) "no add failed, so there is no cause")
-      (is (= [["rev-parse" "main"]] calls))))
+      (is (= [(git-mock/base-lookup "main")] calls))))
   (testing "during the retry after a failed add: what the retry left is
             removed, and no detached add starts"
     (let [adds      (atom 0)
           [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 2 (swap! adds inc))))
-                                 {["worktree" "add"] 128})]
+                                 {["worktree" "add"] 128} {})]
       (is (deadline-error? r))
       (is (= {:code :worktree-create-failed :message "git error"}
              (select-keys (get-in r [:error :data :cause]) [:code :message]))
           "the failed add is the timeout's cause")
-      (is (= (concat [["rev-parse" "main"] ["worktree" "add"]] removal [["worktree" "add"]] removal)
+      (is (= (concat [(git-mock/base-lookup "main") ["worktree" "add"]] removal [["worktree" "add"]] removal)
              calls))))
-  (testing "during the detached add: what it left is removed"
+  (testing "given a deadline during a governed placeholder's detached add → what it left is removed"
     (let [adds      (atom 0)
           [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 3 (swap! adds inc))))
-                                 {["worktree" "add"] 128})]
+                                 {["worktree" "add"] 128} {:detached-fallback? true})]
       (is (deadline-error? r))
       (is (= removal (take-last 4 calls)))
       (is (= 3 (count (filter #{["worktree" "add"]} calls))))))
   (testing "during an add that succeeds: no submodule starts, and the worktree
             is removed"
-    (let [[r calls] (expiring-at #{["worktree" "add"]} {})]
+    (let [[r calls] (expiring-at #{["worktree" "add"]} {} {})]
       (is (deadline-error? r))
       (is (not-any? #{["submodule" "update"]} calls))
       (is (= removal (take-last 4 calls)))))
   (testing "during submodules that succeed: the worktree is removed"
-    (let [[r calls] (expiring-at #{["submodule" "status"]} {})]
+    (let [[r calls] (expiring-at #{["submodule" "status"]} {} {})]
       (is (deadline-error? r))
       (is (= removal (take-last 4 calls)))))
   (testing "submodules the deadline cut short: the :timeout, with the
             submodule failure as its cause"
-    (let [[r _] (expiring-at #{["submodule" "update"]} {["submodule" "update"] 124})]
+    (let [[r _] (expiring-at #{["submodule" "update"]} {["submodule" "update"] 124} {})]
       (is (deadline-error? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
+
+(deftest ^{:stratum 1} test-a-worktree-fails-closed-when-both-branch-attempts-fail
+  (testing "given a base that resolves neither here nor on origin → an error
+            naming it, and no `git worktree add` runs"
+    (let [[r calls] (add-b-failing {} "fatal: invalid reference: main" nil "/tmp/repo/.git")]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
+      (is (= (messages/t :worktree/base-missing {:branch "main" :repo "/tmp/repo"})
+             (get-in r [:error :message])))
+      (is (not-any? #(some #{"add"} %) calls))))
+  (testing "given a locked task-branch ref → an error naming the lock file,
+            which is left in place"
+    (let [dir  (str (java.nio.file.Files/createTempDirectory "wt-lock" (make-array java.nio.file.attribute.FileAttribute 0)))
+          lock (doto (java.io.File. dir "refs/heads/task-abc.lock") (-> .getParentFile .mkdirs) (.createNewFile))]
+      (try
+        (let [[r calls] (add-b-failing {} "fatal: cannot lock ref 'refs/heads/task-abc'" a-sha dir)]
+          (is (= :worktree-branch-locked (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) (str lock)))
+          (is (.exists lock) "the lock is the operator's to remove")
+          (is (not-any? #(some #{"--detach"} %) calls)))
+        (finally
+          (run! #(.delete ^java.io.File %) (reverse (file-seq (java.io.File. dir))))))))
+  (testing "given any other failure to make the task branch → an error naming
+            the task branch, the base and git's error"
+    (let [[r calls] (add-b-failing {} "fatal: a branch named 'task-abc' already exists" a-sha "/nonexistent/.git")]
+      (is (= :worktree-create-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "already exists"))
+      (is (not-any? #(some #{"--detach"} %) calls)))))
+
+(deftest ^{:stratum 1} test-an-interrupt-at-the-lock-lookup-is-not-a-branch-error
+  (testing "given both task-branch attempts failed and the lookup of the
+            ref's lock interrupted → :exec-interrupted with the catalog
+            text and the flag kept"
+    (let [[r interrupted?] (interrupting-at (fn [args] (some #{"--git-common-dir"} args)))]
+      (is (= :exec-interrupted (get-in r [:error :code])))
+      (is (= (messages/t :worktree/create-interrupted {:task-branch "task-abc"}) (get-in r [:error :message])))
+      (is (true? interrupted?))))
+  (testing "given the flag set while the second attempt is removed → no
+            lookup of the lock starts"
+    (let [deletes (atom 0)
+          [r interrupted? calls] (interrupting-at (fn [args] (and (some #{"-D"} args) (= 2 (swap! deletes inc)))))]
+      (is (= :exec-interrupted (get-in r [:error :code])))
+      (is (true? interrupted?))
+      (is (not-any? #(some #{"--git-common-dir"} %) calls)))))
+
+(deftest ^{:stratum 1} test-a-governed-placeholder-falls-back-and-says-so
+  (testing "given a governed run's placeholder → it still falls back to a
+            detached HEAD, with :base-sha nil and a :fallback record naming the base"
+    (testing "given both task-branch attempts failed → git's error is the reason"
+      (let [[r calls] (add-b-failing {:detached-fallback? true} "fatal: cannot lock ref" a-sha "/tmp/repo/.git")]
+        (is (result/ok? r))
+        (is (nil? (get-in r [:data :base-sha])) "it is not at the base")
+        (is (= {:kind :detached-head :base-ref "main" :reason "fatal: cannot lock ref"}
+               (get-in r [:data :fallback])))
+        (is (= 2 (count (filter #(some #{"-b"} %) calls))))
+        (is (some #(some #{"--detach"} %) calls))))
+    (testing "given a base that does not resolve → no task-branch attempt, and
+              the reason is the missing base"
+      (let [[r calls] (add-b-failing {:detached-fallback? true} "unused" nil "/tmp/repo/.git")]
+        (is (result/ok? r))
+        (is (= {:kind :detached-head :base-ref "main"
+                :reason (messages/t :worktree/base-missing {:branch "main" :repo "/tmp/repo"})}
+               (get-in r [:data :fallback])))
+        (is (not-any? #(some #{"-b"} %) calls) "a name, not a sha, is never passed to -b")
+        (is (= 1 (count (filter #(some #{"add"} %) calls))))))))
+
+(deftest ^{:stratum 1} test-a-base-only-origin-has-is-made-at-origins-sha
+  (testing "given a base that resolves as given → its sha, recorded as :local"
+    (let [[r calls] (resolving {"develop^{commit}" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :local} (select-keys (:data r) [:base-sha :base-source])))
+      (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
+  (testing "given a name only origin has → its remote-tracking ref's sha,
+            recorded as :remote-tracking"
+    (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :remote-tracking :base-ref "develop"}
+             (select-keys (:data r) [:base-sha :base-source :base-ref])))
+      (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
+  (testing "given no origin → no other remote is guessed, and the error names
+            the remotes there are"
+    (let [[r calls] (resolving {"refs/remotes/upstream/develop^{commit}" a-sha} ["upstream" "fork"])]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
+      (is (= ["upstream" "fork"] (get-in r [:error :data :remotes])))
+      (is (= (messages/t :worktree/base-missing-no-origin
+                         {:branch "develop" :repo "/tmp/repo" :remotes "upstream, fork"})
+             (get-in r [:error :message])))
+      (is (not-any? #(some #{"add"} %) calls)))))
+
+(deftest ^{:stratum 1} test-a-base-lookup-that-prints-no-object-id-falls-to-origin
+  (testing "given a local lookup that exits 0 printing a path, as plain
+            rev-parse does for a directory → the base is origin's sha,
+            recorded as :remote-tracking"
+    (let [[r calls] (resolving {"develop^{commit}" "develop"
+                                "refs/remotes/origin/develop^{commit}" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :remote-tracking}
+             (select-keys (:data r) [:base-sha :base-source])))
+      (is (some #{(into ["-C" "/tmp/repo"] (git-mock/base-lookup "develop"))} calls)
+          "the local lookup reads the name only as a commit")))
+  (testing "given an origin lookup that prints no object id → the base is
+            refused, and no worktree is added"
+    (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" "develop"} ["origin"])]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
+      (is (not-any? #(some #{"add"} %) calls)))))
 
 (deftest ^{:stratum 1} test-a-submodule-checkout-that-ends-at-the-deadline-runs-no-status
   (testing "given a submodule update that succeeds as the deadline passes →
             no submodule status runs, the worktree is removed, and the
             result is the run's :timeout"
-    (let [[r calls] (expiring-at #{["submodule" "update"]} {})]
+    (let [[r calls] (expiring-at #{["submodule" "update"]} {} {})]
       (is (deadline-error? r))
       (is (some #{["submodule" "update"]} calls))
       (is (not-any? #{["submodule" "status"]} calls))
@@ -1028,13 +1216,13 @@
                      (do (.interrupt (Thread/currentThread))
                          {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
                      {:exit 0 :out "" :err ""})))]
-    (with-redefs [worktree/run-git record
+    (with-redefs [worktree/run-git (git-mock/with-base record)
                   worktree/run-shell record
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (let [observed (try+
                        (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
-                                                           (+ (System/currentTimeMillis) 60000))
+                                                           {:deadline-ms (+ (System/currentTimeMillis) 60000)})
                        (catch Object _ (cancellation-state &throw-context))
                        (finally (Thread/interrupted)))]
         (is (instance? InterruptedException (:failure observed)))
@@ -1045,7 +1233,7 @@
 
 (deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
   (let [cleanup (atom nil)]
-    (with-redefs [worktree/run-git interrupt-submodule!
+    (with-redefs [worktree/run-git (git-mock/with-base interrupt-submodule!)
                   worktree/remove-worktree (fn [path] (reset! cleanup {:path path :interrupted? (Thread/interrupted)}))
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
@@ -1060,7 +1248,7 @@
 (deftest ^{:stratum 1} test-successful-git-exit-does-not-hide-uninitialized-or-mismatched-submodules
   (doseq [marker [" " "-" "+" "U"]]
     (let [rolled-back (atom nil)]
-      (with-redefs [worktree/run-git (partial submodule-status-result marker)
+      (with-redefs [worktree/run-git (git-mock/with-base (partial submodule-status-result marker))
                     worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
