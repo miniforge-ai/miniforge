@@ -128,7 +128,11 @@
     (messages/t :dag/tasks-failed {:reasons (failure-reasons failures)})))
 
 (defn ^{:stratum 2} finalize-dag
-  "Build the terminal result when no more tasks are ready."
+  "Build the terminal result when no more tasks are ready. When any task
+   failed, :failed-task-ids lists ALL-FAILED sorted by text: the tasks that
+   failed and the ones a failed dependency kept from running
+   (`propagate-failures`). :task-failures has a message for each failed
+   task that ran."
   [tasks-map completed-ids all-failed all-results sub-workflow-ids iteration logger]
   (log-unreached-tasks! logger tasks-map completed-ids all-failed)
   (let [metrics-agg (aggregate-results all-results)
@@ -143,5 +147,6 @@
                                                   :unreached unreached)
                    :tasks-unreached unreached
                    :sub-workflow-ids (vec sub-workflow-ids))
+      (seq all-failed) (assoc :failed-task-ids (vec (sort-by str all-failed)))
       (seq failures) (assoc :task-failures failures)
       (:pr-infos metrics-agg) (assoc :pr-infos (:pr-infos metrics-agg)))))
