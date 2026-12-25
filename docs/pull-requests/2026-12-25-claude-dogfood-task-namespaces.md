@@ -4,20 +4,19 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# refactor(tasks): dogfood's environment checks get their own namespace
+# refactor(tasks): dogfood's helpers get their own namespaces
 
 ## Overview
 
 `tasks/dogfood.clj` holds the `bb dogfood`, `bb dogfood:check` and
 `bb dogfood:dry-run` tasks and every helper they use. It has no layer
 headings on main. The stratum autofix, which the pre-commit hook and
-the `:lint` gate both run, infers its layers from the call graph. The
-helpers form a chain (`command-available?` → `gh-authenticated?` →
-`resolve-github-auth`) under `prerequisite-status`, `check` and
-`dry-run` sit above that, and `run` calls `check`, so the autofix finds
-6 layers against rule 210's limit of 3.
+the `:lint` gate both run, infers its layers from the call graph:
+`command-available?` → `gh-authenticated?` → `resolve-github-auth` →
+`prerequisite-status` → `check` → `run`. That is 6 layers against
+rule 210's limit of 3.
 
-The helpers move unchanged to two new namespaces:
+The helpers move to two new namespaces:
 
 - `dogfood-env` (`tasks/dogfood_env.clj`): what the tasks read from the
   environment. That covers GitHub auth, whether the tracked tree is
@@ -31,63 +30,95 @@ The helpers move unchanged to two new namespaces:
 `run`, calls the moved helpers through their new namespaces, and drops
 to 3 layers.
 
+One behaviour changes. The default spec, used when `bb dogfood` gets no
+arguments, was `work/event-log-tool-visibility.spec.edn`. #950 moved
+that spec to `work/done/`, so on main `bb dogfood` with no arguments
+fails its own `spec-exists` check. The constant's docstring says it
+follows the top ready row of the dogfood-resilience theme in
+`work/QUEUE.md`, which is now
+`work/agent-stream-watchdog-and-resume.spec.edn`. The default names
+that spec.
+A new test checks that the default spec exists, so the PR that
+later moves it to `work/done/` fails CI until the default names the
+next ready spec.
+
 ## Motivation
 
 The pre-commit stratum lint runs the autofix on every staged Clojure
 file, then fails on any finding left. So it rejects a commit that
 touches a file over the layer limit, whether or not the commit added a
-layer. Any change to
-the dogfood tasks is blocked until this file is split. A follow-up PR
-makes `bb dogfood` pass run flags through to `bb miniforge run`.
+layer. Any change to the dogfood tasks is blocked until this file is
+split. A follow-up PR makes `bb dogfood` pass run flags through to
+`bb miniforge run`.
+
+The moved helpers had no tests on main. Code that moves gets tests in
+the move (rule 720), and writing them found the missing default spec.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
 | `tasks/dogfood_env.clj` (new) | `command-available?`, `gh-authenticated?`, `resolve-github-auth`, `git-clean?`, `backends-edn-path`, `user-config-path`, `miniforge-home`, `stream-dump-path`, `read-edn-file`, `configured-backend` and `backend-command`. Each body is identical to its form on main. The ones `dogfood` calls are now public, and the three of those that were private and had no docstring get one stating their contract (rule 009). |
-| `tasks/dogfood_command.clj` (new) | `default-spec-path`, `resolve-spec-path` and `shell-single-quote`, each body identical to its form on main. The two that `dogfood` calls are now public, and `resolve-spec-path` gets a docstring stating its contract (rule 009). |
+| `tasks/dogfood_command.clj` (new) | `default-spec-path`, `resolve-spec-path` and `shell-single-quote`. Each body is identical to its form on main, except that `default-spec-path` names the spec above. The two that `dogfood` calls are now public, and `resolve-spec-path` gets a docstring stating its contract (rule 009). |
 | `tasks/dogfood.clj` | Requires the two namespaces and calls the moved helpers through them. `clojure.edn` and `clojure.string` are no longer required, because nothing left in the file uses them. It gains the Layer 0–2 headings and stratum labels the autofix adds, which rule 210 requires. |
+| `development/test/dogfood_command_test.clj` (new) | The first argument names the spec, the default spec exists, and shell quoting handles a space and a single quote. The default-spec test reads the repo, so it is marked `^:integration` (rule 400). |
+| `development/test/dogfood_env_test.clj` (new) | `read-edn-file` returns a file's value, and nil for a missing file or one that is not EDN. `backend-command` names a known backend's command and nil for an unknown one. The shipped backend config is found, and its default backend names a command; that test reads the repo, so it is marked `^:integration` (rule 400). |
 | `DOGFOODING.md` | The default spec is now in `tasks/dogfood_command.clj`. |
 
-The first commit adds the two namespaces as copies. The second switches
-`dogfood.clj` to them and deletes the originals. A file over the layer
-limit can only be touched by a commit that leaves it within the limit,
-and doing both in one commit would exceed the 200-line commit budget.
+There are three commits. The first adds the two namespaces as copies.
+The second switches `dogfood.clj` to them and deletes the originals.
+The third fixes the default spec and adds the tests. A file over the
+layer limit can only be touched by a commit that leaves it within the
+limit, and doing the first two in one commit would exceed the 200-line
+commit budget.
+
+Known and left alone: `resolve-github-auth` counts a set but empty
+`GITHUB_TOKEN` as a token, so `bb dogfood:check` passes its GitHub
+check in that case. That behaviour is on main and does not change here.
 
 ## Testing Plan
 
+- The new tests pass (6 tests, 10 assertions). With the default spec
+  as it is on main, `read-edn-file` made to throw on bad EDN, and
+  `backends-edn-path` pointed at a missing file, exactly the three
+  matching tests fail. `bb test:dev` skips only `^:external` tests,
+  so the two `^:integration` tests run in CI.
 - Each moved form was compared with its form on main and is identical,
-  apart from the stratum labels the lint autofix adds, and the dropped
-  `-` or `^:private` and the new docstrings on the helpers `dogfood`
-  calls. In
-  `prerequisite-status`, `dry-run` and `run` only the moved helpers'
-  call sites change.
-- `bb dogfood:dry-run <spec>` and `bb dogfood:check <spec>` print the
-  same output before and after the change, apart from the stream-dump
-  timestamp.
+  apart from the stratum labels the lint autofix adds, the dropped `-`
+  or `^:private`, and the new docstrings on the helpers `dogfood`
+  calls. In `prerequisite-status`, `dry-run` and `run` only the moved
+  helpers' call sites change.
+- After the second commit, on a clean tree, `bb dogfood:dry-run <spec>`,
+  `bb dogfood:check <spec>` and `bb dogfood:dry-run` with no arguments
+  print the same output as on main, apart from the stream-dump
+  timestamp. After the third, `bb dogfood:check` with no arguments
+  passes `spec-exists`.
 - clj-kondo reports nothing on the changed files.
-  `bb lint:stratum-files` reports no findings on the three namespaces,
-  and running it again leaves them unchanged.
+  `bb lint:stratum-files` reports no findings on the three namespaces
+  or the two test files, and running it again leaves them unchanged.
 - On a copy of main's `tasks/dogfood.clj`, `bb lint:stratum-files`
   reports `SL003 file uses 6 distinct layers (max 3)`.
 
-This is a pure restructuring with no behaviour change (rule 716). No
-tests cover these tasks today. The follow-up PR adds tests for the
-argument handling it changes.
-
 ## Deployment Plan
 
-None. No behaviour changes.
+None. `bb dogfood` with no arguments now starts the default spec
+instead of failing its spec check. Every other invocation behaves as
+before.
 
 ## Related Issues/PRs
 
+- #950 moved the old default spec to `work/done/`.
 - A follow-up makes `bb dogfood` forward run flags to
   `bb miniforge run`. It depends on this PR.
 
 ## Checklist
 
-- [x] Apache 2.0 header on the new namespaces
-- [x] Each moved form's body identical to its form on main
-- [x] `bb lint:stratum-files` reports no findings on the three namespaces
+- [x] Apache 2.0 header on the new namespaces and tests
+- [x] Each moved form's body identical to its form on main, except the
+  default spec's value
+- [x] Tests for the moved helpers, each seen to fail when its behaviour
+  breaks
+- [x] `bb lint:stratum-files` reports no findings on the changed files
 - [x] clj-kondo clean on changed files
-- [x] `bb dogfood:dry-run` and `bb dogfood:check` output unchanged
+- [x] `bb dogfood:dry-run` and `bb dogfood:check` output unchanged with
+  a spec path

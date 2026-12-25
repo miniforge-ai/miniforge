@@ -30,7 +30,7 @@
    `work/QUEUE.md`. Prefer passing an explicit spec path during active
    dogfood sessions so resumed work cannot accidentally restart another
    spec."
-  "work/event-log-tool-visibility.spec.edn")
+  "work/agent-stream-watchdog-and-resume.spec.edn")
 
 (defn ^{:stratum 0} shell-single-quote
   "Single-quote a path for shell use: any literal `'` becomes `'\\''`
