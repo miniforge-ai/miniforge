@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
@@ -219,11 +220,14 @@
    refused fix was applied, deletes first: a regular file it created is
    deleted, and one it rewrote or deleted gets its bytes, permissions and
    directory back. Each path resolves again, as in `fix-file-bytes`; one
-   that cannot be put back is left as the fix wrote it, uncommitted."
+   that cannot be put back is left as the fix wrote it, uncommitted. The
+   checks run even when an interrupt stopped the fix
+   (`bounded-git/uninterrupted`)."
   [worktree-path before]
   (doseq [[path [content perms]] (sort-by (comp some? first val) before)
-          :let [full (or (policy-fs/safe-worktree-path worktree-path path)
-                         (policy-fs/safe-worktree-entry-path worktree-path path))]
+          :let [full (bounded-git/uninterrupted
+                      #(or (policy-fs/safe-worktree-path worktree-path path)
+                           (policy-fs/safe-worktree-entry-path worktree-path path)))]
           :when full
           :let [p (.toPath (io/file full))]]
     (try+

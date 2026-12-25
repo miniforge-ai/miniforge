@@ -18,12 +18,14 @@
 (ns ai.miniforge.pr-lifecycle.bounded-git-integration-test
   "The fix path's local git calls end at their deadline: with the
    repository's config a FIFO no process writes, each step fails soon
-   after it instead of waiting for a writer. A project test: each call
-   waits out a deadline."
+   after it instead of waiting for a writer. A take-back on an
+   interrupted thread still puts files back. Project tests: they wait out
+   deadlines and build repositories."
   (:require
    [ai.miniforge.git-repo-fixtures :refer [branch git! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.fix-objects :as fix-objects]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
@@ -56,3 +58,20 @@
           (is (:error (fix-stage/stage-files! worktree [{:path "a.txt" :action :modify}] env))))
         (is (< (- (System/currentTimeMillis) started) 20000) "no step waited for a writer")
         (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} a-take-back-on-an-interrupted-thread-puts-files-back-test
+  (testing "a fix taken back on an interrupted thread still gets its file back, and the flag is set again afterwards"
+    (let [{:keys [base worktree]} (pushed-repo! "bounded-git-take-back-")
+          root   (str (fs/canonicalize worktree))
+          file   (str (fs/path root "a.txt"))
+          before (fix-loop/fix-file-bytes root {:code/files [{:path "a.txt"}]})]
+      (try
+        (spit file "FIX\n")
+        (.interrupt (Thread/currentThread))
+        (fix-loop/take-back-fix! root before)
+        ;; `is` evaluates its form first, so this reads the flag before `is` can clear it.
+        (is (Thread/interrupted))
+        (is (= "init\n" (slurp file)))
+        (finally
+          (Thread/interrupted)
+          (fs/delete-tree base))))))

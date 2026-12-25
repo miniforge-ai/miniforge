@@ -42,6 +42,16 @@
    it is neither 0 nor the 1 some git commands use for a difference."
   -1)
 
+(defn ^{:stratum 0} uninterrupted
+  "Call `f` with the thread's interrupt flag clear, so that its calls here
+   start git, and set the flag again afterwards if it was set: for work
+   that must still finish after an interrupt, such as taking a refused fix
+   back."
+  [f]
+  (let [interrupted? (Thread/interrupted)]
+    (try (f)
+         (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run
