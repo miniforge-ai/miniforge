@@ -23,7 +23,10 @@
 
    Every other ending denies too: a timeout, an overflow, an interrupt, a
    command that could not start. A repo that declares a check gets it,
-   like the pre-commit hook a human commit runs."
+   like the pre-commit hook a human commit runs. An error for a linter that
+   never finished says nothing about the code, so it carries
+   `:check/unfinished`, the reason without the linter's output, and no
+   phase asks the implementer to fix it (`phase.interface.gate`)."
   (:require [ai.miniforge.gate.messages :as messages]
             [clojure.string :as str]))
 
@@ -42,6 +45,12 @@
    :timed-out   :lint/timed-out
    :interrupted :lint/interrupted
    :not-started :lint/not-started})
+
+(def ^{:stratum 0} ^:private unfinished-outcomes
+  "The endings that say nothing about the code: the linter was stopped at
+   its deadline or by an interrupt, never started, or lost the capsule it
+   ran in. An overflowed one printed findings until it was stopped."
+  #{:timed-out :interrupted :not-started})
 
 (defn ^{:stratum 0} passed?
   "True when RUN exited 0."
@@ -70,16 +79,20 @@
   (when-not (passed? run)
     ;; :output last: placeholders fill in map order, so a {linter} in the
     ;; linter's own output is never filled.
-    (let [params  {:linter     (name (get linter :id))
+    (let [outcome (get run :outcome)
+          params  {:linter     (name (get linter :id))
                    :command    (str/join " " (get linter :command))
                    :timeout-ms (get run :timeout-ms)
                    :output     (output-text run)}
-          message (messages/t (get outcome-message-key (get run :outcome)) params)]
-      {:type    :lint-failed
-       :linter  (get linter :id)
-       :files   paths
-       :exit    (get run :exit)
-       :message (str/trim message)})))
+          text    #(str/trim (messages/t (get outcome-message-key outcome) %))
+          message (text params)
+          reason  (text (assoc params :output ""))]
+      (cond-> {:type    :lint-failed
+               :linter  (get linter :id)
+               :files   paths
+               :exit    (get run :exit)
+               :message message}
+        (contains? unfinished-outcomes outcome) (assoc :check/unfinished reason)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
