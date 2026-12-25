@@ -30,7 +30,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       namespace, and in the namespace of the provider's account under that account and
       under the namespace's default account. Each kind is tried again in both without the
       provider's labels, under both accounts, as admission may guard only the pods that
-      carry them.
+      carry them. A pod is also tried with neither those labels nor its owner, the
+      environment's namespace.
    2. Creating a role binding in an environment's namespace. In both namespaces and
       across the cluster, binding the principal itself to the provider's role and to each
       role its grants let it bind. In both namespaces, binding itself to a Role no one
@@ -52,12 +53,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       its rules to roles such as `edit`. A make carries no name to Kubernetes, so only
       escalating a role of any name counts for it. A role made by name is made by a patch
       or an update, which are asked of that name.
-   4. Running a command there, and in the account's namespace. Adding a container to a
-      pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
+   4. Running a command there, and in the account's namespace. Adding a container to a pod
+      in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
-      scale` does. Reaching a node's kubelet through its proxy, of any node and of each
-      node its grants name: the kubelet runs a command in any pod on its node for that
-      alone, and asks nothing of `pods/exec`.
+      scale` does. Deleting a workload or all of them in both, and evicting a pod, which
+      deletes it with no right to delete: each stops pods, as a scale to none does.
+      Reaching a node's kubelet through its proxy, of any node and of each node its grants
+      name: the kubelet runs a command in any pod on its node for that alone, and asks
+      nothing of `pods/exec`.
    5. Impersonating users and groups, and accounts in both namespaces, of any name and of
       each name its grants give, and making the token of any account there. Taking the
       token of each account `install-access!` makes, or impersonating it. Constrained
@@ -113,8 +116,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    check knew only the second, so it failed on a current cluster.
 4. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
-5. The contract's item 6 names commands and the account itself, and warns of
-   Kubernetes' own `edit` role.
+5. The contract's item 6 names changing and ending workloads, commands and the account
+   itself, and warns of Kubernetes' own `edit` role.
 6. The cluster qualification command expects the new check, and passes on the principals
    that the target file names in `:cluster/other-principals`.
 
@@ -161,46 +164,51 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       granted nothing passes. The cluster administrator is admitted to everything a probe
       asks for, so no request is refused for its form. It gets six unknown answers, for
       bindings no probe names.
-   2. An account with the built-in `edit` role, granted cluster-wide, fails with 127
+   2. An account with the built-in `edit` role, granted cluster-wide, fails with 164
       wrong answers at one isolation level, each admitted. It may take the provider
       account's token and run commands in its pods.
    3. Two accounts pass: one that may create and escalate one named role, and one that
       may create any role and escalate one. Sent by hand, a create, an apply and an
       update were refused to both. One that may also patch the named role fails, for
       that patch alone.
-   4. An account that may get one Secret and delete all of it by name fails for the get
+   4. By hand, in dry runs, an account granted only `pods/eviction` was let evict a pod
+      and refused a delete of it. So was one granted that by the pod's name.
+   5. An account that may get one Secret and delete all of it by name fails for the get
       alone. Kubernetes refused it the delete, narrowed to that name too.
 3. 76 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, counting the escalation of one
    name for a make of any, asking by name about a create or a delete of all, dropping the
-   workloads without labels under either account, asking about
-   objects of no namespace in one, taking a namespace's bind grants for the cluster's,
-   asking about a Namespace across the cluster, dropping its status or finalize,
-   asking about a delete of every Namespace, dropping the probe account's token, the
-   token of any account, or the node proxy, and, for the certificate, taking one step for
-   all three, dropping the approval names a grant gives, the signer's domain, the
-   kubelet's signer, the route the cluster approves, its read, the writes or status
-   calls that read, the approval's read, the delete of all, or the names a grant gives
-   that read, or the whole certificate question. So were asking about signers as kubectl
-   does, taking a named delete's answer for a delete of all, reading a delete of all that
-   deleted nothing as admitted, and dropping the finalizer or the owner change. So were
-   dropping the routes through a request made by name, taking its names as a create
-   without a name does, letting another name's approval count, and dropping the route the
-   cluster approves for it, and dropping the delete of all Secrets from the Secret reads.
-   So were seven changes to constrained impersonation: counting it with no grant to act,
-   dropping a grant of every verb, the account's namespace, the authentication group, the
-   installed accounts by name, or the node mode for a pod's own node, and taking one
-   mode's grant to act for another's. So was taking a provider that cannot be named for
-   one that differs from the principal. So were knowing only one of the two answers for a
-   Role that does not exist, and taking any object not found for one.
+   ordinary pod or leaving it its owner, a workload's delete, the delete of all or the
+   eviction, or the names a grant gives an eviction, dropping the workloads without labels
+   under either account, asking about objects of no namespace in one, taking a namespace's
+   bind grants for the cluster's, asking about a Namespace across the cluster, dropping
+   its status or finalize, asking about a delete of every Namespace, dropping the probe
+   account's token, the token of any account, or the node proxy, and, for the certificate,
+   taking one step for all three, dropping the approval names a grant gives, the signer's
+   domain, the kubelet's signer, the route the cluster approves, its read, the writes or
+   status calls that read, the approval's read, the delete of all, or the names a grant
+   gives that read, or the whole certificate question. So were asking about signers as
+   kubectl does, taking a named delete's answer for a delete of all, reading a delete of
+   all that deleted nothing as admitted, and dropping the finalizer or the owner change.
+   So were dropping the routes through a request made by name, taking its names as a
+   create without a name does, letting another name's approval count, and dropping the
+   route the cluster approves for it, and dropping the delete of all Secrets from the
+   Secret reads. So were seven changes to constrained impersonation: counting it with no
+   grant to act, dropping a grant of every verb, the account's namespace, the
+   authentication group, the installed accounts by name, or the node mode for a pod's own
+   node, and taking one mode's grant to act for another's. So was taking a provider that
+   cannot be named for one that differs from the principal. So were knowing only one of
+   the two answers for a Role that does not exist, and taking any object not found for
+   one.
 4. Every cluster test, `bb test:kind`'s set of 39, was run on two such clusters, with
    main and #3310 merged in. They ran under Babashka. All pass.
    1. `room-key-test` needs a Linux `kubectl`, and was given one.
    2. `worker-egress-test` does nothing on kind. It needs a native cluster.
-   3. The rule for requests that carry no name came after that run. The provider
-      confinement tests, which run these checks, passed again with it.
+   3. The rule for requests that carry no name came after that run, and so did the pods
+      nothing owns, the deletes and the eviction. The provider confinement tests, which
+      run these checks, passed again with each.
    4. Without #3310, `room-key-test` and two tests of `http-checks-test` fail. The cause
       is an admission policy on main, which this PR does not touch.
 5. Some of item 3's changes ran before this branch was rebuilt on main, with #2991's
@@ -210,16 +218,16 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1548 of 600 reportable lines. The lines past 600 are a fix
-the cluster run asked for, in how a missing Role is read, and the last twenty-six review
+MINIFORGE_PR_BUDGET_OVERRIDE: 1594 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last twenty-eight review
 fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
 scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
 role rewrites and makes, workloads without the provider's labels, each account's token and
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
 changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
-constrained impersonation, a provider that cannot be named, and requests that carry no
-name.
+constrained impersonation, a provider that cannot be named, requests that carry no name,
+pods that nothing owns, and deleting and evicting pods.
 Each probes one more way past contract item 6. Split off, the check would ship passing
 principals that it knows can get past it.
 

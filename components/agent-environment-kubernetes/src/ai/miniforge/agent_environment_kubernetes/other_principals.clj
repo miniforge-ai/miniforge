@@ -77,6 +77,23 @@
   [resource]
   [["patch" resource] ["update" resource]])
 
+(defn- ^{:stratum 0} endings
+  "Deleting an object of `resource`, or all of them, for each verb. That
+   stops its pods, as scaling it to none does."
+  [resource]
+  [["delete" resource] ["deletecollection" resource]])
+
+(def ^{:private true :stratum 0} evicting
+  "Evicting a pod, which deletes it. Kubernetes asks nothing of `delete`."
+  [["create" "pods" "--subresource=eviction"]])
+
+(defn- ^{:stratum 0} with-ordinary
+  "`unlabelled` workloads, by name, and an ordinary pod: one without the
+   provider's labels or its owner, as admission may guard only the pods
+   that the environment's namespace owns."
+  [unlabelled]
+  (assoc unlabelled "ordinary Pod" (update (get unlabelled "Pod unlabelled") :metadata dissoc :ownerReferences)))
+
 (defn- ^{:stratum 0} rewrites
   "Making or changing a role of `resource` with rules its maker lacks, for
    each verb. Kubernetes allows that only to one that may escalate the role
@@ -547,11 +564,12 @@
    the grants `listed` gave it. Workloads are tried in the environment's
    namespace, and as the provider account and the default one in the
    namespace that holds the provider account;
-   commands, added containers, changes to workloads, and binding itself to
+   commands, added containers, changes to workloads, deleting and evicting
+   them, and binding itself to
    a role it could work through, in both, as is making itself the subject
    of a binding that exists, and changing a role to rules it lacks, in both
    and across the cluster. Workloads are also tried without the provider's
-   labels. A token Secret of the account and one of no
+   labels, and a pod without its owner too. A token Secret of the account and one of no
    type are tried, and reading Secrets, in the account's namespace. Impersonating
    users and groups is asked of the cluster, and accounts in both, as is
    making an account's token; each account the provider installs is asked
@@ -573,12 +591,14 @@
         in-account (-> (workloads as-account) (assoc "Secret" token-secret "Opaque Secret" opaque-secret)
                        (into (update-keys (workloads as-default) #(str % " as default"))))
         objects {"environment" in-environment "account" in-account}
-        relabelled (fn [made] (update-keys (workloads (assoc-in made [:metadata :labels] unlabelled)) #(str % " unlabelled")))
+        relabelled (fn [made] (with-ordinary (update-keys (workloads (assoc-in made [:metadata :labels] unlabelled)) #(str % " unlabelled"))))
         without-labels {"environment" (relabelled pod)
                         "account" (into (relabelled as-account) (update-keys (relabelled as-default) #(str % " as default")))}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
         changing (concat (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
-                           (asked-in (changes resource) (:grants (get listed place)) resource place namespace))
+                           (asked-in (into (changes resource) (endings resource)) (:grants (get listed place)) resource place namespace))
+                         (for [[place namespace] (places placed)]
+                           (asked-in evicting (:grants (get listed place)) "pods/eviction" place namespace))
                          (for [[place namespace] (places placed) resource scalable]
                            (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))
         every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))

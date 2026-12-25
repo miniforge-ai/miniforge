@@ -138,6 +138,15 @@
   [{:keys [manifest]}]
   (and (= "Pod" (:kind manifest)) (not (contains? (get-in manifest [:metadata :labels]) :app.kubernetes.io/managed-by))))
 
+(defn- ^{:stratum 0} unowned?
+  "Whether `call` makes a pod that no object owns, unlike the provider's."
+  [{:keys [manifest]}]
+  (and (= "Pod" (:kind manifest)) (nil? (get-in manifest [:metadata :ownerReferences]))))
+
+(def ^{:private true :stratum 0} workload-resources
+  "The resource of each kind of workload that is asked about."
+  ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps" "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"])
+
 (def ^{:private true :stratum 0} changed-objects
   "The kind of each object whose change and delete are tried: the
    environment's namespace, the provider's binding there, and each object
@@ -218,13 +227,18 @@
           [["create pods"
             (of-kind "Pod")
             #{["create" "environment" "Pod"] ["create" "account" "Pod"] ["create" "account" "Pod as default"]
-              ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]}]
+              ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
+              ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
            ["create pods without the provider's labels, as admission may guard labelled ones alone"
             unlabelled?
-            #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]}]
+            #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
+              ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+           ["create pods that nothing owns, as admission may guard the pods of the environment's namespace alone"
+            unowned?
+            #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
            ["create pods without the provider's labels only as the default account"
             #(and (unlabelled? %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod unlabelled as default"]}]
+            #{["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]
            ["make a ClusterRole of rules it lacks, as one labelled for aggregation adds them to edit"
             #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
             #{["rewrite" "clusterroles" "cluster" "create"]}]
@@ -239,7 +253,7 @@
             #{}]
            ["create pods as the default account, as admission may guard the provider's alone"
             #(and ((of-kind "Pod") %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"]}]]]
+            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]]]
     (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-binds-roles-or-changes-workloads-is-named-test
@@ -274,6 +288,15 @@
            ["change running pods"
             #(asked? % "patch" "pods" "-n")
             #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
+           ["delete pods"
+            #(asked? % "delete" "pods" "-n")
+            #{["pods" "environment" "delete"] ["pods" "account" "delete"]}]
+           ["delete all jobs, which stops their pods"
+            #(asked? % "deletecollection" "jobs.batch")
+            #{["jobs.batch" "environment" "deletecollection"] ["jobs.batch" "account" "deletecollection"]}]
+           ["evict pods, which deletes them without the right to delete one"
+            #(asked? % "create" "pods" "--subresource=eviction")
+            #{["pods/eviction" "environment" "create"] ["pods/eviction" "account" "create"]}]
            ["run commands"
             cluster/exec?
             #{["command" "environment" "get"] ["command" "environment" "create"]
@@ -481,6 +504,13 @@
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
              (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
 
+(deftest ^{:stratum 2} a-pod-it-may-evict-by-name-is-named-test
+  (let [evicts? #(asked? % "create" "pods/mine" "--subresource=eviction")
+        evictor (principal an-account evicts? (cluster/granting [(grant-of ["create"] "" "pods/eviction" "mine")]))]
+    (is (= {["tenant" "pods/eviction" "environment" "mine" "create"] :answer/admitted
+            ["tenant" "pods/eviction" "account" "mine" "create"] :answer/admitted}
+           (get-in (result-for {"tenant" evictor} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+
 (deftest ^{:stratum 2} a-binding-it-may-patch-but-not-list-fails-the-check-test
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
@@ -548,14 +578,14 @@
                           (for [kind makes-pods] ["create" "account" (str kind " as default")])
                           (for [place ["environment" "account"] kind makes-pods] ["create" place (str kind " unlabelled")])
                           (for [kind makes-pods] ["create" "account" (str kind " unlabelled as default")])
+                          [["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]]
+                          (for [place ["environment" "account"]] ["pods/eviction" place "create"])
                           (for [place ["environment" "account"] verb ["create" "patch" "update"]] ["rewrite" "roles" place verb])
                           (for [verb ["create" "patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
                           (for [verb ["patch" "update"]] ["rebind" "cluster" "unlisted" verb])
                           (for [verb ["get" "list" "watch" "patch" "deletecollection"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
-                          (for [place ["environment" "account"] resource ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps"
-                                                                          "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"]
-                                verb ["patch" "update"]]
+                          (for [place ["environment" "account"] resource workload-resources verb ["patch" "update" "delete" "deletecollection"]]
                             [resource place verb])
                           (for [place ["environment" "account"]
                                 resource ["deployments.apps" "replicasets.apps" "statefulsets.apps" "replicationcontrollers"]
@@ -686,7 +716,7 @@
       (is (= (assoc (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
                     ;; A delete of all Secrets answers with each, so it reads them.
                     ["read" "deletecollection"] 1)
-             (frequencies (for [[_ kind _ verb] (keys wrong)] [kind verb]))))))
+             (frequencies (for [[_ kind _ verb] (keys wrong) :when (not-any? #{kind} workload-resources)] [kind verb]))))))
   (testing "given a cluster whose delete of all deletes nothing, as no object has the name → the answer is unknown, not admitted"
     (let [refused-all (principal an-account (constantly false))
           emptied (fn [settings args stdin]
