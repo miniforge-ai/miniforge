@@ -348,8 +348,10 @@
    command. The plan's time limit is carried by its command, the keep-alive
    `launch/build-launch-plan` derives from it: `--stop-timeout` is only the
    wait between SIGTERM and SIGKILL when the container is stopped, and the
-   release passes its own. Absent plan fields do not fall back to the legacy
-   `network` argument; a partial plan therefore means no explicit network
+   release passes its own. A plan with a limit runs its command as the
+   entrypoint, so an image ENTRYPOINT that ignores its arguments cannot
+   replace the keep-alive and run past the limit (N11 §2.2). Absent plan
+   fields do not fall back to the legacy `network` argument; a partial plan therefore means no explicit network
    flag and uses the default keep-alive command when :command is absent.
    Production launch plans conform to
    ai.miniforge.dag-executor.execution-plan/ExecutionPlanSchema, while this
@@ -388,6 +390,9 @@
         network-args  (if (some? execution-plan)
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
+        command       (get execution-plan :command ["sleep" "infinity"])
+        ;; A time-limited keep-alive replaces the image's ENTRYPOINT.
+        bounded?      (some? (:time-limit-ms execution-plan))
         cmd-args      (concat ["run" "-d"
                                (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
@@ -401,7 +406,8 @@
                               (mapcat (fn [[k v]] ["-e" (str k "=" v)]) (sort argv-env))
                               (:args env)
                               resource-args
-                              (into [image] (get execution-plan :command ["sleep" "infinity"])))
+                              (when bounded? ["--entrypoint" (first command)])
+                              (into [image] (if bounded? (rest command) command)))
         result        (run-with-runtime-env
                        env #(run-runtime-process descriptor cmd-args))]
     (if (zero? (:exit result))
