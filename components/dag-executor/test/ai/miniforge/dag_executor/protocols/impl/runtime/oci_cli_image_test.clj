@@ -55,19 +55,32 @@
 (defn- ^{:stratum 0} runtime-stub
   "A stand-in for `run-runtime` over one local image store. `present` is an
    atom of the image references present and `calls` an atom of each argv.
-   Inspect of a present image prints `id`; a pull makes its image present;
-   a build makes its image present when `build-ok?`, and fails otherwise."
+   Inspect of a present image prints `id`, or the reference itself when it
+   is an image id; a pull makes its image present; a build, when
+   `build-ok?`, writes the id `sha256:bb…` to its --iidfile and makes the
+   image and that id present, and fails otherwise. Tests read that id from
+   what they build."
   [present calls id build-ok?]
   (fn [_d & args]
     (let [args (vec args)]
       (swap! calls conj args)
       (case (first args)
-        "image" {:exit (if (contains? @present (nth args 2)) 0 1) :out (str id "\n")}
+        "image" (let [ref (nth args 2)]
+                  {:exit (if (contains? @present ref) 0 1)
+                   :out  (str (if (str/starts-with? ref "sha256:") ref id) "\n")})
         "pull"  (do (swap! present conj (second args)) {:exit 0 :out ""})
         "build" (if build-ok?
-                  (do (swap! present conj (nth args 2)) {:exit 0 :out ""})
+                  (let [built (str "sha256:" (apply str (repeat 64 "b")))]
+                    (spit (nth args 2) built)
+                    (swap! present conj (nth args 4) built)
+                    {:exit 0 :out ""})
                   {:exit 1 :out "" :err "build failed"})
         {:exit 0 :out ""}))))
+
+(defn- ^{:stratum 0} builds
+  "The images built among `calls`."
+  [calls]
+  (keep #(when (= "build" (first %)) (nth % 4)) calls))
 
 (defn- ^{:stratum 0} pulls
   "The pull argvs among `calls`."
@@ -81,6 +94,22 @@
             :when dockerfile]
       (is (not (str/includes? image "@")) k)
       (is (re-find #":[^/:]+$" image) k))))
+
+(deftest ^{:stratum 0} build-context-sha256-follows-the-context-test
+  (testing "the hash covers each file of the Dockerfile's directory, so a
+            change to any of them changes it; a missing Dockerfile is nil"
+    (let [dir (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          df  (io/file dir "Dockerfile.t")
+          sib (io/file dir "other")]
+      (spit df "FROM scratch\n")
+      (spit sib "one")
+      (let [before (oci-img/build-context-sha256 (.getAbsolutePath df))]
+        (is (re-matches #"[a-f0-9]{64}" before))
+        (is (= before (oci-img/build-context-sha256 (.getAbsolutePath df))))
+        (spit sib "two")
+        (is (not= before (oci-img/build-context-sha256 (.getAbsolutePath df)))))
+      (run! #(.delete ^java.io.File %) [df sib dir]))
+    (is (nil? (oci-img/build-context-sha256 "no/such/Dockerfile")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -276,16 +305,22 @@
   (is (nil? (oci-img/find-dockerfile-path "no/such/Dockerfile"))))
 
 (deftest ^{:stratum 1} build-image-builds-from-the-dockerfile-directory-test
-  (testing "build-image! tags the image, names the Dockerfile and sends its
-            directory as the context; a failed build and a missing Dockerfile
-            are errors"
+  (testing "build-image! tags the image, names the Dockerfile, sends its
+            directory as the context and returns the id it wrote to its
+            --iidfile; a failed build, a build that reports no id and a
+            missing Dockerfile are errors"
     (let [f    (java.io.File/createTempFile "Dockerfile" ".t")
-          args (atom nil)]
+          args (atom nil)
+          iid  (str "sha256:" (apply str (repeat 64 "c")))]
       (.deleteOnExit f)
-      (with-redefs [oci-run/run-runtime (fn [_d & a] (reset! args (vec a)) {:exit 0 :out ""})]
-        (is (= {:image "img:1" :dockerfile (.getAbsolutePath f) :built? true}
+      (with-redefs [oci-run/run-runtime (fn [_d & a] (reset! args (vec a)) (spit (nth a 2) iid) {:exit 0 :out ""})]
+        (is (= {:image "img:1" :image-id iid :dockerfile (.getAbsolutePath f) :built? true}
                (:data (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))
-        (is (= ["build" "-t" "img:1" "-f" (.getAbsolutePath f) (.getParent f)] @args)))
+        (is (= ["build" "--iidfile"] (take 2 @args)))
+        (is (= ["-t" "img:1" "-f" (.getAbsolutePath f) (.getParent f)] (drop 3 @args)))
+        (is (not (.exists (io/file (nth @args 2)))) "the iidfile is removed"))
+      (with-redefs [oci-run/run-runtime (fn [& _] {:exit 0 :out ""})]
+        (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))))
       (with-redefs [oci-run/run-runtime (fn [& _] {:exit 1 :out "" :err "bad"})]
         (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f))))))))
     (is (= :dockerfile-not-found
@@ -330,7 +365,7 @@
         (let [calls (atom [])]
           (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
             (is (result/ok? (oci-img/ensure-task-image! (docker) ref)) ref)
-            (is (= built (keep #(when (= "build" (first %)) (nth % 2)) @calls)) ref)
+            (is (= built (builds @calls)) ref)
             (is (= [] (pulls @calls)) ref)))))))
 
 (deftest ^{:stratum 1} ensure-task-image-failed-build-is-image-not-built-test

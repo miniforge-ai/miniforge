@@ -28,7 +28,11 @@
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   [java.io File]
+   [java.nio.file Files]
+   [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +57,33 @@
 ;; ============================================================================
 ;; Image Management
 ;; ============================================================================
+(defn ^{:stratum 0} build-context-sha256
+  "The sha256, as hex, of the build context `build-image!` sends for
+   Dockerfile resource `resource-path`: each file under the Dockerfile's
+   directory, by relative path and content, in path order. A Dockerfile in a
+   JAR is a context of that one file, named Dockerfile, as
+   `find-dockerfile-path` extracts it. nil when there is no such Dockerfile."
+  [resource-path]
+  (let [resource (clojure.java.io/resource resource-path)
+        file     (if resource
+                   (when (= "file" (.getScheme (.toURI resource))) (clojure.java.io/file (.toURI resource)))
+                   (let [f (clojure.java.io/file resource-path)] (when (.exists f) f)))
+        entries  (cond
+                   file     (let [dir (.toPath (.getParentFile (.getAbsoluteFile ^File file)))]
+                              (->> (file-seq (.toFile dir))
+                                   (filter #(.isFile ^File %))
+                                   (map (fn [^File f] [(str (.relativize dir (.toPath f)))
+                                                       (Files/readAllBytes (.toPath f))]))
+                                   (sort-by first)))
+                   resource [["Dockerfile" (with-open [in (clojure.java.io/input-stream resource)]
+                                             (.readAllBytes in))]])]
+    (when (seq entries)
+      (let [md (MessageDigest/getInstance "SHA-256")]
+        (doseq [[path ^bytes content] entries]
+          (.update md (.getBytes (str path "\u0000" (alength content) "\u0000") "UTF-8"))
+          (.update md content))
+        (format "%064x" (BigInteger. 1 (.digest md)))))))
+
 (def ^{:stratum 0} task-runner-images
   "Pre-defined task runner images that can be built from bundled Dockerfiles.
    Sourced from `runtime/images.edn` so image references stay
@@ -245,17 +276,23 @@
    - image-name: Name:tag for the image
    - dockerfile-path: Resource path to Dockerfile
 
-   Returns result monad with build info or error."
+   Returns result monad with build info, :image-id the id of the image this
+   build made (`--iidfile`), or error. A build that reports no id failed."
   [descriptor image-name dockerfile-path]
   (if-let [abs-path (find-dockerfile-path dockerfile-path)]
     (let [context-dir (.getParent (clojure.java.io/file abs-path))
-          _dockerfile-name (.getName (clojure.java.io/file abs-path))
-          result (run-runtime descriptor "build"
-                              "-t" image-name
-                              "-f" abs-path
-                              context-dir)]
-      (if (zero? (:exit result))
+          iidfile (File/createTempFile "miniforge-image-id-" ".txt")
+          [result image-id] (try
+                              [(run-runtime descriptor "build"
+                                            "--iidfile" (str iidfile)
+                                            "-t" image-name
+                                            "-f" abs-path
+                                            context-dir)
+                               (normalize-image-id (slurp iidfile))]
+                              (finally (.delete iidfile)))]
+      (if (and (zero? (:exit result)) image-id)
         (result/ok {:image image-name
+                    :image-id image-id
                     :dockerfile dockerfile-path
                     :built? true})
         (result/err :build-failed {:image image-name
