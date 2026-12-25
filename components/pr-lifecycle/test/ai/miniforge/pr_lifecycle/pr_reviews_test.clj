@@ -125,7 +125,8 @@
                (:comments (:data result))))))
     (testing "given either list failing on any page, not JSON, or not pages of comments → an error result"
       (doseq [broken [[1 ""] [1 (paged [gh-comment])] [0 "<html>"] [0 "{}"] [0 "[1]"]
-                      [0 (json/generate-string [gh-comment])] [0 (paged [1])] [0 (paged [{:id "x"}])]]
+                      [0 "[[1"] [0 (json/generate-string [gh-comment])] [0 (paged [1])]
+                      [0 (paged [{:id "x"}])]]
               answers [{"pulls" broken "issues" listed} {"pulls" listed "issues" broken}]]
         (is (dag/err? (first (comments-with answers))) (pr-str answers))))))
 
@@ -142,5 +143,5 @@
               :decision "CHANGES_REQUESTED"}
              (:data result)))))
   (testing "given gh failing, or output that is not JSON or holds no list of reviews → an error result"
-    (doseq [[exit out] [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "{\"reviews\": {}}"]]]
+    (doseq [[exit out] [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "[1"] [0 "{\"reviews\": {}}"]]]
       (is (dag/err? (first (fetch-with exit out))) out))))

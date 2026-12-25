@@ -95,10 +95,11 @@
 (defn- ^{:stratum 0} parse-json
   "`output` parsed as JSON with keyword keys, in an ok result, or an error
    result when it is not JSON. Cheshire throws on bad input; this is where
-   that becomes data."
+   that becomes data. The strict parse reads a top-level list whole, so bad
+   input cannot throw later, when a caller walks the list."
   [output]
   (try+
-    (dag/ok (json/parse-string output true))
+    (dag/ok (json/parse-string-strict output true))
     (catch Exception e
       (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
 

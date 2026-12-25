@@ -168,6 +168,7 @@
                            "inline comments gh cannot read" {:inline nil}
                            "conversation comments gh cannot read" {:issue nil}
                            "inline comments that are not JSON" {:inline "<html>"}
+                           "inline comments cut short" {:inline "[[{\"id\": 1"}
                            "no login to ignore" {:login nil}}]
       (testing (str "given " what " → unknown, with no event, and the next poll returns the comment")
         (let [[failed read] (polls [(merge state broken) state])]
