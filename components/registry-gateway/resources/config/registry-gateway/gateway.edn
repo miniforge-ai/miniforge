@@ -2,13 +2,15 @@
 ;; Author: Christopher Lester (christopher@miniforge.ai)
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
-;; How long a gateway waits for its registry and for the head of a client's request, and
-;; how many requests it takes at once. It listens on this machine alone, on any free port,
-;; which 0 asks for.
+;; How long a gateway waits for its registry, for the head of a client's request and for a
+;; client to take an answer the gateway gives itself, such as a refusal, and how many
+;; requests it takes at once. It listens on this machine alone, on any free port, which 0
+;; asks for.
 ;; A gateway's options may give others.
 {:registry/connect-timeout-ms 5000
  :registry/answer-timeout-ms 900000
  :gateway/address "127.0.0.1"
  :gateway/port 0
  :gateway/head-timeout-ms 10000
+ :gateway/own-answer-timeout-ms 10000
  :gateway/max-requests 64}

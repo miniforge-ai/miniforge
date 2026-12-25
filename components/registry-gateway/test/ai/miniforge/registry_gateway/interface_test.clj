@@ -89,6 +89,7 @@
                            ["a registry with no scheme" {:registry/url "127.0.0.1:5000"}]
                            ["a timeout that is not a count" (in-front :registry/answer-timeout-ms 0)]
                            ["no time for a request's head" (in-front :gateway/head-timeout-ms 0)]
+                           ["no time for an answer of the gateway's own" (in-front :gateway/own-answer-timeout-ms 0)]
                            ["no request taken at once" (in-front :gateway/max-requests 0)]
                            ["more requests at once than the server holds connections"
                             (in-front :gateway/max-requests (inc server/most-connections))]

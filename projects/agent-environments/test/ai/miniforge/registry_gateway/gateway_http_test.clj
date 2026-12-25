@@ -253,8 +253,8 @@
           (is (= :broken (deref pulled hang-ms :hung))))))))
 
 (deftest ^{:stratum 2} requests-whose-bodies-never-come-end-at-the-timeout-test
-  (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the answer timeout, and a request in the meantime is answered first"
-    (with-gateway {:registry/answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers)}
+  (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the timeout for the gateway's own answers, and a request in the meantime is answered first"
+    (with-gateway {:gateway/own-answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers)}
       (fn [gateway _]
         (let [answered (vec (repeatedly (inc carriers) promise))
               clients (mapv (partial stalling! (:host gateway) unsent-body) answered)
@@ -278,7 +278,7 @@
 
 (deftest ^{:stratum 2} requests-past-the-limit-are-closed-unanswered-test
   (testing "given as many held requests as the gateway serves at once → one more connection is closed unanswered while they are held"
-    (with-gateway {:gateway/max-requests 2 :registry/answer-timeout-ms 30000}
+    (with-gateway {:gateway/max-requests 2 :gateway/own-answer-timeout-ms 30000}
       (fn [gateway _]
         (let [answered (vec (repeatedly 2 promise))
               held (mapv (partial stalling! (:host gateway) unsent-body) answered)
