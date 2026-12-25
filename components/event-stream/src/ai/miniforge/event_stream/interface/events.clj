@@ -354,7 +354,9 @@
 ;; Capsule egress event constructors (N11-delta-2 §5.8.2)
 (def ^{:stratum 0} capsule-open-egress
   "Build and return a :capsule/open-egress event envelope map naming, as
-   :capsule/id, a governed capsule whose egress is open."
+   :capsule/id, a governed capsule that may reach any host, with
+   :egress/status :open (it reports open egress) or :unconfirmed (it
+   reports none)."
   core/capsule-open-egress)
 
 ;; Tool supervision event constructors

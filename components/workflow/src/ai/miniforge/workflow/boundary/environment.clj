@@ -39,8 +39,8 @@
   (try+ (events/publish! stream (events/workspace-persisted stream workflow-id data))
     (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
 
-(defn ^{:stratum 1} publish-open-egress! [stream workflow-id capsule-id]
-  (try+ (events/publish! stream (events/capsule-open-egress stream workflow-id capsule-id))
+(defn ^{:stratum 1} publish-open-egress! [stream workflow-id capsule-id status]
+  (try+ (events/publish! stream (events/capsule-open-egress stream workflow-id capsule-id status))
     (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
 
 (defn ^{:stratum 1} git

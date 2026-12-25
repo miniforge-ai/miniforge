@@ -239,7 +239,7 @@
             out    (binding [*err* err]
                      (with-out-str
                        (let [cleanup (display/start-progress! stream quiet?)]
-                         (es/publish! stream (es/capsule-open-egress stream wf-id "miniforge-task-abcd1234"))
+                         (es/publish! stream (es/capsule-open-egress stream wf-id "miniforge-task-abcd1234" :open))
                          (es/publish! stream (es/phase-started stream wf-id :plan))
                          (cleanup))))]
         (is (str/includes? (str err) "Warning: governed capsule miniforge-task-abcd1234") (name mode))

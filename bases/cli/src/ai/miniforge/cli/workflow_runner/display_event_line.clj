@@ -48,12 +48,15 @@
 
 (defn ^{:stratum 0} format-warning-line
   "The line for a security warning event, or nil for any other event. A
-   :capsule/open-egress event names a governed capsule whose egress is open
-   (N11-delta-2 EG.41). `start-progress!` prints it on stderr in every
-   output mode, so `format-event-line` does not render it."
+   :capsule/open-egress event names a governed capsule whose egress is open,
+   or, with :egress/status :unconfirmed, could not be confirmed as
+   restricted (N11-delta-2 EG.41). `start-progress!` prints it on stderr in
+   every output mode, so `format-event-line` does not render it."
   [event]
   (when (= :capsule/open-egress (:event/type event))
-    (ansi/colorize :yellow (messages/t :workflow-runner/capsule-open-egress
+    (ansi/colorize :yellow (messages/t (if (= :unconfirmed (:egress/status event))
+                                         :workflow-runner/capsule-egress-unconfirmed
+                                         :workflow-runner/capsule-open-egress)
                                        {:capsule (:capsule/id event)}))))
 
 ;------------------------------------------------------------------------------ Layer 1

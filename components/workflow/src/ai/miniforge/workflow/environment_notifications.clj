@@ -18,18 +18,26 @@
     (log/info logger :workflow :workflow/workspace-persisted {:message message :data data})))
 
 (defn ^{:stratum 0} warn-open-egress!
-  "Warn that governed capsule `env` has open egress (N11-delta-2 EG.41): a
+  "Warn about governed capsule `env`'s egress (N11-delta-2 EG.41): a
    warning naming it on `logger`, and a :capsule/open-egress event for run
-   `run-id` on `stream` when there is one. Nothing for a capsule whose
-   executor reports closed egress, or reports none."
+   `run-id` on `stream` when there is one. When its metadata's
+   :egress/open? is true, the warning says its egress is open; otherwise,
+   as for a capsule its executor or its caller does not report on, that
+   its egress could not be confirmed as restricted. Nothing only when it is
+   false, or for no environment."
   [logger stream run-id env]
-  (when (get-in env [:environment-metadata :egress/open?])
-    (let [capsule (:environment-id env)]
-      (log/warn logger :workflow :workflow/capsule-open-egress
-                {:message (messages/t :env/open-egress {:capsule capsule})
+  (when-let [status (when env
+                      (case (get-in env [:environment-metadata :egress/open?])
+                        false nil
+                        true  :open
+                        :unconfirmed))]
+    (let [capsule      (:environment-id env)
+          unconfirmed? (= :unconfirmed status)]
+      (log/warn logger :workflow (if unconfirmed? :workflow/capsule-egress-unconfirmed :workflow/capsule-open-egress)
+                {:message (messages/t (if unconfirmed? :env/egress-unconfirmed :env/open-egress) {:capsule capsule})
                  :data {:environment-id capsule}})
       (when stream
-        (boundary/publish-open-egress! stream run-id capsule)))))
+        (boundary/publish-open-egress! stream run-id capsule status)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

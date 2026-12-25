@@ -62,13 +62,21 @@
             warning naming the capsule (N11-delta-2 EG.41), whose first
             visible word is Warning, so the color is not its only sign; it is
             not a progress line, and no other event is a warning"
-    (let [event {:event/type :capsule/open-egress :capsule/id "miniforge-task-abcd1234"}
+    (let [event {:event/type :capsule/open-egress :capsule/id "miniforge-task-abcd1234" :egress/status :open}
           line  (sut/format-warning-line event)]
       (is (nil? (sut/format-event-line event)))
       (is (nil? (sut/format-warning-line {:event/type :workflow/started})))
       (is (.contains line (messages/t :workflow-runner/capsule-open-egress
                                       {:capsule "miniforge-task-abcd1234"})))
       (is (.contains line "miniforge-task-abcd1234"))
+      (is (str/starts-with? (ansi/strip-ansi line) "Warning:"))))
+  (testing "for a capsule that does not report its egress, the line says its
+            egress could not be confirmed as restricted, not that it is open"
+    (let [line (sut/format-warning-line {:event/type :capsule/open-egress :capsule/id "miniforge-task-abcd1234"
+                                         :egress/status :unconfirmed})]
+      (is (.contains line (messages/t :workflow-runner/capsule-egress-unconfirmed
+                                      {:capsule "miniforge-task-abcd1234"})))
+      (is (not (.contains line "has open egress")))
       (is (str/starts-with? (ansi/strip-ansi line) "Warning:")))))
 
 (deftest ^{:stratum 0} workflow-runner-error-help-uses-message-catalog-test

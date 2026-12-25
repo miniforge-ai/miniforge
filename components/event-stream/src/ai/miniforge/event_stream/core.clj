@@ -866,12 +866,16 @@
 
 ;; Capsule egress events (N11-delta-2 §5.8.2)
 (defn ^{:stratum 2} capsule-open-egress
-  "Build a :capsule/open-egress event: governed capsule `capsule-id` has
-   open egress, so it can reach any host (N11-delta-2 EG.41)."
-  [stream workflow-id capsule-id]
+  "Build a :capsule/open-egress event: governed capsule `capsule-id` may
+   reach any host (N11-delta-2 EG.41). `status` is :open when the capsule
+   reports open egress, :unconfirmed when it reports none, so its egress
+   could not be confirmed as restricted; the event carries it as
+   :egress/status."
+  [stream workflow-id capsule-id status]
   (-> (create-envelope stream :capsule/open-egress workflow-id
-                       (messages/t :capsule/open-egress {:capsule capsule-id}))
-      (assoc :capsule/id capsule-id)))
+                       (messages/t (if (= :unconfirmed status) :capsule/egress-unconfirmed :capsule/open-egress)
+                                   {:capsule capsule-id}))
+      (assoc :capsule/id capsule-id :egress/status status)))
 
 ;; Tool supervision events (N6/N8)
 (defn ^{:stratum 2} tool-use-evaluated

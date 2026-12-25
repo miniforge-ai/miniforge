@@ -7,6 +7,7 @@
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.environment-notifications :as notifications]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as environment]
             [clojure.string :as str]
@@ -16,6 +17,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} capture! [sink entry] (swap! sink conj entry))
+
+(def ^{:stratum 0} ^:private egress-log-events
+  #{:workflow/capsule-open-egress :workflow/capsule-egress-unconfirmed})
 
 (defn- ^{:stratum 0} fail! [failure & _] (throw failure))
 
@@ -67,7 +71,7 @@
                                                    :event-stream (events/create-event-stream)
                                                    :run-id run-id}))
     {:run-id run-id
-     :logs (filterv #(= :workflow/capsule-open-egress (:log/event %)) @sink)
+     :logs (filterv (comp egress-log-events :log/event) @sink)
      :events (filterv #(= :capsule/open-egress (:event/type %)) @published)}))
 
 (deftest ^{:stratum 1} public-persistence-preserves-publication-interruption
@@ -124,12 +128,21 @@
     (is (= :warn (:log/level entry)))
     (is (= (messages/t :env/open-egress {:capsule "capsule"}) (:log/message entry)))
     (is (str/includes? (:log/message entry) "capsule"))
-    (is (= [[:capsule/open-egress "capsule" run-id]]
-           (mapv (juxt :event/type :capsule/id :workflow/id) events)))))
+    (is (= [[:capsule/open-egress "capsule" run-id :open]]
+           (mapv (juxt :event/type :capsule/id :workflow/id :egress/status) events)))))
 
-(deftest ^{:stratum 2} closed-or-unreported-egress-and-local-runs-do-not-warn
+(deftest ^{:stratum 2} governed-unreported-egress-warns-it-is-unconfirmed
+  ;; An executor that records no egress, such as the Kubernetes one, cannot
+  ;; say its capsule's egress is closed.
+  (let [{:keys [run-id logs events]} (acquisition-notices :governed nil)]
+    (is (= [[:workflow/capsule-egress-unconfirmed (messages/t :env/egress-unconfirmed {:capsule "capsule"})]]
+           (mapv (juxt :log/event :log/message) logs)))
+    (is (= [[:capsule/open-egress "capsule" run-id :unconfirmed]]
+           (mapv (juxt :event/type :capsule/id :workflow/id :egress/status) events)))))
+
+(deftest ^{:stratum 2} closed-egress-and-local-runs-do-not-warn
   ;; :restricted and :none report closed egress (oci-cli-security-gate-test).
-  (doseq [[mode open?] [[:governed false] [:governed nil] [:local true]]]
+  (doseq [[mode open?] [[:governed false] [:local true] [:local nil]]]
     (let [{:keys [logs events]} (acquisition-notices mode open?)]
       (is (= [] logs) (str mode " " open?))
       (is (= [] events) (str mode " " open?)))))
@@ -152,5 +165,10 @@
                                                  :event-stream (events/create-event-stream)
                                                  :run-id (random-uuid)})))
     (is (= #{[:capsule "capsule"] [:worktree "worktree"]} @released))))
+
+(deftest ^{:stratum 2} no-environment-does-not-warn
+  (let [sink (atom [])]
+    (notifications/warn-open-egress! (capturing-logger sink) nil (random-uuid) nil)
+    (is (= [] @sink))))
 
 (comment ::packaged-persistence-diagnostics)
