@@ -200,17 +200,20 @@ Run with a temporary `MINIFORGE_HOME`:
 4. Mutants, each a replaced function, run against the new tests:
    `capsule-deadline-ms` without the refusal, `call-before-deadline`
    without the conversion, `runner-session` ignoring the timeout in
-   opts, `runner-session` failing it without the mode and limit, and
-   `await-resume!` ignoring the deadline. Each must be caught.
+   opts, `runner-session` failing it without the mode and limit,
+   `await-resume!` ignoring the deadline, and `with-run-time-limit`
+   ignoring an inherited limit. Each must be caught.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Result on this branch: 46 namespaces ran 453 tests and 1496 assertions,
-with 0 failures and 0 errors. They are the runner, runner-environment,
-runner-iteration, preparation, DAG, resume, stop-signal and time-limit
-tests in `workflow`, the `workflow-runner` and `run` command tests in
-`cli`, the OCI CLI tests in `dag-executor`, and the new project test. All 5 mutants were
-caught. Every new component test took 3 ms or less.
+Result on this branch, after merging #3332 with main's #3326: 47
+namespaces ran 478 tests and 1734 assertions, with 0 failures and 0
+errors. They are the runner, runner-environment, runner-iteration,
+preparation, DAG, resume, stop-signal and time-limit tests in
+`workflow`, the `workflow-runner` and `run` command tests in `cli`, the
+OCI CLI and image tests in `dag-executor`, and the new project test. All
+6 mutants were caught. Every new component test took 6 ms or less. The
+project test `acquisition-deadline-test` took 248 ms.
 
 No test starts a real capsule.
 

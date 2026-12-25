@@ -92,12 +92,12 @@ Run with a temporary `MINIFORGE_HOME`:
 6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Result on this branch: 49 namespaces ran 469 tests and 1545 assertions,
-with 0 failures and 0 errors: #3328's 46, the new
-`acquisition-deadline-test`, `llm.cancellation-test` and
-`llm.stream-process-cleanup-test`. All 8 mutants were caught: the
-four above, and four of #3328's, which still hold here. Each new test
-took under 10 ms. Three existing `stop-signal-test` cases take 200 to
+Result on this branch, after the merges with #3332 and main's #3326:
+50 namespaces ran 494 tests and 1783 assertions, with 0 failures and 0
+errors. They are #3328's 47, the new `run-deadline-inheritance-test` and
+`llm.cancellation-test`, and `llm.stream-process-cleanup-test`. All 8
+mutants were caught: the four above, and four of #3328's, which still
+hold here. Each new test took under 1 ms. Three existing `stop-signal-test` cases take 200 to
 430 ms; this PR changes only their call to `await-launch-clearance!`.
 
 ## Deployment Plan
