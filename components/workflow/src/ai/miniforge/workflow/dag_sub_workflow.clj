@@ -43,9 +43,10 @@
 (def ^{:stratum 0} run-environment-option-keys
   "The run's options (`:execution/opts`) a DAG task's sub-workflow takes as
    its own, so it acquires its environment the way the run acquired its
-   own: the execution mode, and the executor and runtime config that
-   `acquire-execution-environment!` builds the executor from."
-  [:execution-mode :executor-config :runtime-config])
+   own: the execution mode, the executor and runtime config that
+   `acquire-execution-environment!` builds the executor from, and the
+   repository URL a governed task's capsule clones its workspace from."
+  [:execution-mode :executor-config :runtime-config :repo-url])
 
 (defn- ^{:stratum 0} merge-parents
   "merge-parent-branches! for a multi-parent task, unless the run is
@@ -241,7 +242,8 @@
    - Stale/broken files from previous runs polluting the release commit
    - Pre-commit hooks picking up unrelated changes from sibling tasks
    It does pass the run's `run-environment-option-keys`, so that
-   environment is of the run's execution mode and runtime config."
+   environment is of the run's execution mode and runtime config, and a
+   governed task's capsule clones the run's repository."
   ([context]
    (task-sub-opts context nil))
   ([context task-def]

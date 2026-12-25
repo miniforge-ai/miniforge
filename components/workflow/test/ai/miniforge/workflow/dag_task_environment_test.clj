@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-task-environment-test
   "A DAG task's sub-workflow takes the run's execution mode, executor
-   config and runtime config (`task-sub-opts`), so it acquires its own
-   environment the way the run did. The runtime is faked: the executor
+   config, runtime config and repository URL (`task-sub-opts`), so it
+   acquires its own environment the way the run did. The runtime is faked: the executor
    registry records the config it is built from, and acquisition stops
    there."
   (:require
@@ -35,6 +35,7 @@
   {:execution-mode  :governed
    :executor-config {:docker {:image "docker.io/example/task:latest"}}
    :runtime-config  {:runtime-kind :podman}
+   :repo-url        "https://github.com/example/repo.git"
    :executor        ::run-executor
    :environment-id  "run-env"
    :worktree-path   "/run/worktree"
@@ -43,14 +44,18 @@
 (defn- ^{:stratum 0} acquire-task-environment
   "Acquire the environment of a DAG task of a run with `run-opts`, with
    governed execution required or not. Returns {:sub-opts :registry
-   :refused}: the task's opts, the config its executor registry was built
-   from (nil when none was built), and the anomaly category of a refusal."
+   :repo-url :refused}: the task's opts, the config its executor registry
+   was built from (nil when none was built), the repository URL its
+   acquisition was given, and the anomaly category of a refusal."
   [run-opts governed-required?]
   (let [sub-opts (sut/task-sub-opts {:execution/opts run-opts})
         seen     (atom nil)
+        given    (atom nil)
+        acquire! env/acquire-execution-environment!
         fns      {:create-registry (fn [cfg] (reset! seen cfg) (throw (ex-info "stop" {:anomaly/category ::stop})))}]
     (with-redefs [config/user-config-requires-governed? (constantly governed-required?)
-                  env/dag-executor-fns                  (constantly fns)]
+                  env/dag-executor-fns                  (constantly fns)
+                  env/acquire-execution-environment!    (fn [id opts] (reset! given opts) (acquire! id opts))]
       (let [refused (try
                       (prep/acquire-environment {:workflow/id :task-a} {} sub-opts)
                       nil
@@ -58,6 +63,7 @@
                         (get (ex-data e) :anomaly/category)))]
         {:sub-opts sub-opts
          :registry @seen
+         :repo-url (:repo-url @given)
          :refused  (when-not (= ::stop refused) refused)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -65,10 +71,12 @@
 (deftest ^{:stratum 1} a-governed-run-s-task-acquires-a-governed-environment-test
   (testing "the task's executor registry is the run's governed one: its
             image and runtime kind, and no host worktree slot"
-    (let [{:keys [sub-opts registry refused]} (acquire-task-environment governed-run-opts false)]
+    (let [{:keys [sub-opts registry repo-url refused]} (acquire-task-environment governed-run-opts false)]
       (is (nil? refused))
       (is (= {:docker {:image "docker.io/example/task:latest" :runtime-kind :podman}} registry))
       (is (= :governed (:execution-mode sub-opts)))
+      (testing "and the run's repository, which the capsule's workspace is cloned from"
+        (is (= (:repo-url governed-run-opts) repo-url)))
       (testing "and not the run's own capsule"
         (is (not-any? #(contains? sub-opts %) [:executor :environment-id :worktree-path]))))))
 
