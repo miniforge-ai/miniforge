@@ -111,8 +111,13 @@ the profile's anomaly. Fixing the profile, or setting
 
 1. PR #3379 (`fix/git-token-string-only`): the capsule's git credential
    uses only a string token, and refuses an anomaly as
-   `:git-token-invalid`. It merges first: without it, the capsule would
-   put the anomaly into its Authorization header.
+   `:git-token-invalid`. Merge condition: this PR merges only once
+   PR #3379 is on main. `resolve-token` now returns an anomaly for an
+   invalid profile, and dag-executor's `resolve-git-token` passes it on
+   to `git-auth`; on main without PR #3379, the capsule would put the
+   anomaly into its Authorization header. Once PR #3379 is on main, main
+   is merged in here with a test that an invalid profile gives
+   `:git-token-invalid` on the capsule path.
 2. PR #3368: the release's PR token, by the same rule. It merges first.
 
 ## Checklist
