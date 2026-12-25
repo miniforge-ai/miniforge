@@ -450,9 +450,10 @@
                                         (swap! built-task-images assoc built-key image-id)
                                         (result/ok {:image image-id :built? true})))
                      (result/or-else (fn [error]
+                                       ;; The cause names the copy's path; :dockerfile the bundled one.
                                        (result/err :image-not-built
                                                    (messages/t :oci/image-not-built {:image catalog})
-                                                   {:image catalog :cause error}))))
+                                                   {:image catalog :dockerfile dockerfile :cause error}))))
                  (finally (some-> snapshot delete-context!)))))))))))
 
 (defn ^{:stratum 2} ensure-image!

@@ -68,7 +68,8 @@ and an upgrade with a changed Dockerfile builds the new image.
          builds from a copy of it in a new temp directory (`write-context!`), removed after the build
          (`delete-context!`). Before, the build reread the bundled directory, so a file that changed between the
          hash and the build, for example while a caller waited on another's build, gave an id kept under the
-         hash of a context it was not built from.
+         hash of a context it was not built from. A failed build's `:image-not-built` data names the bundled
+         Dockerfile as `:dockerfile`; its `:cause` names the copy's path, which is gone by then.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id

@@ -483,7 +483,8 @@
         (is (= :build-failed (:code (:error (oci-img/build-image! (docker) image dockerfile)))))
         (let [r (oci-img/ensure-task-image! (docker) image)]
           (is (= :image-not-built (get-in r [:error :code])))
-          (is (str/includes? (pr-str (get-in r [:error :data :cause])) "buildx: failed")))))))
+          (is (str/includes? (pr-str (get-in r [:error :data :cause])) "buildx: failed"))
+          (is (= dockerfile (get-in r [:error :data :dockerfile])) "the bundled Dockerfile, not its copy"))))))
 
 (deftest ^{:stratum 1} a-task-image-by-another-spelling-is-built-test
   (testing "a tag reference to a task image in another spelling is that task
