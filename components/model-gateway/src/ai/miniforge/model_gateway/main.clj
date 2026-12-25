@@ -100,7 +100,9 @@
   (let [config (edn/read-string (slurp config-path))
         {:keys [token value] :as secret} (await-secret! (:secret-file config) (:secret-wait-ms config))
         ctx     (when (and (string? token) (seq token) (string? value))
-                  (context config secret (server/java-transport (server/http-client))))
+                  (context config secret (server/java-transport (server/http-client)
+                                                              (get config :response-timeout-ms
+                                                                   server/default-response-timeout-ms))))
         problem (if ctx (:refusal ctx) :no-secret)]
     (if problem
       (do (binding [*out* *err*]

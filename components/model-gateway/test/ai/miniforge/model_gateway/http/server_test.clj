@@ -37,6 +37,34 @@
                 req)]
     [resp @logged]))
 
+(deftest ^{:stratum 0} test-an-upstream-that-sends-no-headers-in-time-fails-the-transport
+  ;; A listener that accepts and never answers; the wait for headers ends
+  ;; at the timeout, which the relay answers as `upstream-unavailable`.
+  (with-open [listener (java.net.ServerSocket. 0 1 (java.net.InetAddress/getLoopbackAddress))]
+    (let [send!  (server/java-transport (server/http-client) 30)
+          thrown (try (send! {:method "POST" :url (str "http://127.0.0.1:" (.getLocalPort listener) "/v1/messages")
+                              :headers {} :body (.getBytes "{}" "UTF-8")})
+                      nil
+                      (catch Exception e e))]
+      (is (= "java.net.http.HttpTimeoutException" (some-> thrown class .getName))))))
+
+(defn- ^{:stratum 0} accepted
+  "Runs the handler on an accepted request whose relay is `relay-fn`, with
+   the channel's callbacks driven by `drive` (given on-open and on-close).
+   Returns the evidence entries logged within a second."
+  [relay-fn drive]
+  (let [logged (atom [])
+        one    (promise)]
+    (with-redefs [hk/as-channel (fn [_req callbacks] (drive callbacks) {:status 200})
+                  hk/send!      (fn [_ch _data _close?] true)
+                  relay/relay!  relay-fn]
+      ((server/handler {:declaration fixture/declaration :token fixture/token}
+                       #(do (swap! logged conj %) (deliver one true)))
+       {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
+      (deref one 1000 nil)
+      (Thread/sleep 20) ; time for a second entry, which must not come
+      @logged)))
+
 (deftest ^{:stratum 0} test-an-accepted-request-is-relayed-with-its-query-and-logged-without-it
   ;; Claude Code 2.1.332 sends `POST /v1/messages?beta=true`; a capsule can
   ;; put the token in the query, and the evidence line must not show it.
@@ -54,6 +82,47 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-a-capsule-disconnect-interrupts-the-relay-and-is-logged-once
+  (let [waiting      (promise)
+        interrupted? (promise)
+        entries      (accepted (fn [_ctx _send! _req]
+                                 (try (deliver waiting true) (Thread/sleep 10000) {:status 200 :reason nil}
+                                      (catch InterruptedException _
+                                        (deliver interrupted? true)
+                                        {:status 502 :reason :upstream-unavailable})))
+                               (fn [{:keys [on-open on-close]}]
+                                 (on-open ::channel)
+                                 (deref waiting 1000 nil)
+                                 (on-close ::channel :client-close)))]
+    (is (deref interrupted? 1000 false) "the upstream wait is interrupted")
+    (is (= [{:route "POST /v1/messages" :status 502 :reason "client-closed"}] (map #(dissoc % :ms) entries)))))
+
+(deftest ^{:stratum 1} test-a-disconnect-before-the-relay-starts-still-interrupts-it
+  (let [interrupted? (promise)
+        entries      (accepted (fn [_ctx _send! _req]
+                                 (try (Thread/sleep 10000) {:status 200 :reason nil}
+                                      (catch InterruptedException _
+                                        (deliver interrupted? true)
+                                        {:status 502 :reason :upstream-unavailable})))
+                               ;; The close lands before the relay's task is recorded.
+                               (fn [{:keys [on-open on-close]}]
+                                 (on-close ::channel :client-close)
+                                 (on-open ::channel)))]
+    (is (deref interrupted? 1000 false))
+    (is (= ["client-closed"] (map :reason entries)))))
+
+(deftest ^{:stratum 1} test-the-gateways-own-close-is-no-disconnect
+  (let [sent    (promise)
+        entries (accepted (fn [_ctx send! _req]
+                            (send! {:status 200 :body "x"} true)
+                            (deliver sent true)
+                            {:status 200 :reason nil})
+                          (fn [{:keys [on-open on-close]}]
+                            (on-open ::channel)
+                            (deref sent 1000 nil)
+                            (on-close ::channel :server-close)))]
+    (is (= [{:route "POST /v1/messages" :status 200 :reason nil}] (map #(dissoc % :ms) entries)))))
+
 (defn- ^{:stratum 1} fail-after
   "Relays with a relay that sends `sends` and then throws. Returns
    `[outcome channel-sends]`."
@@ -63,7 +132,7 @@
                   relay/relay! (fn [_ctx send! _req]
                                  (doseq [[data close?] sends] (send! data close?))
                                  (throw (IllegalStateException. "a gateway bug")))]
-      [(#'server/relayed! {:interrupted-event interrupted} ::channel {}) @out])))
+      [(#'server/relayed! {:interrupted-event interrupted} ::channel {} (atom {})) @out])))
 
 (deftest ^{:stratum 1} test-a-refusal-is-answered-at-once-and-logged-without-headers
   (let [[resp [entry]] (handle {:request-method :post :uri "/v1/messages"

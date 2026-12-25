@@ -25,11 +25,18 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 1. `http/server`, new:
    1. `http-client`: `java.net.http`, verifying certificates against the JDK's roots, following no redirect.
    2. `java-transport`: sends a request map and returns status, headers (HTTP/2 pseudo-headers left out) and the
-      body stream.
+      body stream. Each request carries a timeout on the upstream's response headers (`upstream-http-request`),
+      `:response-timeout-ms` in the config or ten minutes, since a response that is not streamed sends its
+      headers only when the completion is done. Its expiry throws, which the relay answers as
+      `upstream-unavailable`.
    3. `handler`: `request/check` decides. A refusal gets `403` with its reason; a `:local` route gets its
       declared response; an accepted request is relayed on its own thread. Each request gets one evidence entry:
       the route label (`request/route-label`), status, reason and duration. The client's method, path and query
-      never reach it, since a capsule could put the token there.
+      never reach it, since a capsule could put the token there. When the capsule closes the channel before the
+      gateway does, `closed-by-client!` interrupts the relay thread, which ends its wait for the upstream's
+      headers or body; the relay then closes the upstream body as it returns, and the one evidence entry records
+      `client-closed`. `start-relay!` gives each relay a daemon thread of its own, not a pooled one, so a relay
+      interrupted before it starts still reaches its evidence line and a late interrupt reaches no other request.
    4. `relayed!`: a failure inside the gateway (`gateway-error`) gets the gateway's own `502` when nothing was
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
       looks complete (§7.1, §5.8.7).
@@ -55,7 +62,10 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 2. Server: a refusal is answered at once and logged without headers; the `:local` route is answered without a
    credential; evidence never holds the client's path or method; an accepted request with a query holding the
    token is relayed with its query and logged as `POST /v1/messages` without it; a failure inside the gateway
-   gets `502` before anything is sent and the interrupted event after a stream's headers.
+   gets `502` before anything is sent and the interrupted event after a stream's headers; an upstream that
+   accepts and never answers fails the transport with `HttpTimeoutException` at the configured timeout; a
+   capsule disconnect, before or after the relay starts, interrupts the relay and gives one `client-closed`
+   entry, and the gateway's own close is not taken for one.
 3. Entry point: the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context; each reason
    the gateway does not start has operator text.

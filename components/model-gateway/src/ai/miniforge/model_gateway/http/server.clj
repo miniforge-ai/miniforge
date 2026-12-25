@@ -42,25 +42,26 @@
       (.connectTimeout (Duration/ofSeconds 30))
       (.build)))
 
-(defn ^{:stratum 0} java-transport
-  "A transport over `client`: sends a request map and returns the
-   response's status, headers (HTTP/2 pseudo-headers left out) and body
-   stream. Throws on any failure to get a response."
-  [^HttpClient client]
-  (fn [{:keys [method url headers body]}]
-    (let [builder   (HttpRequest/newBuilder (URI. url))
-          publisher (if body
-                      (HttpRequest$BodyPublishers/ofByteArray body)
-                      (HttpRequest$BodyPublishers/noBody))]
-      (doseq [[k v] headers] (.header builder k v))
-      (let [^HttpResponse resp (.send client (.build (.method builder method publisher))
-                                      (HttpResponse$BodyHandlers/ofInputStream))]
-        {:status  (.statusCode resp)
-         :headers (into {}
-                        (comp (remove #(str/starts-with? (key %) ":"))
-                              (map (fn [[k v]] [k (vec v)])))
-                        (.map (.headers resp)))
-         :body    (.body resp)}))))
+(def ^{:stratum 0} default-response-timeout-ms
+  "How long the upstream has to send a response's headers when the
+   configuration gives no `:response-timeout-ms`: ten minutes, since a
+   response that is not streamed sends its headers only once the whole
+   completion is done."
+  600000)
+
+(defn ^{:stratum 0} upstream-http-request
+  "The `HttpRequest` for transport request map `r`. Its timeout bounds the
+   wait for the response's headers (`timeout-ms`); its expiry throws, which
+   the relay answers as `upstream-unavailable`."
+  ^HttpRequest [timeout-ms {:keys [method url headers body]}]
+  (let [builder (HttpRequest/newBuilder (URI. url))]
+    (doseq [[k v] headers] (.header builder k v))
+    (-> builder
+        (.timeout (Duration/ofMillis timeout-ms))
+        (.method method (if body
+                          (HttpRequest$BodyPublishers/ofByteArray body)
+                          (HttpRequest$BodyPublishers/noBody)))
+        (.build))))
 
 (defn- ^{:stratum 0} evidence-entry
   "One request's evidence line (§5.8.10): the route's evidence name, the
@@ -77,11 +78,13 @@
    that fails inside the gateway (§7.1 `gateway-error`) gets a `502` when
    nothing was sent yet; once a response is under way it gets the
    `:stream-interrupted` event and close, so an open stream never looks
-   complete. The catch is plain `try` for the reason `relay` gives."
-  [ctx ch req]
+   complete. `state` records when the gateway itself closes the channel
+   (:done?). The catch is plain `try` for the reason `relay` gives."
+  [ctx ch req state]
   (let [sent  (atom nil)
         send! (fn [data close?]
                 (swap! sent #(or % (:status data)))
+                (when close? (swap! state assoc :done? true))
                 (hk/send! ch data close?))]
     (try (relay/relay! ctx send! req)
          (catch Throwable _
@@ -89,12 +92,51 @@
              (hk/send! ch (if status (:interrupted-event ctx) (relay/gateway-response 502 :gateway-error)) true)
              {:status (or status 502) :reason :gateway-error})))))
 
+(defn- ^{:stratum 0} closed-by-client!
+  "The channel's `:on-close`: when the capsule closed it before the gateway
+   did, marks the request `:client-closed?` and interrupts its relay thread,
+   which ends a wait for the upstream's headers or body bytes."
+  [state]
+  (let [{:keys [done? thread]} (swap! state #(if (:done? %) % (assoc % :client-closed? true)))]
+    (when (and thread (not done?)) (.interrupt ^Thread thread))))
+
+(defn- ^{:stratum 0} start-relay!
+  "Runs `relay-fn` on its own daemon thread, recorded in `state` so that a
+   capsule disconnect can interrupt it. A thread of its own, not a pooled
+   one, so a cancelled relay still runs to its evidence line and a late
+   interrupt reaches no other request. A close that came before the thread
+   was recorded interrupts it once it has started."
+  [state relay-fn]
+  (let [t (doto (Thread. ^Runnable relay-fn "model-gateway-relay") (.setDaemon true))]
+    (swap! state assoc :thread t)
+    (.start t)
+    (when (:client-closed? @state) (.interrupt t))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} java-transport
+  "A transport over `client`: sends a request map and returns the
+   response's status, headers (HTTP/2 pseudo-headers left out) and body
+   stream. Throws on any failure to get a response, the upstream sending
+   no headers within `timeout-ms` included. An interrupt, as when the
+   capsule disconnects, ends the wait for headers or for body bytes."
+  [^HttpClient client timeout-ms]
+  (fn [r]
+    (let [^HttpResponse resp (.send client (upstream-http-request timeout-ms r)
+                                    (HttpResponse$BodyHandlers/ofInputStream))]
+      {:status  (.statusCode resp)
+       :headers (into {}
+                      (comp (remove #(str/starts-with? (key %) ":"))
+                            (map (fn [[k v]] [k (vec v)])))
+                      (.map (.headers resp)))
+       :body    (.body resp)})))
 
 (defn ^{:stratum 1} handler
   "The http-kit handler for relay context `ctx`. `log!` receives each
-   request's evidence entry. A declared `:local` route is answered at once
-   (§5.8.5); an accepted request is relayed on its own thread."
+   request's evidence entry, exactly one. A declared `:local` route is
+   answered at once (§5.8.5); an accepted request is relayed on its own
+   thread, which a capsule disconnect interrupts and records as
+   `client-closed`."
   [{:keys [declaration token] :as ctx} log!]
   (fn [req]
     (let [start                   (System/nanoTime)
@@ -104,7 +146,17 @@
         refusal        (do (done! {:status 403 :reason refusal})
                            (relay/gateway-response 403 refusal))
         (:local route) (do (done! (:local route)) (:local route))
-        :else          (hk/as-channel req {:on-open (fn [ch] (future (done! (relayed! ctx ch req))))})))))
+        :else
+        (let [state (atom {})]
+          (hk/as-channel req {:on-open  (fn [ch]
+                                          (start-relay! state
+                                                        (fn []
+                                                          (let [out (relayed! ctx ch req state)]
+                                                            (Thread/interrupted)
+                                                            (done! (cond-> out
+                                                                     (:client-closed? @state)
+                                                                     (assoc :reason :client-closed)))))))
+                              :on-close (fn [_ch _status] (closed-by-client! state))}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
