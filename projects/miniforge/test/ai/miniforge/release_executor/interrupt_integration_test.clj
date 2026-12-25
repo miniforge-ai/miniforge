@@ -1,0 +1,89 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.release-executor.interrupt-integration-test
+  "An interrupt on the release path: shell/run-bounded interrupted while
+   it waits kills the process it started and that process's descendants,
+   then throws. A project test: it waits for real processes to start and
+   end."
+  (:require
+   [ai.miniforge.release-executor.shell :as shell]
+   [babashka.fs :as fs]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} handle-from
+  "The process whose pid the file at `path` holds once a process writes
+   it, waiting up to `ms`; nil when none appears."
+  ^java.lang.ProcessHandle [path ms]
+  (loop [left ms]
+    (let [pid (when (fs/exists? path) (parse-long (str/trim (slurp path))))]
+      (cond
+        pid         (.orElse (java.lang.ProcessHandle/of (long pid)) nil)
+        (neg? left) nil
+        :else       (do (Thread/sleep 20) (recur (- left 20)))))))
+
+(defn- ^{:stratum 0} parent-pid
+  "The pid of `handle`'s parent process, or nil."
+  [^java.lang.ProcessHandle handle]
+  (some-> handle .parent (.orElse nil) .pid))
+
+(defn- ^{:stratum 0} gone-within?
+  "True once `handle`'s process has exited, waiting up to `ms`."
+  [^java.lang.ProcessHandle handle ms]
+  (loop [left ms]
+    (cond
+      (not (.isAlive handle)) true
+      (neg? left)             false
+      :else                   (do (Thread/sleep 50) (recur (- left 50))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-interrupt-kills-the-command-and-its-children-test
+  (testing "an interrupt while run-bounded waits kills the shell it started and the sleep that shell started, then throws InterruptedException naming the command, the flag clear"
+    (let [dir       (fs/create-temp-dir {:prefix "shell-interrupt-"})
+          shell-pid (str (fs/path dir "shell.pid"))
+          sleep-pid (str (fs/path dir "sleep.pid"))
+          script    (str "echo $$ > '" shell-pid "'; sleep 30 & echo $! > '" sleep-pid "'; wait")
+          outcome   (promise)
+          runner    (Thread. ^Runnable
+                     (fn []
+                       (deliver outcome
+                                (try (shell/run-bounded ["sh" "-c" script] {:timeout-ms 60000})
+                                     (catch InterruptedException e
+                                       ;; Read before anything else can clear it.
+                                       {:thrown e :flag? (.isInterrupted (Thread/currentThread))})))))]
+      (try
+        (.start runner)
+        (let [sh    (handle-from shell-pid 5000)
+              sleep (handle-from sleep-pid 5000)
+              ;; Before anything is killed: the pids are this test's sh,
+              ;; started by this process, and the sleep that sh started.
+              ours? (and sh sleep
+                         (= (.pid (java.lang.ProcessHandle/current)) (parent-pid sh))
+                         (= (.pid sh) (parent-pid sleep)))]
+          (is ours? "the pids read are the sh this test started and its sleep")
+          (when ours? (.interrupt runner))
+          (let [{:keys [thrown flag?]} (deref outcome 10000 nil)]
+            (is (instance? InterruptedException thrown))
+            (is (str/includes? (str (ex-message thrown)) "sh -c"))
+            (is (false? flag?))
+            (is (and sh (gone-within? sh 3000)) "the shell is killed")
+            (is (and sleep (gone-within? sleep 3000)) "the sleep it started is killed")))
+        (finally (fs/delete-tree dir))))))
