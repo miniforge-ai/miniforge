@@ -18,6 +18,14 @@
     [:receiver/host NonBlank]
     [:receiver/port [:int {:min 1 :max 65535}]]]])
 
+;; A principal the owner does not trust: credentials only, so its calls
+;; still go to the server the provider's settings pin.
+(def ^{:stratum 1} Principals
+  [:map-of NonBlank
+   [:map {:closed true}
+    [:kubernetes/kubeconfig {:optional true} NonBlank]
+    [:kubernetes/context NonBlank]]])
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} Config
@@ -27,6 +35,7 @@
    [:cluster/server NonBlank]
    [:cluster/settings :map]
    [:cluster/other-class {:optional true} NonBlank]
+   [:cluster/other-principals {:optional true} Principals]
    [:cluster/allowed {:optional true} Receivers]
    [:cluster/refused {:optional true} Receivers]
    [:cluster/egress-check-answer-ms {:optional true} pos-int?]])

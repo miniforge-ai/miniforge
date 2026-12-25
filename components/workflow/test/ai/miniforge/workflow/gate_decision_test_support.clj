@@ -4,11 +4,13 @@
 (ns ai.miniforge.workflow.gate-decision-test-support
   "One gated phase step through the real lifecycle and gate validation, with the
    DAG handoff and machine transition observed instead of run."
-  (:require [ai.miniforge.event-stream.interface :as events]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.execution-dag :as dag]
             [ai.miniforge.workflow.execution-step :as step]
-            [ai.miniforge.workflow.execution-transition :as transition]))
+            [ai.miniforge.workflow.execution-transition :as transition]
+            [clojure.test :refer [is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,6 +43,26 @@
 (defn ^{:stratum 0} decisions [stream]
   (filterv #(= :gate/decision (:event/type %)) (events/get-events stream)))
 
+(defn ^{:stratum 0} step-and-flag
+  "Run `step!` and return [its result, whether the thread was interrupted
+   after it]. The flag is cleared even when `step!` throws, so it never
+   reaches later tests; read it before any assertion, since clojure.test can
+   consume a pending flag."
+  [step!]
+  (try [(step!) (Thread/interrupted)]
+       (finally (Thread/interrupted))))
+
+(defn ^{:stratum 0} interrupt-then
+  "Interrupt the thread, then run `step!`."
+  [step!]
+  (.interrupt (Thread/currentThread))
+  (step!))
+
+(defn ^{:stratum 0} refusal-data
+  "The anomaly data of a gated step's last execution error."
+  [[result _calls]]
+  (-> result :execution/errors last :anomaly :anomaly/data))
+
 (defn- ^{:stratum 0} failed [ctx] (assoc ctx :execution/status :failed))
 
 (defn- ^{:stratum 0} completed [ctx] (assoc ctx :execution/status :completed))
@@ -60,6 +82,23 @@
                      :result {:status :success :output output}}))
 
 (def ^{:stratum 1} ports {:merge-metrics merge :fail failed :complete completed})
+
+(defn ^{:stratum 1} assert-refused
+  "Assert that a gated step, [result calls], refused its boundary: failed,
+   neither the DAG handoff nor the transition ran, and the phase recorded
+   failed with its output kept."
+  [[result calls] scenario]
+  (let [error (last (:execution/errors result))
+        recorded (get-in result [:execution/phase-results :review])]
+    (testing scenario
+      (is (= :failed (:execution/status result)))
+      (is (empty? calls) "neither the DAG handoff nor the machine transition ran")
+      (is (= :gate-decision (:boundary error)))
+      (is (= :review (:phase error)))
+      (is (anomaly/any-anomaly? (:anomaly error)))
+      (is (= :failed (:status recorded)) "recorded failed, so a resume re-runs the phase")
+      (is (= output (get-in recorded [:result :output])) "phase output kept")
+      (is (some #(= :gate/decision-unacknowledged (:code %)) (:phase/gate-errors recorded))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -474,6 +474,7 @@
            :resume          {:alias :r}
            :backend         {:coerce :keyword :alias :b}
            :execution-mode  {:coerce :keyword :alias :m}
+           :no-pr           {:coerce :boolean}
            :quiet           {:coerce :boolean :alias :q}
            :run-id          {}
            :correlation-id  {}

@@ -19,18 +19,14 @@
   "Load existing file contents for agent context.
 
    Layer 0 utility that reads files from disk with safety limits,
-   providing agents visibility into existing implementations."
-  (:require [clojure.java.io :as io]
+   providing agents visibility into existing implementations. The limits
+   come from `file-context-config/limits`."
+  (:require [ai.miniforge.phase.file-context-config :as file-context-config]
+            [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.nio.file LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Defaults
-(def ^{:stratum 0} defaults
-  "Default limits for file loading. Override via opts map."
-  {:max-files 25
-   :max-lines-per-file 500})
 
 ;; File reading
 (defn ^{:stratum 0} file-within-root
@@ -98,7 +94,7 @@
   ([worktree-path files-in-scope]
    (load-files-in-scope worktree-path files-in-scope {}))
   ([worktree-path files-in-scope opts]
-   (let [{:keys [max-files max-lines-per-file]} (merge defaults opts)]
+   (let [{:keys [max-files max-lines-per-file]} (merge file-context-config/limits opts)]
      (when (seq files-in-scope)
        (->> files-in-scope
             (take max-files)
