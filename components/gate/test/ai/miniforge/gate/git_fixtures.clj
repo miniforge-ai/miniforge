@@ -37,7 +37,7 @@
     ;; and a gate then reads an empty HEAD and passes vacuously.
     (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
     (doseq [[path content] files]
-      (let [f (java.io.File. dir path)]
+      (let [f (java.io.File. ^String dir ^String path)]
         (.mkdirs (.getParentFile f))
         (spit f content)))
     (shell/sh "git" "-C" dir "add" "-A")
@@ -56,7 +56,7 @@
   [dir link]
   (let [fifo (str dir "/pipe")]
     (shell/sh "mkfifo" fifo)
-    (Files/createSymbolicLink (.toPath (java.io.File. dir link)) (.toPath (java.io.File. fifo))
+    (Files/createSymbolicLink (.toPath (java.io.File. ^String dir ^String link)) (.toPath (java.io.File. fifo))
                               (make-array FileAttribute 0))
     fifo))
 
