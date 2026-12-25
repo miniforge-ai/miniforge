@@ -1,0 +1,75 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(model-gateway): relay an accepted request and its response
+
+## Overview
+
+Adds the model gateway's relay: `relay!` sends a request the gateway accepted to the upstream with the
+credential header swapped in, then relays the response back to the capsule under N11-delta-2 §5.8.6 and
+§5.8.7. It builds on the pure rules in #3325 and is stacked on it. The HTTP server and entry point that call
+`relay!` come in the next PR.
+
+## Motivation
+
+A governed capsule's agent CLI holds a run-scoped token in place of the provider key; a sidecar gateway holds
+the key (operator decision, 2026-12-24). The relay is the part of the gateway that talks to the upstream and
+decides what of the response the capsule sees: every echo of the key is replaced by the token, a cut stream
+never looks complete, and a refused or failed response carries none of the upstream's body.
+
+## Changes in Detail
+
+1. `http/relay`, new:
+   1. `upstream-request`: the request's method, path, query and body, with `request/upstream-headers`.
+   2. `streamed!`: a `text/event-stream` response goes out in whole events. The relay holds the current
+      event's bytes until the blank line that ends it (CRLF, LF or CR line ends), up to the context's
+      `:max-event`, then redacts the event and sends it as one chunk. A cut upstream, an event past the bound,
+      or a body that ends cleanly inside an event drops the partial event and ends the response with the
+      context's interrupted event. A stream that ends after a whole event ends cleanly.
+   3. `buffered`: any other response is read to its end, up to `:max-body`, decoded from gzip or deflate, and
+      redacted, then sent whole. A body cut short, too large or undecodable gets the gateway's own `502` and
+      none of the body, because http-kit cannot abort a body once its headers are out.
+   4. `relay!`: picks between them by `response/plan`, refuses what the plan refuses with `502`, answers an
+      unreachable upstream with `502`, and returns the status and reason for the request's evidence line.
+   5. `gateway-response`: the gateway's own response, with the reason in `X-Miniforge-Egress-Refused` and
+      catalog text that quotes nothing from the upstream.
+2. `messages` and `config/model-gateway/messages/en-US.edn`: the gateway's catalog, loaded through the shared
+   `messages` component. `program-files` lists the catalog and the two `messages` component files, so the
+   sidecar has them; the interface test now reads `ns` forms from `.clj` entries only.
+3. `deps.edn` files: the component gains `resources` and the `messages` dependency.
+4. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the relay tests under babashka.
+
+## Testing Plan
+
+1. The relay tests pass on the JVM and under babashka.
+2. Streams: a complete stream passes byte for byte apart from redaction; a cut stream, an event past the
+   bound, and a clean end inside an event each end with the interrupted event after the last whole event;
+   each line ending ends an event; every redaction form split across two chunks reaches the client as the
+   token's form; an event reaches the client before the relay reads the next chunk.
+3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt
+   gzip body refused. An unreachable upstream and a `206` get the gateway's own `502`. The upstream request
+   carries the capsule's path, query and body; a query holding the token goes upstream unchanged.
+4. Request shape, measured: Claude Code 2.1.332, the version the task image pins, sends
+   `POST /v1/messages?beta=true` with the token in `Authorization: Bearer`, so routes match the path alone and
+   the query is forwarded. Its other headers (`anthropic-beta`, `anthropic-version`, `x-stainless-*`,
+   `x-claude-code-session-id`) pass through; its `accept-encoding` is removed by #3325's header rules.
+
+## Deployment Plan
+
+No runtime change: nothing loads the component yet.
+
+## Related Issues/PRs
+
+1. #3315 — N11-delta-2 §5.8 spec.
+2. #3325 — the gateway's request and response rules; this PR is stacked on it.
+3. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+
+## Checklist
+
+- [x] Apache header on every Clojure source
+- [x] No more than three layers per namespace
+- [x] Tests run under babashka and the JVM
+- [ ] Every Copilot finding fixed or answered

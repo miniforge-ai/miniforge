@@ -215,4 +215,13 @@
                    :body (java.io.ByteArrayInputStream. (.getBytes "{}"))})
     (is (= {:method "POST" :url "https://upstream.invalid/v1/messages?beta=true"
             :headers {"x-api-key" value} :body "{}"}
-           (update @seen :body #(String. ^bytes %))))))
+           (update @seen :body #(String. ^bytes %)))))
+  (testing "a query, even one holding the token, goes upstream unchanged"
+    ;; Claude Code 2.1.332 sends `POST /v1/messages?beta=true` (measured).
+    ;; The query is the capsule's to send; only evidence must not show it.
+    (let [seen  (atom nil)
+          query (str "beta=true&t=" fixture/token)]
+      (relay/relay! (ctx (fn [r] (reset! seen r) {:status 204 :headers {} :body (chunks-stream [] false)}))
+                    (constantly true)
+                    {:request-method :post :uri "/v1/messages" :query-string query :headers fixture/bearer})
+      (is (= (str "https://upstream.invalid/v1/messages?" query) (:url @seen))))))
