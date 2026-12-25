@@ -13,11 +13,12 @@ non-test producer defs while a file outside the change still holds that
 name: a file that imports the producer's namespace family, is not a test
 and is not in the producer's component.
 
-A private var has no reader outside its own file. Clojure refuses
-`other.ns/private-name` at compile time, so no other file can call it by
-name. The gate still counted a private def's name as produced, and when a
-change removed it, any importer that held the same name for its own reasons
-was listed as a stale reference.
+Outside its own file, a private var is reachable only through a var quote
+(`#'other.ns/private-name`). Clojure refuses `other.ns/private-name` at
+compile time, so no other file can call it by name. The gate still counted
+a private def's name as produced, and when a change removed it, any
+importer that held the same name for its own reasons was listed as a stale
+reference.
 
 `produced/tokens` now leaves out the names a content defs only privately.
 A def counts as private when its `:private`, in the metadata Clojure gives
@@ -65,7 +66,9 @@ Edge cases:
   (`#'other.ns/private-name`) is no longer listed when the var is removed.
   Loading that file then fails at compile time, as it does for any var that
   does not exist. Tests, which use var quotes most, were already outside the
-  gate's consumer search.
+  gate's consumer search. Of the 206 files in this repository that hold a
+  var quote of another namespace's var, 202 are tests. Of the other 4, three
+  write it only in a docstring and one quotes a public var.
 - A name the content defs privately in one place and publicly in another
   stays produced: in two reader-conditional branches
   (`#?(:clj (defn- f []) :cljs (defn f []))`), or a public def beside a

@@ -97,12 +97,12 @@
 (defn ^{:stratum 2} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
    keywords and def'd names found in it) but those it defs only privately
-   (`private-names`), which no other file can refer to, and each keyword
-   `form-keywords` finds in CONTENT as some platform reads it
-   (`platform/platform-forms`), named in its text or not
-   (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
-   the read leaves as `::` and its alias, aside. All of CANDIDATES when
-   edamame cannot read CONTENT."
+   (`private-names`), which another file reaches only through a var quote
+   (`#'ns/name`), and each keyword `form-keywords` finds in CONTENT as some
+   platform reads it (`platform/platform-forms`), named in its text or not
+   (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace the
+   read leaves as `::` and its alias, aside. All of CANDIDATES when edamame
+   cannot read CONTENT."
   [content candidates]
   (if-let [forms (platform/read-forms content)]
     (let [reads    (platform/platform-forms forms)
@@ -130,7 +130,7 @@
   (names "(defn render [opts] (let [{:keys [class]} opts] class))")
   ;; => #{":keys" ":class"}
 
-  ;; A private def's name is no other file's to refer to
+  ;; A private def's name is left out: another file reaches it only by var quote
   (tokens "(defn- helper [] 1)\n(defn run [] (helper))" #{"helper" "run"})
   ;; => #{"run"}
 
