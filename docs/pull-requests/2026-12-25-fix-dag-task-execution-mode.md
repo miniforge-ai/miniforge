@@ -1,0 +1,85 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(workflow): DAG task sub-workflows inherit the run's execution mode and runtime config
+
+## Overview
+
+A DAG task's sub-workflow now takes the run's `:execution-mode`, `:executor-config` and `:runtime-config` from
+`task-sub-opts`. Each task still acquires its own environment, as `task-sub-opts`'s docstring and
+`refuse-local-when-governed-required!` describe. That environment is now of the run's execution mode and built
+from the run's executor and runtime config.
+
+## Motivation
+
+`task-sub-opts` builds a task's sub-workflow opts from a fixed list of the run's values. The list left out the
+execution mode and the executor and runtime config. A task's sub-workflow then took the default mode,
+`(get opts :execution-mode :local)` in `runner-preparation` and `acquire-execution-environment!`, and the default
+executor and runtime config, rather than the run's. With a config that requires governed execution
+(`[:execution :require-governed?]`), each task of a governed run was refused.
+
+## Changes in Detail
+
+1. `dag_sub_workflow.clj`:
+   1. `run-environment-option-keys` (layer 0): `[:execution-mode :executor-config :runtime-config]`, the run's
+      options a task's sub-workflow takes as its own.
+   2. `task-sub-opts` starts from those keys of the run's `:execution/opts`, then adds its own as before. The
+      docstring says so.
+2. `runner_environment_governed_required_test.clj`: the namespace docstring's example of a run that would execute
+   locally is now "a DAG task of a run that is not governed".
+3. Every key that a task's `acquire-environment` and `acquire-execution-environment!` read, and where it comes
+   from:
+   1. `:execution-mode`, `:executor-config`, `:runtime-config`: the run's, from this change.
+   2. `:repo-path`, `:branch`, `:llm-backend`, `:event-stream`: already passed by `task-sub-opts`.
+   3. `:executor`, `:environment-id`, `:worktree-path`, `:capsule-workdir`: the run's own environment. Not passed,
+      as before, so each task acquires its own.
+   4. `:repo-url`: read the same way in both modes, from opts or input. `task-sub-opts` and `task-sub-input` do
+      not pass it in either mode, so this change leaves it alone.
+   5. `:resume-workspace`, `:expected-start-commit`, `:skip-environment?`: a resumed run's and a data-only
+      workflow's. A task's sub-workflow is a fresh run of a workflow that needs an environment.
+
+## Testing Plan
+
+1. JVM, `components/workflow`, new `dag_task_environment_test`. The executor registry is faked: it records the
+   config it is built from and stops the acquisition there. No container runtime runs.
+   1. A governed run's task builds a governed registry from the run's executor and runtime config
+      (`{:docker {:image … :runtime-kind :podman}}`), and its opts carry none of the run's own environment keys.
+   2. A run with no mode or `:local`: its task builds the host worktree registry, `{:worktree {}}`, as before.
+   3. With governed execution required, a governed run's task is not refused and goes on to build its registry.
+      A local run's task is refused, `:anomalies/forbidden`, before any registry is built, as before.
+2. Mutants, each key dropped from `run-environment-option-keys` in turn:
+   1. `:execution-mode`: 3 assertions fail. The task builds the worktree registry, and with governed execution
+      required it is refused.
+   2. `:executor-config`: 1 fails, the registry's image.
+   3. `:runtime-config`: 1 fails, the registry's runtime kind.
+3. With `dag_orchestrator_test`, `dag_resilience_execution_test`, `runner_preparation_test`,
+   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`: 68 tests, 210
+   assertions, no failure. The new tests take under 2 ms each, warm.
+4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+   warning.
+
+## Deployment Plan
+
+No configuration change. A DAG task of a governed run now acquires a governed environment of its own, with the
+run's executor and runtime config, so a governed DAG run holds one capsule for each running task as well as its
+own, and needs the container runtime for each. A task of a local run is unchanged. With `[:execution :require-governed?]`
+set, the tasks of a governed run now run instead of being refused.
+
+## Related Issues/PRs
+
+1. #3338 also changes what `task-sub-opts` passes, the run's deadline. The two change different lines and merge
+   cleanly in either order.
+2. #3340 adds the open-egress warning at acquisition. Once both merge, a test that each task's environment warns
+   follows.
+
+## Checklist
+
+- [x] A governed run's DAG task acquires a governed environment from the run's executor and runtime config
+- [x] A local run's DAG task is unchanged
+- [x] With governed execution required, a governed run's DAG tasks are not refused
+- [x] Each of the three keys has a mutant that the tests catch
+- [ ] A test that each task's environment warns about open egress, after #3340 merges
+- [ ] Every Copilot finding fixed or answered

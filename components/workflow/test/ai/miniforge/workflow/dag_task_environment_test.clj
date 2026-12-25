@@ -1,0 +1,90 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-task-environment-test
+  "A DAG task's sub-workflow takes the run's execution mode, executor
+   config and runtime config (`task-sub-opts`), so it acquires its own
+   environment the way the run did. The runtime is faked: the executor
+   registry records the config it is built from, and acquisition stops
+   there."
+  (:require
+   [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.config.interface :as config]
+   [ai.miniforge.workflow.dag-sub-workflow :as sut]
+   [ai.miniforge.workflow.runner-environment :as env]
+   [ai.miniforge.workflow.runner-preparation :as prep]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private governed-run-opts
+  ;; A governed run's opts after it acquired its own capsule.
+  {:execution-mode  :governed
+   :executor-config {:docker {:image "docker.io/example/task:latest"}}
+   :runtime-config  {:runtime-kind :podman}
+   :executor        ::run-executor
+   :environment-id  "run-env"
+   :worktree-path   "/run/worktree"
+   :repo-path       "."})
+
+(defn- ^{:stratum 0} acquire-task-environment
+  "Acquire the environment of a DAG task of a run with `run-opts`, with
+   governed execution required or not. Returns {:sub-opts :registry
+   :refused}: the task's opts, the config its executor registry was built
+   from (nil when none was built), and the anomaly category of a refusal."
+  [run-opts governed-required?]
+  (let [sub-opts (sut/task-sub-opts {:execution/opts run-opts})
+        seen     (atom nil)
+        fns      {:create-registry (fn [cfg] (reset! seen cfg) (throw (ex-info "stop" {:anomaly/category ::stop})))}]
+    (with-redefs [config/user-config-requires-governed? (constantly governed-required?)
+                  env/dag-executor-fns                  (constantly fns)]
+      (let [refused (try
+                      (prep/acquire-environment {:workflow/id :task-a} {} sub-opts)
+                      nil
+                      (catch clojure.lang.ExceptionInfo e
+                        (get (ex-data e) :anomaly/category)))]
+        {:sub-opts sub-opts
+         :registry @seen
+         :refused  (when-not (= ::stop refused) refused)}))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-governed-run-s-task-acquires-a-governed-environment-test
+  (testing "the task's executor registry is the run's governed one: its
+            image and runtime kind, and no host worktree slot"
+    (let [{:keys [sub-opts registry refused]} (acquire-task-environment governed-run-opts false)]
+      (is (nil? refused))
+      (is (= {:docker {:image "docker.io/example/task:latest" :runtime-kind :podman}} registry))
+      (is (= :governed (:execution-mode sub-opts)))
+      (testing "and not the run's own capsule"
+        (is (not-any? #(contains? sub-opts %) [:executor :environment-id :worktree-path]))))))
+
+(deftest ^{:stratum 1} a-local-run-s-task-stays-local-test
+  (testing "a run that is not governed gives its task a host worktree registry"
+    (doseq [run-opts [{:repo-path "."} {:execution-mode :local :repo-path "."}]]
+      (let [{:keys [registry refused]} (acquire-task-environment run-opts false)]
+        (is (nil? refused) (pr-str run-opts))
+        (is (= {:worktree {}} registry) (pr-str run-opts))))))
+
+(deftest ^{:stratum 1} a-governed-run-s-task-is-not-refused-when-governed-is-required-test
+  (testing "with governed execution required, a governed run's task goes on
+            to acquire; a local run's task is refused as before"
+    (let [governed (acquire-task-environment governed-run-opts true)
+          local    (acquire-task-environment {:repo-path "."} true)]
+      (is (nil? (:refused governed)))
+      (is (some? (:registry governed)))
+      (is (= :anomalies/forbidden (:refused local)))
+      (is (nil? (:registry local)) "refused before any registry is built"))))
