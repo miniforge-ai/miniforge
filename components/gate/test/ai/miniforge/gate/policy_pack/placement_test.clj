@@ -250,8 +250,8 @@
         "a string thousands of characters long is read whole")
     (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... :b \"done\""}))
         "a string left open runs into the next one's opening quote: the code it ends with may be the later copy")
-    (is (= [[1 4] [2 4]] (placement/quote-spans repeated-lines {:file data-file :current "one\" ... \"done"}))
-        "a quote from inside one string to inside another leaves out the code between them")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current "one\" ... \"done"}))
+        "a quote from inside one string to inside another leaves out the code between them; the `one` in line 2's `done` is not the word it quotes")
     (is (= [[1 3]] (placement/quote-spans keyword-text-lines {:file data-file :current ":k \" ... \""}))
         "the same, where the first string ends in what reads as a keyword")
     (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... done\""}))
@@ -300,6 +300,28 @@
         "the start left out before a form's first line: back to the file's first line")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
+
+(deftest ^{:stratum 1} a-quote-is-held-only-with-the-tokens-it-ends-on-whole-test
+  (let [file ["(defn a []" "  (try+ (f)" "    (catch Object _ nil)))"
+              "(defn b [] (try (g) (catch Exception _ nil)))"
+              "(defn c [e] (try-self-healing-on-failure e))"]]
+    (testing "an end the judge wrote does not stop inside a longer token"
+      (is (= [[4 4]] (placement/quote-spans file {:file source-file :current "(try"}))
+          "`(try` is not held in `(try+` or in `(try-self-healing-on-failure`")
+      (is (= 4 (placement/placed-line file {:line 2 :current "(try"}))
+          "a finding cited at `(try+` and quoting `(try` moves to the plain `(try`")
+      (is (empty? (placement/quote-spans file {:file source-file :current "y+ (f)"}))
+          "nor does a start the judge wrote")
+      (is (empty? (placement/quote-spans file {:file source-file :current "(defn a []\n  (try"}))
+          "each line of a quote held across lines")
+      (is (= [[1 2]] (placement/quote-spans file {:file source-file :current "(defn a []\n  (try+"}))))
+    (testing "an end the judge cut with an ellipsis may stop inside a token"
+      (is (= [2 4 5] (map first (placement/quote-spans file {:file source-file :current "(try ..."}))))
+      (is (= [1] (map first (placement/quote-spans file {:file source-file :current "... y+ (f)"})))
+          "run back to the start of its form"))
+    (testing "punctuation after a quoted word ends the word"
+      (is (= [[2 2]] (placement/quote-spans ["(defn f" "  \"Uses the default.\"" "  [] 1)"]
+                                            {:file source-file :current "Uses the default"}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
