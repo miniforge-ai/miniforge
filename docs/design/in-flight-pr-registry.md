@@ -77,19 +77,28 @@ Claim FSM:
 ```text
 nil ──claim──▶ :claimed ──start──▶ :working ──complete──▶ :finished
                  │                    │
-               TTL│                   ├──abort──▶ :failed
-                 ▼                    │              │
-            (cleared,                 └──liveness────┴──▶ (cleared,
-             re-acquirable                signal lost      checkpoint
-             from checkpoint)             via heuristics    recoverable)
+               TTL│                   ├──abort──▶ :failed ─────────────────────────────────┐
+                 ▼                    │                                                    ▼
+             (cleared)                └──liveness signal lost──▶ :suspect ──fenced and──▶ (cleared,
+                                                                 (blocks)     reconciled     checkpoint
+                                                                                             recoverable)
 ```
 
 The planner issues one claim per DAG task at fan-out. `:claimed` has a short TTL (default 5 min), covering only the gap
-until work starts. A `:working` claim holds until `:finished`, `:failed`, or a lost liveness signal. Liveness is
-pluggable through `:claim/heartbeat-source`. V1 uses existing stall signals: the agent stream watchdog
-(`ai.miniforge.agent.stream-watchdog`), the progress monitors (`ai.miniforge.agent.meta.progress-monitor`,
-`ai.miniforge.llm.progress-monitor`), and the run owner lock, which the OS releases when its process dies. The May text
-named a workflow-runner `kill-workflow` signal, which main does not have.
+until work starts; no work has started, so clearing it leaves nothing to recover. `start` commits only while the claim
+is still the caller's, so a claimant whose claim expired cannot start. A `:working` claim holds until `:finished`,
+`:failed`, or a lost liveness signal. An abort is the run's own report that it stopped the task, so `:failed` clears
+the claim; a reservation the task left pending is still settled as below. Liveness is pluggable through
+`:claim/heartbeat-source`. V1 uses existing stall
+signals: the agent stream watchdog (`ai.miniforge.agent.stream-watchdog`), the progress monitors
+(`ai.miniforge.agent.meta.progress-monitor`, `ai.miniforge.llm.progress-monitor`), and the run owner lock, which the OS
+releases when its process dies. The May text named a workflow-runner `kill-workflow` signal, which main does not have.
+
+A lost liveness signal does not show that the old runtime has stopped. The stream watchdog, for one, emits its stall
+event even when its `kill-fn` throws: its check task logs the failure and goes on. So a lost signal moves the claim to
+`:suspect`, which still blocks every other claim on the intent. It clears only once the old runtime is fenced and its
+effects reconciled, as N2-delta §11 requires. That gate applies to every new owner of the intent, a fresh run as well
+as a recovery from the checkpoint.
 
 Write-through reuses the artifact-session promotion channel (container, worktree, MCP), not a parallel pipeline.
 Release submits a release-claim artifact. The registry observes it, writes the branch and PR through the release
@@ -99,8 +108,17 @@ The host call and the L2 fact cannot commit atomically. The effect transaction (
 `:committing` record before it calls the host and records the outcome after, so a crash between the host accepting the
 PR and that record leaves the effect `:committing`, its outcome unknown. The registry therefore writes a pending
 reservation to L2 before dispatch: the claim, its branch and its intent hash. The reservation blocks conflicting claims
-until the outcome is known. Reconciliation settles a reservation left pending: it looks the branch up on the host,
-records the PR fact when a PR exists, and releases the reservation when none does. It never opens a second PR.
+until the outcome is known. Reconciliation settles a reservation left pending:
+
+1. A reservation whose effect record never reached `:committing` made no host call, and is released.
+2. One at `:committing` has an unknown outcome. Reconciliation looks the branch up on the host and records the PR fact
+   when a PR is listed. A miss does not release it: the lookup can lag a creation the host accepted, which is why
+   `step-create-pr` settles a pending creation by lookup and relies on GitHub keeping one open PR per head branch.
+   That protects one branch only. Released on a miss, the reservation would let another run claim the intent and open
+   a PR on its own branch. The reservation is kept until its dispatch is fenced and the outcome is known to be no
+   effect, or an operator settles it.
+
+Reconciliation never opens a second PR.
 
 Conflict at claim time: the first committed L2 transaction wins. The loser becomes a "wait for PR #N" task downstream
 of the winner, or is dropped when redundant. Snowflake order is informational, not the arbiter.
@@ -116,19 +134,24 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 
 1. **M1, observation only.** Component `pr-registry` with the snowflake generator, the L2 schema (mutable until the
    first full dogfood run, then frozen), and read-only `lookup-by-intent` and `lookup-by-branch`. On an L2 miss,
-   `lookup-by-branch` reads through to GitHub with `pr-sync`'s interface function `fetch-prs-by-state`.
-   `lookup-by-intent` reads L2 only: the PRs `fetch-prs-by-state` returns carry no intent metadata (its `gh pr list`
-   fields and `provider-pr->train-pr` have none), and no PR on the host records an intent hash today. No consumer
-   yields yet.
+   `lookup-by-branch` reads through to GitHub with a lookup scoped to the head branch, as release's
+   `pr-lookup/lookup-argv` does (`gh pr list --head <branch> --state all`). `pr-sync`'s `fetch-prs-by-state` does not
+   serve: its `gh pr list` has no `--head` and no `--limit`, so it returns gh's default first 30 PRs, and an open PR
+   past them would be a false miss. `lookup-by-intent` reads L2 only: the PRs `fetch-prs-by-state` returns carry no
+   intent metadata (its `gh pr list` fields and `provider-pr->train-pr` have none), and no PR on the host records an
+   intent hash today. No consumer yields yet.
 2. **M2, claims and write-through.** A `:claim` artifact, promoted like the phase artifacts
    (`ai.miniforge.agent.artifact-session`; the promotion message templates now live in `artifact-session.parsing`).
    The claim FSM in `ai.miniforge.pr-registry.claim`, with `:claim/id`, `:claim/spec-id`, `:claim/intent-hash`,
    `:claim/state`, `:claim/workflow-id`, `:claim/task-id`, timestamps, `:claim/expires-at`, `:claim/heartbeat-source`,
    and the branch and PR number when known. The release executor's `create-pr!` (`release-executor` `sandbox.clj` and
    `git.clj`) runs under the pending reservation above and records the PR fact once the outcome is known. It
-   also publishes the task's intent hash on the PR, as a trailer line in its body, and `fetch-prs-by-state` reads the
-   body, so `lookup-by-intent` can read through for PRs opened from M2 on. A PR without the trailer, including every
-   PR opened before M2, is matched by branch only. The DAG loop's L1 atom mirrors L2 for the run.
+   also publishes the task's intent hash on the PR, in the provenance frontmatter `with-provenance` prepends to its
+   body. Both writers of the body apply `with-provenance`: `step-create-pr`, and `step-update-pr-body`, which replaces a
+   degraded body with `render-pr-body-fallback`'s without reading the first. A trailer added only at creation would be
+   lost there. The intent read-through lists every result, by paging or by a search on the hash, not the first 30
+   PRs, so `lookup-by-intent` can read through for PRs opened from M2 on. A PR without the hash, including every PR
+   opened before M2, is matched by branch only. The DAG loop's L1 atom mirrors L2 for the run.
 3. **M3, dedup consumers.** The planner, after `parse-plan-response`, replaces a task whose intent has a winning claim
    with a "wait for PR #N" marker, or drops it when the open PR covers it. Release, in `step-create-branch`, yields
    with a typed anomaly on a duplicate branch or intent, so the DAG can re-target the task. Resume
@@ -148,8 +171,10 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 1. L1 is per run and never durable. Every claim write commits to L2 before L1 mirrors it.
 2. L2 is the source of truth for in-flight claims. The Git host is the source of truth for landed PRs.
 3. L2 transactions resolve conflicts. No separate first-write-wins shim.
-4. A lost liveness signal clears a claim but authorizes nothing. Recovering a `:working` claim's checkpoint follows
-   N2-delta §11: a new run, operator authorization, the old runtime fenced, and its effects reconciled.
+4. A lost liveness signal clears nothing and authorizes nothing: the claim stays, as `:suspect`, and blocks other
+   claims until the old runtime is fenced and its effects reconciled. Any new owner of the intent, a fresh run or a
+   recovery of the checkpoint, waits for that. Recovering the checkpoint also follows the rest of N2-delta §11: a new
+   run and operator authorization. A pending reservation is kept on a host miss, as above.
 5. Write-through reuses the artifact-session promotion channel and the release effect transactions.
 6. M1 changes no behaviour, so the read path can be dogfooded first.
 7. Tests simulate concurrent runs: the first L2 transaction wins, and the loser yields without a retry storm.
@@ -167,5 +192,6 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
    a duplicate with a typed anomaly. Resume marks tasks whose intent landed as superseded.
 6. M4: two matching open PRs are flagged, and the opt-in coalescer produces one PR and closes both.
 7. M5: registry transitions appear in the event stream, and the TUI and dashboard show them.
-8. A run killed while `:working` leaves a claim that expires and can be recovered under N2-delta §11.
+8. A run killed while `:working` leaves a `:suspect` claim that blocks a fresh run on the same intent until the old
+   runtime is fenced, and is then recoverable under N2-delta §11.
 9. Two concurrent dogfood runs on one intent: one opens a PR, and the other yields with telemetry.

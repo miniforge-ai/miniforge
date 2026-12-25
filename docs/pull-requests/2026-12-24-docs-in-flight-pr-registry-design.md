@@ -49,8 +49,9 @@ the code it rested on has changed since May. The rewrite:
    ids, the run owner lock, `pr-sync`'s open-PR listing (used only by
    the TUI), the planner's plan parsing, the event-stream snowflake ids,
    and N2-delta §10 and §11. None of these spans runs or keys on intent.
-5. Ties claim recovery to N2-delta §11: a lost liveness signal clears a
-   claim but authorizes nothing.
+5. Ties claim recovery to N2-delta §11. A lost liveness signal
+   authorizes nothing, and, after the second review below, clears
+   nothing either.
 6. Corrects three claims, after review, that main does not support:
    1. The May text had the PR fact land in the same effect transaction
       as the PR's creation, so no PR could exist without an L2 fact. The
@@ -68,8 +69,40 @@ the code it rested on has changed since May. The rewrite:
       no code changes. The TUI ignores event types it does not know, so
       M5 now adds their translation and display.
 
+7. Corrects four more after the second review:
+   1. Reconciliation released a pending reservation when the branch
+      lookup found no PR (thread 5054361003). A lookup can lag a
+      creation the host accepted; `step-create-pr` settles a pending
+      creation by lookup for that reason, and relies on GitHub keeping
+      one open PR per head branch, which does not stop another run
+      opening a PR on its own branch. Now a reservation is released only
+      when its effect record never reached `:committing`, so no host
+      call was made. One at `:committing` stays until a lookup finds the
+      PR, or its dispatch is fenced and the outcome is known to be no
+      effect, or an operator settles it.
+   2. A lost liveness signal cleared a `:working` claim
+      (thread 5054458854). A stall signal does not show that the old
+      runtime stopped: the stream watchdog emits its stall event even
+      when its `kill-fn` throws. The FSM now moves the claim to
+      `:suspect`, which keeps blocking other claims until the old
+      runtime is fenced and its effects reconciled, and constraint 4
+      applies that to every new owner, a fresh run as well as a
+      recovery. Acceptance criterion 8 follows.
+   3. M1's branch read-through used `fetch-prs-by-state`, whose
+      `gh pr list` has no `--head` and no `--limit`, so it returns gh's
+      default first 30 PRs (thread 5054458882). M1 now uses a lookup
+      scoped to the head branch, as release's `pr-lookup/lookup-argv`
+      does, and M2's intent read-through lists every result.
+   4. M2 put the intent hash in a trailer at creation only
+      (thread 5054458911). `step-update-pr-body` replaces a degraded
+      body with `render-pr-body-fallback`'s without reading the first,
+      so the trailer would be lost. The hash now goes in the provenance
+      frontmatter, which both `step-create-pr` and `step-update-pr-body`
+      apply through `with-provenance`.
+
 The rest of the design is unchanged: the `pr-registry` component, the
-L1, L2 and L3 cache layers, the claim FSM, and intent-hash dedup.
+L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
+intent-hash dedup.
 
 ## Changes in Detail
 
@@ -107,6 +140,19 @@ Documentation only. Each code reference was checked on `github/main`:
    `provider-pr->train-pr` returns no intent field.
 8. `tui-views.subscription/translate-event` returns nil for an event
    type it does not list.
+9. `step-create-pr`'s docstring and its reconciling lookup handle a
+   lookup that lags a creation, and rely on GitHub's one open PR per
+   head branch.
+10. `stream-watchdog`'s check task catches a `kill-fn` exception, logs
+    `:stream/kill-fn-failed`, and then emits the stall event.
+11. `fetch-github-prs` runs `gh pr list --repo <repo> --state <state>
+    --json ...` with no `--head` or `--limit`;
+    `pr-lookup/lookup-argv` runs `gh pr list --head <branch> --state
+    all --limit 20`.
+12. `step-update-pr-body` sends `with-provenance` of
+    `render-pr-body-fallback`'s body, and `with-provenance` prepends the
+    provenance frontmatter unless the body already opens with one.
+13. `markdownlint` passes on the design doc.
 
 ## Deployment Plan
 
