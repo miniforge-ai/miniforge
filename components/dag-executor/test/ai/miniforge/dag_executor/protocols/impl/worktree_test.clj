@@ -24,11 +24,13 @@
    [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree-git-mock :as git-mock]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as worktree-archive]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive-steps :as worktree-archive-steps]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree-executor]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as worktree-paths]
    [ai.miniforge.dag-executor.protocols.impl.worktree.provision :as worktree-provision]
@@ -250,29 +252,42 @@
             @holder))))))
 
 (deftest ^{:stratum 0} create-worktree-serializes-git-worktree-add-across-threads-test
-  (testing "two worktrees at once, one with a deadline and one without: their
-            `git worktree add` commands never overlap"
-    (let [inside (atom 0)
-          overlapped? (atom false)
-          adds (atom 0)
-          start (promise)]
-      (with-redefs [worktree/run-git (fn [& args]
+  (testing "two worktrees at once, one with a deadline and one without: the
+            second waits for the lock while the first is inside its
+            `git worktree add`, and its own add starts only after that one
+            ends"
+    (let [lock       @#'worktree-provision/worktree-lock
+          events     (atom [])
+          a-in-add   (promise)
+          release-a  (promise)
+          b-waiting  (promise)
+          ;; The lock the second worktree, which has no deadline, waits on
+          ;; with `lock`: it says so when that wait starts.
+          watched    (proxy [ReentrantLock] []
+                       (lock [] (deliver b-waiting true) (proxy-super lock)))
+          bound-ms   5000]
+      (with-redefs [worktree-provision/worktree-lock watched
+                    worktree/run-git (fn [& args]
                                        (when (= ["worktree" "add"] (take 2 (git-mock/subcommand args)))
-                                         (when (< 1 (swap! inside inc)) (reset! overlapped? true))
-                                         (swap! adds inc)
-                                         (Thread/sleep 20)
-                                         (swap! inside dec))
+                                         (let [task (some #{"task-a" "task-b"} args)]
+                                           (swap! events conj [task :start])
+                                           (when (= "task-a" task)
+                                             (deliver a-in-add true)
+                                             (deref release-a bound-ms nil))
+                                           (swap! events conj [task :end])))
                                        {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (let [runs (mapv (fn [[task deadline]]
-                           (future @start
-                                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" task "main" deadline)))
-                         [["task-a" (+ (System/currentTimeMillis) 60000)] ["task-b" nil]])]
-          (deliver start true)
-          (is (every? result/ok? (map deref runs)))
-          (is (= 2 @adds))
-          (is (false? @overlapped?)))))))
+        (let [create (fn [task deadline]
+                       (future (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" task "main" deadline)))
+              a (create "task-a" (+ (System/currentTimeMillis) 60000))]
+          (is (true? (deref a-in-add bound-ms false)))
+          (let [b (create "task-b" nil)]
+            (is (true? (deref b-waiting bound-ms false)) "the second waits for the lock")
+            (deliver release-a true)
+            (is (every? result/ok? [(deref a bound-ms nil) (deref b bound-ms nil)]))
+            (is (= [["task-a" :start] ["task-a" :end] ["task-b" :start] ["task-b" :end]] @events))))))
+    (is (not (.isLocked ^ReentrantLock @#'worktree-provision/worktree-lock)))))
 
 (deftest ^{:stratum 0} create-worktree-under-a-held-lock-is-reentrant-test
   (let [lock ^ReentrantLock @#'worktree-provision/worktree-lock]
@@ -297,9 +312,45 @@
                                                           (+ (System/currentTimeMillis) 60000))))
       (let [timeout-of (fn [sub] (some #(when (= sub (take 2 (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
                                        @calls))]
+        (is (<= 1 (timeout-of ["rev-parse" "main"]) 60000) "resolving the base ends by the deadline")
         (is (<= 1 (timeout-of ["worktree" "add"]) 60000) "the add ends by the deadline")
         (is (<= 1 (timeout-of ["submodule" "update"]) 60000)
             "the submodules get the time left, not the configured 120 s")))))
+
+(defn- ^{:stratum 0} expiring-at
+  "`create-worktree` for task-abc with a deadline that passes during the
+   git command WHEN matches, or once the lock is taken when it matches
+   [:lock]. EXITS maps a git subcommand's first two words to its exit, 0
+   for the rest. Returns [result git-and-shell-calls]."
+  [when? exits]
+  (let [calls    (atom [])
+        expired? (atom false)
+        lock-by! deadline/lock-by!
+        record   (fn [& args]
+                   (let [sub (vec (take 2 (git-mock/subcommand args)))]
+                     (swap! calls conj (if (= "rm" (first args)) ["rm"] sub))
+                     (when (when? sub) (reset! expired? true))
+                     {:exit (get exits sub 0) :out "" :err "git error"}))]
+    (with-redefs [deadline/past? (fn [deadline-ms] (and (some? deadline-ms) @expired?))
+                  deadline/lock-by! (fn [lock deadline-ms]
+                                      (let [taken (lock-by! lock deadline-ms)]
+                                        (when (when? [:lock]) (reset! expired? true))
+                                        taken))
+                  worktree/run-git record
+                  worktree/run-shell record
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                           (+ (System/currentTimeMillis) 60000))
+       @calls])))
+
+(def ^{:stratum 0} ^:private removal
+  "What `remove-attempt!` runs, in order."
+  [["rm"] ["worktree" "unlock"] ["worktree" "prune"] ["branch" "-D"]])
+
+(defn- ^{:stratum 0} deadline-error? [r]
+  (and (= :timeout (get-in r [:error :code]))
+       (= (messages/t :worktree/deadline-passed) (get-in r [:error :message]))))
 
 (deftest ^{:stratum 0} acquire-gives-the-worktree-the-runs-deadline-test
   (let [seen (atom nil)]
@@ -889,6 +940,46 @@
                 "warning was emitted before creation proceeded")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
+  (testing "once the lock is taken: no git runs"
+    (let [[r calls] (expiring-at #{[:lock]} {})]
+      (is (deadline-error? r))
+      (is (empty? calls))))
+  (testing "during the base's rev-parse: no add starts and nothing is removed"
+    (let [[r calls] (expiring-at #{["rev-parse" "main"]} {["rev-parse" "main"] 124})]
+      (is (deadline-error? r))
+      (is (= [["rev-parse" "main"]] calls))))
+  (testing "during the retry after a failed add: what the retry left is
+            removed, and no detached add starts"
+    (let [adds      (atom 0)
+          [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 2 (swap! adds inc))))
+                                 {["worktree" "add"] 128})]
+      (is (deadline-error? r))
+      (is (= (concat [["rev-parse" "main"] ["worktree" "add"]] removal [["worktree" "add"]] removal)
+             calls))))
+  (testing "during the detached add: what it left is removed"
+    (let [adds      (atom 0)
+          [r calls] (expiring-at (fn [sub] (and (= ["worktree" "add"] sub) (= 3 (swap! adds inc))))
+                                 {["worktree" "add"] 128})]
+      (is (deadline-error? r))
+      (is (= removal (take-last 4 calls)))
+      (is (= 3 (count (filter #{["worktree" "add"]} calls))))))
+  (testing "during an add that succeeds: no submodule starts, and the worktree
+            is removed"
+    (let [[r calls] (expiring-at #{["worktree" "add"]} {})]
+      (is (deadline-error? r))
+      (is (not-any? #{["submodule" "update"]} calls))
+      (is (= removal (take-last 4 calls)))))
+  (testing "during submodules that succeed: the worktree is removed"
+    (let [[r calls] (expiring-at #{["submodule" "status"]} {})]
+      (is (deadline-error? r))
+      (is (= removal (take-last 4 calls)))))
+  (testing "submodules the deadline cut short: the :timeout, with the
+            submodule failure as its cause"
+    (let [[r _] (expiring-at #{["submodule" "update"]} {["submodule" "update"] 124})]
+      (is (deadline-error? r))
+      (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
 
 (deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
   (let [cleanup (atom nil)]
