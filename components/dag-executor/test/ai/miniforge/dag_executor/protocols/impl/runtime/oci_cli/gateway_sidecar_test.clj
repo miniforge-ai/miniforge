@@ -28,7 +28,9 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -330,7 +332,8 @@
       (doseq [other ["another-attempt" (subs attempt 0 8)]]
         (reset! (:calls rt) [])
         (let [r (with-runtime rt #(sidecar/release! podman (assoc record :attempt other)))]
-          (is (= [] (get-in r [:data :evidence/model-gateway])) other)
+          (is (= {:reason :no-sidecar} (get-in r [:data :evidence/model-gateway-unavailable])) other)
+          (is (not (contains? (:data r) :evidence/model-gateway)) other)
           (is (not-any? #(= "logs" (first %)) @(:calls rt)) other))
         (is (= 1 (count @(:sidecars rt))) other)
         (is (= 1 (count @(:networks rt))) other)
@@ -345,3 +348,25 @@
         (is (not (result/ok? r)))
         (is (empty? @(:sidecars rt)))
         (is (not (.exists (io/file (:program-dir record)))))))))
+
+(deftest ^{:stratum 2} test-unreadable-evidence-is-marked-missing-and-release-still-removes-everything
+  ;; The runner fails past its capture limit with the output-limit exit
+  ;; code and drops the output (oci-cli-test's
+  ;; runtime-runners-stop-a-child-past-the-capture-limit-test).
+  (doseq [[exit why] [[1 {:reason :runtime-failed :exit 1}]
+                      [runtime-process/timeout-exit-code {:reason :timed-out :ms process/default-release-timeout-ms}]
+                      [runtime-process/output-limit-exit-code
+                       {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}]]]
+    (let [rt     (fake-runtime {})
+          record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+          rt2    (assoc rt :timed (let [f (:timed rt)]
+                                    (fn [ms d & args]
+                                      (if (= "logs" (first args))
+                                        {:exit exit :out "" :err (str "FAKE logs error " token)}
+                                        (apply f ms d args)))))
+          r      (with-runtime rt2 #(sidecar/release! podman record))]
+      (is (= {:released? true :evidence/model-gateway-unavailable why} (:data r)) (pr-str why))
+      (is (not (str/includes? (pr-str r) token)) "the runtime's stderr is not copied")
+      (is (empty? @(:sidecars rt)) (pr-str why))
+      (is (empty? @(:networks rt)) (pr-str why))
+      (is (not (.exists (io/file (:program-dir record)))) (pr-str why)))))

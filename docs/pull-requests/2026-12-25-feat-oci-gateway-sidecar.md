@@ -48,7 +48,12 @@ same name from another acquisition stays.
       its stdout and removes it, both by its id, then removes each network through `network/remove-network!`. It
       deletes the program directory only when the directory's name records the same ownership id. Another
       acquisition's sidecar, networks and directory stay, and its evidence is not read. Every step runs even when
-      one before it fails. A network still in use fails with
+      one before it fails. When there is no owned sidecar, or `logs` fails, the result carries
+      `:evidence/model-gateway-unavailable` with the reason (`:no-sidecar`, `:timed-out`, `:capture-limit` with
+      the limit's bytes, or `:runtime-failed` with the exit code) and no `:evidence/model-gateway`, so missing
+      evidence never reads as a run that made no model calls. The runner fails past its 64 MiB capture limit
+      and drops the output, so evidence is whole or marked missing, never cut short. The reason holds none of
+      the runtime's stderr, which can carry the sidecar's own. A network still in use fails with
       `:egress/network-in-use`.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
       argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
@@ -81,13 +86,18 @@ same name from another acquisition stays.
    6. A record with another ownership id, or with one that starts this one's, removes nothing, keeps the
       directory and reads no logs. A network that cannot be removed fails release, and the sidecar and the
       directory still go.
-   7. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
+   7. A `logs` that fails during release with exit 1, the timeout's exit code or the capture limit's gives the
+      matching reason under `:evidence/model-gateway-unavailable`, still removes the sidecar, the network and
+      the directory, and copies none of the runtime's stderr. A record with no owned sidecar gives
+      `:no-sidecar`. Readable logs give the lines as before.
+   8. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
       line, and passes no read a bound above 20 ms.
-2. `network-test`: the options follow the keys, in order. 19 tests, 166 assertions with `gateway-sidecar-test`,
+2. `network-test`: the options follow the keys, in order. 20 tests, 183 assertions with `gateway-sidecar-test`,
    on the JVM. These mutants each failed the tests: no rollback on a throw, the rollback run with the flag set,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
    without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
-   with the caller's bindings, an unbounded log read, a late ready line accepted, and no release record.
+   with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
+   evidence list for unreadable logs or for no sidecar, and the runtime's stderr copied into the reason.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,

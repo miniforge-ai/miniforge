@@ -35,8 +35,10 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-release-timeout-ms run-runtime-process-timed run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -99,6 +101,27 @@
                                   "--filter" (str "name=^" sidecar "$"))]
     (when (zero? (:exit listed))
       {:ids (vec (remove str/blank? (str/split-lines (str (:out listed)))))})))
+
+(defn ^{:stratum 0} read-evidence
+  "`{:evidence/model-gateway lines}` from the stdout of the owned sidecar
+   `id`, else `{:evidence/model-gateway-unavailable why}`: with no owned
+   sidecar, or when `logs` fails. The runner drops output past its capture
+   limit and fails, so evidence is whole or marked missing, never cut
+   short, and missing evidence never reads as a run that made no model
+   calls. `why` holds none of the runtime's stderr, which can carry the
+   sidecar's own."
+  [descriptor id]
+  (if-not id
+    {:evidence/model-gateway-unavailable {:reason :no-sidecar}}
+    (let [{:keys [exit out]} (run-runtime-timed default-release-timeout-ms descriptor "logs" id)]
+      (if (zero? exit)
+        {:evidence/model-gateway (gateway/evidence out)}
+        {:evidence/model-gateway-unavailable
+         (condp = exit
+           runtime-process/timeout-exit-code      {:reason :timed-out :ms default-release-timeout-ms}
+           runtime-process/interrupted-exit-code  {:reason :interrupted}
+           runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
+           {:reason :runtime-failed :exit exit})}))))
 
 (defn ^{:stratum 0} gated-argv
   "Ok `{:argv argv}`: the sidecar's `run` argv once `gateway-gate` passes
@@ -199,25 +222,23 @@
    id, then removes each network that carries the label, then the program
    directory when its name records the same attempt. Another acquisition's
    resources stay, and its evidence is not read. Every step runs even when
-   one before it fails. Ok `{:released? true :evidence/model-gateway
-   lines}`, else the first failure, a network still in use
-   (`:egress/network-in-use`) included."
+   one before it fails, a failed read of the evidence included. Ok
+   `{:released? true}` with `read-evidence`'s entry, else the first
+   failure, a network still in use (`:egress/network-in-use`) included."
   [descriptor {:keys [attempt sidecar networks program-dir]}]
-  (let [owned   (owned-sidecars descriptor sidecar attempt)
-        lines   (if-let [id (first (:ids owned))]
-                  (gateway/evidence (sidecar-out descriptor id default-release-timeout-ms))
-                  [])
-        removed (and owned
-                     (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
-                             (:ids owned)))
-        nets    (mapv #(network/remove-network! descriptor % attempt) (reverse networks))]
+  (let [owned    (owned-sidecars descriptor sidecar attempt)
+        evidence (read-evidence descriptor (first (:ids owned)))
+        removed  (and owned
+                      (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
+                              (:ids owned)))
+        nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))]
     (when (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
       (session-files/delete-tree! program-dir))
     (cond
       (some (complement result/ok?) nets) (first (remove result/ok? nets))
       (not removed)
       (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-      :else (result/ok {:released? true :evidence/model-gateway lines}))))
+      :else (result/ok (assoc evidence :released? true)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
