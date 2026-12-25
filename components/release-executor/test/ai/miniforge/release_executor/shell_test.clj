@@ -78,13 +78,15 @@
           (is (str/includes? (:err r) (str program " -x was not started")))
           (is (= [:unavailable :anomalies.release-executor/interrupted]
                  (mapv (:anomaly r) [:anomaly/type :anomaly/subtype]))))
-        (finally (fs/delete-tree dir)))))
+        (finally
+          (Thread/interrupted)
+          (fs/delete-tree dir)))))
   (testing "a git command is named by its subcommand, past git's global options"
     (.interrupt (Thread/currentThread))
-    (let [r (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
-                                "-c" "core.commitGraph=false" "-C" "/nonexistent"
-                                "cat-file" "--batch" "--buffer"] {})]
-      (Thread/interrupted)
+    (let [r (try (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
+                                     "-c" "core.commitGraph=false" "-C" "/nonexistent"
+                                     "cat-file" "--batch" "--buffer"] {})
+                 (finally (Thread/interrupted)))]
       (is (str/starts-with? (:err r) "git cat-file --batch was not started")))))
 
 (deftest ^{:stratum 0} an-interrupt-ends-the-wait-for-the-readers-test
