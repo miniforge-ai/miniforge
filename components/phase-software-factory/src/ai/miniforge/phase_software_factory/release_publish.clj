@@ -20,34 +20,27 @@
    prepared and open its PR, from leave-release, after the gates ran.
 
    Split out of `release` (rule 210)."
-  (:require [ai.miniforge.logging.interface :as log]
+  (:require [ai.miniforge.config.interface :as config]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.release-executor.interface :as release-executor]
             [ai.miniforge.response.interface :as response]
-            [ai.miniforge.workspace.interface :as workspace]
-            [clojure.java.shell :as shell]
-            [clojure.string :as str]))
+            [ai.miniforge.workspace.interface :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} resolve-github-token
-  "Resolve GitHub token for capsule PR operations.
-   Mirrors the resolution order from docker.clj's resolve-git-token:
-   1. Execution context (passed by task runner)
-   2. MINIFORGE_GIT_TOKEN env var (universal override)
-   3. GH_TOKEN env var (GitHub-specific)
-   4. `gh auth token` CLI fallback (host-side only, pre-capsule)"
+  "Resolve GitHub token for capsule PR operations: the execution
+   context's (passed by the task runner), else `config/resolve-token`'s,
+   the chain the capsule's git credentials use: MINIFORGE_GIT_TOKEN, the
+   profile's GitHub token, GH_TOKEN, then `gh auth token` on the host,
+   which gives up after 10 s."
   [ctx]
   (or (get-in ctx [:execution/opts :github-token])
       (get-in ctx [:execution/github-token])
-      (System/getenv "MINIFORGE_GIT_TOKEN")
-      (System/getenv "GH_TOKEN")
-      (try (let [r (shell/sh "gh" "auth" "token")]
-             (when (zero? (:exit r))
-               (str/trim (:out r))))
-           (catch Exception _ nil))))
+      (config/resolve-token :github)))
 
 (defn- ^{:stratum 0} pr-missing
   "The failure of a publish asked to open a PR that reported none,

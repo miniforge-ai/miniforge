@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.release-publish-test
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.phase-software-factory.release-publish :as release-publish]
    [ai.miniforge.release-executor.interface :as release-executor]
    [clojure.test :refer [deftest is testing]]))
@@ -40,6 +41,21 @@
       (is (= "first-run" (origin {:execution/id "attempt-2" :execution/origin-id "first-run"}))))
     (testing "a context with no lineage recorded: its own id"
       (is (= "run" (origin {:execution/id "run"}))))))
+
+(deftest ^{:stratum 0} the-github-token-comes-from-the-run-else-the-config-chain-test
+  (let [asked (atom [])
+        token (fn [ctx]
+                (:github-token (release-publish/build-publish-context
+                                (assoc ctx :execution/id "run") {:worktree-path "/wt"} nil)))]
+    (with-redefs [config/resolve-token (fn [host-kind & _] (swap! asked conj host-kind) "chain-token")]
+      (testing "the execution opts' token, then the context's, ask nothing else"
+        (is (= "opts-token" (token {:execution/opts {:github-token "opts-token"}})))
+        (is (= "ctx-token" (token {:execution/github-token "ctx-token"})))
+        (is (empty? @asked)))
+      (testing "without either, config's GitHub chain, whose `gh auth token`
+                gives up after 10 s"
+        (is (= "chain-token" (token {})))
+        (is (= [:github] @asked))))))
 
 (deftest ^{:stratum 0} create-pr-option-test
   (let [create-pr? (fn [opts config]
