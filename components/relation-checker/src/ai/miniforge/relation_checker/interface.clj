@@ -40,7 +40,35 @@
          (every? #(and (set? %) (<= (count %) fan-out)) (vals assignments))
          (<= (reduce + (count controllers) (map (comp inc count) (vals assignments))) work))))
 
+(defn ^{:stratum 0} visible
+  "Filter a bounded batch of stored objects before exposing rows, events or totals.
+   Use a fresh protected snapshot for each page and watch delivery. A failed
+   activation or unavailable authority exposes no objects."
+  [checker snapshot principal objects]
+  (if (and (fn? checker) (vector? objects))
+    (filterv #(= :allow (checker snapshot principal :sandbox/read %)) objects)
+    []))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} page
+  "Page a stable ordered batch of distinct records after checking current access.
+   Keep :next in protected server state bound to this collection. Never accept
+   caller-supplied continuation data. A stale continuation returns nil."
+  [checker snapshot principal objects limit continuation]
+  (when (pos-int? limit)
+    (let [scope [(:tenant snapshot) (:revision snapshot) (:mapping-revision snapshot)
+                 (:principal/kind principal) (:principal/id principal)]
+          rows (visible checker snapshot principal objects)
+          position (juxt :kind :id)
+          offset (if (nil? continuation) 0
+                     (when (= scope (:scope continuation))
+                       (inc (.indexOf (mapv position rows) (:after continuation)))))]
+      (when (or (nil? continuation) (and (pos-int? offset) (< offset (count rows))))
+        (let [items (vec (take limit (drop offset rows)))]
+          (cond-> {:objects items :total (count rows)}
+            (< (+ offset (count items)) (count rows))
+            (assoc :next {:scope scope :after (position (peek items))})))))))
 
 (defn- ^{:stratum 1} evaluator [policy resolved]
   (fn [snapshot principal action object]

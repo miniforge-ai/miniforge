@@ -61,3 +61,7 @@
     (testing (name problem)
       (is (anomaly/anomaly? (checker/activate invalid)))))
   (is (fn? (checker/activate policy))))
+
+(deftest ^{:stratum 2} includes-cannot-remove-creator-restriction
+  (let [wider (assoc-in policy [:sets reader :allow] #{:sandbox/exec})]
+    (is (anomaly/anomaly? (checker/activate wider)))))

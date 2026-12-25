@@ -58,4 +58,6 @@
   (when (and (<= (+ (count sets) (count bindings)) (:work limits))
              (every? (partial compatible? sets (:fan-out limits)) (vals sets))
              (every? (partial valid-binding? sets) (vals bindings)))
-    (expand sets limits)))
+    (when-let [resolved (expand sets limits)]
+      (when (every? (fn [{:keys [allow own]}] (empty? (set/intersection allow own))) (vals resolved))
+        resolved))))
