@@ -1,0 +1,69 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.logging.console-output-test
+  "The default console outputs, `:edn` and `:human`, print on stderr, from
+   any thread, so a command's stdout carries only its result (N5 §8.1)."
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.logging.interface :as log]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} raw-thread-output
+  "Log one warn line through a logger with `output` from a raw `Thread`,
+   which conveys no bindings, with the root bindings of `*out*` and `*err*`
+   pointed at writers of their own. The roots are global, so they are set
+   only for the thread's start and join, which waits at most 5 s, and are
+   restored in `finally`. Returns {:out :err :finished?}."
+  [output]
+  (let [logger   (log/create-logger {:output output})
+        thread   (Thread. ^Runnable (fn [] (log/warn logger :test :test/raw-thread {:message "from a raw thread"})))
+        out      (java.io.StringWriter.)
+        err      (java.io.StringWriter.)
+        root-out (.getRawRoot #'*out*)
+        root-err (.getRawRoot #'*err*)]
+    (try
+      (alter-var-root #'*out* (constantly out))
+      (alter-var-root #'*err* (constantly err))
+      (.start thread)
+      (.join thread 5000)
+      (finally
+        (alter-var-root #'*out* (constantly root-out))
+        (alter-var-root #'*err* (constantly root-err))))
+    {:out (str out) :err (str err) :finished? (not (.isAlive thread))}))
+
+(deftest ^{:stratum 0} a-bound-log-line-goes-to-stderr-test
+  (doseq [output [:edn :human]]
+    (testing (str output " output on a thread that binds *out*")
+      (let [err (java.io.StringWriter.)
+            out (with-out-str
+                  (binding [*err* err]
+                    (log/warn (log/create-logger {:output output}) :test :test/bound {:message "bound"})))]
+        (is (str/includes? (str err) "test/bound"))
+        (is (= "" out))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-raw-thread-s-log-line-goes-to-stderr-test
+  (doseq [output [:edn :human]]
+    (testing (str output " output from a raw Thread with no *out* binding")
+      (let [{:keys [out err finished?]} (raw-thread-output output)]
+        (is finished? "the thread logged and ended within 5 s")
+        (is (str/includes? err "raw-thread") "the line is on stderr")
+        (is (= "" out) "nothing is on stdout")))))

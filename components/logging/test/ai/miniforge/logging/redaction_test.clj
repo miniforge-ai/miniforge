@@ -54,6 +54,13 @@
    :note "the token budget was exceeded; refresh the token"
    :tokens 8000})
 
+(defn- ^{:stratum 0} err-str
+  "What `f` prints on `*err*`, where the default console outputs print."
+  [f]
+  (let [w (java.io.StringWriter.)]
+    (binding [*err* w] (f))
+    (str w)))
+
 (defn- ^{:stratum 0} temp-log-file
   "A fresh path for a log file that does not exist yet."
   []
@@ -93,10 +100,10 @@
         (is (str/includes? text (redaction/marker)))
         (is (str/includes? text ":github-token"))))))
 
-(deftest ^{:stratum 2} stdout-writes-no-secret-test
+(deftest ^{:stratum 2} console-writes-no-secret-test
   (testing "the default EDN output prints no token"
-    (let [text (with-out-str
-                 (log/info (log/create-logger {:output :edn}) :release :release/pushed
+    (let [text (err-str
+                #(log/info (log/create-logger {:output :edn}) :release :release/pushed
                            (select-keys fixture [:message :data])))]
       (is (= [] (leaked text)))
       (is (str/includes? text (redaction/marker)))))
@@ -129,8 +136,8 @@
                           cause)
           [logger entries] (log/collecting-logger)
           returned (log/error logger :release :release/push-failed {:data {:error thrown}})
-          text   (with-out-str
-                   (log/error (log/create-logger {:output :edn}) :release :release/push-failed
+          text   (err-str
+                  #(log/error (log/create-logger {:output :edn}) :release :release/push-failed
                               {:data {:error thrown}}))
           error  (get-in returned [:data :error])]
       (is (= [] (leaked (pr-str @entries))))
