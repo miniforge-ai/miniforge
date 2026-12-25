@@ -41,8 +41,18 @@
       (is (true? (:stopped? result)))
       (is (= :time-budget-exhausted (:stop-reason result))))))
 
-;; ---------------------------------------------------------------------------
-;; Loop lifecycle event emission tests
+(deftest ^{:stratum 0} filter-by-pr-numbers-test
+  (testing "nil set returns prs unchanged"
+    (let [prs [{:pr/number 1} {:pr/number 2}]]
+      (is (= prs (#'sut/filter-by-pr-numbers nil prs)))))
+  (testing "populated set filters to matching prs only"
+    (let [prs [{:pr/number 1} {:pr/number 2} {:pr/number 3}]]
+      (is (= [{:pr/number 1} {:pr/number 3}]
+             (#'sut/filter-by-pr-numbers #{1 3} prs)))))
+  (testing "empty set returns empty"
+    (let [prs [{:pr/number 1} {:pr/number 2}]]
+      (is (empty? (#'sut/filter-by-pr-numbers #{} prs))))))
+
 ;; ---------------------------------------------------------------------------
 ;; A minimal fake PR info that satisfies run-cycle's expectations.
 (def ^{:stratum 0} ^:private fake-pr
@@ -86,6 +96,19 @@
                   :comments-addressed 0
                   :fixes-pushed       []
                   :questions-answered []}})))
+
+;; ---------------------------------------------------------------------------
+;; :pr-numbers scoping — new tests
+;; ---------------------------------------------------------------------------
+(defn- ^{:stratum 0} make-pr
+  "Build a minimal PR map for the given number."
+  [n]
+  {:pr/number    n
+   :pr/url       (str "https://github.com/example/repo/pull/" n)
+   :pr/title     (str "PR " n)
+   :pr/branch    (str "feat/pr-" n)
+   :pr/sha       (str "sha" n)
+   :pr/updated-at "2026-01-01T00:00:00Z"})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -153,6 +176,53 @@
         (testing "it is still recorded as classified :untrusted"
           (is (= :untrusted (get categories 1)))
           (is (= 1 (get-in result [:classified-stats :untrusted]))))))))
+
+(deftest ^{:stratum 1} step-monitor-loop-scoped-prs-test
+  (testing "with :pr-numbers set, run-cycle is called only for matching PRs"
+    (let [pr-10   (make-pr 10)
+          pr-20   (make-pr 20)
+          pr-30   (make-pr 30)
+          cycled  (atom [])
+          monitor (make-test-monitor {:pr-numbers #{10 30}})]
+      (swap! monitor assoc :running? true)
+      (with-redefs [poller/poll-open-prs
+                    (fn [_ _] (ok {:prs [pr-10 pr-20 pr-30]}))
+                    sut/run-cycle
+                    (fn [_ pr]
+                      (swap! cycled conj (:pr/number pr))
+                      {:processed 0 :results [] :new-comments 0})]
+        (#'sut/step-monitor-loop! monitor "bot"))
+      (is (= #{10 30} (set @cycled))
+          "run-cycle is called for PRs 10 and 30")
+      (is (not (contains? (set @cycled) 20))
+          "run-cycle is never called for PR 20"))))
+
+(deftest ^{:stratum 1} step-monitor-loop-scoped-stops-when-none-open-test
+  (testing "when :pr-numbers is set but no polled PR matches, stop-reason is :no-open-prs"
+    (let [monitor (make-test-monitor {:pr-numbers #{99}})]
+      (swap! monitor assoc :running? true)
+      (with-redefs [poller/poll-open-prs
+                    (fn [_ _] (ok {:prs [(make-pr 20) (make-pr 30)]}))]
+        (#'sut/step-monitor-loop! monitor "bot"))
+      (is (= :no-open-prs (:stop-reason @monitor))
+          "stop reason is :no-open-prs when no scoped PR is in the polled list")
+      (is (false? (:running? @monitor))
+          "loop is marked not running after the no-open-prs stop"))))
+
+(deftest ^{:stratum 1} step-monitor-loop-unscoped-unchanged-test
+  (testing "without :pr-numbers in config, all polled PRs get a cycle"
+    (let [cycled  (atom [])
+          monitor (make-test-monitor {})]  ; no :pr-numbers key
+      (swap! monitor assoc :running? true)
+      (with-redefs [poller/poll-open-prs
+                    (fn [_ _] (ok {:prs [fake-pr]}))
+                    sut/run-cycle
+                    (fn [_ pr]
+                      (swap! cycled conj (:pr/number pr))
+                      {:processed 0 :results [] :new-comments 0})]
+        (#'sut/step-monitor-loop! monitor "bot"))
+      (is (= [(:pr/number fake-pr)] @cycled)
+          "run-cycle is called for fake-pr when no :pr-numbers scoping is configured"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

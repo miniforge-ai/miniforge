@@ -185,6 +185,15 @@
   [monitor]
   (:evidence @monitor))
 
+(defn- ^{:stratum 0} filter-by-pr-numbers
+  "Filter `prs` to only those whose :pr/number is in `pr-numbers`.
+   When `pr-numbers` is nil, returns `prs` unchanged (monitor all open PRs
+   by author). When `pr-numbers` is an empty set, returns an empty vector."
+  [pr-numbers prs]
+  (if (nil? pr-numbers)
+    prs
+    (filterv #(contains? pr-numbers (:pr/number %)) prs)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Single cycle helpers
@@ -275,7 +284,11 @@
 
 (defn- ^{:stratum 5} step-monitor-loop!
   "Poll open PRs once and run a cycle for each. Returns true when the
-   loop should poll again."
+   loop should poll again.
+
+   When (:config @monitor) contains :pr-numbers (a set of PR numbers),
+   only those PRs get a cycle; otherwise all open PRs by author are
+   processed."
   [monitor author]
   (let [{:keys [poll-interval-ms logger worktree-path]} (:config @monitor)]
     (when (:running? @monitor)
@@ -284,21 +297,21 @@
           (dag/err? pr-result)
           (retry-after-poll-error! logger poll-interval-ms pr-result)
 
-          (empty? (:prs (:data pr-result)))
-          (stop-when-no-open-prs! monitor logger)
-
           :else
-          ;; Count PRs actually processed, short-circuiting if the loop is
-          ;; stopped mid-iteration, so :prs-polled reflects work done rather
-          ;; than the open-PR count returned by the poller.
-          (let [prs       (:prs (:data pr-result))
-                processed (reduce (fn [n pr]
-                                    (if (:running? @monitor)
-                                      (do (run-pr-cycle! monitor logger pr) (inc n))
-                                      (reduced n)))
-                                  0 prs)]
-            (finalize-loop-iteration! monitor processed)
-            (continue-loop! monitor poll-interval-ms)))))))
+          (let [pr-numbers (:pr-numbers (:config @monitor))
+                prs        (filter-by-pr-numbers pr-numbers (:prs (:data pr-result)))]
+            (if (empty? prs)
+              (stop-when-no-open-prs! monitor logger)
+              ;; Count PRs actually processed, short-circuiting if the loop is
+              ;; stopped mid-iteration, so :prs-polled reflects work done rather
+              ;; than the open-PR count returned by the poller.
+              (let [processed (reduce (fn [n pr]
+                                        (if (:running? @monitor)
+                                          (do (run-pr-cycle! monitor logger pr) (inc n))
+                                          (reduced n)))
+                                      0 prs)]
+                (finalize-loop-iteration! monitor processed)
+                (continue-loop! monitor poll-interval-ms)))))))))
 
 ;------------------------------------------------------------------------------ Layer 6
 
@@ -319,7 +332,11 @@
 
    Emits loop-started on entry and loop-stopped on exit (covering all exit
    paths — no-open-prs, manual stop, or normal completion). The stop reason
-   is written to the monitor atom by whichever path triggers the exit."
+   is written to the monitor atom by whichever path triggers the exit.
+
+   When (:config @monitor) contains :pr-numbers (a set of PR numbers), only
+   those PRs are watched each cycle; when absent, all open PRs by author
+   are processed."
   [monitor author]
   (let [{:keys [logger]} (:config @monitor)]
     ;; Clear any :stop-reason from a prior run on this atom so loop-stopped
