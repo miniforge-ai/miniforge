@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.pr-reviews-test
-  "Reading a PR's reviews from gh, and which comments a fix answers."
+  "Reading a PR's reviews and comments from gh, and which comments a fix
+   answers."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.pr-reviews :as sut]
@@ -31,6 +32,11 @@
   {:id "PRR_1" :author {:login "ann"} :authorAssociation "MEMBER" :state "CHANGES_REQUESTED"
    :body "Not yet." :submittedAt "2026-12-13T00:00:01Z" :includesCreatedEdit false
    :reactionGroups [] :commit {:oid "abc"}})
+
+(def ^{:stratum 0} gh-comment
+  "One comment as `gh api repos/{owner}/{repo}/pulls/42/comments` prints it."
+  {:id 7 :user {:login "ann"} :author_association "MEMBER" :body "Please fix this bug"
+   :created_at "2026-12-13T00:00:00Z" :path "src/a.clj" :line nil :original_line 7})
 
 (defn ^{:stratum 0} comment-by
   "A comment in the shape `pr-poller/fetch-pr-comments` gives."
@@ -58,6 +64,17 @@
                                   :body "Not yet." :submitted-at "2026-12-13T00:00:01Z"}
                                  {:id "PRR_2" :author "bob" :author-association "MEMBER"
                                   :body " " :submitted-at "2026-12-13T00:00:02Z"}])))))
+
+(defn ^{:stratum 0} comments-with
+  "[result gh-args...] of fetch-comments for PR 42, gh answering [exit out]
+   from `answers`, which is keyed by \"pulls\" and \"issues\"."
+  [answers]
+  (let [calls (atom [])]
+    (with-redefs [process/shell (fn [_opts & args]
+                                  (let [[exit out] (get answers (second (re-find #"/(pulls|issues)/" (last args))))]
+                                    (swap! calls conj (vec args))
+                                    {:exit exit :out out :err "gh failed"}))]
+      (into [(sut/fetch-comments "/tmp" 42)] @calls))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -90,6 +107,23 @@
             author)))
     (testing "given a login the caller trusts → its request counts whatever its association"
       (is (= ["Please fix it"] (answered [(comment-by "dana" "NONE" "Please fix it")] []))))))
+
+(deftest ^{:stratum 1} fetch-comments-test
+  (let [listed [0 (json/generate-string [gh-comment])]
+        read-as (fn [comment-type]
+                  {:comment/id 7 :comment/type comment-type :comment/body "Please fix this bug"
+                   :comment/author "ann" :comment/author-association "MEMBER"
+                   :comment/created-at "2026-12-13T00:00:00Z" :comment/path "src/a.clj" :comment/line 7})]
+    (testing "given both lists → inline, then conversation comments, each typed by its list"
+      (let [[result & calls] (comments-with {"pulls" listed "issues" listed})]
+        (is (= [["gh" "api" "repos/{owner}/{repo}/pulls/42/comments?per_page=100"]
+                ["gh" "api" "repos/{owner}/{repo}/issues/42/comments?per_page=100"]]
+               calls))
+        (is (= [(read-as :review-comment) (read-as :issue-comment)] (:comments (:data result))))))
+    (testing "given either list failing, not JSON, or not a list of comments → an error result"
+      (doseq [broken [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "[{\"id\": \"x\"}]"]]
+              answers [{"pulls" broken "issues" listed} {"pulls" listed "issues" broken}]]
+        (is (dag/err? (first (comments-with answers))) (pr-str answers))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
