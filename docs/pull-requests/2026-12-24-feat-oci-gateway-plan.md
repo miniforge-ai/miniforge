@@ -1,0 +1,78 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(dag-executor): the model gateway's launch plan
+
+## Overview
+
+Adds the OCI executor's model gateway plan as data (N11-delta-2 §5.8.1, §5.8.3, §5.8.4): which credential a
+governed launch's gateway serves and its upstream, or the refusal before anything is created; the run's token;
+the capsule's env; and the sidecar's configuration, `run` argv and secret delivery. The launch plan gives a
+gateway capsule the token and the gateway's URL in place of any credential. Stacked on #3316. The sidecar
+lifecycle that runs this plan comes in the next PR.
+
+## Motivation
+
+A governed capsule's agent CLI must not hold the provider key (operator decision, 2026-12-24). The gateway
+sidecar holds it, and the capsule holds a run-scoped token. This PR is the executor's side of that exchange
+before any container exists, so every refusal happens with nothing to clean up.
+
+## Changes in Detail
+
+1. `oci_cli/gateway.clj`, new:
+   1. `resolve-gateway`: the served credential from the launch env under a trusted plan, else miniforge's env.
+      It refuses, naming the backend and variable and never the value: no `:gateway` declaration, only another
+      of the backend's credentials set, no value, a value outside §5.4's character set, a value under 16 bytes
+      (`:egress/credential-too-short`), and an upstream override that is not `https`. The value is held only as
+      a function of no arguments, so a printed result shows none of it.
+   2. `new-token`: 32 bytes from `SecureRandom` as unpadded base64url, 43 characters.
+   3. `capsule-env`: the backend's base-URL variable naming the sidecar, and its token variable.
+   4. `sidecar-run-args`: `run -d --pull=never` by image id, the attempt label, the gateway network only, the
+      capsule's hardening flags, `--read-only-tmpfs=false` so the runtime adds no writable `/tmp`, `/var/tmp` or
+      `/dev/shm`, one tmpfs for the secret (mode 0700, owned by the container user, `noexec`, `nosuid`, `nodev`,
+      1 MiB), the program directory read-only, no env, and `--http-proxy=false`.
+   5. `deliver-args` and `secret-bytes`: the secret goes on stdin to `exec -i`, written owner-only and renamed
+      into place, so the argv holds only paths.
+   6. `gateway-config`: the non-secret configuration the gateway reads (declaration, upstream, port, body and
+      event bounds, secret path and wait).
+   7. `ready?` and `evidence`: the gateway's ready line and request lines in its stdout.
+2. `oci_cli/launch.clj`: a launch carrying `:model-gateway/credential-names` keeps no credential name at any
+   trust level, blanks one the image's ENV sets, and sets `:model-gateway/capsule-env` last. `NO_PROXY` and
+   `no_proxy` keep the value the capsule would otherwise have and gain `:model-gateway/no-proxy`, the gateway's
+   names, so a proxy variable in the capsule does not divert its gateway traffic (§5.8.3 item 5).
+3. `oci_cli/env.clj`: `merge-no-proxy`.
+4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
+   measured on Podman 5.8.3.
+5. `runtime/messages/en-US.edn`: the refusal messages.
+
+## Testing Plan
+
+1. `gateway-test`: token form and uniqueness; the sidecar argv's hardening, single tmpfs and single bind, no
+   env and no secret; the delivery argv; readiness and evidence from stdout; every refusal, naming the variable
+   and not printing the value; the launch env counting only under a trusted plan; an `https` override replacing
+   the upstream; the capsule env; the launch plan at each trust level holding the token, the URL and a blanked
+   image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order.
+2. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
+   `/tmp`, `/var/tmp` and `/dev/shm` are writable; with `--read-only-tmpfs=false` none is; the secret tmpfs
+   with these options is mode 0700, owned by uid 1000, refuses execution, and holds no more than 1 MiB.
+
+## Deployment Plan
+
+No runtime change: nothing passes `:model-gateway/*` keys to a launch yet.
+
+## Related Issues/PRs
+
+1. #3315 — N11-delta-2 §5.8 spec.
+2. #3316 — isolated networks; this PR is stacked on it.
+3. #3311 — `backends.edn` `:gateway` declarations, which `resolve-gateway` reads in the next PR.
+4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+
+## Checklist
+
+- [x] Apache header on every Clojure source
+- [x] No more than three layers per namespace
+- [x] Messages through the catalog
+- [ ] Every Copilot finding fixed or answered
