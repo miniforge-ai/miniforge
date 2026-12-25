@@ -138,21 +138,11 @@
 (deftest ^{:stratum 2} test-backend-follows-the-cli-order
   (testing "given a --backend flag → the flag's backend, over the spec, env var and user config"
     (is (= claude-backend
-           (sut/select-backend {:flag-backend (name claude-backend)
+           (sut/select-backend {:flag-backend claude-backend
                                 :spec codex-spec
                                 :env-backend (name codex-backend)
                                 :user-config user-config
                                 :backend-config backend-config}))))
-  (testing "given a --backend flag written as a keyword → that keyword"
-    (is (= codex-backend
-           (sut/select-backend {:flag-backend codex-backend
-                                :backend-config backend-config}))))
-  (testing "given a --backend flag with no value → true as parsed, not the spec's backend, and no registry lists it"
-    (let [backend (sut/select-backend {:flag-backend true
-                                       :spec codex-spec
-                                       :backend-config backend-config})]
-      (is (true? backend))
-      (is (not (sut/known-backend? registry backend)))))
   (testing "given a spec that names a backend → the spec's backend, over the env var and user config"
     (is (= codex-backend
            (sut/select-backend {:spec codex-spec
@@ -184,4 +174,4 @@
         (is (= codex-backend (sut/run-backend backend-config spec-file nil))))
       (testing "given a --backend flag as well → the flag's backend, over the spec file's"
         (is (= claude-backend
-               (sut/run-backend backend-config spec-file (name claude-backend))))))))
+               (sut/run-backend backend-config spec-file claude-backend)))))))

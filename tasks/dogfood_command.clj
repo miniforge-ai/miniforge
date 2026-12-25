@@ -42,12 +42,24 @@
   [s]
   (str "'" (str/replace s "'" "'\\''") "'"))
 
-(def ^{:stratum 0} ^:private backend-flag-spec
-  "The `--backend` entry of `miniforge run`'s option spec, without its
-   `:coerce :keyword`. Coercing makes a flag with no value throw; read
-   this way it is `true`, which names no backend, so the check fails as
-   the run would."
-  {:backend {:alias :b}})
+(def ^{:stratum 0} ^:private run-parse-opts
+  "How `miniforge run` reads its command line: the `:spec` and
+   `:args->opts` of the `run` entry in `ai.miniforge.cli.main/dispatch-table`.
+   Every option is declared, so a boolean flag takes a following `true` or
+   `false` as its value and the flags after it are still read. A copy,
+   since the task does not load the CLI; `dogfood-run-spec-test` fails when
+   the two differ."
+  {:args->opts [:spec]
+   :spec {:interactive     {:coerce :boolean :alias :i}
+          :worktree        {:alias :w}
+          :resume          {:alias :r}
+          :backend         {:coerce :keyword :alias :b}
+          :execution-mode  {:coerce :keyword :alias :m}
+          :no-pr           {:coerce :boolean}
+          :quiet           {:coerce :boolean :alias :q}
+          :run-id          {}
+          :correlation-id  {}
+          :from-phase      {:coerce :keyword}}})
 
 (defn ^{:stratum 0} run-command
   "The `bb miniforge run` command line for `spec-path` and `run-flags`,
@@ -67,8 +79,11 @@
    :run-flags (vec (rest args))})
 
 (defn ^{:stratum 1} flag-backend
-  "The value of the `--backend` (or `-b`) flag in `run-flags`, or nil when
-   there is none. Parsed with `backend-flag-spec`: a name is a string, or a
-   keyword when written `:name`, and a flag with no value is `true`."
-  [run-flags]
-  (:backend (cli/parse-opts run-flags {:spec backend-flag-spec})))
+  "The backend the `--backend` (or `-b`) flag in `run-flags` names, as a
+   keyword, or nil when there is none. `spec-path` and `run-flags` are read
+   as `miniforge run` reads its command line (`run-parse-opts`), so the
+   value is the one the run would get: `nil` written as the value is `:nil`,
+   which no registry lists. A flag with no value throws babashka.cli's
+   missing-value error, as the run refuses it."
+  [spec-path run-flags]
+  (:backend (cli/parse-opts (cons spec-path run-flags) run-parse-opts)))

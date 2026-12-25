@@ -40,6 +40,15 @@
 
 (def ^{:stratum 0} ^:private codex-keyword-text ":codex")
 
+(def ^{:stratum 0} ^:private true-text
+  "`true` as a word on the command line, the value a boolean flag takes."
+  "true")
+
+(def ^{:stratum 0} ^:private nil-text
+  "`nil` as a word on the command line. babashka.cli reads it as nil unless
+   the option coerces it."
+  "nil")
+
 (def ^{:stratum 0} ^:private run-prefix ["bb" "miniforge" "run"])
 
 (deftest ^{:stratum 0} ^:integration test-default-spec-exists-in-the-repo
@@ -74,13 +83,18 @@
            (sut/run-command sut/shell-single-quote named-spec [no-pr-flag])))))
 
 (deftest ^{:stratum 1} test-backend-flag-names-the-backend
-  (testing "given --backend, -b or --backend= with a name → that name"
-    (is (= claude-name (sut/flag-backend [no-pr-flag backend-flag claude-name])))
-    (is (= claude-name (sut/flag-backend [short-backend-flag claude-name])))
-    (is (= claude-name (sut/flag-backend [(str backend-flag "=" claude-name)]))))
+  (testing "given --backend, -b or --backend= with a name → that name's keyword"
+    (is (= (keyword claude-name) (sut/flag-backend named-spec [no-pr-flag backend-flag claude-name])))
+    (is (= (keyword claude-name) (sut/flag-backend named-spec [short-backend-flag claude-name])))
+    (is (= (keyword claude-name) (sut/flag-backend named-spec [(str backend-flag "=" claude-name)]))))
   (testing "given a name written as a keyword → the keyword"
-    (is (= (keyword codex-name) (sut/flag-backend [backend-flag codex-keyword-text]))))
+    (is (= (keyword codex-name) (sut/flag-backend named-spec [backend-flag codex-keyword-text]))))
+  (testing "given a boolean flag with its value before it → the backend, as the run reads it"
+    (is (= (keyword claude-name)
+           (sut/flag-backend named-spec [no-pr-flag true-text backend-flag claude-name]))))
+  (testing "given nil written as the backend → the keyword :nil the run gets, not an absent flag"
+    (is (= (keyword nil-text) (sut/flag-backend named-spec [backend-flag nil-text]))))
   (testing "given no backend flag → nil"
-    (is (nil? (sut/flag-backend [no-pr-flag]))))
-  (testing "given a backend flag with no value → true, without throwing"
-    (is (true? (sut/flag-backend [backend-flag])))))
+    (is (nil? (sut/flag-backend named-spec [no-pr-flag]))))
+  (testing "given a backend flag with no value → the missing-value error the run refuses it with"
+    (is (thrown? clojure.lang.ExceptionInfo (sut/flag-backend named-spec [backend-flag])))))

@@ -119,17 +119,16 @@
 
 (defn ^{:stratum 1} select-backend
   "The backend a run uses, in the order `miniforge run` chooses one: the
-   run's `--backend` flag (`flag-backend`), then the spec's own
-   `:spec/llm-backend`, then `env-backend` (the value of
-   MINIFORGE_LLM_BACKEND), then the user config's `[:llm :backend]`, then
-   the shipped default in `backend-config`. The spec's value is taken as
-   written, since a run refuses a spec whose backend is not a keyword; the
-   others are read with `backend-keyword`, as the CLI reads them. A flag
-   value that is not a name, such as `true` for a flag with no value, is
-   kept, so the check fails instead of falling back."
+   run's `--backend` flag (`flag-backend`, the keyword the run reads it
+   as), then the spec's own `:spec/llm-backend`, then `env-backend` (the
+   value of MINIFORGE_LLM_BACKEND), then the user config's
+   `[:llm :backend]`, then the shipped default in `backend-config`. The
+   flag and the spec's value are taken as written, since a run refuses a
+   spec whose backend is not a keyword; the others are read with
+   `backend-keyword`, as the CLI reads them."
   [{:keys [flag-backend spec] :as sources}]
   (cond
-    (some? flag-backend) (backend-keyword flag-backend)
+    (some? flag-backend) flag-backend
     (:spec/llm-backend spec) (:spec/llm-backend spec)
     :else (backend-keyword (settings-backend sources))))
 

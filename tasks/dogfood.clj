@@ -31,7 +31,7 @@
         github-auth (dogfood-env/resolve-github-auth)
         backend-config (dogfood-env/read-edn-file dogfood-env/backends-edn-path)
         registry (dogfood-env/read-edn-file dogfood-env/runtime-backends-path)
-        flag-backend (dogfood-command/flag-backend run-flags)
+        flag-backend (dogfood-command/flag-backend spec-path run-flags)
         backend (dogfood-env/run-backend backend-config spec-path flag-backend)
         known? (dogfood-env/known-backend? registry backend)
         command (dogfood-env/backend-command registry backend)
