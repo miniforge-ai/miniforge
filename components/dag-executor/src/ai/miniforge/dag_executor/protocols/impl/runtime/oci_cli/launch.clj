@@ -25,6 +25,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
+    :refer [digest-pinned? task-image-repository?]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -105,8 +107,12 @@
    non-rootless runtime in OSS), or `result/err :security-policy-violation`
    with the findings on a hard-stop. A nil digest fails closed (hard-stop),
    since a plan with no pinned digest cannot satisfy require-image-digest-pin.
-   Its message (`:oci/image-not-local`) tells the operator to pull the image
-   or give it by digest, since an image given by tag is never pulled.
+   Its message says what to do, by case: for a reference to a task image's
+   repository, which is never pulled, rebuild it and check that the runtime
+   can inspect it (`:oci/task-image-not-local`); for another image given by
+   digest, whose pull or inspect failed, check the digest and registry
+   access (`:oci/pinned-image-not-local`); for one given by tag, which is
+   never pulled, pull it or give it by digest (`:oci/image-not-local`).
 
    A passing result also carries the checked `:launch-plan`;
    `acquire-environment!` creates the container FROM that plan — its digest as
@@ -134,7 +140,11 @@
     (cond
       (nil? digest)
       (result/err :security-policy-violation
-                  (messages/t :oci/image-not-local {:image image})
+                  (messages/t (cond
+                                (task-image-repository? image) :oci/task-image-not-local
+                                (digest-pinned? image)         :oci/pinned-image-not-local
+                                :else                          :oci/image-not-local)
+                              {:image image})
                   {:security/findings (:security/findings decision)})
 
       (response/anomaly-map? decision)

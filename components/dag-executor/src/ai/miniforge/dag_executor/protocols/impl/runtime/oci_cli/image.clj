@@ -122,16 +122,46 @@
     (catch Exception _e
       nil)))
 
+(defn ^{:stratum 0} image-repository
+  "The repository image reference `image` names, without its tag or digest.
+   A short name is read as Docker Hub's: `alpine` is docker.io/library/alpine
+   and `a/b` is docker.io/a/b. A colon before the last slash belongs to a
+   registry port, as in `localhost:5000/x:tag`."
+  [image]
+  (let [named (first (str/split (str image) #"@" 2))
+        slash (str/last-index-of named "/")
+        colon (str/last-index-of named ":")
+        repo  (if (and colon (or (nil? slash) (> colon slash))) (subs named 0 colon) named)
+        parts (str/split repo #"/")
+        host  (first parts)]
+    (cond
+      (= 1 (count parts))         (str "docker.io/library/" repo)
+      (or (str/includes? host ".")
+          (str/includes? host ":")
+          (= "localhost" host))   repo
+      :else                       (str "docker.io/" repo))))
+
 (defn ^{:stratum 0} digest-pinned?
   "True when image reference `image` names its content by digest
    (`<repo>@sha256:<64hex>`)."
   [image]
   (boolean (re-find #"@sha256:[a-f0-9]{64}$" (str image))))
 
+(defn ^{:stratum 0} build-by-digest-refusal
+  "err :image-ref-not-buildable for buildable images.edn entry `image` given
+   by digest. A build names the image it makes by tag (`build -t`), so
+   `ensure-task-image!` and `ensure-image!` refuse such an entry without
+   running a build."
+  [image]
+  (result/err :image-ref-not-buildable
+              (messages/t :oci/buildable-image-pinned {:image image})
+              {:image image}))
+
 (defn ^{:stratum 0} pull-image!
   "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
-   digest-pinned reference that is not a task image. Best-effort: a failed
-   pull leaves the image absent, which the caller surfaces as a nil digest."
+   digest-pinned reference outside the task images' repositories.
+   Best-effort: a failed pull leaves the image absent, which the caller
+   surfaces as a nil digest."
   [descriptor image]
   (try (run-runtime descriptor "pull" image) (catch Exception _ nil)))
 
@@ -143,6 +173,14 @@
    (`ensure-image!`) and never pulled."
   [image]
   (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
+
+(defn ^{:stratum 1} task-image-repository?
+  "True when `image`, by any tag or digest, names the repository of a task
+   image (`image-repository`). Task images are built here and never pulled,
+   so no reference to their repositories is pulled either."
+  [image]
+  (let [repository (image-repository image)]
+    (boolean (some #(= repository (image-repository (:image %))) (vals task-runner-images)))))
 
 (defn ^{:stratum 1} container-image-digest
   "Return the SHA256 image digest for a container, or nil on failure."
@@ -202,12 +240,12 @@
   "Resolve the pinned `sha256:<64hex>` digest of local image `image`: the
    production digest resolver injected into `security-gate-check`. Inspect
    does not pull, so a missing image is pulled first only when it is a
-   digest-pinned reference (`digest-pinned?`) and not a task image
-   (`task-image-key`). nil when the image is not local, which the security
-   gate blocks."
+   digest-pinned reference (`digest-pinned?`) outside every task image's
+   repository (`task-image-repository?`). nil when the image is not local,
+   which the security gate blocks."
   [descriptor image]
   (when (and (digest-pinned? image)
-             (nil? (task-image-key image))
+             (not (task-image-repository? image))
              (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
   (image-config-digest descriptor image))
@@ -216,12 +254,14 @@
   "Build task image `image` from its bundled Dockerfile when it is not
    present locally. A task image is never pulled, so a build that fails is
    err :image-not-built, whose message says the image must be built
-   locally. ok when the image is present, or when it is not a task image,
-   which `resolve-image-digest!` resolves."
+   locally. A task image given by digest is refused unbuilt
+   (`build-by-digest-refusal`). ok when the image is present, or when it is
+   not a task image, which `resolve-image-digest!` resolves."
   [descriptor image]
   (let [image-key (task-image-key image)]
     (cond
       (nil? image-key)                 (result/ok {:image image})
+      (str/includes? image "@")        (build-by-digest-refusal image)
       (image-exists? descriptor image) (result/ok {:image image :existed? true})
       :else
       (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
@@ -238,15 +278,18 @@
    - image-key: Key from task-runner-images (:minimal or :clojure)
    - opts: {:force? bool} - force rebuild even if exists
 
-   Returns result monad with image info."
+   Returns result monad with image info. An entry given by digest is
+   refused unbuilt (`build-by-digest-refusal`)."
   [descriptor image-key & {:keys [force?] :or {force? false}}]
   (if-let [image-spec (get task-runner-images image-key)]
     (let [{:keys [image dockerfile]} image-spec]
-      (if (and (not force?) (image-exists? descriptor image))
+      (cond
+        (str/includes? image "@") (build-by-digest-refusal image)
+        (and (not force?) (image-exists? descriptor image))
         (result/ok {:image image
                     :dockerfile dockerfile
                     :built? false
                     :existed? true})
-        (build-image! descriptor image dockerfile)))
+        :else (build-image! descriptor image dockerfile)))
     (result/err :unknown-image-key {:key image-key
                                     :available (keys task-runner-images)})))

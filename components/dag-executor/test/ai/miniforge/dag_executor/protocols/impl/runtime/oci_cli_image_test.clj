@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
@@ -73,6 +74,14 @@
   [calls]
   (filterv #(= "pull" (first %)) calls))
 
+(deftest ^{:stratum 0} buildable-catalog-entries-are-tagged-test
+  (testing "every images.edn entry with a :dockerfile names its image by tag,
+            since a build names the image it makes by tag"
+    (doseq [[k {:keys [image dockerfile]}] @images/images
+            :when dockerfile]
+      (is (not (str/includes? image "@")) k)
+      (is (re-find #":[^/:]+$" image) k))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} image-repo-digest-test
@@ -110,6 +119,36 @@
                     oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
         (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
         (is (= [] (pulls @calls)))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-digest-of-a-task-repository-test
+  (testing "a digest reference to a task image's repository is never pulled,
+            though the catalog lists that repository by tag"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images]
+      (let [pinned (str (oci-img/image-repository image) "@" digest)
+            calls  (atom [])]
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
+          (is (= [] (pulls @calls)) pinned))))))
+
+(deftest ^{:stratum 1} image-repository-test
+  (testing "the repository drops the tag or digest, keeps a registry port and
+            fills in the registry a short name means"
+    (doseq [[image repository] [["docker.io/miniforge/task-runner:latest"  "docker.io/miniforge/task-runner"]
+                                [(str "docker.io/miniforge/task-runner@" digest) "docker.io/miniforge/task-runner"]
+                                ["docker.io/miniforge/task-runner:1@sha256:abc" "docker.io/miniforge/task-runner"]
+                                ["localhost:5000/x:tag"                    "localhost:5000/x"]
+                                ["localhost:5000/x"                        "localhost:5000/x"]
+                                ["localhost/x:tag"                         "localhost/x"]
+                                ["miniforge/task-runner:latest"            "docker.io/miniforge/task-runner"]
+                                ["alpine"                                  "docker.io/library/alpine"]
+                                ["ghcr.io/a/b/c:1"                         "ghcr.io/a/b/c"]]]
+      (is (= repository (oci-img/image-repository image)) image)))
+  (testing "a task image's repository by any tag or digest, and only that, is a
+            task repository"
+    (is (oci-img/task-image-repository? "miniforge/task-runner"))
+    (is (oci-img/task-image-repository? (str "docker.io/miniforge/task-runner-clojure@" digest)))
+    (is (not (oci-img/task-image-repository? "docker.io/miniforge/task-runner-other:latest")))
+    (is (not (oci-img/task-image-repository? "docker.io/library/alpine:latest")))))
 
 (deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-missing-pinned-image-test
   (testing "a local image is not pulled; a missing digest-pinned image is
@@ -170,6 +209,20 @@
         (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f))))))))
     (is (= :dockerfile-not-found
            (:code (:error (oci-img/build-image! (docker) "img:1" "no/such/Dockerfile")))))))
+
+(deftest ^{:stratum 1} buildable-entry-given-by-digest-is-refused-unbuilt-test
+  (testing "ensure-task-image! and ensure-image! refuse a buildable entry given
+            by digest with :image-ref-not-buildable, without a build or pull"
+    (let [pinned (str "docker.io/example/task@" digest)
+          calls  (atom [])]
+      (with-redefs [oci-img/task-runner-images {:pinned {:image pinned :dockerfile "Dockerfile.t"}}
+                    oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
+        (doseq [r [(oci-img/ensure-task-image! (docker) pinned)
+                   (oci-img/ensure-image! (docker) :pinned)
+                   (oci-img/ensure-image! (docker) :pinned :force? true)]]
+          (is (= :image-ref-not-buildable (:code (:error r))))
+          (is (= (messages/t :oci/buildable-image-pinned {:image pinned}) (:message (:error r)))))
+        (is (= [] @calls))))))
 
 (deftest ^{:stratum 1} ensure-image-test
   (testing "an existing image is not rebuilt unless forced; an unknown key is an error"

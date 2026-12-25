@@ -112,15 +112,35 @@
       (is (result/err? r))
       (is (= :security-policy-violation (get-in r [:error :code])))
       (is (contains? (err-rules r) :std/runtime-require-image-digest-pin))))
-  (testing "its message names the image and says to pull it or give it by
-            digest, since an image given by tag is never pulled"
+  (testing "for an image given by tag the message names the image and says to
+            pull it or give it by digest, since it is never pulled"
     (let [message (get-in (gate-check-without-image-env rootless-descriptor "docker.io/library/alpine:3.19"
                                                         base-env (fn [_ _] nil))
                           [:error :message])]
       (is (= (messages/t :oci/image-not-local {:image "docker.io/library/alpine:3.19"}) message))
       (is (str/includes? message "docker.io/library/alpine:3.19"))
       (is (str/includes? message "never pulled"))
-      (is (str/includes? message "@sha256:")))))
+      (is (str/includes? message "@sha256:"))))
+  (testing "for another image given by digest the message says to check the
+            digest and registry access, not to pull it or pin it"
+    (let [image   (str "docker.io/library/alpine@" valid-digest)
+          message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/pinned-image-not-local {:image image}) message))
+      (is (str/includes? message image))
+      (is (str/includes? message "registry"))
+      (is (not (str/includes? message "Pull it yourself")))))
+  (testing "for a task image, by its tag or by a digest of its repository, the
+            message says it is built locally and never pulled, and does not
+            tell the operator to pull it"
+    (let [tagged (:image (val (first oci-img/task-runner-images)))]
+      (doseq [image [tagged (str (oci-img/image-repository tagged) "@" valid-digest)]]
+        (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
+                              [:error :message])]
+          (is (= (messages/t :oci/task-image-not-local {:image image}) message))
+          (is (str/includes? message image))
+          (is (str/includes? message "never pulled"))
+          (is (not (str/includes? message "Pull it yourself"))))))))
 
 (deftest ^{:stratum 1} unpinned-digest-hard-stops-test
   (testing "a tag / non-sha256 digest is a hard-stop"
