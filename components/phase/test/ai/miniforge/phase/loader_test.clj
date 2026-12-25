@@ -19,7 +19,9 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.phase.interface :as phase]
-   [ai.miniforge.phase.loader :as loader]))
+   [ai.miniforge.phase.loader :as loader])
+  (:import
+   [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,6 +30,16 @@
 
 (def ^{:stratum 0} loader-test-config-resource
   "config/phase/test-support-namespaces.edn")
+
+(def ^{:stratum 0} wait-limit-ms
+  "How long the concurrent test waits on a call before counting it as hung.
+   Far longer than a held load takes to release, so it ends only a hang."
+  5000)
+
+(defn- ^{:stratum 0} parked?
+  "True when `thread` is waiting: on a monitor, a lock or a promise."
+  [^Thread thread]
+  (contains? #{"BLOCKED" "WAITING" "TIMED_WAITING"} (str (.getState thread))))
 
 (deftest ^{:stratum 0} ensure-phase-implementations-loaded-test
   (testing "loading configured phase implementations registers their phase defaults"
@@ -46,19 +58,32 @@
              (count (distinct phase-namespaces)))))))
 
 (deftest ^{:stratum 1} concurrent-first-calls-load-once-test
-  (testing "given two first callers at once → one loads, the other waits and gets the same namespaces"
+  (testing "given a second call while the first is loading → it waits, and the phases load once"
     (let [loads (atom 0)
-          second-load (promise)
+          loading (promise)
+          finish (promise)
           namespaces [loader-support-namespace]
-          ;; Holds the first load open until a second one starts, or 500 ms.
-          slow-config (fn []
-                        (when (< 1 (swap! loads inc))
-                          (deliver second-load true))
-                        (deref second-load 500 nil)
+          held-config (fn []
+                        (swap! loads inc)
+                        (deliver loading true)
+                        (deref finish wait-limit-ms nil)
                         namespaces)]
-      (with-redefs [loader/configured-phase-namespaces slow-config]
-        (let [callers (doall (repeatedly 2 #(future (phase/ensure-phase-implementations-loaded!))))]
-          (is (= [namespaces namespaces] (mapv deref callers)))
+      (with-redefs [loader/configured-phase-namespaces held-config]
+        (let [first-call (future (phase/ensure-phase-implementations-loaded!))
+              _ (deref loading wait-limit-ms nil)
+              second-result (promise)
+              second-call (Thread. (bound-fn []
+                                     (deliver second-result
+                                              (phase/ensure-phase-implementations-loaded!))))]
+          (.start second-call)
+          ;; Hold the first load until the second call waits: on the lock, or
+          ;; without one in a load of its own.
+          (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS wait-limit-ms))]
+            (while (and (not (parked? second-call)) (< (System/nanoTime) deadline))
+              (Thread/yield)))
+          (deliver finish true)
+          (is (= [namespaces namespaces]
+                 [(deref first-call wait-limit-ms nil) (deref second-result wait-limit-ms nil)]))
           (is (= 1 @loads)))))))
 
 (use-fixtures :each
