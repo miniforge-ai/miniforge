@@ -306,6 +306,17 @@
    #(boundary/release! (:executor environment) (:environment-id environment))
    #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
 
+(defn ^{:stratum 0} track-pushed
+  "PHASE-CTX with :execution/pushed-sha set to the commit the boundary
+   persist that returned RESULT pushed, when it pushed one. A persist
+   that committed without pushing, found nothing to do, was skipped or
+   failed leaves the last pushed commit as it was."
+  [result phase-ctx]
+  (let [{:keys [pushed? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                       (dag/unwrap result))]
+    (cond-> phase-ctx
+      (and pushed? (seq commit-sha)) (assoc :execution/pushed-sha commit-sha))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} warn-acquired-egress!

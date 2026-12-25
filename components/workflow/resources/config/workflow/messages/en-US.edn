@@ -126,6 +126,7 @@
   :dag/delivered-phase-failed "Phase {phase} failed after the plan's tasks opened their own pull requests, which the run cannot change, so the run ends here: {reason}"
   :dag/delivered-phase-ended  "Phase {phase} failed after the plan's tasks opened their own pull requests. The run cannot change those pull requests, so it ends here."
   :dag/task-failure           "task {task-id}: {message}"
+  :dag/task-work-not-pushed   "The task's work after {phases} is not on its branch {branch}: that push failed and no later push succeeded, so the task failed"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
   :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"

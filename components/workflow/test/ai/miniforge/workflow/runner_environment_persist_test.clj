@@ -19,7 +19,8 @@
   "A persist that does not happen must say so. Every non-persisting
    outcome of persist-workspace-at-phase-boundary! leaves a log entry
    naming the phase and the reason; a worktree known only to the phase
-   context still persists."
+   context still persists. Each boundary's result is tracked on the run:
+   the phases still unpersisted and the commit last pushed."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.dag-executor.result :as result]
@@ -27,7 +28,12 @@
             [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.workflow.messages :as messages]
-            [ai.miniforge.workflow.runner-environment :as env]))
+            [ai.miniforge.workflow.context :as ctx]
+            [ai.miniforge.workflow.execution :as execution]
+            [ai.miniforge.workflow.phase-test-support :as phase-test-support]
+            [ai.miniforge.workflow.runner-environment :as env]
+            [ai.miniforge.workflow.runner-events :as events]
+            [ai.miniforge.workflow.runner-phase-step :as phase-step]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,6 +45,38 @@
 
 (defn- ^{:stratum 0} events-of [sink]
   (mapv (juxt :log/event #(get-in % [:data :reason])) @sink))
+
+(deftest ^{:stratum 0} the-last-pushed-commit-is-kept-test
+  (testing "a push records its commit; a held commit, a clean worktree, a
+            rejected or skipped persist keep the last one"
+    (let [pushed (env/track-pushed (result/ok {:persisted? true :pushed? true :commit-sha "sha-2"})
+                                   {:execution/pushed-sha "sha-1"})]
+      (is (= "sha-2" (:execution/pushed-sha pushed)))
+      (doseq [r [(result/ok {:persisted? true :pushed? false :commit-sha "sha-3"})
+                 (result/ok {:persisted? false :commit-sha nil :no-changes? true})
+                 (result/err :persist-push-failed "rejected")
+                 nil]]
+        (is (= "sha-2" (:execution/pushed-sha (env/track-pushed r pushed))) (pr-str r))))))
+
+(deftest ^{:stratum 0} each-phase-step-tracks-its-boundary-persist-test
+  (testing "a rejected push leaves its phase unpersisted and the last pushed
+            commit as it was; a later push clears the phase and records its
+            commit"
+    (let [control-state (atom {:paused false :stopped false :adjustments {}})
+          context  (ctx/create-context {:workflow/id :test :workflow/version "1.0.0"
+                                        :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                                       {:task "Test"} {})
+          persists (atom [(result/err :persist-push-failed "rejected")
+                          (result/ok {:persisted? true :pushed? true :commit-sha "sha-2"})])]
+      (with-redefs [execution/execute-phase-step (fn [_pipeline ctx & _] ctx)
+                    env/persist-workspace-at-phase-boundary! (fn [_ _] (ffirst (swap-vals! persists rest)))
+                    events/check-backend-health-at-boundary! (constantly nil)]
+        (let [rejected (phase-step/execute-phase [] context {} control-state)
+              pushed   (phase-step/execute-phase [] rejected {} control-state)]
+          (is (seq (:execution/unpersisted-phases rejected)))
+          (is (nil? (:execution/pushed-sha rejected)))
+          (is (empty? (:execution/unpersisted-phases pushed)))
+          (is (= "sha-2" (:execution/pushed-sha pushed))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
