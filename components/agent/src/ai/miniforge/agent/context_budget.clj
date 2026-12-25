@@ -74,31 +74,31 @@
   "Publish an :agent/prompt-size event recording `agent-id`'s pre-flight
    `budget` (N12 §3), so the estimate against the window can be queried
    from the event log; the logger is not shown in headless runs. A no-op
-   without an event stream or a workflow id in `context`."
+   without an event stream or a workflow id in `context`. Returns what
+   `es/publish!` returns. The stream logs a failing sink or subscriber and
+   still returns the event, so a failed delivery does not fail the role."
   [context agent-id budget]
   (when-let [stream (or (:event-stream context) (:execution/event-stream context))]
     (when-let [wf-id (or (:execution/id context) (:workflow/id context))]
-      (try
-        (es/publish!
-         stream
-         (-> (es/create-envelope stream :agent/prompt-size wf-id
-                                 (msg/t (if (:shed? budget)
-                                          :context-budget/prompt-size-shed
-                                          :context-budget/prompt-size)
-                                        {:role (name agent-id)
-                                         :estimated (:est-full budget)
-                                         :window (:window budget)}))
-             (assoc :agent/id agent-id
-                    :prompt/estimated-input-tokens (:est-full budget)
-                    :prompt/context-window (:window budget)
-                    :prompt/reserve (:reserve budget)
-                    :prompt/reserve-clamped? (:reserve-clamped? budget)
-                    :prompt/effective-window (:effective-window budget)
-                    :prompt/inline-cap (:inline-cap budget)
-                    :prompt/shed? (:shed? budget)
-                    :prompt/estimated-after-shed (:est-final budget)
-                    :prompt/file-count (:file-count budget))))
-        (catch Exception _ nil)))))
+      (es/publish!
+       stream
+       (-> (es/create-envelope stream :agent/prompt-size wf-id
+                               (msg/t (if (:shed? budget)
+                                        :context-budget/prompt-size-shed
+                                        :context-budget/prompt-size)
+                                      {:role (name agent-id)
+                                       :estimated (:est-full budget)
+                                       :window (:window budget)}))
+           (assoc :agent/id agent-id
+                  :prompt/estimated-input-tokens (:est-full budget)
+                  :prompt/context-window (:window budget)
+                  :prompt/reserve (:reserve budget)
+                  :prompt/reserve-clamped? (:reserve-clamped? budget)
+                  :prompt/effective-window (:effective-window budget)
+                  :prompt/inline-cap (:inline-cap budget)
+                  :prompt/shed? (:shed? budget)
+                  :prompt/estimated-after-shed (:est-final budget)
+                  :prompt/file-count (:file-count budget)))))))
 
 (defn ^{:stratum 0} assemble-within-budget
   "Assemble a user-prompt within `model`'s context window (N12 §5).
