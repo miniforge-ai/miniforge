@@ -12,15 +12,15 @@ PR 4i of 27 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #
 kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's base is PR 4f's branch,
 so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and an interface export, and
 the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and `policy-eval.git-dir`) now run under
-a 60-second deadline through it (`bounded-git/run`). The push's config listing and `get-url` calls already have PR
-4f's 30-second deadline, and the gates' git gets one in PR 4h (Known Limits 3). The agent session that writes the fix
-runs its own `git status` and `git diff` (`agent/file_artifacts`, through `clojure.java.shell`); those are outside
-this PR. A FIFO in place of the repository's config, a file it includes, the index or an object file then ends the
-step that reads it, instead of holding the fix loop with no end. An interrupt fails the step with the thread's flag
-left set, so the fix path's next git call starts no git. When the interrupt stops the apply step, the loop tries to
-take the fix back; a path whose check fails is left as the fix wrote it. Once the commit step has started, nothing is
-taken back (Known Limits 7). The next PR, 4h (`fix/pr-fix-bounded-gates`), bounds the gates' git and pr-lifecycle's gh
-calls.
+a deadline through it (`bounded-git/run`): 60 seconds as shipped in `config/pr-lifecycle/bounded-git.edn`. The push's
+config listing and `get-url` calls already have PR 4f's 30-second deadline, and the gates' git gets one in PR 4h
+(Known Limits 3). The agent session that writes the fix runs its own `git status` and `git diff`
+(`agent/file_artifacts`, through `clojure.java.shell`); those are outside this PR. A FIFO in place of the repository's
+config, a file it includes, the index or an object file then ends the step that reads it, instead of holding the fix
+loop with no end. An interrupt fails the step with the thread's flag left set, so the fix path's next git call starts
+no git. When the interrupt stops the apply step, the loop tries to take the fix back; a path whose check fails is left
+as the fix wrote it. Once the commit step has started, nothing is taken back (Known Limits 7). The next PR, 4h
+(`fix/pr-fix-bounded-gates`), bounds the gates' git and pr-lifecycle's gh calls.
 
 ## Motivation
 
@@ -40,19 +40,26 @@ calls.
    2. The interface exports `release/run-bounded` and `release/interrupted-exit-code`; the shell namespace's docstring
       names the fix path's calls.
 2. `bounded-git` (new namespace):
-   1. `timeout-ms` (60 seconds) and `run`, which runs git through `release/run-bounded` from the caller's environment
-      and returns its result as it is: a timeout as exit 124 with `:timed-out?`, an interrupt as exit -1
-      (`release/interrupted-exit-code`) with `:interrupted?` and the flag set. It catches nothing; it throws only when
-      git cannot start.
+   1. `run`, which runs git through `release/run-bounded` from the caller's environment, under
+      `bounded-git-config/timeout-ms`, and returns its result as it is: a timeout as exit 124 with `:timed-out?`, an
+      interrupt as exit -1 (`release/interrupted-exit-code`) with `:interrupted?` and the flag set. It catches
+      nothing; it throws only when git cannot start.
    2. `uninterrupted` calls a function with the interrupt flag clear and sets it again afterwards, for work that must
       finish after an interrupt.
-3. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as bytes;
+3. `bounded-git-config` (new namespace) reads the deadline, per `foundations/config-as-data` (dewey 007):
+   `:pr-lifecycle/local-git-timeout-ms` in `config/pr-lifecycle/bounded-git.edn` (new, 60000), checked against
+   `BoundedGitConfig` (a whole number of milliseconds, at least 1) when the namespace loads. A missing key falls back
+   to `default-timeout-ms`, 60 seconds. A bad value throws at load, as subprocess's capture and termination configs
+   do, so it stops startup instead of reaching a git call; the rule asks for a bad config to fail fast at startup.
+   `bounded-git/run` reads `bounded-git-config/timeout-ms` at each call. It is a namespace of its own because
+   stratum lint allows three layers per file, and the loader needs three.
+4. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as bytes;
    `fix-stage`'s `index-paths`, `git-exit`, `git-result` and `stage-file!`; and `policy-eval.git-dir`'s `metadata` and
    `tracked-exactly?`. A timeout or an interrupt reads as the failure each already handled. `git-exit`'s docstring
    names the two exits git never returns, 124 and -1.
-4. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
+5. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
    empty: `fix-stage`'s `process/shell` calls inherited this process's stdin.
-5. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
+6. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
    interrupt during the apply step would make every check start no git, so each path would be refused and the files
    the fix had written would stay.
 
@@ -67,9 +74,19 @@ calls.
    2. `an-interrupted-caller-s-object-read-starts-no-cat-file-test`: `batch-output` on an interrupted thread, in a
       directory that does not exist. Its git call comes back `:interrupted?`, saying `git cat-file --batch` was not
       started, not the IOException a start there throws, so no `cat-file` was tried; the flag is still set.
-3. `bounded-git-integration-test` (project):
+   3. `run-uses-the-configured-deadline-test`: with `bounded-git-config/timeout-ms` at 4321, `run` passes 4321 to
+      `release/run-bounded` (stubbed).
+3. `bounded-git-config-test` (brick):
+   1. `the-configured-deadline-is-used-test`: a value in the config is the deadline, and the loaded deadline is the
+      shipped file's value.
+   2. `the-deadline-is-read-when-the-namespace-loads-test`: with `config/load-config-resource` returning 777, the
+      namespace loaded again has a deadline of 777; loaded once more from the shipped file, it has the file's value.
+   3. `a-missing-key-falls-back-and-a-bad-value-throws-test`: no key gives `default-timeout-ms`; 0, -1, 1.5,
+      `"60000"` and nil each throw.
+4. `bounded-git-integration-test` (project):
    1. `a-fifo-config-ends-each-step-at-its-deadline-test`: the worktree's `.git/config` replaced by a FIFO no process
-      writes, with both deadlines at 500 ms. `git-dir/metadata`, `fix-head/git-out`, `fix-head/remote-tip` (its error
+      writes, with both deadlines at 500 ms (`bounded-git-config/timeout-ms` and release-executor's
+      `config-list-timeout-ms`). `git-dir/metadata`, `fix-head/git-out`, `fix-head/remote-tip` (its error
       names the `get-url` call), `fix-objects/read-commit` and `fix-stage/stage-files!` each fail, all within 20
       seconds. Each step fails at its first git call, so the later calls of staging and the commit are not reached.
       The test does not check that each failure is a timeout; under babashka with git 2.54 each of those calls
@@ -80,29 +97,36 @@ calls.
       to `clojure.java.shell` or to a direct `process/process`.
    3. `a-take-back-on-an-interrupted-thread-puts-files-back-test`: a file the fix wrote is put back by
       `take-back-fix!` on an interrupted thread, and the flag is set afterwards (I3, I4).
-4. Under babashka, 129 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
+5. Under babashka, 130 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
-   `workflow`; 4 of them are test support namespaces. 1691 tests, 7420 passing. The 3 failures and 3 errors fail the
-   same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
-   `StackOverflowError` there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions.
-   On the JVM, the 7 brick test namespaces of the changed code and its callers (release-executor's `shell-test`, and
-   pr-lifecycle's `bounded-git-test`, `fix-head-test`, `fix-loop-test`, `fix-loop-head-test`, `fix-loop-stage-test`
-   and `policy-eval-responder-test`): 113 tests, 483 assertions; and through `-M:test:integration`, the new project
-   namespace and the three that push or read a fix's objects: 24 tests, 106 assertions. No failures or errors.
-5. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
-   babashka: all 67 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 12
+   `workflow`; 4 of them are test support namespaces. 1670 tests, 7414 passing; the merge of main's 21 newer commits
+   changed some of those namespaces' tests. `fix-loop-head-test` loads under babashka only with one stand-in's
+   `java.nio.file.AccessDeniedException`, which babashka lacks, replaced by `java.io.IOException`. The new tests each
+   take under 10 ms under babashka, so they stay in the brick. The 3 failures and 3 errors fail the same way on main
+   under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a `StackOverflowError`
+   there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions. On the JVM, the 8
+   brick test namespaces of the changed code and its callers (release-executor's `shell-test`, and pr-lifecycle's
+   `bounded-git-test`, `bounded-git-config-test`, `fix-head-test`, `fix-loop-test`, `fix-loop-head-test`,
+   `fix-loop-stage-test` and `policy-eval-responder-test`): 117 tests, 494 assertions; and through
+   `-M:test:integration`, the new project namespace and the three that push or read a fix's objects: 24 tests, 106
+   assertions. No failures or errors.
+6. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
+   babashka: all 72 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 17
    are new: `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3), or taking `:env` only as a Clojure map
    (I9); `batch-output` sending no id (I1) or reading text (I2); `uninterrupted` leaving the flag set (I3) or not
    setting it again (I4); and `git-result` (I5), `git-exit` (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put
    back on `process/shell`. I8 is caught by an error, not a failed assertion: the test's stand-in throws `ex-info`
    with map data, which `try+`'s `catch Exception` does not catch. I9 is caught by an error too: the
-   ClassCastException it brings back.
-6. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
+   ClassCastException it brings back. The other five are the config's: `configured-timeout-ms` letting the fallback
+   win over the config (C1), `run` passing the fallback instead of the loaded deadline (C2), the loaded deadline
+   ignoring the file (C4), and the schema taking 0 and negatives (C3) or anything (C5).
+7. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
    either, the FIFO test waits the 5-minute default per call, or with no end.
 
 ## Deployment Plan
 
-No migration.
+No migration. `config/pr-lifecycle/bounded-git.edn` ships the 60-second deadline; a value there that is not a whole
+number of milliseconds of at least 1 stops startup.
 
 ## Security Considerations
 
@@ -119,7 +143,8 @@ credentials or the remote.
 
 1. Each git call has its own deadline, and a step can make several. With a FIFO as the config, the apply step's path
    checks (`fix-loop/fix-file-bytes` and `apply-fix-to-worktree`, through `policy-eval.fs`) call `git-dir/metadata`
-   about three times per file, a minute each, so a fix of N files waits about 3N minutes before it is refused.
+   about three times per file, a minute each as shipped, so a fix of N files waits about 3N minutes before it is
+   refused.
 2. A FIFO a process writes on each open can give each git call a different config. A deadline does not see that; the
    config snapshot of PRs 7 and 8 does.
 3. The gates' git (`gate.git-change/run`, `clojure.java.shell`) and pr-lifecycle's gh calls (`github/run-gh-command`,
@@ -132,8 +157,8 @@ credentials or the remote.
    refuse to move the branch ("File exists"). Either stays until the file is removed; `fix-stage/discard-index!`
    removes only `index.lock`. Before this PR such a call waited with no end, or, after an interrupt, ran on and
    removed its locks.
-5. With `commit.gpgSign` set, `git commit-tree` runs the signing program; one that waits more than a minute for a
-   passphrase or a key touch now fails the commit.
+5. With `commit.gpgSign` set, `git commit-tree` runs the signing program; one that waits longer than the deadline (a
+   minute as shipped) for a passphrase or a key touch now fails the commit.
 6. `git-dir/metadata` and `policy-eval.fs/safe-worktree-path` also run outside the fix loop (`workflow/release.clj`,
    `responder-fix`, and the CLI's `hook-eval`). Those callers get the deadline and the interrupt handling too.
 7. An interrupt during a step is reported as that step's failure. No result field says the loop was interrupted; the
