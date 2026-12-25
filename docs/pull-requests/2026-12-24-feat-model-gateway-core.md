@@ -24,12 +24,18 @@ only Clojure and the JDK.
 1. `components/model-gateway`, new:
    1. `redact`: the forms §5.8.8 matches (raw, hex in both cases, base64 standard and URL-safe, whole with and
       without padding and aligned at three offsets). `redactor` pairs each form of the value with the same form
-      of the token. `step` redacts a stream, holding back only a tail that could still begin a form, so a
-      server-sent event that cannot hold the value goes out at once.
-   2. `request`: `check` refuses, in order, anything but the exact client-header token or a non-blank other
+      of the token. `redact` replaces every form in a text. The relay redacts only whole bodies and whole
+      server-sent events (§5.8.7 item 4), so no form is split across the text it redacts and no hold-back is
+      needed. An earlier commit in this PR had a streaming hold-back, `step`; the last redaction commit removes
+      it, since whole-event relaying leaves it without a caller.
+   2. `request`: `check` accepts a route that declares `:local`, such as Claude Code's credential-less
+      `HEAD /api/hello`, before any other check; the gateway answers it itself. For every other request it
+      refuses, in order, anything but the exact client-header token or a non-blank other
       auth header (`credential-not-issued`), an undeclared method and path (`path-not-allowed`), and `Upgrade`
       (`upgrade-refused`). The token comparison is constant-time. `upstream-headers` removes hop-by-hop and
-      §5.4's headers and every auth header, then adds the credential header.
+      §5.4's headers and every auth header, then adds the credential header. `route-label` names a request's
+      route for evidence: the matched declared route, or `unmatched-route` / `unmatched-method`, never the
+      client's own method or path (§5.8.10).
    3. `response`: `plan` streams only an uncoded `text/event-stream` response and buffers every other one,
       because http-kit cannot abort a body once its headers are out. It refuses `206`, `101` and a coding other
       than gzip or deflate. `relayed-headers` removes framing, coding, cookie and digest headers and redacts the
@@ -46,10 +52,11 @@ only Clojure and the JDK.
 
 1. The four test namespaces pass under babashka 1.12.217 and on the JVM.
 2. Redaction: every form replaced by the token's form; a base64 echo with 0 to 3 leading bytes, decoded after
-   redaction, no longer holds the value's middle; every form split across two chunks, at sampled positions
-   including each of its first and last four bytes, redacts the same as the whole; an event that cannot begin
-   a form is not held.
-3. Requests: Test Obligations 27 and 28, and the header list of obligation 29.
+   redaction, no longer holds the value's middle; hex in both cases. The split-across-chunks case moves to the
+   server PR's relay tests, where the chunks are.
+3. Requests: Test Obligations 27 and 28, the header list of obligation 29, the `:local` cases of obligation 44
+   (no credential needed for the probe, an upstream route without a token refused, no exemption without
+   `:local`), and the evidence names of obligation 41, a token-valued path and method included.
 4. Responses: the stream and buffer plan, the refusals, and header filtering with a value in a header name
    and value.
 
