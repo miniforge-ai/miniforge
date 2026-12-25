@@ -71,15 +71,15 @@
 (def ^{:stratum 0} ^:private watermarks-file-name
   "watermarks.edn")
 
-;; JSON field lists for gh CLI queries — extracted as named constants (rule 007)
-;; so the shared structured string does not drift between poll-open-prs and poll-prs.
+;; JSON field lists for gh CLI queries — named constants (rule 007) so the shared
+;; structured string does not drift between poll-open-prs and poll-prs.
 (def ^{:stratum 0} ^:private pr-common-json-fields
-  "JSON fields requested for any PR fetch: identity + head ref."
+  "JSON fields shared by pr-list and pr-view queries: PR identity + head ref."
   "number,url,title,headRefName,headRefOid,updatedAt")
 
 (def ^{:stratum 0} ^:private pr-view-json-fields
-  "JSON fields for `gh pr view` — pr-common-json-fields plus state for open filtering."
-  (str pr-common-json-fields ",state"))
+  "JSON fields for `gh pr view` — same as pr-common-json-fields plus state for open filtering."
+  "number,url,title,headRefName,headRefOid,updatedAt,state")
 
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
