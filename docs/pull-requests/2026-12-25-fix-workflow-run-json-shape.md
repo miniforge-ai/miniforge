@@ -45,9 +45,12 @@ specs and docs mention `--output json` but define no keys.
          some may put a Throwable. The code is the `:type` keyword's text. An entry with no keyword `:type`, a
          string or a Throwable, has no stable code of its own, so its code is `"unclassified"`: a caller can branch
          on "another error" without matching its text.
-   2. `error-document`: the code is the text of the anomaly's `:anomaly/category`, namespace kept, because
-      `:anomalies/timeout` and `:anomalies.llm/timeout` are different codes. A throw that is not an anomaly is
-      `"unclassified"`. The message is the anomaly's `:anomaly/message`, else the exception's. The details are the
+   2. `error-document`: the code is `anomaly-code`, the text of the anomaly's `:anomaly/subtype`, else its legacy
+      `:anomaly/category`, else its canonical `:anomaly/type`, namespace kept, because `:anomalies/timeout` and
+      `:anomalies.llm/timeout` are different codes. The runner throws both legacy and canonical anomalies, for
+      example a canonical `:unavailable` when the checkpoint root cannot be prepared. A throw that is not an
+      anomaly is `"unclassified"`. The message is the anomaly's `:anomaly/message`, else the exception's. The details
+      are the
       rest of `ex-data` as plain JSON values: keywords as text, uuids and Instants as strings.
 2. `display_print.clj`: `print-result` prints `result-document` for `:json`; `json-encodable` is removed.
    `print-error-document` prints `error-document`. `display.clj` re-exports it.
@@ -64,8 +67,9 @@ specs and docs mention `--output json` but define no keys.
 1. JVM, `bases/cli`:
    1. `display_result_document_test` (new): a result shaped like a run's context, with millis and an Instant, an
       atom, a fn and a host path, gives every key with plain values and none of the handles or the path; an empty
-      result has every key. An anomaly's error document has its namespaced code, message and details as text; a
-      plain `ex-info` and a `RuntimeException` are `"unclassified"`.
+      result has every key. An anomaly's error document has its namespaced code, message and details as text. A
+      canonical anomaly thrown with `throw+`, as the runner throws one, has its subtype or else its type as the
+      code. A plain `ex-info` and a `RuntimeException` are `"unclassified"`.
    2. `json_output_test`: a throw prints one document whose only key is `error`, with code
       `"anomalies/not-found"`, its message and `details.workflow-id`; a cleanup throw is `"unclassified"` with
       empty details. Success, failure and quiet runs still print one document.

@@ -77,6 +77,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} anomaly-code
+  "The code of an anomaly with data `data`, or nil when it names none: the
+   text of its domain :anomaly/subtype, else of its legacy
+   :anomaly/category, else of its canonical :anomaly/type."
+  [data]
+  (some keyword-text ((juxt :anomaly/subtype :anomaly/category :anomaly/type) data)))
+
 (defn ^{:stratum 1} error-entry
   "An `:execution/errors` entry as {:code :message}. An entry names its
    kind by :type (`make-execution-error`), whose text is the code. An entry
@@ -126,12 +133,13 @@
    :execution/errors          (mapv error-entry (:execution/errors result))})
 
 (defn ^{:stratum 2} error-document
-  "The §8.4.4 document for a run that threw `e`. The code is the text of
-   the anomaly's category, or `unclassified-code` for a throw that is not
-   an anomaly; the message is the anomaly's, else the exception's; the
+  "The §8.4.4 document for a run that threw `e`. The code is the
+   anomaly's (`anomaly-code`), or `unclassified-code` for a throw that is
+   not an anomaly; the message is the anomaly's, else the exception's; the
    details are the anomaly's other data as plain values."
   [e]
   (let [data (ex-data e)]
-    {:error {:code    (or (keyword-text (:anomaly/category data)) unclassified-code)
+    {:error {:code    (or (anomaly-code data) unclassified-code)
              :message (or (:anomaly/message data) (ex-message e))
-             :details (plain-value (dissoc (or data {}) :anomaly/category :anomaly/message))}}))
+             :details (plain-value (dissoc (or data {}) :anomaly/subtype :anomaly/category
+                                           :anomaly/type :anomaly/message))}}))

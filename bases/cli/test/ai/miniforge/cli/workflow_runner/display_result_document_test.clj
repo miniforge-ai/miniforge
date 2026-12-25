@@ -20,11 +20,13 @@
    caller reads, every key present, and none of the run context's handles
    or paths; the error document has N5 §8.4.4's shape."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.workflow-runner.display-result-document :as sut]
    [ai.miniforge.response.interface :as response]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -71,6 +73,21 @@
       (is (string? (get-in error ["details" "anomaly/timestamp"])) "an Instant is text")
       (is (not (contains? (get error "details") "anomaly/category")))
       (is (not (contains? (get error "details") "anomaly/message"))))))
+
+(deftest ^{:stratum 0} error-document-of-a-canonical-anomaly-test
+  (testing "a canonical anomaly thrown with throw+, as the runner throws
+            one: its subtype is the code, else its type"
+    (let [thrown (fn [a] (try+ (throw+ a) (catch Object _ (:throwable &throw-context))))
+          plain  (sut/error-document (thrown (anomaly/anomaly :unavailable "Checkpoint root is not writable"
+                                                              {:path "/x"})))
+          sub    (sut/error-document (thrown (anomaly/sub-anomaly :fault :anomalies.gate/validation-failed
+                                                                  "Gate failed" {})))]
+      (is (= "unavailable" (get-in plain [:error :code])))
+      (is (= "Checkpoint root is not writable" (get-in plain [:error :message])))
+      (is (= {"path" "/x"} (get-in plain [:error :details "anomaly/data"])))
+      (is (not-any? #(contains? (get-in plain [:error :details]) %) ["anomaly/type" "anomaly/message"]))
+      (is (= "anomalies.gate/validation-failed" (get-in sub [:error :code])))
+      (is (not-any? #(contains? (get-in sub [:error :details]) %) ["anomaly/type" "anomaly/subtype"])))))
 
 (deftest ^{:stratum 0} error-document-of-another-throw-test
   (testing "a throw that is not an anomaly is unclassified, with its message
