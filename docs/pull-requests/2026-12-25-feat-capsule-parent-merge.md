@@ -44,17 +44,27 @@ git's built-in drivers. The merge also turns hooks off.
       `.lock`, space or control character, and no component that starts with `.` or ends in `.lock`; not `HEAD`
       or `@`, which would name the remote's default branch), a commit that is not a full id, or a first parent
       that is not the checked-out `:branch`. The error is `:merge-parent-invalid`.
-   2. Check each parent's commit: the first against the workspace's HEAD, the rest against
+   2. Check the capsule's git. `git --version` older than 2.33 is `:merge-git-too-old`, which names the version.
+      git accepts `-s ort` from 2.30 (`all_strategy[]` in `builtin/merge.c` at v2.30.0), but 2.33 is the release
+      that declared ort ready for general use, and the host's merge uses ort too. Output it cannot parse passes,
+      as the credential check's does; git's own merge then fails closed. The 2.33 floor sits beside the 2.31
+      credential floor in the new `oci_cli/git_version.clj` (`floors`), whose parser `credential-git-check` now
+      uses as well. The check runs before every merge, with or without a credential: bootstrap checks git's
+      version only when it has a credential.
+   3. Check each parent's commit: the first against the workspace's HEAD, the rest against
       `refs/remotes/origin/<branch>`. The clone fetched every branch: it has `--branch` but no `--depth` or
       `--single-branch`, so no fetch and no credential are needed. A parent with no ref is
       `:merge-parent-unresolvable`. A parent at another commit, as when its task's last push failed after an
-      earlier one landed, is `:merge-parent-stale`, which names the branch and both commits. In either case
-      nothing is merged.
-   3. Merge those commits: ort for one other parent, octopus for more. It runs `git -c core.hooksPath=/dev/null
+      earlier one landed, is `:merge-parent-stale`, which names the branch and both commits. A ref counts as
+      absent only when `rev-parse --verify --quiet` exits 1 with nothing on stderr. Any other failure of a check,
+      such as an exec into a stopped container (exit 125) or one cut off at its deadline, is
+      `:merge-parent-check-failed`. It carries the command, the exit code and the stderr, with credentials masked
+      by `container/sanitize-token`, which is now public. In each case nothing is merged.
+   4. Merge those commits: ort for one other parent, octopus for more. It runs `git -c core.hooksPath=/dev/null
       merge` with the host merge's pinned flags (`--no-edit --no-gpg-sign --no-verify --no-ff`) and
       `--no-verify-signatures`. The env is `LC_ALL=C`, so git's messages are in English, and no credential is
       passed. The commit message is `:workspace/merge-message` and a line naming each parent and its commit.
-   4. Map a failed merge to an error. These cases were checked against git 2.54 output:
+   5. Map a failed merge to an error. These cases were checked against git 2.54 output:
       1. Unmerged index entries (`ls-files --unmerged -z`): `:merge-conflict`, with the paths in
          `:merge/conflicts`. This covers ort and an octopus conflict on its last head.
       2. Octopus with no unmerged entries and "Automated merge did not work": `:merge-conflict`. When a head
@@ -86,17 +96,23 @@ git's built-in drivers. The merge also turns hooks off.
    5. A parent with no ref is unresolvable. The error names it, and nothing is merged.
    6. A parent at another commit, and a checked-out first parent at another commit: each is stale. The error
       names the branch and both commits, and nothing is merged.
-   7. Seven git outcomes, each with its error and conflict paths. They include octopus with no unmerged entries,
+   7. A git older than 2.33 is refused naming its version, and no other command runs; 2.33, a newer git, and
+      output that is not a version merge. A `git --version`, a rev-parse of HEAD or of a parent that fails as a
+      stopped container does, and a rev-parse that exits 1 with stderr are each `:merge-parent-check-failed` with
+      the command, exit and masked stderr, and nothing is merged.
+   8. Seven git outcomes, each with its error and conflict paths. They include octopus with no unmerged entries,
       and octopus's failure text under a single-parent merge, which stays `:merge-failed`.
-   8. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
+   9. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
       the clone and both identity commands. `:base-sha` is the merge commit. A conflict comes back as the
       bootstrap's error. Parents with no `repo-url` are an error and run nothing. With no `:branch`, the merge
       takes the clone's default, `main`, as its first parent.
 2. `kubernetes_job_creation_test`: a task with parents to merge is refused before any provider call.
-3. The existing namespaces that drive bootstrap and acquisition: `oci_cli_test`, `oci_cli_security_gate_test`
+3. New `oci_cli_git_version_test`: git just below each floor is below it and git at it is not; output that is not
+   a version is not below; `credential-git-check` passes 2.31.0 and refuses 2.30.9.
+4. The existing namespaces that drive bootstrap and acquisition: `oci_cli_test`, `oci_cli_security_gate_test`
    (which covers removing the container when bootstrap fails), `oci_cli_fake_runtime_test` and
    `oci_cli_container_test`. Results are under Results below.
-4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+5. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
 
 ### Results
@@ -114,7 +130,21 @@ git's built-in drivers. The merge also turns hooks off.
    6. `HEAD` and `@` accepted as branches: 4 failures, out of 21 tests after the review fixes.
    7. The component rules (a leading `.`, a `.lock` component) dropped: 8 failures.
    8. Bootstrap passing the original env-config, not the cloned branch, to the merge: 2 failures.
-3. stratum-lint and clj-kondo: as in item 4 above. The pre-commit hook passed on each of the three commits.
+3. stratum-lint and clj-kondo: as in item 5 above. The pre-commit hook passed on each of the three commits.
+4. After the review of a940a034d:
+   1. `capsule_merge_test` and `oci_cli_git_version_test`: 15 tests, 156 assertions, no failure. With the
+      namespaces in item 4 and `kubernetes_job_creation_test`: 138 tests, 716 assertions, no failure. Each
+      `capsule_merge_test` test is under 16 ms, warm.
+   2. Mutants, each run against the two namespaces (15 tests), and each fails tests:
+      1. No version check before the merge: 8 failures and 1 error.
+      2. A merge floor of 2.32: 4 failures.
+      3. The credential check reading the merge floor: 1 failure.
+      4. Every failed rev-parse read as a missing ref: 12 failures and 3 errors.
+      5. A missing ref on exit 1 whatever its stderr: 4 failures and 1 error.
+      6. The stderr not masked: 3 failures.
+      7. A `git --version` that fails to run let through: 5 failures and 1 error.
+   3. stratum-lint check, then `--fix` on a copy: no finding in the source; the new test namespace takes its
+      layer 1 label. clj-kondo: no error or warning.
 
 ## Deployment Plan
 

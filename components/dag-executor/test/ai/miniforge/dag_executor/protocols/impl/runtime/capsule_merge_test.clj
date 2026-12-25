@@ -22,6 +22,7 @@
    The git output in the fakes is what git 2.54 prints in each case."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
@@ -71,19 +72,24 @@
 (defn- ^{:stratum 1} fake-git
   "A container whose HEAD is at `head` and whose remote-tracking refs are
    `remote`, by default where p1, p2 and p3 say; its merge gives `merge-result`
-   and its ls-files `unmerged`."
-  [& {:keys [head remote merge-result unmerged]
+   and its ls-files `unmerged`. Its `git --version` gives `version`, and a
+   rev-parse of a ref in `failed` gives that ref's result there."
+  [& {:keys [head remote merge-result unmerged version failed]
       :or {head (:commit-sha p1)
            remote {"refs/remotes/origin/task/p2" (:commit-sha p2)
                    "refs/remotes/origin/task/p3" (:commit-sha p3)}
            merge-result (result/ok {:exit-code 0 :stdout "" :stderr ""})
-           unmerged ""}}]
+           unmerged ""
+           version (ok 0 "git version 2.54.0\n")
+           failed {}}}]
   (fn [cmd]
     (cond
+      (= ["git" "--version"] cmd) version
+
       (= "rev-parse" (second cmd))
       (let [ref (str/replace (last cmd) #"\^\{commit\}$" "")]
         (if-let [found (if (= "HEAD" ref) head (get remote ref))]
-          (ok 0 (str found "\n"))
+          (get failed ref (ok 0 (str found "\n")))
           (ok 1 "")))
       (some #{"merge"} cmd) merge-result
       (some #{"ls-files"} cmd) (ok 0 unmerged)
@@ -176,6 +182,48 @@
                (select-keys (:data error) [:merge/branch :merge/expected-sha :merge/actual-sha])))
         (is (every? #(str/includes? (:message error) %) [branch expected actual]))
         (is (nil? (merge-call calls)) "nothing is merged")))))
+
+(deftest ^{:stratum 2} test-a-git-older-than-the-merge-s-floor-is-refused
+  (testing "given a capsule git older than 2.33 → :merge-git-too-old naming
+            its version, and no parent check or merge runs"
+    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]}
+                                            (fake-git :version (ok 0 "git version 2.32.7\n")))]
+      (is (= :merge-git-too-old (get-in result [:error :code])))
+      (is (= (messages/t :oci/merge-git-too-old {:version "git version 2.32.7" :floor "2.33"})
+             (get-in result [:error :message])))
+      (is (= [["git" "--version"]] (map first calls)))))
+  (testing "given git 2.33, a newer one, or output it cannot parse → the merge runs"
+    (doseq [v ["git version 2.33.0\n" "git version 3.0.1\n" "not a version\n"]]
+      (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]} (fake-git :version (ok 0 v)))]
+        (is (result/ok? result) v)
+        (is (merge-call calls) v)))))
+
+(deftest ^{:stratum 2} test-a-check-that-does-not-run-is-not-a-missing-parent
+  (testing "given a git --version, or a rev-parse of HEAD or of a parent, that
+            fails as an exec into a stopped container does, or a rev-parse
+            that exits 1 with stderr → :merge-parent-check-failed with the
+            command, its exit and its stderr, credentials masked, and nothing
+            is merged"
+    (let [stopped   (ok 125 "" "Error: can only create exec sessions on running containers (x-access-token:s3cret@h)\n")
+          not-commit (ok 1 "" "error: refs/remotes/origin/task/p2^{commit}: expected commit type\n")
+          p2-ref    "refs/remotes/origin/task/p2"]
+      (doseq [[git command exit] [[(fake-git :version stopped) ["git" "--version"] 125]
+                                  [(fake-git :failed {"HEAD" stopped})
+                                   ["git" "rev-parse" "--verify" "--quiet" "HEAD^{commit}"] 125]
+                                  [(fake-git :failed {p2-ref stopped})
+                                   ["git" "rev-parse" "--verify" "--quiet" (str p2-ref "^{commit}")] 125]
+                                  [(fake-git :failed {p2-ref not-commit})
+                                   ["git" "rev-parse" "--verify" "--quiet" (str p2-ref "^{commit}")] 1]]]
+        (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]} git)
+              error  (:error result)
+              stderr (get-in error [:data :git/stderr])]
+          (is (= :merge-parent-check-failed (:code error)) (pr-str command))
+          (is (= {:git/command command :git/exit exit} (select-keys (:data error) [:git/command :git/exit])))
+          (is (= (messages/t :oci/merge-parent-check-failed {:command (str/join " " command) :exit exit})
+                 (:message error)))
+          (is (not (str/blank? stderr)))
+          (is (not (str/includes? stderr "s3cret")))
+          (is (nil? (merge-call calls)) "nothing is merged"))))))
 
 (deftest ^{:stratum 2} test-each-git-failure-has-its-own-error
   (testing "given an ort conflict, an octopus conflict without unmerged

@@ -20,12 +20,14 @@
    after the bootstrap clone checked out the first of them. It runs in the
    capsule, with no credential: the clone fetched every branch, so each
    parent is already refs/remotes/origin/<branch>. Each parent must be at
-   the commit its task pushed, or nothing is merged. Hooks are off, and
+   the commit its task pushed, and the capsule's git no older than the
+   merge's floor (`git-version/floors`), or nothing is merged. Hooks are off, and
    the only merge drivers are git's built-in ones, since the task images
    configure none. Content a capsule made never reaches host git."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [container-exec-fn]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [container-exec-fn sanitize-token]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -77,6 +79,35 @@
   [r]
   (when (zero? (get-in r [:data :exit-code] 1))
     (not-empty (str/trim (get-in r [:data :stdout] "")))))
+
+(def ^{:stratum 0} version-cmd
+  "The command that names the capsule's git, checked against the merge's
+   floor (`git-version-refusal`)."
+  ["git" "--version"])
+
+(defn ^{:stratum 0} rev-parse-cmd
+  "The rev-parse of the commit `rev` names. For no such ref it exits 1 and
+   prints nothing."
+  [rev]
+  ["git" "rev-parse" "--verify" "--quiet" (str rev "^{commit}")])
+
+(defn ^{:stratum 0} ref-absent?
+  "True for result `r` of a `rev-parse-cmd` that found no such ref: exit 1
+   with nothing on stderr. Any other failure is a check that did not run,
+   such as an exec into a stopped container or one cut off at its deadline."
+  [r]
+  (and (= 1 (get-in r [:data :exit-code])) (str/blank? (get-in r [:data :stderr]))))
+
+(defn ^{:stratum 0} check-failure
+  "err :merge-parent-check-failed for `command`, a check before the merge of
+   `parents` that did not give git's answer, with its result `r`: the exit
+   code and the stderr, its credentials masked (`sanitize-token`)."
+  [parents command r]
+  (let [{:keys [exit-code stderr]} (:data r)]
+    (result/err :merge-parent-check-failed
+                (messages/t :oci/merge-parent-check-failed {:command (str/join " " command) :exit exit-code})
+                {:merge/parents parents :git/command command :git/exit exit-code
+                 :git/stderr (sanitize-token (str stderr))})))
 
 (defn ^{:stratum 0} parent-mismatch
   "The error for the first of `parents` whose commit in the workspace
@@ -151,6 +182,33 @@
                   (messages/t :oci/merge-first-parent-mismatch {:first (:branch (first parents)) :branch branch})
                   data))))
 
+(defn ^{:stratum 1} git-version-refusal
+  "The error for `version-r`, the capsule's `git --version`, when that git
+   is older than the merge's floor (`git-version/floors`) or the command did
+   not run; nil when the merge may run. Output it cannot parse passes, and
+   git's own merge then fails closed if it lacks the strategy."
+  [parents version-r]
+  (let [version (git-version/version-text version-r)
+        floor   (:merge git-version/floors)]
+    (cond
+      (not (zero? (get-in version-r [:data :exit-code] 1)))
+      (check-failure parents version-cmd version-r)
+
+      (git-version/below? version-r floor)
+      (result/err :merge-git-too-old
+                  (messages/t :oci/merge-git-too-old {:version version :floor (str/join "." floor)})
+                  {:merge/parents parents :git/version version}))))
+
+(defn ^{:stratum 1} rev-parse-failure
+  "The error for the first of `commands`, each a `rev-parse-cmd`, whose
+   result in `results` neither names a commit nor finds the ref absent;
+   nil when every one does."
+  [parents commands results]
+  (some (fn [[command r]]
+          (when-not (or (stdout-line r) (ref-absent? r))
+            (check-failure parents command r)))
+        (map vector commands results)))
+
 (defn ^{:stratum 1} merge-failure
   "The error for a merge of `parents` that exited non-zero with result
    `merge-r`, given the unmerged paths it left (`unmerged`)."
@@ -186,22 +244,27 @@
    each parent (`merge-commit-message`). Runs after the bootstrap set the
    workspace's git identity, which the merge commit takes. Returns result
    ok with :merged-parents, ok nil when there are none, or an error:
-   :merge-parent-invalid, :merge-parent-unresolvable (not on the remote),
-   :merge-parent-stale (at another commit), :merge-conflict (with
-   :merge/conflicts), :merge-unrelated-histories or :merge-failed. The
-   caller removes the container on any error."
+   :merge-parent-invalid, :merge-git-too-old (the capsule's git is older
+   than the merge's floor), :merge-parent-check-failed (a check that did
+   not run, with its exit and stderr), :merge-parent-unresolvable (not on
+   the remote), :merge-parent-stale (at another commit), :merge-conflict
+   (with :merge/conflicts), :merge-unrelated-histories or :merge-failed.
+   The caller removes the container on any error."
   [descriptor container-name workdir {:keys [branch] :workspace/keys [merge-parents merge-message]}]
   (let [parents (vec merge-parents)
-        exec!   (container-exec-fn descriptor container-name workdir)
-        sha-of  #(stdout-line (exec! ["git" "rev-parse" "--verify" "--quiet" (str % "^{commit}")] merge-env))]
+        exec!   (container-exec-fn descriptor container-name workdir)]
     (if (empty? parents)
       (result/ok nil)
       (or (parents-refusal branch parents)
-          (parent-mismatch parents (into [(sha-of "HEAD")] (map (comp sha-of parent-ref :branch)) (rest parents)))
-          (let [header  (or merge-message (messages/t :oci/merge-message))
-                merge-r (exec! (merge-cmd (rest parents) (merge-commit-message header parents)) merge-env)]
-            (if (zero? (get-in merge-r [:data :exit-code] 1))
-              (result/ok {:merged-parents parents})
-              (merge-failure parents merge-r
-                             (unmerged-paths (get-in (exec! ["git" "ls-files" "--unmerged" "-z"] merge-env)
-                                                     [:data :stdout])))))))))
+          (git-version-refusal parents (exec! version-cmd merge-env))
+          (let [commands (mapv rev-parse-cmd (into ["HEAD"] (map (comp parent-ref :branch)) (rest parents)))
+                results  (mapv #(exec! % merge-env) commands)]
+            (or (rev-parse-failure parents commands results)
+                (parent-mismatch parents (mapv stdout-line results))
+                (let [header  (or merge-message (messages/t :oci/merge-message))
+                      merge-r (exec! (merge-cmd (rest parents) (merge-commit-message header parents)) merge-env)]
+                  (if (zero? (get-in merge-r [:data :exit-code] 1))
+                    (result/ok {:merged-parents parents})
+                    (merge-failure parents merge-r
+                                   (unmerged-paths (get-in (exec! ["git" "ls-files" "--unmerged" "-z"] merge-env)
+                                                           [:data :stdout])))))))))))
