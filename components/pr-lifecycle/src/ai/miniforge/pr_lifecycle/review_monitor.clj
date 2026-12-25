@@ -22,10 +22,11 @@
    emits events when reviews are submitted or actionable comments added."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
+   [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.pr-poller :as pr-poller]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
-   [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.logging.interface :as log]
    [clojure.string :as str]))
 
@@ -42,15 +43,17 @@
 
 ;; Review status computation
 (defn ^{:stratum 0} parse-review-decision
-  "Parse GitHub review decision into our status.
+  "Parse GitHub review decision into our status, or nil when there is none.
 
-   reviewDecision can be: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or empty"
+   reviewDecision can be: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or
+   empty, which GitHub returns when the base branch requires no review."
   [review-decision]
-  (case (str/upper-case (or review-decision ""))
-    "APPROVED" :approved
-    "CHANGES_REQUESTED" :changes-requested
-    "REVIEW_REQUIRED" :pending
-    :pending))
+  (when-not (str/blank? review-decision)
+    (case (str/upper-case review-decision)
+      "APPROVED" :approved
+      "CHANGES_REQUESTED" :changes-requested
+      "REVIEW_REQUIRED" :pending
+      :pending)))
 
 (defn ^{:stratum 0} compute-review-status
   "Compute overall review status from where each reviewer stands: their
@@ -76,20 +79,19 @@
      :approval-count (count approvers)
      :required-approvals required-approvals}))
 
-(defn ^{:stratum 0} extract-review-comments
-  "Extract actionable comments from reviews.
-
-   Returns sequence of comment maps."
-  [reviews]
-  (->> reviews
-       (filter #(= "CHANGES_REQUESTED" (str/upper-case (or (:state %) ""))))
-       (mapcat :comments)
-       (map (fn [c]
-              {:body (:body c)
-               :author (:author c)
-               :path (:path c)
-               :line (:line c)}))
-       vec))
+(defn- ^{:stratum 0} overall-status
+  "The status from GitHub's parsed review `decision` and `standing`, where
+   trusted reviewers stand. With no decision the base branch requires no
+   review, so trusted approvals decide. Otherwise only GitHub's approval
+   approves, since a review's author association can hide write access. It
+   vouches for one approval, trusted reviewers for more."
+  [decision {:keys [status approval-count required-approvals]}]
+  (cond
+    (some #{:changes-requested} [decision status]) :changes-requested
+    (nil? decision) status
+    (and (= :approved decision)
+         (>= (max 1 approval-count) required-approvals)) :approved
+    :else :pending))
 
 ;; Comment tracking
 (defn ^{:stratum 0} create-comment-tracker
@@ -103,8 +105,7 @@
 (defn ^{:stratum 0} track-comment!
   "Track a comment, returning true if it's new."
   [tracker comment]
-  (let [comment-id (or (:id comment)
-                       (hash (str (:body comment) (:author comment) (:path comment))))
+  (let [comment-id ((juxt :comment/type :comment/id) comment)
         already-seen? (contains? (:seen-ids @tracker) comment-id)]
     (when-not already-seen?
       (swap! tracker
@@ -119,32 +120,38 @@
   [monitor]
   (swap! monitor assoc :running? false))
 
-;; GitHub reads
-(defn ^{:stratum 0} get-pr-reviews
-  "Get reviews for a PR.
+(defn- ^{:stratum 0} poll-events
+  "Events for a poll: a status that became :approved or :changes-requested,
+   and each comment in `actionable`."
+  [{:keys [dag-id run-id task-id pr-number] prev-status :status} {:keys [status approvers]} actionable]
+  (let [became? (fn [s] (and (= s status) (not= s prev-status)))]
+    (cond-> []
+      (became? :approved)
+      (conj (events/review-approved dag-id run-id task-id pr-number approvers))
 
-   Returns result with review information."
-  [worktree-path pr-number]
-  (let [result (ci-checks/run-gh-command
-                ["gh" "pr" "view" (str pr-number) "--json"
-                 "reviews,reviewDecision"]
-                worktree-path)]
-    (if (dag/ok? result)
-      (dag/ok {:raw (:output (:data result))})
-      result)))
+      (became? :changes-requested)
+      (conj (events/review-changes-requested dag-id run-id task-id pr-number actionable))
 
-(defn ^{:stratum 0} get-pr-comments
-  "Get comments on a PR (both review comments and issue comments).
+      :always
+      (into (map #(events/comment-actionable dag-id run-id task-id pr-number %)) actionable))))
 
-   Returns result with comments."
-  [worktree-path pr-number]
-  (let [result (ci-checks/run-gh-command
-                ["gh" "pr" "view" (str pr-number) "--json"
-                 "comments,reviewComments"]
-                worktree-path)]
-    (if (dag/ok? result)
-      (dag/ok {:raw (:output (:data result))})
-      result)))
+(defn- ^{:stratum 0} resolve-self-author
+  "The login whose comments a poll ignores: the monitor's :self-author, else
+   the one gh is signed in as. nil when gh cannot tell."
+  [{:keys [self-author worktree-path]}]
+  (or self-author (pr-poller/current-github-login worktree-path)))
+
+(defn- ^{:stratum 0} failed-poll
+  "The :unknown result of a poll whose gh `results` include an error, or
+   that found no login to ignore. Logged when there is a logger."
+  [logger pr-number self-author results]
+  (let [message (messages/system-t :review/poll-failed)
+        errors (into [] (keep :error) results)]
+    (when logger
+      (log/warn logger :pr-lifecycle :review/poll-failed
+                {:message message
+                 :data {:pr-number pr-number :errors errors :self-author self-author}}))
+    {:status :unknown :error message}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -163,12 +170,13 @@
    - :poll-interval-ms - Polling interval (default 30000)
    - :required-approvals - Number of required approvals (default 1)
    - :event-bus - Event bus for publishing events
-   - :triage-policy - Comment triage policy (default :actionable-only)
+   - :self-author - Login whose comments are never acted on (default: gh's)
+   - :trusted-authors - Logins that count whatever access GitHub shows
 
    Returns monitor state atom."
   [dag-id run-id task-id pr-number worktree-path
-   & {:keys [poll-interval-ms required-approvals event-bus triage-policy]
-      :or {poll-interval-ms 30000 required-approvals 1 triage-policy :actionable-only}}]
+   & {:keys [poll-interval-ms required-approvals event-bus self-author trusted-authors]
+      :or {poll-interval-ms 30000 required-approvals 1}}]
   (atom {:dag-id dag-id
          :run-id run-id
          :task-id task-id
@@ -177,7 +185,8 @@
          :poll-interval-ms poll-interval-ms
          :required-approvals required-approvals
          :event-bus event-bus
-         :triage-policy triage-policy
+         :self-author self-author
+         :trusted-authors trusted-authors
          :status :pending
          :comment-tracker (create-comment-tracker)
          :started-at nil
@@ -192,74 +201,40 @@
    - monitor: Monitor state atom
    - logger: Optional logger
 
-   Returns {:status keyword :reviews {...} :new-comments [...] :events [...]}"
+   Returns {:status keyword :reviews {...} :actionable-comments [...] :events [...]}.
+   The comments are those a fix should answer that no earlier poll returned.
+   Only those are tracked, so one that asked for nothing is returned once its
+   author requests changes. The status is :unknown when the reviews, comments
+   or login to ignore could not be read; the next poll reads them again."
   [monitor logger]
-  (let [{:keys [dag-id run-id task-id pr-number worktree-path
-                required-approvals comment-tracker triage-policy]} @monitor
-        reviews-result (get-pr-reviews worktree-path pr-number)
-        comments-result (get-pr-comments worktree-path pr-number)]
-
+  (let [{:keys [pr-number worktree-path required-approvals comment-tracker trusted-authors]} @monitor
+        reviews-result (pr-reviews/fetch-pr-reviews worktree-path pr-number)
+        comments-result (pr-reviews/fetch-comments worktree-path pr-number)
+        self-author (resolve-self-author @monitor)]
     (swap! monitor assoc
+           :self-author self-author
            :last-poll (java.util.Date.)
            :polls (inc (:polls @monitor 0)))
-
-    (if (or (dag/err? reviews-result) (dag/err? comments-result))
-      (do
-        (when logger
-          (log/warn logger :pr-lifecycle :review/poll-failed
-                    {:message "Failed to poll review status"
-                     :data {:pr-number pr-number}}))
-        {:status :unknown :error "Poll failed"})
-
-      (let [;; Parse reviews (simplified - real impl would parse JSON)
-            reviews []  ; Would parse from reviews-result
-            computed (compute-review-status reviews required-approvals)
-            status (:status computed)
-            prev-status (:status @monitor)
-
-            ;; Check for new comments
-            comments [] ; Would parse from comments-result
-            new-comments (filterv #(track-comment! comment-tracker %) comments)
-
-            ;; Triage new comments
-            triaged (when (seq new-comments)
-                      (triage/triage-comments new-comments :policy triage-policy))
-            actionable-comments (:actionable triaged)
-
-            ;; Generate events
-            events (cond-> []
-                     ;; Status changed to approved
-                     (and (not= prev-status :approved)
-                          (= status :approved))
-                     (conj (events/review-approved dag-id run-id task-id pr-number
-                                                   (:approvers computed)))
-
-                     ;; Status changed to changes-requested
-                     (and (not= prev-status :changes-requested)
-                          (= status :changes-requested))
-                     (conj (events/review-changes-requested
-                            dag-id run-id task-id pr-number
-                            (extract-review-comments reviews)))
-
-                     ;; New actionable comments
-                     (seq actionable-comments)
-                     (into (map #(events/comment-actionable
-                                  dag-id run-id task-id pr-number %)
-                                actionable-comments)))]
-
-        ;; Update monitor state
+    (if (or (dag/err? reviews-result) (dag/err? comments-result) (nil? self-author))
+      (failed-poll logger pr-number self-author [reviews-result comments-result])
+      (let [{:keys [reviews decision]} (:data reviews-result)
+            trusted (filterv #(classifier/trusted-author? % trusted-authors) reviews)
+            standing (compute-review-status trusted required-approvals)
+            status (overall-status (parse-review-decision decision) standing)
+            computed (assoc standing :status status)
+            comments (into (pr-reviews/review-comments reviews) (:comments (:data comments-result)))
+            requests (pr-reviews/change-requests comments (:changes-requested-by computed)
+                                                 {:self-author self-author :trusted-authors trusted-authors})
+            actionable (filterv #(track-comment! comment-tracker (:comment %)) requests)
+            events (poll-events @monitor computed actionable)]
         (swap! monitor assoc :status status :last-review computed)
-
         (when (and logger (seq events))
           (log/info logger :pr-lifecycle :review/events-generated
-                    {:message "Review events generated"
-                     :data {:pr-number pr-number
-                            :event-count (count events)}}))
-
+                    {:message (messages/system-t :review/events-generated)
+                     :data {:pr-number pr-number :event-count (count events)}}))
         {:status status
          :reviews computed
-         :new-comments new-comments
-         :actionable-comments actionable-comments
+         :actionable-comments actionable
          :events events}))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -287,7 +262,7 @@
 
     (when logger
       (log/info logger :pr-lifecycle :review/monitor-started
-                {:message "Review monitor started"
+                {:message (messages/system-t :review/monitor-started)
                  :data {:pr-number (:pr-number @monitor)}}))
 
     (loop []
@@ -345,7 +320,7 @@
 
   ;; Track comments
   (def tracker (create-comment-tracker))
-  (track-comment! tracker {:id 1 :body "First comment"})  ; => true (new)
-  (track-comment! tracker {:id 1 :body "First comment"})  ; => false (seen)
+  (track-comment! tracker {:comment/type :review :comment/id 1})  ; => true (new)
+  (track-comment! tracker {:comment/type :review :comment/id 1})  ; => false (seen)
 
   :leave-this-here)

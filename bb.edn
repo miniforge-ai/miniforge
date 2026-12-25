@@ -139,6 +139,11 @@
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
 
+  ci:storage-jdk
+  {:doc "Select the preinstalled Linux ARM64 JDK for subsequent storage checks"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/select-jdk! (first *command-line-args*) (System/getenv))}
+
   test:storage-guard
   {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
    :requires ([storage-guard-check])
