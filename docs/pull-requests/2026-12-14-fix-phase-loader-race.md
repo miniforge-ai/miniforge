@@ -31,6 +31,8 @@ Babashka, which `mf` ships on, in each of three runs.
    file. `load-phase-loader-configs` is folded into `configured-phase-namespaces`, its only caller, and
    `load-phase-implementations!` into `ensure-phase-implementations-loaded!`. Nothing else used either one.
 3. `loader_test.clj`: a test with two first callers at once, and stratum metadata.
+4. `work/tui-phase-loader-classpath.spec.edn`: names `ensure-phase-implementations-loaded!`, not the folded
+   `load-phase-implementations!`.
 
 ## Testing Plan
 
