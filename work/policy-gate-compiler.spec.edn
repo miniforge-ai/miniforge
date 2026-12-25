@@ -127,7 +127,7 @@
   "Rule :severity is preserved end-to-end onto the produced violations (no downgrade in the compiler)"
   "Mechanical capabilities wrap the EXISTING tool gates (gate :lint over the declared linters, gate :lint's runner over the declared formatters, poly, bb-load, no-secrets) — do not reimplement linters, formatters or their output parsers"
   "Never hard-code a linter or formatter: what :lint and :format run comes only from the repository's :lint/linters and :format/formatters declarations"
-  "A declared formatter's :command checks and never rewrites a file (N4 §3.1.1): fixing formatting stays with the implement phase's :format gate"
+  "A declared formatter's :command checks and never rewrites a file (N4 §3.1.1)"
   "Compiler changes are additive: do not break the existing :behavioral gate / policy-pack check-artifact callers"
   "Exceptions are data at component interfaces — the compiler returns anomalies, not throws, except at boundaries"]
 

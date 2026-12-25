@@ -18,9 +18,11 @@ linters already are (#2807 re-scoped `:lint` the same way). The spec now has
 
 An agent picking up the spec as written would hard-code cljfmt in the `:format`
 capability. This repository does not run cljfmt anywhere: `bb pre-commit`
-formats only Markdown (`fmt:md`, markdownlint), and Clojure is formatted by the
-implement phase's LSP `:format` gate. A repository in another language would
-get a capability that cannot check its files.
+formats only Markdown (`fmt:md`, markdownlint). Nothing formats Clojure
+automatically either. Implement's LSP `:format` gate has a `:repair` that
+formats written files, but its `:check` always passes and nothing in production
+calls `gate/repair-gate`. A repository in another language would get a
+capability that cannot check its files.
 
 ## Changes in Detail
 
@@ -51,8 +53,7 @@ get a capability that cannot check its files.
      - The tool-gate constraint names gate `:lint`'s runner over the declared
        formatters instead of cljfmt.
      - "Never hard-code a linter" now covers formatters.
-     - New: a declared formatter's `:command` never rewrites a file; fixing
-       formatting stays with the implement phase's `:format` gate.
+     - New: a declared formatter's `:command` never rewrites a file.
    - Acceptance criteria:
      - The cljfmt criterion becomes one for a declared formatter, over an
        unformatted and a formatted file.
@@ -81,8 +82,10 @@ covers any tool a repository declares; `:lint/linters` is its example.
   - `gate.capabilities.format/check-format` reads only an injected
     `:format-check-fn` or `:artifact/formatted-content`, and nothing outside
     its tests supplies either.
-  - Implement's default gates include `:format`, the LSP gate whose `:repair`
-    formats written files.
+  - Implement's default gates include `:format`, the LSP gate. Its
+    `check-format` always passes, and its `repair-format` runs only through
+    `gate/repair-gate`, which nothing in `components/*/src` or `bases/*/src`
+    calls.
   - No `bb` task or `tasks/` script runs cljfmt.
   - N4 §3.1.1's exception covers "a tool that the repository declares".
 
