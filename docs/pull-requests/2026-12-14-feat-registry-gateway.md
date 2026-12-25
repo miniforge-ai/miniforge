@@ -135,14 +135,15 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1041 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for twenty fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 1042 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for twenty-one fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
 not a map, a timer and aborts that such clients can starve, logins no header carries,
 answers sent outside the timeout, request bodies that never come, uploads that stall,
-heads that never end, hosts no client can name, and no limit on requests served at once.
+heads that never end, hosts no client can name, no limit on requests served at once, and
+two catches with plain `try`.
 The component is new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan

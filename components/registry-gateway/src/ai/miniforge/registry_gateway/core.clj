@@ -13,7 +13,8 @@
    [ai.miniforge.registry-gateway.options :as options]
    [ai.miniforge.registry-gateway.server :as server]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
    [java.io IOException InputStream]
    [java.net.http HttpClient HttpRequest$BodyPublishers]
@@ -84,7 +85,7 @@
             timer (forward/timer)
             registry (select-keys resolved [:registry/url :registry/authorization :registry/answer-timeout-ms])
             context {:issued issued :clock clock :client client :registry registry :timer timer}]
-        (try
+        (try+
           (let [{:server/keys [port stop!]} (server/listen! address port resolved context)
                 ready? (partial registry-ready? client registry)]
             (->Gateway (or host (advertised address port)) clock issued (atom true) ready? (partial stop-all! stop! client timer)))

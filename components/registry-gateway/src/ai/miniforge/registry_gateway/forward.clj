@@ -137,7 +137,7 @@
   "The registry's answer to `request`, or nil when it gave none, or would
    not take the gateway's own credential."
   ^HttpResponse [^HttpClient client request]
-  (try
+  (try+
     (let [^HttpResponse answer (.send client request (HttpResponse$BodyHandlers/ofInputStream))]
       (if (contains? gateway-refused (.statusCode answer))
         (do (.close ^InputStream (.body answer)) nil)
