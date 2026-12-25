@@ -10,7 +10,7 @@
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
    [java.net InetSocketAddress URI]
    [java.nio.charset StandardCharsets]
-   [java.util.concurrent Executor ExecutorService ScheduledExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit]))
+   [java.util.concurrent Executor ExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,17 +65,10 @@
   "Run `serve!`, the server's work for one connection: it reads a request's
    head, then calls the handler on the same thread. If the handler has not
    called `*head-read!*` within `ms`, the thread is interrupted, which
-   closes the connection it reads. The lock keeps an interrupt off a
-   handler that has begun and off the thread's next connection."
-  [^ScheduledExecutorService timer ms ^Runnable serve!]
-  (let [reading? (atom true)
-        worker (Thread/currentThread)
-        read! #(locking reading? (reset! reading? false))
-        late! #(locking reading? (when @reading? (.interrupt worker)))
-        deadline (.schedule timer ^Runnable late! (long ms) TimeUnit/MILLISECONDS)]
-    (binding [*head-read!* read!]
-      (try (.run serve!)
-           (finally (read!) (.cancel deadline false))))))
+   closes the connection it reads."
+  [timer ms ^Runnable serve!]
+  (binding [*head-read!* (forward/interrupt-after! timer ms)]
+    (try (.run serve!) (finally (*head-read!*)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -109,8 +102,7 @@
     (if from-registry
       (forward/relay! timer registry exchange from-registry)
       (forward/within! timer (:registry/answer-timeout-ms registry)
-                       (partial send-json! exchange (or answer (admission/refusal :refusal/unreachable)))
-                       (partial forward/abort! exchange)))))
+                       (partial send-json! exchange (or answer (admission/refusal :refusal/unreachable)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
