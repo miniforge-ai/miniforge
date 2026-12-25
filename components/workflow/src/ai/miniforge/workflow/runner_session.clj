@@ -4,7 +4,6 @@
 (ns ai.miniforge.workflow.runner-session
   "Prepare and execute a session inside an already-owned resource lifetime."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-execution-boundary :as execution]
             [ai.miniforge.workflow.runner-outcome :as outcome]
@@ -27,7 +26,9 @@
     ;; timeout, as one that passes later does, and starts no phase. Its
     ;; context carries the mode and limit `preparation/build-initial-context`
     ;; would set, so its checkpoint and output name a governed run as one.
-    (outcome/handle-pipeline-timeout (assoc (ctx/create-context workflow input opts)
+    ;; A resume's is its checkpoint's, so the timeout's checkpoint keeps
+    ;; the saved artifacts and acting identity.
+    (outcome/handle-pipeline-timeout (assoc (preparation/resumed-or-new-context workflow input opts)
                                             :execution/mode (get opts :execution-mode :local)
                                             :execution/time-limit (get opts :run-time-limit))
                                      (get opts :run-time-limit)

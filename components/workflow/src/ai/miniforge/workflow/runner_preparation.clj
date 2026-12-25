@@ -123,6 +123,17 @@
     (and (= :governed (get opts :execution-mode)) (some? (get opts :llm-backend)))
     (update :llm-backend llm-impl/governed-client)))
 
+(defn ^{:stratum 0} resumed-or-new-context
+  "The context a run starts from: its checkpoint's, restored from the
+   snapshot and phase results in OPTS, when both are given, else a new
+   one. A resume keeps its saved artifacts and acting identity this way,
+   whether it then runs or times out before it starts
+   (`runner-session/initial-context`)."
+  [workflow input opts]
+  (if (and (:resume-machine-snapshot opts) (:resume-phase-results opts))
+    (ctx/restore-context workflow input (:resume-machine-snapshot opts) (:resume-phase-results opts) opts)
+    (ctx/create-context workflow input opts)))
+
 (defn- ^{:stratum 0} governed-capsule? [opts]
   (boolean (and (= :governed (:execution-mode opts))
                 (:executor opts) (:environment-id opts))))
@@ -163,9 +174,7 @@
    running [[governed-capsule-missing-anomaly]] first; reaching this function
    with `:governed` mode but no capsule is a programmer error."
   [workflow input opts run-pipeline]
-  (let [resume-machine-snapshot (:resume-machine-snapshot opts)
-        resume-phase-results (:resume-phase-results opts)
-        mode      (get opts :execution-mode :local)
+  (let [mode      (get opts :execution-mode :local)
         governed? (governed-capsule? opts)
         capsule-exec-fn (when governed?
                           (llm-impl/capsule-exec-fn
@@ -178,12 +187,7 @@
                             :workdir  (or (get opts :capsule-workdir)
                                           (get opts :worktree-path)
                                           (defaults/default-workdir))}))
-        base-context (if (and resume-machine-snapshot resume-phase-results)
-                       (ctx/restore-context workflow input
-                                            resume-machine-snapshot
-                                            resume-phase-results
-                                            opts)
-                       (ctx/create-context workflow input opts))
+        base-context (resumed-or-new-context workflow input opts)
         environment-metadata (or (get opts :environment-metadata)
                                  (:execution/environment-metadata base-context))]
     (-> base-context
