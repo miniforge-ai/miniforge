@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
@@ -102,6 +103,39 @@
       (is (= {:image id :built? false} (:data (ensure! podman))) "an image the store holds is reused")
       (is (= 2 (count @calls))))))
 
+(deftest ^{:stratum 1} test-a-caller-paused-after-its-lookup-uses-the-build-that-ended-meanwhile
+  (let [calls  (atom [])
+        claim  gateway-image/claim!
+        first? (atom true)
+        paused (promise)
+        resume (promise)]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 id)
+                  gateway-image/claim!      (fn [k kept build]
+                                              (when (compare-and-set! first? true false)
+                                                (deliver paused true)
+                                                @resume)
+                                              (claim k kept build))]
+      (let [slow (future (ensure! podman))]
+        @paused
+        (is (= {:image id :built? true} (:data (ensure! podman))) "the other caller builds")
+        (deliver resume true)
+        (is (= {:image id :built? false} (:data (deref slow 5000 nil))) "the paused caller uses that id")
+        (is (= 1 (count @calls)) "one build")))))
+
+(deftest ^{:stratum 1} test-a-stale-entry-does-not-drop-a-rebuild-of-the-same-id
+  (let [calls   (atom [])
+        present (atom true)]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 id present nil)]
+      (ensure! podman)
+      (let [[k stale] (first @gateway-image/built-ids)]
+        (reset! present false)
+        (ensure! podman)
+        (reset! present true)
+        (is (= ::gateway-image/changed
+               (gateway-image/claim! k stale #(throw (AssertionError. "FAKE a second build")))))
+        (is (= {:image id} (get @gateway-image/built-ids k)) "the rebuilt entry stays")
+        (is (= 2 (count @calls)))))))
+
 (deftest ^{:stratum 1} test-an-acquisition-that-outwaits-the-build-is-refused-and-the-build-goes-on
   (let [calls (atom [])
         gate  (promise)]
@@ -143,6 +177,23 @@
       (is (empty? @gateway-image/builds))
       (ensure! podman)
       (is (= 2 @starts) "the next acquisition builds again"))))
+
+(deftest ^{:stratum 1} test-an-error-in-the-build-propagates-and-is-not-kept
+  (with-redefs [process/run-runtime-timed (fn [& _] (throw (AssertionError. "FAKE fatal")))]
+    (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
+      (is (instance? AssertionError (some-> e .getCause)))))
+  (is (empty? @gateway-image/builds)))
+
+(deftest ^{:stratum 1} test-a-failed-cleanup-does-not-hide-the-builds-error
+  (let [delete session-files/delete-tree!]
+    (with-redefs [process/run-runtime-timed  (fn [& _] (throw (AssertionError. "FAKE fatal")))
+                  session-files/delete-tree! (fn [dir]
+                                               (delete dir)
+                                               (throw (java.io.IOException. "FAKE cannot delete")))]
+      (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
+        (is (instance? AssertionError (some-> e .getCause)))
+        (is (= ["FAKE cannot delete"] (map ex-message (some-> e .getCause .getSuppressed)))))))
+  (is (empty? @gateway-image/builds)))
 
 (deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
   (is (= (instructions :clojure "FROM") (instructions :gateway "FROM")))
