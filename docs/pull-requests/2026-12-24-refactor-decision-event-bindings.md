@@ -18,35 +18,33 @@ comment on #675 asked for this. The emitted event is unchanged.
 PR #675 merged on 2026-04-28 with four review threads resolved, none
 of them by a code change. The fixes were committed on the local branch
 `feature/richer-control-plane-decision-context` and never pushed. This
-PR ports the one fix that still applies and can land alone. The other
-three:
+PR ports the one fix that still applies. The other three:
 
 1. **Stable order of `:cp/capabilities` and `:cp/tags`** (Copilot).
    The branch sorted set inputs before `vec`. Not needed. The
    orchestrator passes the registry's keyword sets. The agent
    supervisory bridge already sorts its capabilities and builds its
-   tags as a vector. `vec` of a set of keywords or strings gives the
-   same order on every run for the same contents, because an element's
-   hash comes from its name, not from the order it was added. For
-   example, `#{:test-writing :code-generation}` built in either order
-   gives `[:code-generation :test-writing]`. No consumer depends on a
-   sorted order: the supervisory accumulator copies the capabilities
-   vector, and the Rust entity holds a `Vec<String>`.
+   tags as a vector. The order `vec` gives a set is unspecified: equal
+   sets usually give the same order, but elements whose hashes collide
+   keep their insertion order. No consumer depends on the order: the
+   supervisory accumulator copies the capabilities vector, and the Rust
+   entity holds a `Vec<String>`.
 2. **`:agent/metrics` missing from the AgentSession schema** (Copilot).
    Not needed. `AgentSession` in `supervisory_state/entities.clj` is an
    open Malli map, so an agent with `:agent/metrics` validates, and
    nothing strips unknown keys. Its docstring says it mirrors the Rust
    `AgentSession`, which has no metrics field. Adding the key to the
    Clojure schema alone would break that mirror.
-3. **Do not put the event's English `:message` in agent metadata**
-   (review comment). Still applies: `event->agent-info` in
-   `adapter-miniforge/interface.clj` still copies `(:message event)`
-   into `:agent/metadata`. It is not in this PR. That file has Layer
-   headings but no `:stratum` metadata, so any staged edit makes the
-   pre-commit `stratum-lint --fix` rewrite the whole file and its test,
-   about 260 changed lines. After that rewrite the file has four layers
-   (SL003), so it needs a namespace split first. That is its own
-   mechanical PR.
+3. **Drop the event's `:message` from agent metadata.** Not ported.
+   #675's review asked for that message to be localized; the branch
+   removed it from `event->agent-info`'s `:agent/metadata` instead.
+   Nothing reads that key: no code outside the adapter's own tests
+   calls `create-event-bridge`, no namespace requires the adapter, and
+   the orchestrator only registers what an adapter's `discover-agents`
+   returns, which for this adapter is empty. The message is the English
+   text event-stream builds in its event constructors, so the fix the
+   review asked for belongs there, in a later PR that moves that text
+   to event-stream's message catalog.
 
 The branch also omitted an empty `:options` from the event. That is
 left out: the supervisory accumulator already drops empty options when
@@ -82,8 +80,9 @@ None.
 ## Related Issues/PRs
 
 1. #675: the review threads this follows up.
-2. The adapter metadata change above needs a mechanical stratum
-   autofix and a split of `adapter-miniforge/interface.clj` first.
+2. `feature/richer-control-plane-decision-context`, the local branch
+   this came from: its other changes are not needed (items 1 to 3
+   above).
 
 ## Checklist
 
