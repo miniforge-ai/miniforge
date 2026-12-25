@@ -39,11 +39,15 @@ It read them from two keys its task never has, so the check always passed.
 2. The reviewer's prompt has an "Acceptance Criteria" section. An unmet criterion is a
    blocking issue. One that neither the code nor the test results can show is not a
    finding. If the missing work belongs outside the task's files, the issue names no
-   file, because the reviewer's scope filter would otherwise set it aside.
+   file, because the reviewer's scope filter would otherwise set it aside. Both of the
+   prompt's scope sections name this exception to "outside the scope is advisory".
 3. The planner's prompt says to copy each criterion into the task that meets it, and
-   that writing the test is what meets a criterion asking for a new one.
+   that writing the test is what meets a criterion asking for a new one. The planner is
+   shown every criterion as a string, a map as its printed text, because a plan's
+   criteria must be strings.
 4. The already-done check reads the criteria from the task. A claim whose evidence
    leaves out a function named in backticks in a criterion now fails the plan phase.
+   Whole names are compared: evidence for `unwanted-fn` does not count for `wanted-fn`.
    Two of the 81 specs in `work/` that list criteria name something in backticks.
 5. The cleaning and bullet text of criteria move from the implementer's prompt to
    `agent.acceptance-criteria`, which the reviewer's prompt and the check share. A
@@ -54,7 +58,7 @@ It read them from two keys its task never has, so the check always passed.
 
 1. The agent and phase test namespaces this touches pass under babashka, with new
    tests for each agent's task, both prompts and the already-done check.
-2. Twelve deliberate breakages each fail a test.
+2. Nineteen deliberate breakages each fail a test.
 3. CI runs the suites on the JVM.
 4. Not tested: whether the planner and the reviewer act on the new text. The next
    dogfood runs will show that.

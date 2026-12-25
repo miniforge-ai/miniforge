@@ -453,6 +453,19 @@
                         :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                        [{:criterion "`missing-fn` exists"}])))))
 
+  (testing "given a criterion that names a function → only that whole name in
+            the evidence counts, however the evidence writes it"
+    (doseq [[proof valid?] {"unwanted-fn"                 false
+                            "wanted-fn-test"              false
+                            "wanted-fn!"                  false
+                            "(defn wanted-fn [x])"        true
+                            "Calls `sut/wanted-fn`."      true}]
+      (is (= valid? (:valid? (planner-plan/validate-already-satisfied
+                              {:plan/status :already-satisfied
+                               :plan/evidence [{:satisfied-by "a.clj:12" :proof proof}]}
+                              ["`wanted-fn` exists"])))
+          proof)))
+
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
@@ -463,7 +476,8 @@
 (deftest ^{:stratum 0} the-planner-is-shown-and-held-to-the-acceptance-criteria-test
   (testing "given a task with criteria → the prompt has them, and a claim that
             the work is done is refused when its evidence does not name the
-            function a criterion names"
+            function a criterion names; a criterion written as a map is
+            shown as the string a plan's criteria must be"
     (let [prompt (atom nil)
           claim {:plan/status :already-satisfied
                  :plan/evidence [{:requirement "r" :satisfied-by "a.clj" :proof "other-fn"}]}]
@@ -479,8 +493,10 @@
                                   {:llm-backend {:type :fake}}
                                   {:task/type :plan
                                    :task/description "d"
-                                   :task/acceptance-criteria ["`wanted-fn` exists"]})]
-          (is (str/includes? @prompt "`wanted-fn` exists"))
+                                   :task/acceptance-criteria ["`wanted-fn` exists"
+                                                              {:criterion "It runs"}]})]
+          (is (str/includes? @prompt (pr-str ["`wanted-fn` exists"
+                                              (pr-str {:criterion "It runs"})])))
           (is (str/includes? (str (:error result)) "claim rejected")))))))
 
 (deftest ^{:stratum 0} task-dependency-order-test

@@ -244,6 +244,9 @@
                (.indexOf ^String prompt "## Code to Review")))))
     (testing "given a criterion written as a map, as some specs do → a bullet with all of it"
       (is (str/includes? (prompt-with [{:criterion "It runs"}]) "\n- {:criterion \"It runs\"}\n")))
+    (testing "given a scope too → its section excepts an unmet criterion, only when there are criteria"
+      (is (str/includes? (prompt-with ["The gate passes"]) "criterion is the exception"))
+      (is (not (str/includes? (prompt-with nil) "criterion is the exception"))))
     (testing "given none, blank ones or a scalar → no section"
       (doseq [criteria [nil [] ["  "] [:all] 3]]
         (is (not (str/includes? (prompt-with criteria) "## Acceptance Criteria")))))))

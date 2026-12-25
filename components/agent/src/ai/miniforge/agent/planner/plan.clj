@@ -22,7 +22,6 @@
    [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
-   [clojure.string :as str]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -126,7 +125,8 @@
    - No evidence provided
    - Evidence vector is empty
    - Acceptance criteria reference specific function names that
-     don't appear in any evidence :proof or :satisfied-by fields"
+     don't appear, as whole names, in any evidence :proof or :satisfied-by
+     fields"
   [plan acceptance-criteria]
   (let [evidence (get plan :plan/evidence [])
         required (criteria/items acceptance-criteria)]
@@ -135,15 +135,16 @@
       {:valid? false :reason "No evidence provided for already-satisfied claim"}
 
       (and required
-           (let [proofs (str/join " " (map #(str (:proof %) " " (:satisfied-by %)) evidence))
+           (let [evidenced (->> evidence
+                                (mapcat (juxt :proof :satisfied-by))
+                                (mapcat #(re-seq #"[\w*+!?<>=-]+" (str %)))
+                                set)
                  ;; Extract function-like names from acceptance criteria
                  fn-names (->> required
                                (mapcat #(re-seq #"`([a-z][a-z0-9-]*!?)`" %))
                                (map second)
-                               (remove #{"true" "false" "nil"})
-                               seq)]
-             (when fn-names
-               (some #(not (str/includes? proofs %)) fn-names))))
+                               (remove #{"true" "false" "nil"}))]
+             (some (complement evidenced) fn-names)))
       {:valid? false :reason "Acceptance criteria reference functions not found in evidence"}
 
       :else

@@ -162,6 +162,9 @@ it changed outside them. When that section is present:
   `:review/out-of-scope-observations`. Use the same map shape
   (`:severity` / `:file` / `:line` / `:description` / `:suggestion`).
   They are advisory only.
+- **An unmet acceptance criterion** is in scope wherever the missing work
+  belongs. Report it in `:review/issues`, as the `## Acceptance Criteria`
+  section of the user prompt says.
 - **Approval is decided strictly on `:review/issues`.** Do not down-vote
   the verdict for adjacent-file findings; they belong to separate
   cleanup work and are not part of this task's bar.
@@ -280,7 +283,9 @@ Findings inside these paths/prefixes are in-scope; report them in
 only `:blocking` issues actually block the verdict.
 
 Findings outside the scope are out-of-scope — report them in
-`:review/out-of-scope-observations`, NOT in `:review/issues`.
+`:review/out-of-scope-observations`, NOT in `:review/issues`.{% if has_acceptance_criteria %}
+An unmet acceptance criterion is the exception: report it in
+`:review/issues`, as the Acceptance Criteria section says.{% endif %}
 
 Code to Review shows only the files this change touched. A file under
 these paths that is not shown was left unchanged. That is not a finding

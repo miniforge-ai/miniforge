@@ -19,6 +19,7 @@
   "Planner agent implementation.
    Analyzes specifications and creates detailed implementation plans."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
    [ai.miniforge.agent.model :as model]
@@ -72,13 +73,16 @@
         (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} spec->text
-  "Convert a spec to text for the LLM."
+  "SPEC as text for the LLM. Printed whole, it has its acceptance criteria as
+   strings, as a plan's must be: the planner copies them into its tasks."
   [spec]
   (if (map? spec)
     (or (:description spec)
         (:spec/content spec)
         (:content spec)
-        (pr-str spec))
+        (pr-str (cond-> spec
+                  (contains? spec :task/acceptance-criteria)
+                  (update :task/acceptance-criteria (comp vec criteria/items)))))
     (str spec)))
 
 (defn- ^{:stratum 0} planner-log-data
