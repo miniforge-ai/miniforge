@@ -49,9 +49,9 @@
 
 (defn ^{:stratum 0} git-out
   "Stdout of `git args` run in `worktree-path` from `git-env`, under
-   `bounded-git/timeout-ms`, or nil when git fails, cannot start, runs
-   past the deadline or is interrupted (`bounded-git/run`). Objects are read
-   as the fix's push reads them (`release/pinned-object-args` and
+   `bounded-git-config/timeout-ms`, or nil when git fails, cannot start,
+   runs past the deadline or is interrupted (`bounded-git/run`). Objects
+   are read as the fix's push reads them (`release/pinned-object-args` and
    `release/pinned-object-env`): no replace ref, graft, commit-graph file
    or pack bitmap changes a commit's parents or files. No hooks-directory
    hook or fsmonitor runs (`git-dir/hooks-disabled-args`)."

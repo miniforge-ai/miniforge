@@ -25,7 +25,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! pushed-repo!]]
-   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.bounded-git-config :as git-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.fix-objects :as fix-objects]
@@ -50,7 +50,7 @@
       (try
         (fs/delete config)
         (process/sh "mkfifo" config)
-        (with-redefs [bounded-git/timeout-ms             500
+        (with-redefs [git-config/timeout-ms              500
                       release-git/config-list-timeout-ms 500]
           (is (nil? (git-dir/metadata (str (fs/canonicalize worktree)))))
           (is (nil? (fix-head/git-out worktree env "rev-parse" "HEAD")))

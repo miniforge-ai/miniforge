@@ -132,7 +132,7 @@
   "Ask git, run in canonical `root`, where this worktree's metadata lives.
    Returns `{:dirs [...] :links [...]}` of canonical paths, or nil when git
    cannot answer (not a repository, git missing, no answer within
-   `bounded-git/timeout-ms`, any other failure).
+   `bounded-git-config/timeout-ms`, any other failure).
    `:dirs` are `--absolute-git-dir`, `--git-common-dir` and
    `--git-path hooks` (which honours `core.hooksPath`). `:links` are the
    final targets of symlinks directly inside those that point elsewhere
@@ -157,9 +157,9 @@
 (defn ^{:stratum 1} tracked-exactly?
   "True when git's index holds exactly canonical `path` of the worktree at
    canonical `root`; a tracked path below it does not count. False when
-   git cannot answer, within `bounded-git/timeout-ms` or at all. ls-files
-   reads the index, so it runs with `hooks-disabled-args`: no fsmonitor
-   runs."
+   git cannot answer, within `bounded-git-config/timeout-ms` or at all.
+   ls-files reads the index, so it runs with `hooks-disabled-args`: no
+   fsmonitor runs."
   [root path]
   (try+
    (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))

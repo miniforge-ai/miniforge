@@ -16,10 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.bounded-git-test
-  "bounded-git/run passes release/run-bounded's interrupt data through:
-   the thread's flag stays set, so the fix path's next read starts no git."
+  "bounded-git/run runs under the configured deadline and passes
+   release/run-bounded's interrupt data through: the thread's flag stays
+   set, so the fix path's next read starts no git."
   (:require
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.bounded-git-config :as git-config]
    [ai.miniforge.pr-lifecycle.fix-objects :as fix-objects]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -27,6 +29,14 @@
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} run-uses-the-configured-deadline-test
+  (testing "run passes git-config/timeout-ms, the configured value, to release/run-bounded"
+    (let [seen (atom nil)]
+      (with-redefs [git-config/timeout-ms 4321
+                    release/run-bounded   (fn [_ opts] (reset! seen opts) {:exit 0 :out "" :err ""})]
+        (bounded-git/run "." {} ["status"]))
+      (is (= 4321 (get @seen :timeout-ms))))))
 
 (deftest ^{:stratum 0} an-interrupted-thread-starts-no-git-test
   (testing "on an interrupted thread, run starts no git and returns :interrupted? with the flag still set; a checked object read then reads nothing, the flag still set"

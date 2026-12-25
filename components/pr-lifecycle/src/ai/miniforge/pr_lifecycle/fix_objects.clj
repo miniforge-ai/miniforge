@@ -48,8 +48,8 @@
    `worktree-path`, from `git-env`, objects pinned as for the fix's push
    (`release/pinned-object-args`) and hooks off
    (`git-dir/hooks-disabled-args`), its output as bytes, under
-   `bounded-git/timeout-ms`. Nil when git cannot start; exit 124 once the
-   deadline killed it; :interrupted? true when interrupted, the thread's
+   `bounded-git-config/timeout-ms`. Nil when git cannot start; exit 124
+   once the deadline killed it; :interrupted? true when interrupted, the thread's
    interrupt flag still set (`bounded-git/run`), so the next read starts
    no git."
   [worktree-path git-env oid]

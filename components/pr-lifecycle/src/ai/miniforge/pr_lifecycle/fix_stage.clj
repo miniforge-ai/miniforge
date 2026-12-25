@@ -53,8 +53,8 @@
    (`release/pinned-object-args`), so HEAD's tree is the one the push
    sends; staging uses literal pathspecs, so a name with glob
    characters stages only itself. Every git command runs under
-   `bounded-git/timeout-ms` (`bounded-git/run`): one past it, as on a FIFO,
-   is killed and its step fails. The commit steps return dag results."
+   `bounded-git-config/timeout-ms` (`bounded-git/run`): one past it, as on
+   a FIFO, is killed and its step fails. The commit steps return dag results."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
