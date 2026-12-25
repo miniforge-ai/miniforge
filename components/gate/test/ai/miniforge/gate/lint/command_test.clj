@@ -16,35 +16,37 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint.command-test
-  "How often a declared linter runs, through a stand-in executor: again
-   while it is stopped at its deadline, and once when it ends any other
-   way."
-  (:require [ai.miniforge.gate.lint.command :as sut]
+  "How often a declared linter runs: again while it is stopped at its
+   deadline, and once when it ends any other way. Each run's outcome is
+   given."
+  (:require [ai.miniforge.gate.lint.capsule :as capsule]
+            [ai.miniforge.gate.lint.command :as sut]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} timed-out
-  "An executor's result for a command stopped at its deadline."
-  {:ok? true :timed-out? true :data {:exit-code 124 :stdout "partial" :stderr ""}})
+  "The outcome of a linter stopped at its deadline."
+  {:outcome :timed-out})
 
 (def ^{:stratum 0} not-run
-  "An executor's result for a command it could not run."
-  {:ok? false :error {:message "no such container"}})
+  "The outcome of a linter that could not run."
+  {:outcome :not-started})
 
 (defn ^{:stratum 0} exited
-  "An executor's result for a command that exited with CODE."
+  "The outcome of a linter that exited with CODE."
   [code]
-  {:ok? true :data {:exit-code code :stdout "" :stderr ""}})
+  {:outcome :exited :exit code})
 
 (defn ^{:stratum 0} run-against
   "[outcome runs] of a linter declared with EXTRA, whose runs end as RESULTS
    say, in order, the last again for every run after."
   [results extra]
   (let [runs   (atom 0)
-        exec!  (fn [& _] (get results (dec (swap! runs inc)) (peek results)))
         linter (merge {:id :x :command ["x"]} extra)
-        run    (sut/run-linter {:execution/execute-fn exec!} linter ["a.clj"])]
+        run    (with-redefs [capsule/run-bounded
+                             (fn [& _] (get results (dec (swap! runs inc)) (peek results)))]
+                 (sut/run-linter {:execution/execute-fn (constantly nil)} linter ["a.clj"]))]
     [(get run :outcome) @runs]))
 
 ;------------------------------------------------------------------------------ Layer 1
