@@ -7,7 +7,7 @@
 # N11 Delta 2 — Capsule Egress Control
 
 **Version:** 0.2.0-draft
-**Date:** 2026-12-24
+**Date:** 2026-12-25
 **Status:** Draft
 **Conformance:** MUST
 
@@ -714,8 +714,10 @@ events and reads every other response to its end before sending any of it.
    sent. Error bodies are forwarded unchanged apart from redaction.
 4. **Streamed responses.** A `text/event-stream` response with no content coding is framed with chunked transfer
    coding, and forwarded in whole events only. The gateway holds the bytes of the current event until the blank
-   line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past
-   1 MiB is an interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
+   line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event's size is its bytes
+   without line terminators (CR, LF or CRLF), the blank line's included, so the bound does not depend on the
+   terminator the upstream uses or on where it splits its reads. An event that grows past 1 MiB is an
+   interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
    redacted whole. When the upstream connection fails before the body ends, an event passes the bound, or the
    body ends cleanly before the blank line that ends its last event, the gateway drops the partial event, sends
    the backend's `:stream-interrupted` event, and closes the response. The event uses the backend's own
@@ -789,9 +791,12 @@ duration. The route is the matched declared route's method and path, or a fixed 
 for a method no route declares, `unmatched-route` for a declared method on an undeclared path. The client's own
 method, path and header names never reach a log line, so a token or value a capsule puts in them is not
 recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it
-removes the sidecar and records them under `:evidence/model-gateway` (§9). When the capsule closes the connection
-before the gateway does, the gateway stops waiting on the upstream, closes the upstream response, and records
-`client-closed`, one line for the request as always.
+removes the sidecar and records them under `:evidence/model-gateway` (§9). When release cannot read them whole, it
+still removes the sidecar and records `:evidence/model-gateway-unavailable` with the reason in place of
+`:evidence/model-gateway`, never an empty list. That happens when no sidecar holds the ownership id, or when the
+read fails, times out or passes the runner's capture limit. The reason holds none of the runtime's stderr. When the
+capsule closes the connection before the gateway does, the gateway stops waiting on the upstream, closes the
+upstream response, and records `client-closed`, one line for the request as always.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1061,7 +1066,8 @@ emitting them (SPEC_INDEX: wire contracts stay in N3 and N6), as for N11 §9.1.
 - Event `capsule/egress-refused`: run, task, host, port, reason. Throttled per N3 §4.2.
 - Evidence keys: `:evidence/network-profile`, `:evidence/egress-allowlist` (hosts and their source per §3.1),
   `:evidence/egress-refused-hosts`, `:evidence/in-capsule-credentials` (names only, §5.5),
-  `:evidence/model-gateway` (the gateway's request lines, §5.8.10).
+  `:evidence/model-gateway` (the gateway's request lines, §5.8.10), `:evidence/model-gateway-unavailable` (why
+  the lines are missing, §5.8.10).
 
 Credential values and tokens MUST NOT appear in either (N3 §8).
 
@@ -1364,6 +1370,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
 | N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
+| N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
 
 ### Test Obligations
 
@@ -1590,6 +1597,14 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     root, the read-only program directory and the secret tmpfs with `noexec`, `nosuid`, `nodev`, mode `0700`
     and a 1 MiB cap; writing to `/tmp`, `/var/tmp` and `/dev/shm` fails. A sidecar argv with another mount, a
     writable bind, or without the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
+47. At release, a sidecar whose logs cannot be read, because `logs` fails, times out or passes the runner's
+    capture limit, is removed with its networks, and the evidence is `:evidence/model-gateway-unavailable` with
+    the reason and no `:evidence/model-gateway`. So is the evidence of a release for which no sidecar holds the
+    record's ownership id. The reason holds none of the runtime's stderr. Readable logs give the request lines.
+48. One server-sent event of exactly 1 MiB without its line terminators, and one a byte larger, each sent in
+    reads split at points across it, every point among its line terminators included, with LF and with CRLF
+    terminators, give one outcome per event: the first reaches the client whole and the second ends the stream
+    with `:stream-interrupted`.
 
 ---
 
