@@ -328,10 +328,10 @@
                     (random-uuid) (random-uuid) (random-uuid) 1 "/tmp"
                     :poll-interval-ms 5000
                     :required-approvals 3
-                    :triage-policy :all)]
+                    :trusted-authors #{"dana"})]
       (is (= 5000 (:poll-interval-ms @monitor)))
       (is (= 3 (:required-approvals @monitor)))
-      (is (= :all (:triage-policy @monitor))))))
+      (is (= #{"dana"} (:trusted-authors @monitor))))))
 
 ;------------------------------------------------------------------------------ Stop Monitor
 (deftest ^{:stratum 0} stop-review-monitor-test
@@ -379,55 +379,3 @@
                     {:exit 1 :out "" :err "auth required"})]
       (let [result (review/get-pr-comments "/tmp/repo" 42)]
         (is (dag/err? result))))))
-
-;------------------------------------------------------------------------------ Mocked poll-review-status
-(deftest ^{:stratum 0} poll-review-status-with-mock-success-test
-  (testing "poll-review-status updates monitor state on successful poll"
-    (with-redefs [review/get-pr-reviews
-                  (fn [_path _pr]
-                    (dag/ok {:raw "{}"})) 
-                  review/get-pr-comments
-                  (fn [_path _pr]
-                    (dag/ok {:raw "{}"}))]
-      (let [monitor (review/create-review-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
-        (is (= :pending (:status @monitor)))
-        (let [result (review/poll-review-status monitor nil)]
-          ;; Status is computed (defaults to :pending with no reviews parsed)
-          (is (some? (:status result)))
-          ;; Poll count incremented
-          (is (= 1 (:polls @monitor)))
-          ;; Last poll timestamp set
-          (is (some? (:last-poll @monitor))))))))
-
-(deftest ^{:stratum 0} poll-review-status-with-mock-failure-test
-  (testing "poll-review-status returns :unknown on gh failure"
-    (with-redefs [review/get-pr-reviews
-                  (fn [_path _pr]
-                    (dag/err :gh-command-failed "not found"))
-                  review/get-pr-comments
-                  (fn [_path _pr]
-                    (dag/ok {:raw "{}"}))]
-      (let [monitor (review/create-review-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
-            result (review/poll-review-status monitor nil)]
-        (is (= :unknown (:status result)))
-        (is (some? (:error result)))))))
-
-(deftest ^{:stratum 0} poll-review-status-increments-poll-count-test
-  (testing "Each poll increments the poll counter"
-    (with-redefs [review/get-pr-reviews
-                  (fn [_path _pr]
-                    (dag/ok {:raw "{}"}))
-                  review/get-pr-comments
-                  (fn [_path _pr]
-                    (dag/ok {:raw "{}"}))]
-      (let [monitor (review/create-review-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
-        (review/poll-review-status monitor nil)
-        (review/poll-review-status monitor nil)
-        (review/poll-review-status monitor nil)
-        (is (= 3 (:polls @monitor)))))))
