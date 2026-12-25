@@ -19,12 +19,10 @@
   "Unit tests for review monitoring.
 
    Tests review status computation, comment tracking, review decision
-   parsing, monitor lifecycle, and mocked gh CLI interactions."
+   parsing and monitor lifecycle. review_poll_test.clj polls."
   (:require
-   [babashka.process]
    [clojure.test :refer [deftest testing is are]]
-   [ai.miniforge.pr-lifecycle.review-monitor :as review]
-   [ai.miniforge.dag-executor.interface :as dag]))
+   [ai.miniforge.pr-lifecycle.review-monitor :as review]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -235,43 +233,6 @@
       (is (= :pending (:status two-of-three)))
       (is (= :approved (:status three-of-three))))))
 
-;------------------------------------------------------------------------------ Review Comment Extraction
-(deftest ^{:stratum 0} extract-review-comments-test
-  (testing "Extracts comments from CHANGES_REQUESTED reviews"
-    (let [reviews [{:state "CHANGES_REQUESTED"
-                    :comments [{:body "Fix this" :author "bob" :path "src/a.clj" :line 10}]}
-                   {:state "APPROVED"
-                    :comments [{:body "Looks good" :author "alice"}]}]
-          comments (review/extract-review-comments reviews)]
-      (is (= 1 (count comments)))
-      (is (= "Fix this" (:body (first comments)))))))
-
-(deftest ^{:stratum 0} extract-review-comments-empty-test
-  (testing "No CHANGES_REQUESTED reviews yields empty comments"
-    (let [reviews [{:state "APPROVED" :comments [{:body "OK"}]}]]
-      (is (empty? (review/extract-review-comments reviews))))))
-
-(deftest ^{:stratum 0} extract-review-comments-multiple-reviewers-test
-  (testing "Extracts comments from multiple CHANGES_REQUESTED reviews"
-    (let [reviews [{:state "CHANGES_REQUESTED"
-                    :comments [{:body "Fix naming" :author "alice" :path "src/a.clj" :line 5}
-                               {:body "Add docstring" :author "alice" :path "src/a.clj" :line 10}]}
-                   {:state "CHANGES_REQUESTED"
-                    :comments [{:body "Refactor this" :author "bob" :path "src/b.clj" :line 20}]}
-                   {:state "APPROVED"
-                    :comments [{:body "Nice work" :author "charlie"}]}]
-          comments (review/extract-review-comments reviews)]
-      (is (= 3 (count comments)))
-      (is (= #{"alice" "bob"} (set (map :author comments)))))))
-
-(deftest ^{:stratum 0} extract-review-comments-preserves-path-and-line-test
-  (testing "Extracted comments preserve file path and line info"
-    (let [reviews [{:state "CHANGES_REQUESTED"
-                    :comments [{:body "Fix" :author "alice" :path "src/core.clj" :line 42}]}]
-          comments (review/extract-review-comments reviews)]
-      (is (= "src/core.clj" (:path (first comments))))
-      (is (= 42 (:line (first comments)))))))
-
 ;------------------------------------------------------------------------------ Comment Tracking
 (deftest ^{:stratum 0} create-comment-tracker-test
   (testing "Tracker initializes with empty state"
@@ -341,41 +302,3 @@
       (swap! monitor assoc :running? true)
       (review/stop-review-monitor monitor)
       (is (false? (:running? @monitor))))))
-
-;------------------------------------------------------------------------------ Mocked gh CLI: get-pr-reviews
-(deftest ^{:stratum 0} get-pr-reviews-success-test
-  (testing "get-pr-reviews returns raw JSON output on success"
-    (let [json-output "{\"reviews\":[],\"reviewDecision\":\"APPROVED\"}"]
-      (with-redefs [babashka.process/shell
-                    (fn [& _args]
-                      {:exit 0 :out json-output :err ""})]
-        (let [result (review/get-pr-reviews "/tmp/repo" 42)]
-          (is (dag/ok? result))
-          (is (= json-output (:raw (:data result)))))))))
-
-(deftest ^{:stratum 0} get-pr-reviews-failure-test
-  (testing "get-pr-reviews propagates error on failure"
-    (with-redefs [babashka.process/shell
-                  (fn [& _args]
-                    {:exit 1 :out "" :err "Could not resolve to a PullRequest"})]
-      (let [result (review/get-pr-reviews "/tmp/repo" 999)]
-        (is (dag/err? result))))))
-
-;------------------------------------------------------------------------------ Mocked gh CLI: get-pr-comments
-(deftest ^{:stratum 0} get-pr-comments-success-test
-  (testing "get-pr-comments returns raw JSON output on success"
-    (let [json-output "{\"comments\":[{\"body\":\"LGTM\"}]}"]
-      (with-redefs [babashka.process/shell
-                    (fn [& _args]
-                      {:exit 0 :out json-output :err ""})]
-        (let [result (review/get-pr-comments "/tmp/repo" 42)]
-          (is (dag/ok? result))
-          (is (= json-output (:raw (:data result)))))))))
-
-(deftest ^{:stratum 0} get-pr-comments-failure-test
-  (testing "get-pr-comments propagates error on failure"
-    (with-redefs [babashka.process/shell
-                  (fn [& _args]
-                    {:exit 1 :out "" :err "auth required"})]
-      (let [result (review/get-pr-comments "/tmp/repo" 42)]
-        (is (dag/err? result))))))

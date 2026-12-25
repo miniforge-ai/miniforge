@@ -22,7 +22,6 @@
    emits events when reviews are submitted or actionable comments added."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -94,21 +93,6 @@
          (>= (max 1 approval-count) required-approvals)) :approved
     :else :pending))
 
-(defn ^{:stratum 0} extract-review-comments
-  "Extract actionable comments from reviews.
-
-   Returns sequence of comment maps."
-  [reviews]
-  (->> reviews
-       (filter #(= "CHANGES_REQUESTED" (str/upper-case (or (:state %) ""))))
-       (mapcat :comments)
-       (map (fn [c]
-              {:body (:body c)
-               :author (:author c)
-               :path (:path c)
-               :line (:line c)}))
-       vec))
-
 ;; Comment tracking
 (defn ^{:stratum 0} create-comment-tracker
   "Create a tracker for PR comments.
@@ -168,33 +152,6 @@
                 {:message message
                  :data {:pr-number pr-number :errors errors :self-author self-author}}))
     {:status :unknown :error message}))
-
-;; GitHub reads
-(defn ^{:stratum 0} get-pr-reviews
-  "Get reviews for a PR.
-
-   Returns result with review information."
-  [worktree-path pr-number]
-  (let [result (ci-checks/run-gh-command
-                ["gh" "pr" "view" (str pr-number) "--json"
-                 "reviews,reviewDecision"]
-                worktree-path)]
-    (if (dag/ok? result)
-      (dag/ok {:raw (:output (:data result))})
-      result)))
-
-(defn ^{:stratum 0} get-pr-comments
-  "Get comments on a PR (both review comments and issue comments).
-
-   Returns result with comments."
-  [worktree-path pr-number]
-  (let [result (ci-checks/run-gh-command
-                ["gh" "pr" "view" (str pr-number) "--json"
-                 "comments,reviewComments"]
-                worktree-path)]
-    (if (dag/ok? result)
-      (dag/ok {:raw (:output (:data result))})
-      result)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
