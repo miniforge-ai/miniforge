@@ -996,8 +996,8 @@
           (is (= :exec-interrupted (get-in r [:error :code])))
           (is (= (messages/t :worktree/base-interrupted {:branch "main"}) (get-in r [:error :message])))
           (is (true? interrupted?))
-          (is (= (git-mock/base-lookup "main") (first @calls)))
-          (is (not-any? #{["worktree" "add"] ["worktree" "remove"] ["rm"]} @calls)))))))
+          (is (= [(git-mock/base-lookup "main")] @calls)
+              "no origin lookup, add or removal runs after the interrupted lookup"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

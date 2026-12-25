@@ -157,6 +157,14 @@ last one still reaches `branch-failure`. A lock failure is neither exit
 interrupted-add test gives the stubbed git a base sha
 (`git-mock/with-base`) and passes the options map.
 
+PR #3352's next head, d6df8fc76, is merged in too. It ends provisioning
+with `:exec-interrupted` when the base lookup is interrupted, and that
+check runs before `branch-failure`, so an interrupted lookup is not
+reported as a missing base. `resolve-base` now also skips the origin
+lookup and the remote listing once the local lookup has left the thread
+interrupted. Otherwise each would start a git and kill it at once. The
+interrupt test expects the `--verify` base lookup as the only call.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:

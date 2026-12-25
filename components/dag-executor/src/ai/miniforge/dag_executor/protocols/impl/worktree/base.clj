@@ -33,23 +33,27 @@
    is read, not a guess across remotes. When neither resolves :base-sha is
    nil, and :remotes lists the repo's remotes when none is origin. Each
    git call ends by DEADLINE-MS; once it has passed none runs and nothing
-   resolves."
+   resolves. A local lookup that left the thread interrupted, as a
+   cancelled timed git does, ends it too: no origin lookup runs, and the
+   caller sees the flag."
   [repo-path branch deadline-ms]
   (if (deadline/past? deadline-ms)
     {:base-sha nil}
     (if-let [sha (worktree/resolve-branch-sha repo-path branch (deadline/timeout-ms deadline-ms))]
       {:base-sha sha :base-source :local}
-      (let [tracking (deadline/git-by deadline-ms "-C" repo-path "rev-parse" "--verify" "--quiet"
-                                      (str "refs/remotes/origin/" branch "^{commit}"))
-            sha      (when (zero? (:exit tracking))
-                       (let [out (str/trim (str (:out tracking)))] (when (worktree/object-id? out) out)))
-            listed   (when-not sha (deadline/git-by deadline-ms "-C" repo-path "remote"))
-            remotes  (when (some-> listed :exit zero?)
-                       (vec (remove str/blank? (map str/trim (str/split-lines (:out listed))))))]
-        (cond
-          sha                                              {:base-sha sha :base-source :remote-tracking}
-          (and (seq remotes) (not-any? #{"origin"} remotes)) {:base-sha nil :remotes remotes}
-          :else                                            {:base-sha nil})))))
+      (if (.isInterrupted (Thread/currentThread))
+        {:base-sha nil}
+        (let [tracking (deadline/git-by deadline-ms "-C" repo-path "rev-parse" "--verify" "--quiet"
+                                        (str "refs/remotes/origin/" branch "^{commit}"))
+              sha      (when (zero? (:exit tracking))
+                         (let [out (str/trim (str (:out tracking)))] (when (worktree/object-id? out) out)))
+              listed   (when-not sha (deadline/git-by deadline-ms "-C" repo-path "remote"))
+              remotes  (when (some-> listed :exit zero?)
+                         (vec (remove str/blank? (map str/trim (str/split-lines (:out listed))))))]
+          (cond
+            sha                                              {:base-sha sha :base-source :remote-tracking}
+            (and (seq remotes) (not-any? #{"origin"} remotes)) {:base-sha nil :remotes remotes}
+            :else                                            {:base-sha nil}))))))
 
 (defn ^{:stratum 0} missing-text
   "The catalog text for BRANCH resolving neither as given in REPO-PATH nor
