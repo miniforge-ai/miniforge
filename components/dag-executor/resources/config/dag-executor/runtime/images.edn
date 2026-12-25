@@ -19,8 +19,8 @@
 ;;   :description Human-readable summary of what the image contains.
 ;;
 ;; The :default entry is used when an executor config omits :image.
-{:default {:image       "docker.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1"
-           :description "Bare Alpine Linux — used when no task-runner image is selected."}
+{:default {:image       "docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+           :description "Bare Alpine Linux 3.25 (multi-arch index, pinned by digest) — used when no task-runner image is selected."}
 
  :minimal {:image       "docker.io/miniforge/task-runner:latest"
            :dockerfile  "executor/docker/Dockerfile.task-runner"

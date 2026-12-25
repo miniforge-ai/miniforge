@@ -31,9 +31,10 @@
 ;; Test helpers
 ;; ============================================================================
 (def ^{:stratum 0} test-image
-  "The image the Docker tests acquire capsules from: a remote image that is
-   pulled only when given by digest."
-  "docker.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1")
+  "The image the Docker tests acquire capsules from: Alpine 3.25's multi-arch
+   index, pinned by digest so it is pulled when missing, and the same image
+   images.edn's :default names."
+  "docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e")
 
 (defn ^{:stratum 0} docker-available?
   "Check if the Docker daemon answers, so the lifecycle tests run. It does
@@ -276,27 +277,33 @@
     (when-docker
       (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
-        (executor/with-environment exec task-id
-          {:env {:MY_VAR "my_value"
-                 :ANOTHER "another_value"}
-           :env-passthrough [:MY_VAR :ANOTHER]}
-          (fn [env]
-            (let [result (executor/execute! exec (:environment-id env)
-                                            "echo $MY_VAR:$ANOTHER" {})]
-              (is (result/ok? result))
-              (is (= "my_value:another_value\n" (:stdout (:data result)))))))))))
+        (is (result/ok?
+             (executor/with-environment exec task-id
+               {:env {:MY_VAR "my_value"
+                      :ANOTHER "another_value"}
+                :env-passthrough [:MY_VAR :ANOTHER]}
+               (fn [env]
+                 (let [result (executor/execute! exec (:environment-id env)
+                                                 "echo $MY_VAR:$ANOTHER" {})]
+                   (is (result/ok? result))
+                   (is (= "my_value:another_value\n" (:stdout (:data result))))
+                   (result/ok {})))))
+            "the capsule was acquired")))))
 
 (deftest ^{:stratum 2} docker-executor-workdir-test
   (testing "Docker executor respects working directory"
     (when-docker
       (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
-        (executor/with-environment exec task-id
-          {:workdir "/tmp"}
-          (fn [env]
-            (let [result (executor/execute! exec (:environment-id env) "pwd" {})]
-              (is (result/ok? result))
-              (is (= "/tmp\n" (:stdout (:data result)))))))))))
+        (is (result/ok?
+             (executor/with-environment exec task-id
+               {:workdir "/tmp"}
+               (fn [env]
+                 (let [result (executor/execute! exec (:environment-id env) "pwd" {})]
+                   (is (result/ok? result))
+                   (is (= "/tmp\n" (:stdout (:data result))))
+                   (result/ok {})))))
+            "the capsule was acquired")))))
 
 (deftest ^{:stratum 2} docker-executor-resource-limits-test
   (testing "Docker executor applies resource limits"
@@ -304,13 +311,16 @@
       (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
         ;; Just verify container starts with limits - actual enforcement is Docker's job
-        (executor/with-environment exec task-id
-          {:resources {:memory "64m" :cpu 0.5}}
-          (fn [env]
-            (let [result (executor/execute! exec (:environment-id env)
-                                            "echo 'started with limits'" {})]
-              (is (result/ok? result))
-              (is (= 0 (:exit-code (:data result)))))))))))
+        (is (result/ok?
+             (executor/with-environment exec task-id
+               {:resources {:memory "64m" :cpu 0.5}}
+               (fn [env]
+                 (let [result (executor/execute! exec (:environment-id env)
+                                                 "echo 'started with limits'" {})]
+                   (is (result/ok? result))
+                   (is (= 0 (:exit-code (:data result))))
+                   (result/ok {})))))
+            "the capsule was acquired")))))
 
 (deftest ^{:stratum 2} k8s-executor-lifecycle-test
   (testing "Kubernetes executor full lifecycle"
@@ -348,24 +358,30 @@
     (when-docker
       (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
-        (executor/with-environment exec task-id {}
-          (fn [env]
-            (let [result (executor/execute! exec (:environment-id env)
-                                            "nonexistent-command" {})]
-              (is (result/ok? result))
-              (is (not= 0 (:exit-code (:data result)))))))))))
+        (is (result/ok?
+             (executor/with-environment exec task-id {}
+               (fn [env]
+                 (let [result (executor/execute! exec (:environment-id env)
+                                                 "nonexistent-command" {})]
+                   (is (result/ok? result))
+                   (is (not= 0 (:exit-code (:data result))))
+                   (result/ok {})))))
+            "the capsule was acquired")))))
 
 (deftest ^{:stratum 2} docker-executor-copy-nonexistent-test
   (testing "Docker executor handles copy of nonexistent file"
     (when-docker
       (let [exec (executor/create-docker-executor {:image test-image})
             task-id (random-uuid)]
-        (executor/with-environment exec task-id {}
-          (fn [env]
-            (let [result (executor/copy-from! exec (:environment-id env)
-                                              "/nonexistent/file.txt"
-                                              "/tmp/out.txt")]
-              (is (result/err? result)))))))))
+        (is (result/ok?
+             (executor/with-environment exec task-id {}
+               (fn [env]
+                 (let [result (executor/copy-from! exec (:environment-id env)
+                                                   "/nonexistent/file.txt"
+                                                   "/tmp/out.txt")]
+                   (is (result/err? result))
+                   (result/ok {})))))
+            "the capsule was acquired")))))
 
 ;; ============================================================================
 ;; Concurrent Execution Tests
