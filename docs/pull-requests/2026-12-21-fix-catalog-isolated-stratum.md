@@ -16,8 +16,8 @@ Run the repository's lint integration tests before supplying the model key.
 
 The [AgentTrace worker](https://github.com/miniforge-ai/miniforge/actions/runs/50597513575/job/156124960442)
 could not fetch the private stratum dependency. Both the gate and the commit
-hook need the same check. A retry still runs the original checkout, including
-its existing tool command.
+hook need the same check. The earlier attempts expired. A fresh attempt uses the
+current checkout, including the lint transport shared by the gate and hook.
 
 ## Changes in detail
 
@@ -39,14 +39,12 @@ its existing tool command.
   preview](https://github.com/miniforge-ai/miniforge/actions/runs/51463264285)
   passed the Java check but rejected the owner of `/`. The worker still runs
   under its own nonzero ID. Its job and home directories are owner-only.
-- Route the pinned `bb -Sdeps` lint invocation through a client. Check the
-  dependency map and retain both autofix and plain checks. Leave all other
-  invocations alone. The server accepts up to 64 file bodies per request and
-  limits messages to 4 MiB. The client splits larger file lists into batches.
-  Any failed exchange blocks the command. The server chooses fresh names, runs
-  only the pinned linter with an empty home and returns rule codes, positions and fixed text.
-  Caller paths, flags and environment stay outside the linter. A failed
-  request cannot count as a pass.
+- Use the repository's socket transport through the normal lint task.
+  The worker sees only the read-only socket mount. The client sends source
+  bodies. No launcher shadows Babashka, and no shell or Clojure is generated.
+- Read the digest, worker layout, resource limits and startup policy from
+  `tasks/resources/config/catalog-isolation.edn`. Reject missing or malformed
+  values before starting either container. The two roles share the digest.
 - Run the parser without network access, credentials, repository or factory
   mounts. Give it a read-only root, limited memory, processes and CPU, and
   disposable scratch space. Only the socket directory is writable on the
@@ -54,6 +52,19 @@ its existing tool command.
   verification runs without a linter.
 - Copy only regular, bounded result and bundle files after the container
   exits. Preserve the publisher, independent comparisons and merge criteria.
+
+## Review boundaries
+
+The task graph runs from `catalog-isolation` to `catalog-host` to
+`catalog-container`. Configuration validation lives in `catalog-policy`.
+Only the host starts or removes containers. Only the execute phase opts into
+the model environment.
+
+Review the runner mounts explicitly. The job and IPC directories live in
+runner temporary storage. The tool checkout, task directory, credentials-free
+account file, Babashka, clj-kondo, GitHub CLI, JDK, public trust store and
+Clojure CLI are read-only where mounted. Neither role receives the runtime
+socket. A nonzero process UID does not establish a rootless Docker daemon.
 
 ## Testing plan
 
@@ -74,12 +85,16 @@ the schedule. Revert this change to restore the prior worker setup if needed.
 
 ## Related work
 
+Base branch is `main`. Depends on the isolated lint transport in
+[#3313](https://github.com/miniforge-ai/miniforge/pull/3313).
+
 [PR #3182](https://github.com/miniforge-ai/miniforge/pull/3182) added signed
 evidence to manual retries. The [sender proposal](https://github.com/miniforge-ai/miniforge/commit/3f8433cb0ba3684653c6573d9664761eabdf8486)
 remains separate from this infrastructure change.
 
 ## Checklist
 
+- [ ] Get current-head review of the host mounts and token boundary
 - [x] Keep the private checkout and installation credentials outside the worker
 - [x] Preserve normal hooks and independent publication
 - [ ] Verify the manual probe and paid pilot on main
