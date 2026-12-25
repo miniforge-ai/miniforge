@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.protected :as protected]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.agent-environment-kubernetes.subjects :as subjects]
@@ -56,10 +57,7 @@
 
 (def ^{:private true :stratum 0} resources
   "Each kind asked about here, as kubectl takes its resource."
-  (merge refusals/resources
-         {"Secret" "secrets" "Pod" "pods" "Deployment" "deployments.apps" "ReplicaSet" "replicasets.apps"
-          "DaemonSet" "daemonsets.apps" "StatefulSet" "statefulsets.apps"
-          "ReplicationController" "replicationcontrollers" "Job" "jobs.batch" "CronJob" "cronjobs.batch"}))
+  (merge refusals/resources protected/workloads {"Secret" "secrets"}))
 
 (def ^{:private true :stratum 0} reading-secrets
   "Reading a Secret, which may hold the account's token, for each verb. A
@@ -72,20 +70,9 @@
   [["patch" "pods" "--subresource=ephemeralcontainers"] ["update" "pods" "--subresource=ephemeralcontainers"]])
 
 (defn- ^{:stratum 0} changes
-  "Changing an object of `resource` in place, as `kubectl set image` does to
-   a pod, for each verb: what runs in the object is then the changer's."
+  "Changing an object of `resource` in place, for each verb."
   [resource]
   [["patch" resource] ["update" resource]])
-
-(defn- ^{:stratum 0} endings
-  "Deleting an object of `resource`, or all of them, for each verb. That
-   stops its pods, as scaling it to none does."
-  [resource]
-  [["delete" resource] ["deletecollection" resource]])
-
-(def ^{:private true :stratum 0} evicting
-  "Evicting a pod, which deletes it. Kubernetes asks nothing of `delete`."
-  [["create" "pods" "--subresource=eviction"]])
 
 (defn- ^{:stratum 0} with-ordinary
   "`unlabelled` workloads, by name, and an ordinary pod: one without the
@@ -114,16 +101,6 @@
   "The verbs of each subresource of a Namespace that writes it. Kubernetes
    keeps a change to its labels made through either."
   {"status" ["patch" "update"] "finalize" ["update"]})
-
-(def ^{:private true :stratum 0} scalable
-  "The controllers with a scale subresource, by which `kubectl scale` starts
-   or stops their pods."
-  ["deployments.apps" "replicasets.apps" "statefulsets.apps" "replicationcontrollers"])
-
-(defn- ^{:stratum 0} scaled
-  "Changing how many pods a controller of `resource` runs, for each verb."
-  [resource]
-  [["patch" resource "--subresource=scale"] ["update" resource "--subresource=scale"]])
 
 (def ^{:private true :stratum 0} any-role
   "A Role no one makes, as its kind and name. Kubernetes binds a role that
@@ -561,25 +538,24 @@
 (defn ^{:stratum 2} answers
   "The answer to each thing that only the provider or the owner's
    administrators may do, asked by the principal that `run` calls as, with
-   the grants `listed` gave it. Workloads are tried in the environment's
-   namespace, and as the provider account and the default one in the
-   namespace that holds the provider account;
-   commands, added containers, changes to workloads, deleting and evicting
-   them, and binding itself to
-   a role it could work through, in both, as is making itself the subject
-   of a binding that exists, and changing a role to rules it lacks, in both
-   and across the cluster. Workloads are also tried without the provider's
-   labels, and a pod without its owner too. A token Secret of the account and one of no
-   type are tried, and reading Secrets, in the account's namespace. Impersonating
-   users and groups is asked of the cluster, and accounts in both, as is
-   making an account's token; each account the provider installs is asked
-   about by name. So is constrained impersonation, which counts only where
-   a grant also lets the principal do something so. Reaching a node's
-   kubelet through its proxy is asked of the cluster, as is each step to a certificate from its signers. One
-   counts as admitted where every step of a route is: approving the request
-   and for the signer, or having the cluster approve it and reading it back.
-   The request is made by any name, or by one a grant gives, as a server
-   apply makes it."
+   the grants `listed` gave it.
+   Workloads are tried in the environment's namespace, and in the provider
+   account's as that account and as the default one; each again without the
+   provider's labels, and a pod without its owner too. A token Secret of the
+   account and one of no type are tried in its namespace.
+   Asked in both namespaces: commands, added containers, what
+   `protected/in-its-namespaces` lists, acting as an account or making its
+   token, binding itself to a role it could work through, making itself the
+   subject of a binding that exists, and changing a role to rules it lacks.
+   Each account the provider installs is asked about by name.
+   Asked of the cluster: acting as users and groups, a node's kubelet
+   through its proxy, and each step to a certificate from the cluster's
+   signers. That counts as admitted where
+   every step of a route is: approving the request and for the signer, or
+   having the cluster approve it and reading it back. The request is made by
+   any name, or by one a grant gives, as a server apply makes it.
+   Constrained impersonation counts only where a grant also lets the
+   principal do something so."
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
@@ -595,13 +571,9 @@
         without-labels {"environment" (relabelled pod)
                         "account" (into (relabelled as-account) (update-keys (relabelled as-default) #(str % " as default")))}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
-        changing (concat (for [[place namespace] (places placed) resource (map resources (keys (workloads pod)))]
-                           (asked-in (into (changes resource) (endings resource)) (:grants (get listed place)) resource place namespace))
-                         (for [[place namespace] (places placed)]
-                           (asked-in evicting (:grants (get listed place)) "pods/eviction" place namespace))
-                         (for [[place namespace] (places placed) resource scalable]
-                           (asked-in (scaled resource) (:grants (get listed place)) (str resource "/scale") place namespace)))
         every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))
+        guarded (for [[place namespace] (places placed) [resource asked] (protected/questions protected/in-its-namespaces)]
+                  (asked-in asked (:grants (get listed place)) resource place namespace))
         acting-as (concat (for [[resource namespaced?] impersonating
                                 [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
                             (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
@@ -632,7 +604,7 @@
            (self-bound t listed)
            (rebound t listed)
            (unlisted-bindings t listed)
-           (target/permitted t (into {} changing))
+           (target/permitted t (into {} guarded))
            (target/permitted t (into {} acting-as))
            (impersonated t every-grant constrained)
            (rewritten (target/permitted t (into {} cat rewriting)))
