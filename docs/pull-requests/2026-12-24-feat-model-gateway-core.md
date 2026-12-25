@@ -24,9 +24,14 @@ only Clojure and the JDK.
 1. `components/model-gateway`, new:
    1. `redact`: the forms §5.8.8 matches (raw, hex in both cases, base64 standard and URL-safe, whole with and
       without padding and aligned at three offsets). `redactor` pairs each form of the value with the same form of
-      the token. It refuses a value shorter than 16 bytes, blank or nil included, with `{:refusal
-      :value-too-short}`: a blank value has no forms, and an empty pattern matches at every position, so the gateway
-      must not start with it. `redact` replaces every form in a text, matched exactly, for bodies and header values.
+      the token. The token's base64 forms come from `base64-source`, the longest prefix of the token's bytes whose
+      length is congruent to the value's modulo 3. Each replacement then ends in a partial group of the size of
+      the form it replaces, with the same padding, so an echo inside a longer base64 string still decodes. With
+      the whole token, a value whose length is a multiple of 3 took the token's padded form, ending in `==`, and an
+      unpadded whole form that matched inside a longer string shifted the rest of it by one character. It refuses
+      a value shorter than 16 bytes, blank or nil included, with `{:refusal :value-too-short}`: a blank value has no
+      forms, and an empty pattern matches at every position, so the gateway must not start with it. `redact`
+      replaces every form in a text, matched exactly, for bodies and header values.
       It and `redact-name` read the redactor's keys by lookup, not `:keys` destructuring: clj-kondo 2026.10.20 checks a
       destructured argument against each map `redactor` can return, its refusal included.
       `redact-name` matches the same forms without regard to ASCII case, for header names: HTTP/2 lowercases field
@@ -50,11 +55,10 @@ only Clojure and the JDK.
       removes hop-by-hop, framing, coding, cookie and digest headers and redacts the rest: names with
       `redact-name`, values with `redact`. The hop-by-hop set includes `Proxy-Authenticate` and
       `Proxy-Authentication-Info`, which apply only to the next client on the chain (RFC 9110 §11.7.1,
-      §11.7.3). A header whose redacted name is not a field-name (RFC 9110 §5.1) is dropped. A value whose
-      length is a multiple of 3 has the same string as its padded and unpadded base64 forms, and its first
-      replacement, the token's padded form, ends in `=`. The server library in babashka 1.13.231, the image's,
-      answers a response whose header name is not a token with its own `500`, whose body repeats the name; the
-      one in babashka 1.12.217 writes the name unchecked.
+      §11.7.3). A header whose redacted name is not a field-name (RFC 9110 §5.1) is dropped. With `base64-source`
+      a redacted name gains no padding, so this drops names that already were not field-names. The server library
+      in babashka 1.13.231, the image's, answers a response whose header name is not a token with its own `500`,
+      whose body repeats the name; the one in babashka 1.12.217 writes the name unchecked.
    4. `interface/program-files`: the classpath files of the gateway program. A test checks that each is on the
       classpath and requires only the others or namespaces babashka bundles. The OCI executor copies these
       files into the sidecar in a later PR.
@@ -64,13 +68,21 @@ only Clojure and the JDK.
    tests under babashka, which is the runtime the sidecar uses. CI runs that task under the pinned babashka and
    under bb.edn's minimum. The paths it adds to the classpath are `graalvm-test-paths`, which
    `graalvm-task-test` reads for its expected classpath.
+4. `specs/normative/N11-delta-2-egress-control.md`, after a merge of main brings in §5.8:
+   1. §5.8.7 item 2: a header whose redacted name is not a field-name is removed.
+   2. §5.8.8: the base64 forms of the replacement come from the token prefix above, and an echo embedded in a
+      longer base64 string keeps up to 2 bytes of the value at each end, a property of base64 alignment.
 
 ## Testing Plan
 
 1. The four test namespaces pass under babashka 1.12.217 and on the JVM.
 2. Redaction: every form replaced by the token's form; a base64 echo with 0 to 3 leading bytes, decoded after
    redaction, no longer holds the value's middle; hex in both cases; a nil, blank, 8-byte or 15-byte value gets
-   no redactor and a 16-byte one does. The split-across-chunks case moves to the
+   no redactor and a 16-byte one does. A base64 echo inside a longer string decodes after redaction, keeps the
+   text after the value and no longer holds the value, over 120 cases: values of 108, 111, 112 and 113 bytes, 0
+   to 2 bytes before, no byte or one of `\n`, space, `"` and `t` after, padded and unpadded. Before the
+   `base64-source` change, 98 of them decoded. Two mutants, the whole token as the base64 source and the wrong
+   sign in the prefix length, are each caught. The split-across-chunks case moves to the
    server PR's relay tests, where the chunks are.
 3. Requests: Test Obligations 27 and 28, the header list of obligation 29, the `:local` cases of obligation 44
    (no credential needed for the probe, an upstream route without a token refused, no exemption without
@@ -80,8 +92,8 @@ only Clojure and the JDK.
    and a body are still matched exactly, so a lowercased value there is left as it is. A repeated
    `Content-Encoding` (`gzip` twice, `identity` then `gzip`, `gzip` then `br`) is refused, a second `Connection`
    value's name is dropped, and `text/event-stream+json` is buffered. `Proxy-Authenticate` and
-   `Proxy-Authentication-Info` are not relayed. A name that holds the base64 of a 54-byte value, whose redacted
-   form ends in `==`, and upstream names holding `/` or `=` are dropped. Five mutants (each proxy field left in,
+   `Proxy-Authentication-Info` are not relayed. A name that holds the base64 of a 54-byte value keeps a redacted
+   name that is a field-name, and upstream names holding `/` or `=` are dropped. Five mutants (each proxy field left in,
    the name check removed, `=` or `/` allowed in a name) are each caught.
 
 ## Deployment Plan

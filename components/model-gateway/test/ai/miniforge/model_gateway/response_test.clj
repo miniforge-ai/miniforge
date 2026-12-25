@@ -83,14 +83,17 @@
 
 (deftest ^{:stratum 1} test-a-header-whose-redacted-name-is-not-a-field-name-is-dropped
   (testing (str "given a name holding the base64 of a value whose length is a multiple of 3 → its redacted"
-                " name holds the token's padded form, which ends in =, and the header is dropped")
+                " name has no padding, is still a field-name, and the header is kept without the value")
     (let [value54 (str value "0")
-          b64     (.encodeToString (.withoutPadding (Base64/getEncoder)) (.getBytes ^String value54 "UTF-8"))]
+          b64     (.encodeToString (.withoutPadding (Base64/getEncoder)) (.getBytes ^String value54 "UTF-8"))
+          relayed (response/relayed-headers (redact/redactor value54 token)
+                                            {"Request-Id"                       ["req_FAKE"]
+                                             (str "x-b64-" (str/lower-case b64)) ["1"]})
+          echoed  (first (remove #{"request-id"} (keys relayed)))]
       (is (zero? (mod (count value54) 3)))
-      (is (= {"request-id" ["req_FAKE"]}
-             (response/relayed-headers (redact/redactor value54 token)
-                                       {"Request-Id"                       ["req_FAKE"]
-                                        (str "x-b64-" (str/lower-case b64)) ["1"]})))))
+      (is (= 2 (count relayed)))
+      (is (re-matches response/field-name echoed))
+      (is (not (str/includes? echoed (str/lower-case (subs b64 0 40)))))))
   (testing "given an upstream name with a char a field-name cannot hold → the header is dropped"
     (is (= {"request-id" ["req_FAKE"]}
            (response/relayed-headers (redact/redactor value token)

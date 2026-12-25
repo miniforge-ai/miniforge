@@ -705,7 +705,9 @@ events and reads every other response to its end before sending any of it.
    IANA name: the library writes `429 Client Error (429)`, for example. Interim `1xx` responses are not
    forwarded.
 2. **Headers.** The gateway removes the hop-by-hop headers, `Content-Length`, `Content-Encoding`, `Set-Cookie`,
-   and §5.4's digest fields. It redacts every other header name and value (§5.8.8).
+   and §5.4's digest fields. It redacts every other header name and value (§5.8.8). A header whose name, once
+   redacted, is not a field-name (RFC 9110 §5.1) is removed: the server library answers a response that carries one
+   with its own `500`.
 3. **Buffered responses.** A response that is not `text/event-stream`, or that carries a content coding, is read
    to its end, up to 32 MiB, whatever its framing. A `gzip` or `deflate` body is then decoded, up to the same
    limit. The body is redacted and sent with the gateway's own `Content-Length`. A body that ends early or
@@ -754,6 +756,12 @@ ASCII case: the gateway's client speaks HTTP/2 to the upstream, and HTTP/2 lower
 §8.2.1), so a mixed-case value echoed in a name arrives lowercased. Forms that differ only in case, such as hex
 lower and upper, share one name match. Bodies and header values keep exact matching: HTTP/2 does not change
 their case.
+
+Each base64 form of the value is replaced by the same form of the longest prefix of the token whose length in bytes
+is congruent to the value's modulo 3, so a replacement ends in a partial group of the size of the form it replaces
+and an echo inside a longer base64 string still decodes. An echo embedded in a longer base64 string keeps up to 2
+bytes of the value at each end, a property of base64 alignment: the 4-character groups at its ends also encode the
+bytes beside it.
 
 A `Basic` envelope is never built, because the gateway sends the value in its own header.
 
