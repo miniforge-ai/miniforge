@@ -292,18 +292,6 @@
       (is (true? (review/track-comment! tracker comment)))
       (is (false? (review/track-comment! tracker comment))))))
 
-(deftest ^{:stratum 0} new-comments-filtering-test
-  (testing "new-comments returns only unseen comments"
-    (let [tracker (review/create-comment-tracker)
-          c1 {:id 1 :body "First"}
-          c2 {:id 2 :body "Second"}
-          c3 {:id 3 :body "Third"}]
-      ;; Pre-track c1
-      (review/track-comment! tracker c1)
-      (let [result (review/new-comments tracker [c1 c2 c3])]
-        (is (= 2 (count result)))
-        (is (= #{2 3} (set (map :id result))))))))
-
 (deftest ^{:stratum 0} track-multiple-unique-comments-test
   (testing "Multiple unique comments are all tracked"
     (let [tracker (review/create-comment-tracker)
@@ -347,32 +335,6 @@
       (swap! monitor assoc :running? true)
       (review/stop-review-monitor monitor)
       (is (false? (:running? @monitor))))))
-
-;------------------------------------------------------------------------------ Mocked gh CLI: run-gh-command
-(deftest ^{:stratum 0} run-gh-command-success-test
-  (testing "Successful gh command returns dag/ok with trimmed output"
-    (with-redefs [babashka.process/shell
-                  (fn [& _args]
-                    {:exit 0 :out "  some output\n" :err ""})]
-      (let [result (review/run-gh-command ["gh" "pr" "view" "42"] "/tmp/repo")]
-        (is (dag/ok? result))
-        (is (= "some output" (:output (:data result))))))))
-
-(deftest ^{:stratum 0} run-gh-command-failure-test
-  (testing "Failed gh command returns dag/err with error message"
-    (with-redefs [babashka.process/shell
-                  (fn [& _args]
-                    {:exit 1 :out "" :err "not found\n"})]
-      (let [result (review/run-gh-command ["gh" "pr" "view" "999"] "/tmp/repo")]
-        (is (dag/err? result))))))
-
-(deftest ^{:stratum 0} run-gh-command-exception-test
-  (testing "Exception during gh command returns dag/err"
-    (with-redefs [babashka.process/shell
-                  (fn [& _args]
-                    (throw (Exception. "Connection refused")))]
-      (let [result (review/run-gh-command ["gh" "pr" "view" "42"] "/tmp/repo")]
-        (is (dag/err? result))))))
 
 ;------------------------------------------------------------------------------ Mocked gh CLI: get-pr-reviews
 (deftest ^{:stratum 0} get-pr-reviews-success-test

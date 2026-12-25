@@ -22,10 +22,10 @@
    emits events when reviews are submitted or actionable comments added."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.logging.interface :as log]
-   [babashka.process :as process]
    [clojure.set :as set]
    [clojure.string :as str]))
 
@@ -39,25 +39,6 @@
     :changes-requested ; Reviewer requested changes
     :commented         ; Review submitted with comments only
     :dismissed})  ; Review was dismissed
-
-;; GitHub CLI helpers
-(defn ^{:stratum 0} run-gh-command
-  "Run a gh CLI command and return result."
-  [args worktree-path]
-  (try
-    (let [result (apply process/shell
-                        {:dir (str worktree-path)
-                         :out :string
-                         :err :string
-                         :continue true}
-                        args)]
-      (if (zero? (:exit result))
-        (dag/ok {:output (str/trim (:out result ""))})
-        (dag/err :gh-command-failed
-                 (str/trim (:err result ""))
-                 {:exit-code (:exit result)})))
-    (catch Exception e
-      (dag/err :gh-exception (.getMessage e)))))
 
 ;; Review status computation
 (defn ^{:stratum 0} parse-review-decision
@@ -148,14 +129,13 @@
   [monitor]
   (swap! monitor assoc :running? false))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} get-pr-reviews
+;; GitHub reads
+(defn ^{:stratum 0} get-pr-reviews
   "Get reviews for a PR.
 
    Returns result with review information."
   [worktree-path pr-number]
-  (let [result (run-gh-command
+  (let [result (ci-checks/run-gh-command
                 ["gh" "pr" "view" (str pr-number) "--json"
                  "reviews,reviewDecision"]
                 worktree-path)]
@@ -163,12 +143,12 @@
       (dag/ok {:raw (:output (:data result))})
       result)))
 
-(defn ^{:stratum 1} get-pr-comments
+(defn ^{:stratum 0} get-pr-comments
   "Get comments on a PR (both review comments and issue comments).
 
    Returns result with comments."
   [worktree-path pr-number]
-  (let [result (run-gh-command
+  (let [result (ci-checks/run-gh-command
                 ["gh" "pr" "view" (str pr-number) "--json"
                  "comments,reviewComments"]
                 worktree-path)]
@@ -176,18 +156,7 @@
       (dag/ok {:raw (:output (:data result))})
       result)))
 
-(defn ^{:stratum 1} new-comments
-  "Get comments that are new since last check.
-
-   Arguments:
-   - tracker: Comment tracker
-   - comments: Current comments from PR
-
-   Returns sequence of new comments."
-  [tracker comments]
-  (->> comments
-       (filter #(track-comment! tracker %))
-       vec))
+;------------------------------------------------------------------------------ Layer 1
 
 ;; Monitoring
 (defn ^{:stratum 1} create-review-monitor
@@ -226,9 +195,7 @@
          :polls 0
          :running? false}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} poll-review-status
+(defn ^{:stratum 1} poll-review-status
   "Poll review status once.
 
    Arguments:
@@ -262,7 +229,7 @@
 
             ;; Check for new comments
             comments [] ; Would parse from comments-result
-            new-comments (new-comments comment-tracker comments)
+            new-comments (filterv #(track-comment! comment-tracker %) comments)
 
             ;; Triage new comments
             triaged (when (seq new-comments)
@@ -305,9 +272,9 @@
          :actionable-comments actionable-comments
          :events events}))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 3} run-review-monitor
+(defn ^{:stratum 2} run-review-monitor
   "Run the review monitor until approved or changes requested.
 
    Note: This doesn't necessarily terminate - it runs until
