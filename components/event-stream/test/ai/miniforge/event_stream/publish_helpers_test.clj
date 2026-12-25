@@ -25,7 +25,8 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.event-stream.core :as core]
    [ai.miniforge.event-stream.publication-fence :as fence]
-   [ai.miniforge.event-stream.sink-durability :as durability]))
+   [ai.miniforge.event-stream.sink-durability :as durability]
+   [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -227,11 +228,14 @@
         "callback exception must not propagate")))
 
 (deftest ^{:stratum 1} deliver-to-subscriber!-swallows-filter-exceptions
-  (testing "given a filter that throws → the exception stays here and the callback does not run"
-    (let [calls     (atom [])
-          broken-fn (fn [_] (throw (ex-info "filter failed" {})))]
-      (is (nil? (deliver-to-subscriber! :sub-1 #(swap! calls conj %) broken-fn (evt) nil)))
-      (is (empty? @calls)))))
+  (testing "given a filter that throws → the subscriber is logged as failed and the callback does not run"
+    (let [calls         (atom [])
+          [logger logs] (log/collecting-logger)
+          broken-fn     (fn [_] (throw (ex-info "filter failed" {})))]
+      (is (nil? (deliver-to-subscriber! :sub-1 #(swap! calls conj %) broken-fn (evt) logger)))
+      (is (empty? @calls))
+      (is (= [["Event subscriber failed" :sub-1]]
+             (map (juxt :log/message (comp :subscriber-id :data)) @logs))))))
 
 (deftest ^{:stratum 1} deliver-to-subscriber!-swallows-an-ex-info-and-lets-an-error-it-caused-through
   (let [failure    (ex-info "cb failed" {:reason :fixture})

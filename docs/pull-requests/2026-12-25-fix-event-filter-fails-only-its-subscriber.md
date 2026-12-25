@@ -36,8 +36,8 @@ and the filters given to the event stream only compare values.
    #3355. The bus used to log it and lose the interrupt. `notify!` keeps a plain `try`,
    as the event stream does: `try+` never returns from an exception whose causes form
    a cycle.
-3. Its log message moves to `system.edn`, and says "subscriber" because either
-   function may have thrown.
+3. Both log messages move to their component's `system.edn`, and say "subscriber"
+   because either function may have thrown.
 4. The event stream keeps its own rule for interrupts: log, then set the thread's
    interrupt again.
 5. #3355's test of a monitor that fails while starting used a throwing filter. It now
@@ -51,8 +51,9 @@ and the filters given to the event stream only compare values.
    returns it. Given one that fails with an interrupt or a JVM error, that is thrown on.
    Given an exception whose causes form a cycle, `publish!` still returns.
 2. `publish_helpers_test.clj`: a filter that throws does not leave
-   `deliver-to-subscriber!`, and the callback does not run.
-3. Nine deliberate breakages each fail a test.
+   `deliver-to-subscriber!`, its subscriber is logged as failed, and the callback does
+   not run.
+3. Ten deliberate breakages each fail a test.
 4. These tests pass under Babashka. CI runs them on the JVM.
 
 ## Deployment Plan

@@ -185,7 +185,7 @@
     (catch Exception e
       (when logger
         (log/error logger :event-stream :event/callback-error
-                   {:message "Event callback failed"
+                   {:message (messages/system :delivery/subscriber-failed)
                     :data    {:subscriber-id sub-id
                               :event-type    (:event/type event)
                               :anomaly       (response/from-exception e)}}))
