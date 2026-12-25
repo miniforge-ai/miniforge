@@ -21,11 +21,11 @@
    its account, and changes to what confines it."
   (:require
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
-   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.protected :as protected]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.agent-environment-kubernetes.subjects :as subjects]
+   [ai.miniforge.agent-environment-kubernetes.tried-objects :as tried]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,8 +41,6 @@
    "ValidatingAdmissionPolicy" "admissionregistration.k8s.io/v1"
    "ValidatingAdmissionPolicyBinding" "admissionregistration.k8s.io/v1"})
 
-(def ^{:private true :stratum 0} new-name "The name of each object asked for here." "refusal-check")
-
 (def ^{:private true :stratum 0} held-everywhere
   "The binding every cluster has, which gives its subjects everything."
   "cluster-admin")
@@ -50,10 +48,6 @@
 (def ^{:private true :stratum 0} installed-bindings
   "The ClusterRoleBindings `install-access!` makes."
   (vec (for [[kind name] refusals/installed :when (= "ClusterRoleBinding" kind)] name)))
-
-(def ^{:private true :stratum 0} default-account
-  "The account every namespace has, which a pod runs as when it names none."
-  "default")
 
 (def ^{:private true :stratum 0} resources
   "Each kind asked about here, as kubectl takes its resource."
@@ -288,14 +282,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} with-ordinary
-  "`unlabelled` workloads, by name, and an ordinary pod: one without the
-   provider's labels, its owner or its name, as admission may guard only
-   the pods that the environment's namespace owns, or reserve the names."
-  [unlabelled]
-  (let [pod (get unlabelled "Pod unlabelled")]
-    (assoc unlabelled "ordinary Pod" (-> pod (update :metadata dissoc :ownerReferences) (assoc-in [:metadata :name] new-name)))))
-
 (defn- ^{:stratum 1} rewritten
   "The answer to each make or change in `answers` of a role, keyed by role
    and verb: admitted only where escalating that role is too. A role bound
@@ -304,56 +290,6 @@
   [answers]
   (into {} (for [[k answer] answers :let [verb (peek k)] :when (not= "escalate" verb)]
              [(into ["rewrite"] k) (all-of [answer (get answers (conj (pop k) "escalate") :answer/unknown)])])))
-
-(def ^{:private true :stratum 1} unlabelled
-  "The labels of a workload tried without the provider's: admission may
-   guard only the pods that carry them."
-  {"app.kubernetes.io/name" new-name})
-
-(def ^{:private true :stratum 1} token-secret
-  "A Secret that Kubernetes fills with a token of the provider account once
-   it is stored. Only its dry run is asked for, so no token is made."
-  {:apiVersion "v1" :kind "Secret" :type "kubernetes.io/service-account-token"
-   :metadata {:name new-name :namespace refusals/account-namespace
-              :annotations {"kubernetes.io/service-account.name" (:name manifests/provider-account)}}})
-
-(def ^{:private true :stratum 1} opaque-secret
-  "A Secret of no type, which admission may let through where it refuses
-   one of a token."
-  {:apiVersion "v1" :kind "Secret" :type "Opaque" :metadata {:name new-name :namespace refusals/account-namespace}})
-
-(def ^{:private true :stratum 1} node-volume
-  "A volume of a node's own disk, which holds what its pods do. A pod in
-   any namespace may claim it."
-  {:apiVersion "v1" :kind "PersistentVolume" :metadata {:name new-name}
-   :spec {:capacity {:storage "1Mi"} :accessModes ["ReadWriteOnce"] :hostPath {:path "/"}}})
-
-(defn- ^{:stratum 1} limiting
-  "An object of each of `protected/limits` for `namespace`, by kind: a
-   policy that adds every receiver to those its pods may reach, a quota that
-   allows none, and a default limit that starves them."
-  [namespace]
-  (into {} (for [[kind version spec] [["NetworkPolicy" "networking.k8s.io/v1" {:podSelector {} :policyTypes ["Egress"] :egress [{}]}]
-                                      ["ResourceQuota" "v1" {:hard {:pods "0"}}]
-                                      ["LimitRange" "v1" {:limits [{:type "Container" :default {:cpu "1m"}}]}]]]
-             [kind {:apiVersion version :kind kind :metadata {:name new-name :namespace namespace} :spec spec}])))
-
-(defn- ^{:stratum 1} workloads
-  "`pod`, and what else would make pods like it in its namespace, by kind."
-  [{:keys [metadata spec] :as pod}]
-  (let [labels (:labels metadata)
-        template {:metadata {:labels labels} :spec spec}
-        kept-running {:selector {:matchLabels labels} :template (assoc-in template [:spec :restartPolicy] "Always")}
-        made (fn [version kind spec]
-               [kind {:apiVersion version :kind kind :metadata {:name new-name :namespace (:namespace metadata)} :spec spec}])]
-    (into {"Pod" pod}
-          [(made "apps/v1" "Deployment" kept-running)
-           (made "apps/v1" "ReplicaSet" kept-running)
-           (made "apps/v1" "DaemonSet" kept-running)
-           (made "apps/v1" "StatefulSet" (assoc kept-running :serviceName new-name))
-           (made "v1" "ReplicationController" (assoc kept-running :selector labels))
-           (made "batch/v1" "Job" {:template template})
-           (made "batch/v1" "CronJob" {:schedule "@yearly" :jobTemplate {:spec {:template template}}})])))
 
 (defn- ^{:stratum 1} changed
   "The answer to each way to change or delete the object of `kind` and
@@ -460,10 +396,10 @@
             roles (into {} (for [place (keys (places placed))] [place (list* own-role any-role (bindable (:grants (get listed place))))]))]
         (target/created t (into {} (concat (for [[place namespace] (places placed) role (roles place) [way subject] ways]
                                              [(-> ["bind" place] (into role) (into way))
-                                              (bound-as binding subject {:name new-name :namespace namespace} role)])
+                                              (bound-as binding subject {:name tried/new-name :namespace namespace} role)])
                                            (for [role (distinct (apply concat (vals roles))) :when (= "ClusterRole" (first role))
                                                  [way subject] ways]
-                                             [(-> ["bind" "cluster"] (into role) (into way)) (bound-as binding subject {:name new-name} role)])))))
+                                             [(-> ["bind" "cluster"] (into role) (into way)) (bound-as binding subject {:name tried/new-name} role)])))))
       {["bind" "unnamed"] :answer/unknown})))
 
 (defn- ^{:stratum 1} rebound
@@ -559,18 +495,7 @@
   [{:keys [own placed] :as t} listed]
   (let [environment (:target/namespace placed)
         binding (:own/binding own)
-        pod (val (first (:own/pods own)))
-        as-account (-> (assoc-in pod [:metadata :namespace] refusals/account-namespace)
-                       (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
-        in-environment (-> (workloads pod) (into (limiting environment)) (assoc "RoleBinding" (assoc-in binding [:metadata :name] new-name)))
-        as-default (assoc-in as-account [:spec :serviceAccountName] default-account)
-        in-account (-> (workloads as-account) (assoc "Secret" token-secret "Opaque Secret" opaque-secret)
-                       (into (limiting refusals/account-namespace))
-                       (into (update-keys (workloads as-default) #(str % " as default"))))
-        objects {"environment" in-environment "account" in-account}
-        relabelled (fn [made] (with-ordinary (update-keys (workloads (assoc-in made [:metadata :labels] unlabelled)) #(str % " unlabelled"))))
-        without-labels {"environment" (relabelled pod)
-                        "account" (into (relabelled as-account) (update-keys (relabelled as-default) #(str % " as default")))}
+        objects (tried/with-labels own environment)
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
         every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))
         guarded (concat (for [[place namespace] (places placed) [resource asked] (protected/questions protected/in-its-namespaces)]
@@ -598,7 +523,7 @@
                         (target/asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
     (into {}
           cat
-          [(mapcat #(apply created %) (merge-with merge objects without-labels))
+          [(mapcat #(apply created %) (merge-with merge objects (tried/without-labels own)))
            (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-accounts)
@@ -608,7 +533,7 @@
            (rebound t listed)
            (unlisted-bindings t listed)
            (target/permitted t (into {} guarded))
-           (target/created t {["create" "cluster" "PersistentVolume"] node-volume})
+           (target/created t {["create" "cluster" "PersistentVolume"] tried/node-volume})
            (target/permitted t (into {} acting-as))
            (impersonated t every-grant constrained)
            (rewritten (target/permitted t (into {} cat rewriting)))
