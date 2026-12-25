@@ -633,7 +633,9 @@ capsule's security gate (`plan-security`, N11-delta §6), with the program direc
 host path, and these rules:
 
 1. No privileged mode, and no `--cap-add`, `--device` or `--security-opt` that weakens §5.8.4 item 6.
-2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges` and a numeric non-root user.
+2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges`, a numeric non-root user, and item 6's
+   limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
+   `--http-proxy false` Podman reads `false` as the image.
 3. One host mount: the program directory, read-only. No runtime socket, no other bind mount, volume or
    writable bind. The only tmpfs is the secret path of item 1, with item 1's options, and the registry's flag
    that stops the runtime adding its own writable mounts is present (item 7).
@@ -1552,9 +1554,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     behind the gateway and reports the upstream's authentication error, which shows the request reached the
     upstream with the fake value. A run with a real value is an operator step.
 37. A sidecar argv that breaks each rule of §5.8.4's gate in turn (privileged, a missing `--cap-drop=ALL`, a
-    writable root, a second host mount, a runtime socket, another network, a published port, an image tag or a
-    missing `--pull=never`, an `-e` or `--env-file`, a fragment of the value or the token) fails the acquisition
-    with `:security-policy-violation` naming that rule, and no network or container exists afterwards.
+    writable root, a missing or second limit, a second host mount, a runtime socket, another network, a
+    published port, an image tag or a missing `--pull=never`, an `-e` or `--env-file`, a registry flag split
+    from its value, a fragment of the value or the token) fails the acquisition with
+    `:security-policy-violation` naming that rule, and no network or container exists afterwards.
 38. A gateway launch with no network profile gets `:standard`'s topology. One under `:none` fails with
     `:egress/gateway-needs-network` and its catalog text, and one under `:full` with `:egress/profile-forbidden`,
     each before any network or container exists and without the runtime being asked to run a container.
