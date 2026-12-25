@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -105,16 +106,13 @@
 
 (defn ^{:stratum 0} credential-git-check
   "`version-result`, from `git --version` in the capsule, or an error when
-   that git predates 2.31: it ignores GIT_CONFIG_COUNT, which carries the
-   credential, so a private clone would fail without saying why. Output
-   it cannot parse passes."
+   that git predates 2.31 (`git-version/floors`): it ignores
+   GIT_CONFIG_COUNT, which carries the credential, so a private clone would
+   fail without saying why. Output it cannot parse passes."
   [version-result]
-  (let [out (get-in version-result [:data :stdout] "")]
-    (if-let [[_ major minor] (re-find #"git version (\d+)\.(\d+)" out)]
-      (if (neg? (compare [(parse-long major) (parse-long minor)] [2 31]))
-        (result/err :git-too-old (messages/t :oci/git-too-old {:version (str/trim out)}))
-        version-result)
-      version-result)))
+  (if (git-version/below? version-result (:credentials git-version/floors))
+    (result/err :git-too-old (messages/t :oci/git-too-old {:version (git-version/version-text version-result)}))
+    version-result))
 
 (defn ^{:stratum 0} git-network-command?
   "True for the git commands persist/restore send to the remote."
