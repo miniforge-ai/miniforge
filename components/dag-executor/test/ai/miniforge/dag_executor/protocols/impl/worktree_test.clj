@@ -46,6 +46,19 @@
     (do (.interrupt (Thread/currentThread)) {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
     {:exit 0 :out "" :err ""}))
 
+(defn- ^{:stratum 0} provisioning-bounds
+  "The leading options map of each git call `create-worktree` makes for
+   task-abc under DEADLINE-MS, keyed by the call's first two subcommand
+   words; nil for a call made without one."
+  [deadline-ms]
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" deadline-ms)
+      (into {} (map (fn [args] [(vec (take 2 (git-mock/subcommand args))) (when (map? (first args)) (first args))]))
+            @calls))))
+
 (defn- ^{:stratum 0} cancellation-state [context]
   {:failure (:throwable context) :interrupted? (.isInterrupted (Thread/currentThread))})
 
@@ -59,7 +72,17 @@
         timeout-ms (get (config/load-config-resource settings/resource-path) :submodule-timeout-ms)]
     (with-redefs [timed-process/run-runtime-timed (fn [& args] (reset! seen (vec args)) {:exit 124 :out "" :err "deadline"})]
       (is (= 124 (:exit (worktree/run-git {:timeout-ms timeout-ms} "-C" "/tmp/worktree" "submodule" "update"))))
-      (is (= [timeout-ms {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
+      (is (= [{:timeout-ms timeout-ms} {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
+
+(deftest ^{:stratum 0} test-a-provisioning-bound-is-the-time-left-and-strict
+  (testing "given a deadline a minute out → at most a minute, at least 1 ms, strict"
+    (let [{:keys [timeout-ms strict?]} (deadline/git-bound (+ (System/currentTimeMillis) 60000))]
+      (is (<= 1 timeout-ms 60000))
+      (is (true? strict?))))
+  (testing "given a deadline already passed → 1 ms, since the runner reads 0 as no bound"
+    (is (= {:timeout-ms 1 :strict? true} (deadline/git-bound (- (System/currentTimeMillis) 1000)))))
+  (testing "given no deadline → no bound"
+    (is (nil? (deadline/git-bound nil)))))
 
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy
@@ -964,6 +987,18 @@
           (is (= [["rev-parse" "main"]] @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-provisioning-git-under-a-deadline-is-strict
+  (testing "given a run deadline → the base lookup, the add and both submodule calls are strict"
+    (let [bounds (provisioning-bounds (+ (System/currentTimeMillis) 60000))]
+      (doseq [sub [["rev-parse" "main"] ["worktree" "add"] ["submodule" "update"] ["submodule" "status"]]]
+        (is (true? (:strict? (get bounds sub))) (pr-str sub)))))
+  (testing "given no deadline → the submodule calls keep their configured timeout and are
+            not strict, and the base lookup and the add are not bounded"
+    (let [bounds (provisioning-bounds nil)]
+      (is (= [false false] (mapv #(:strict? (get bounds %)) [["submodule" "update"] ["submodule" "status"]])))
+      (is (= {["rev-parse" "main"] nil ["worktree" "add"] nil}
+             (select-keys bounds [["rev-parse" "main"] ["worktree" "add"]]))))))
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
   (testing "once the lock is taken: no git runs"

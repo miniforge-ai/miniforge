@@ -48,11 +48,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} timeout-ms
-  "The time left before DEADLINE-MS, at least 1 ms, as a process timeout
-   (the process runner reads 0 as no bound); nil without a deadline."
+(defn ^{:stratum 1} git-bound
+  "`worktree/run-git`'s leading options for a provisioning call that ends
+   by DEADLINE-MS: as :timeout-ms the time left, at least 1 ms (the process
+   runner reads 0 as no bound), and :strict?, so the call's reads and the
+   stop of a process still running end at that bound, not up to a second
+   or two past it (`run-runtime-timed`). Provisioning holds the worktree
+   lock. nil without a deadline."
   [deadline-ms]
-  (some-> deadline-ms ms-left (max 1)))
+  (when deadline-ms
+    {:timeout-ms (max 1 (ms-left deadline-ms)) :strict? true}))
 
 (defn ^{:stratum 1} submodule-timeout-ms
   "CONFIGURED, the submodule timeout from config, cut to the time left
@@ -81,14 +86,14 @@
 
 (defn ^{:stratum 2} add-git
   "`worktree/run-git` for a `git worktree add`, which ends by DEADLINE-MS
-   when given; past it the command does not run and exits 124, as a
-   timed-out one does. The timeout is at least 1 ms: the process runner
-   reads 0 as no bound. Cleanup commands are not bounded: they run even
-   past the deadline."
+   when given (`git-bound`); past it the command does not run and exits
+   124, as a timed-out one does. The timeout is at least 1 ms: the process
+   runner reads 0 as no bound. Cleanup commands are not bounded: they run
+   even past the deadline."
   [deadline-ms & args]
   (cond
     (nil? deadline-ms)  (apply worktree/run-git args)
     (past? deadline-ms) {:exit 124 :out "" :err (messages/t :worktree/deadline-passed)}
-    :else               (apply worktree/run-git {:timeout-ms (timeout-ms deadline-ms)} args)))
+    :else               (apply worktree/run-git (git-bound deadline-ms) args)))
 
 (comment ::worktree-deadline)

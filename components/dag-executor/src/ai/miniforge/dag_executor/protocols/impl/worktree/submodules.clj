@@ -36,8 +36,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} verify! [repo data started timeout-ms]
-  (let [status (worktree/run-git {:timeout-ms (remaining-ms started timeout-ms)} "-C" (:worktree-path data)
+(defn- ^{:stratum 1} verify! [repo data started timeout-ms strict?]
+  (let [status (worktree/run-git {:timeout-ms (remaining-ms started timeout-ms) :strict? strict?} "-C" (:worktree-path data)
                                 "submodule" "status" "--recursive" "--" ".")]
     (if (ready? status) (result/ok data) (boundary/rollback! repo data status))))
 
@@ -49,13 +49,15 @@
    has passed after the checkout, no status runs and DATA comes back
    unverified: the caller, `provision/create-worktree`, then removes the
    worktree and returns :timeout (`by-deadline`), as after its other
-   steps."
+   steps. With a deadline both git calls are strict: each ends at its
+   bound (`deadline/git-bound`)."
   [repo timeout-ms deadline-ms data]
   (let [started (System/nanoTime)
         directory (:worktree-path data)
-        updated (worktree/run-git {:timeout-ms timeout-ms} "-C" directory
+        strict? (some? deadline-ms)
+        updated (worktree/run-git {:timeout-ms timeout-ms :strict? strict?} "-C" directory
                                   "submodule" "update" "--init" "--recursive" "--checkout" "--" ".")]
     (cond
       (not (zero? (:exit updated))) (boundary/rollback! repo data updated)
       (deadline/past? deadline-ms)  (result/ok data)
-      :else                         (verify! repo data started timeout-ms))))
+      :else                         (verify! repo data started timeout-ms strict?))))
