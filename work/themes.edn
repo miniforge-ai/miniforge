@@ -393,4 +393,20 @@
    "GitHub and GitLab adapters implement the protocol, and GitHub behavior is unchanged"
    "A GitLab-hosted repo completes the release phase: merge request created, CI status and reviews read, merged"]
   :theme/status :planned
+  :theme/owner :christopher}
+
+ :sandbox
+ {:theme/id :sandbox
+  :theme/title "Independent Miniforge Sandbox"
+  :theme/description "Deliver reproducible isolated environments with scoped authority for people and agents."
+  :theme/informative-spec "specs/informative/I-SANDBOX.md"
+  :theme/normative-refs
+  [{:doc "specs/normative/N16-sandbox.md" :relation :primary}
+   {:doc "specs/normative/N3-delta-sandbox.md" :relation :supporting}
+   {:doc "specs/normative/N5-delta-sandbox.md" :relation :supporting}
+   {:doc "specs/normative/N6-delta-sandbox.md" :relation :supporting}]
+  :theme/completion-criteria
+  ["Independent install and qualified teardown are reproducible on a clean target."
+   "All declared profiles pass their applicable N6 Sandbox rows."]
+  :theme/status :planned
   :theme/owner :christopher}}

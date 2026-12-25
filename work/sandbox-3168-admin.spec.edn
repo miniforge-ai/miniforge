@@ -1,0 +1,24 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3168
+{:spec/id #uuid "086d55c6-b7ae-5268-99ab-bf496de36c0e"
+ :spec/title "Administer Sandbox locally and remotely with one client"
+ :spec/description "Parent #3162. N16 §6 and N5 Sandbox delta. Coordinate #2513 for preview grants. Operators need accessible controls to review risk and recognize incomplete cleanup."
+ :spec/intent {:type :feature :scope ["components/sandbox-admin/**" "bases/sandbox-http/**" "projects/sandbox/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["Catalog launch shows the authenticated target, data plan, isolation and cost estimate before confirmation."
+  "Detail distinguishes requested and observed isolation, stale access, unknown costs and cleanup debt."
+  "Reset and release require explicit confirmation and clone preserves the original."
+  "Expired access and unauthorized deep links disclose no hidden resources or secrets."
+  "Withdrawing a preview ends access without exposing administration."
+  "Keyboard flows complete on desktop and narrow screens against the real API."
+  "Empty, delayed, offline, denied, partial seed and failed cleanup states remain distinct after reconnect."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :high
+                 :axes #{:ux :correctness}
+                 :theme :sandbox
+                 :rationale "Operators need accessible controls to review risk and recognize incomplete cleanup."
+                 :blocks []
+                 :blocked-by ["sandbox-3167-service.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}
