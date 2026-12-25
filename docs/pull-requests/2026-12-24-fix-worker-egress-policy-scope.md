@@ -56,17 +56,19 @@ What the provider may name its policies is unchanged. The policy
    3. `egress-envelope-test` failed once, in its half with no envelope: the sandbox
       reached nothing. Three clusters were sharing a small VM, and that cluster's API
       server was failing its health checks. It passed when run again with two clusters.
-3. Dry runs by hand, with this change:
-   1. An administrator's policy in an ordinary environment is admitted.
-   2. One named `miniforge-worker` there is refused, from the administrator and from the
-      provider.
-   3. An administrator's policy in a namespace placed for a worker is refused.
-   4. The provider's policy under another name is refused, by
-      `miniforge-agent-environment-provider`.
+3. By hand on that cluster, with this change and worker destinations installed:
+   1. In a namespace the provider placed for a hosted worker, the policy the provider
+      builds was created by its account. The provider's own check then found it the only
+      policy there, as built.
+   2. Beside it, a second policy was refused, from the administrator and from the
+      provider. So was widening it in place.
+   3. The worker's policy was refused with a destination not installed, with another
+      placement's id, from the administrator, and in an ordinary environment.
+   4. An administrator's policy in an ordinary environment was admitted.
 4. The API server reports no type warning for this policy.
 5. The unit test fails on main's manifest.
-6. Not run: a hosted worker's own placement. `worker-egress-test` needs a native cluster
-   with a dedicated runtime, and does nothing on kind.
+6. Not run: a hosted worker's pod under its policy. `worker-egress-test` needs a native
+   cluster with a dedicated runtime, and does nothing on kind.
 
 ## Deployment Plan
 
