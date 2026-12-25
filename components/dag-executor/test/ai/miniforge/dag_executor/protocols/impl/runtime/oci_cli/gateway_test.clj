@@ -72,14 +72,23 @@
   (is (= "localhost,.corp.example.test,sc,10.89.0.2"
          (oci-env/merge-no-proxy "localhost, .corp.example.test,,sc" ["sc" "10.89.0.2"]))))
 
-(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence
-  (let [out (str "{:model-gateway/ready true, :port 8790}\n"
-                 "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
-                 "not edn {\n")]
-    (is (gateway/ready? out))
+(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence-only-once-drained
+  (let [ready   "{:model-gateway/ready true, :port 8790}\n"
+        line    "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
+        drained (fn [n] (str "{:model-gateway/drained true, :model-gateway/requests " n "}\n"))]
+    (is (gateway/ready? (str ready line)))
     (is (not (gateway/ready? "")))
-    (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
-           (gateway/evidence out)))))
+    (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+           (gateway/evidence (str ready line "not edn {\n" (drained 1)))))
+    (is (= {:evidence/model-gateway []} (gateway/evidence (str ready (drained 0)))))
+    (doseq [out ["" ready (str ready line) (str ready (drained 1) line)]]
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out)))
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 1}}
+           (gateway/evidence (str ready line (drained 2))))
+        "a count above the lines read")
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 2}}
+           (gateway/evidence (str ready line line (drained 1))))
+        "a count below the lines read")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -226,3 +235,8 @@
     (is (not (str/includes? (pr-str (gateway/gateway-config g)) "FAKE-TEST-VALUE")))
     (is (= {:token "TOKEN" :value fake-value}
            (edn/read-string (String. ^bytes (gateway/secret-bytes g "TOKEN") "UTF-8"))))))
+
+(deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-drain-time
+  (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
+    (is (= gateway/default-drain-ms (:drain-ms (gateway/gateway-config g))) "the fallback without a declared one")
+    (is (= 12500 (:drain-ms (gateway/gateway-config (assoc-in g [:declaration :drain-ms] 12500)))))))
