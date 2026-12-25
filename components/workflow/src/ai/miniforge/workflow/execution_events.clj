@@ -78,6 +78,19 @@
                (= (:event/sequence-number event) (:event/sequence-number receipt)))) receipt
       :else (decision-failure :unconfirmed (select-keys event [:event/id :envelope/id])))))
 
+(defn- ^{:stratum 1} unless-interrupted
+  "The acknowledgment, or an :interrupted refusal when it acknowledges and the
+   thread is now interrupted. The file sink holds off an interrupt that is
+   pending when it starts and sets it again, and one that arrives after its
+   last channel call does not fail the write, so such an interrupt is seen
+   only here. A refusal passes through with its own reason. Reads the flag
+   and leaves it set."
+  [acknowledgment]
+  (if (and (not (anomaly/any-anomaly? acknowledgment))
+           (.isInterrupted (Thread/currentThread)))
+    (decision-failure :interrupted {})
+    acknowledgment))
+
 (defn ^{:stratum 1} emit-dag-considered!
   "Emit a :workflow/dag-considered event describing whether DAG fired and why.
    Swallows errors — observability must not break execution."
@@ -132,7 +145,8 @@
   "Publish the :gate/decision event for a gated transition. Returns the
    acknowledged receipt, or an anomaly when there is no envelope or no event
    stream, when the thread is interrupted before publication (nothing is
-   published) or after it, when construction or publication returns an anomaly, when the
+   built or published) or after an acknowledged one, when construction or
+   publication returns an anomaly, when the
    decision was not persisted, when the receipt is rejected or does not match
    the decision, or when publication throws. The interrupt checks read the flag and leave it set.
    Errors propagate; an interrupt is restored on the thread. Stream
@@ -149,12 +163,7 @@
                                            (resolve-phase ctx phase-result) envelope)]
           (if (anomaly/any-anomaly? event)
             event
-            (let [receipt (events/publish-persisted! stream event)]
-              ;; The file sink holds off a pending interrupt, so one that arrived
-              ;; during publication is seen only here.
-              (if (.isInterrupted (Thread/currentThread))
-                (decision-failure :interrupted {})
-                (acknowledged-decision event receipt)))))
+            (unless-interrupted (acknowledged-decision event (events/publish-persisted! stream event)))))
         (catch anomaly/any-anomaly? failure failure)
         #_{:clj-kondo/ignore [:unresolved-symbol]}
         (catch nonfatal? _

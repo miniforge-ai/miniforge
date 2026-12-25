@@ -29,12 +29,21 @@
        (finally (Thread/interrupted))))
 
 (defn- ^{:stratum 0} interrupt-on-decision!
-  "A durable sink's write: it interrupts the thread when the event is the
-   gate decision, as an interrupt that arrives while the file sink holds a
-   pending one off."
+  "A durable sink's write: when the event is the gate decision, it interrupts
+   the thread and succeeds, as the file sink does with an interrupt that
+   arrives before it takes the flag or after its last channel call."
   [event]
   (when (= :gate/decision (:event/type event))
     (.interrupt (Thread/currentThread))))
+
+(defn- ^{:stratum 0} interrupt-and-fail-on-decision!
+  "A durable sink's write: when the event is the gate decision, it interrupts
+   the thread and fails, as the file sink does with an interrupt that arrives
+   during its channel calls."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (.interrupt (Thread/currentThread))
+    (throw (ex-info "fixture write failed" {}))))
 
 (defn- ^{:stratum 0} refusal-reason
   "The :gate/publication-reason of a gated step's last execution error."
@@ -106,9 +115,7 @@
 (deftest ^{:stratum 1} interrupted-publication-refuses-and-restores-the-interrupt
   (let [[step-result interrupted?]
         (with-redefs [events/publish-persisted! (partial throwing (InterruptedException.))]
-          (let [step-result (gated-step [:review-approved] (support/context (support/legacy-stream)))]
-            ;; Read and clear before any assertion: clojure.test can consume the flag.
-            [step-result (Thread/interrupted)]))]
+          (step-and-flag (partial gated-step [:review-approved] (support/context (support/legacy-stream)))))]
     (is interrupted?)
     (assert-refused step-result "interrupted publication")))
 
@@ -119,6 +126,14 @@
     (is (= 1 (count (support/decisions stream))) "the decision was published and written")
     (is (= :interrupted (refusal-reason step-result)))
     (assert-refused step-result "interrupt during publication")))
+
+(deftest ^{:stratum 1} failed-write-on-an-interrupt-keeps-its-reason
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-and-fail-on-decision!)]})
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
+    (is interrupted?)
+    (is (nil? (refusal-reason step-result)) "not the :interrupted refusal")
+    (is (= :sink-write-failed (-> step-result first :execution/errors last :anomaly :anomaly/data :publication/reason)))
+    (assert-refused step-result "failed write on an interrupted thread")))
 
 (deftest ^{:stratum 1} fatal-publication-error-propagates
   (with-redefs [events/publish-persisted! (partial throwing (AssertionError. "fatal"))]
