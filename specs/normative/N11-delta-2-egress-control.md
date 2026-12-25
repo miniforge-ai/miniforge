@@ -1715,9 +1715,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   by its name. No code creates a network or a sidecar.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
-  environment the executor checks that neither the Job template the API server returns nor the running Pod mounts
-  a service-account token (`mount-disabled?`, `protocols/impl/kubernetes_task_token.clj`), which meets §10
-  item 5. The Job spec carries no network restriction, and the executor creates no NetworkPolicy. The separate
+  environment the executor checks that the Job template the API server returns and the running Pod both still set
+  it and project no service-account token (`mount-disabled?`, `protocols/impl/kubernetes_task_token.clj`), which
+  meets §10 item 5. The Job spec carries no network restriction, and the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
   builds one Namespace and one Pod per environment, and its pod sets `automountServiceAccountToken: false`. A
   keyed namespace (`room.clj`) gets a NetworkPolicy that allows traffic only within the namespace plus DNS to

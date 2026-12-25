@@ -65,9 +65,10 @@ Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, 
    5. Registry: §8.1 now names three capabilities, not two.
    6. Naming and release: the launch-attempt label of #3253. The environment record keeps `:container-id` and
       `:container-name`, not the launch-attempt id, and `release-environment!` removes the capsule by name.
-   7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false` and checks the server's Job and
-      Pod (#3192). `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for
-      hosted placements (#3133), and `projects/job-service` also uses it.
+   7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false`, and the executor checks that
+      the server's Job and Pod still set it and project no service-account token (#3192).
+      `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for hosted placements
+      (#3133), and `projects/job-service` also uses it.
 8. Drained evidence:
    1. §5.8.1: the `:drain-ms` field, `5000` for `:claude`.
    2. §5.8.9: the capsule is removed before the sidecar is stopped; the stop's grace is longer than `:drain-ms`,
