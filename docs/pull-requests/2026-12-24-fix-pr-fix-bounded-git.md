@@ -21,9 +21,9 @@ remote get-url` calls run under a 30-second deadline. The next PR, 4i (`fix/pr-f
 through it; PR 4h (`fix/pr-fix-bounded-gates`), stacked on 4i, does the same for the gates' git and pr-lifecycle's gh
 calls.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 630 of 600 lines; the guard that keeps local git calls from starting on an interrupted
-thread closes a defect this PR's flag-keeping creates on the shipped release path, and a split would put that defect
-on main between merges.
+MINIFORGE_PR_BUDGET_OVERRIDE: 708 of 600 lines; the guard that keeps every local process/shell call in
+release-executor's git.clj from starting on an interrupted thread, with its tests, closes a defect this PR's
+flag-keeping creates on the shipped release path, and a split would put that defect on main between merges.
 
 ## Motivation
 
@@ -45,8 +45,8 @@ on main between merges.
       `{:exit -1 :out "" :err <message> :interrupted? true :anomaly <anomaly>}` (`interrupted-result`). The exit is
       `interrupted-exit-code`; the message names the command (`:shell/interrupted`); the anomaly is `:unavailable` with
       subtype `:anomalies.release-executor/interrupted`, as agent-environment-kubernetes reports its interrupts. The
-      anomaly vocabulary has no `:interrupted` type. The flag is set last: the kill's and the readers' waits would end
-      at once with it set.
+      anomaly vocabulary has no `:interrupted` type. The flag is set last: the readers' wait (`release-readers!`) would
+      end at once with it set.
    2. A thread already interrupted starts nothing and gets the same data, with its own message
       (`:shell/interrupted-before-start`); the flag stays set.
    3. `release-readers!`: an interrupt during its wait cancels the readers, sets the flag again and returns false,
@@ -55,13 +55,17 @@ on main between merges.
       descendants are neither, so no kill changes; the check is a guard.
    5. The timeout's result is built by `timed-out-result`, with the same keys as before.
    6. `shell-unless-interrupted` (new): `process/shell` with the same arguments, except on a thread already
-      interrupted, where nothing starts and the result is the before-start interrupt data, the flag still set.
-   7. Messages name a git command by its subcommand, past git's global options and the values of those that take
+      interrupted, where nothing starts and the result is the before-start interrupt data, the flag still set. An
+      interrupt during the wait still throws, as `process/shell` does.
+   7. `stop-data` (new, from `release-executor.git`'s `timeout-data`): a result's `:timed-out?` or `:interrupted?` and
+      its anomaly, to carry into a failure. It lives here so that git.clj's callers of it gain no layer.
+   8. Messages name a git command by its subcommand, past git's global options and the values of those that take
       one, such as `-c`, `-C` and `--git-dir` (`command-label`): `git cat-file --batch`, where the first three words
-      gave `git --no-replace-objects -c`. A `-c` value, which can hold a credential, no longer appears.
+      gave `git --no-replace-objects -c`. For an argv whose program is `git`, as every caller's is, a `-c` value, which
+      can hold a credential, no longer appears.
 2. `release-executor.git`:
-   1. `timeout-data` is now `stop-data`, and carries `:interrupted?` as well as `:timed-out?` and the anomaly. Every
-      caller that passes a `run-bounded` failure on uses it.
+   1. `timeout-data` becomes `shell/stop-data` (Changes 1.7), and carries `:interrupted?` as well as `:timed-out?`
+      and the anomaly. Every caller that passes a stopped call's failure on uses it.
    2. `raw-push!`, `create-pr!` and `config-hooks-failure` drop their InterruptedException catches, which no longer
       fire, and keep their outcomes: `raw-push!` and `create-pr!` still mark the outcome unknown with `:interrupted?`,
       and `config-hooks-failure` still answers `:push/config-interrupted` with no `:interrupted?` key.
@@ -71,17 +75,19 @@ on main between merges.
       does not retry an interrupted force push. `check-gh-auth!`'s error is the interrupt's message, as a timeout's is.
    4. `create-branch!`: an interrupted fetch fails the call with `:interrupted?`, the flag set, and no checkout starts.
       A fetch that fails otherwise still degrades to a possibly stale base. Without this check, the guard (item 6) would
-      refuse the checkout and `reuse-branch!`'s calls, and the call would fail with no `:interrupted?`.
-   5. `bounded-exec!` (new): `exec!` under a deadline, through `shell/run-bounded`, at stratum 1. `remote-branch-sha!`
+      refuse the checkout and `reuse-branch!`'s first call, and the failure would name that call, not the fetch.
+   5. `bounded-exec!` (new): `exec!` under a deadline, through `shell/run-bounded`. `remote-branch-sha!`
       runs its two `git remote get-url` calls with it, under `config-list-timeout-ms` (30 seconds). The first that
       times out or is interrupted is the result, not the message that origin pushes somewhere other than its fetch URL
       (`:push/probe-destination-differs`), and the second does not run after it. Its `ls-remote` moves to
       `ls-remote-branch-sha!`, and `remote-branch-sha!` moves to stratum 2.
    6. Every local git call here that ran `process/shell` (`exec!`, `stage-files!`, `commit-changes!`, `diff-stats`,
       `count-test-defs`, `reuse-branch!`, `create-branch!`'s `symbolic-ref` and checkout, `commits-ahead-of-base`,
-      `diff-stats-range` and `count-test-defs-range`) runs it through `shell/shell-unless-interrupted`. Each then fails
-      on an interrupted thread with the not-started message and starts no git; `exec!`'s failure also carries
-      `:interrupted?`. `exec!` keeps its InterruptedException catch, for an interrupt during the wait.
+      `diff-stats-range` and `count-test-defs-range`) runs it through `shell/shell-unless-interrupted`, so on an
+      interrupted thread it starts no git. `exec!`, `stage-files!`, `commit-changes!` and `create-branch!` then fail
+      with the not-started message, `:interrupted?` and the anomaly; the other five return nil, their failure as on
+      main. `reuse-branch!` fails the same way when one of its calls was refused, instead of reading the refusal as a
+      missing or diverged branch. `exec!` keeps its InterruptedException catch, for an interrupt during the wait.
    7. Docstrings: `config-hooks-failure` says an interrupt now kills the listing; the namespace's, the deadline's and
       the interface's `remote-branch-sha!` name the bounded `get-url` calls.
 3. `pr-lifecycle.fix-loop/push-fix`'s docstring: git and its descendants are killed before the store is deleted, after
@@ -115,18 +121,26 @@ on main between merges.
       with its sleep. `kill-if-alive` is gone.
 2. `git-test` (brick):
    1. `interrupted-host-calls-are-unknown-outcomes-test`: the stub returns `run-bounded`'s interrupt data with the flag
-      set. The push and the PR create still say `:interrupted?`, no HTTPS retry follows, and the flag is kept. The case
-      for an interrupt with no message went with the catch it tested.
+      set. The push, the force push and the PR create still say `:interrupted?`, no HTTPS retry follows, and the flag
+      is kept. The flag alone also stops the retry, whose config reads then start nothing, so the test does not show
+      that `with-https-token-fallback!`'s own `:interrupted?` check is needed. The case for an interrupt with no message
+      went with the catch it tested.
    2. `check-gh-auth-timeout-test`: an interrupted `gh auth status` keeps `:interrupted?` and its own message.
    3. `a-caller-without-a-catch-keeps-an-interrupt-test`: `find-pr!` on an interrupted thread, through the real
       `run-bounded`, starts no gh and fails with `:interrupted?` and the not-started message; the flag is still set.
-   4. `local-git-calls-on-an-interrupted-thread-start-nothing-test`: on an interrupted thread, `exec!` and
-      `stage-files!` start no git; `exec!` fails with `:interrupted?` and the not-started message, and the flag stays
-      set.
+   4. `local-git-calls-on-an-interrupted-thread-start-nothing-test`, one row per guarded call (`guarded-calls`) but
+      `create-branch!`'s checkout (item 5): each function runs with `process/shell` replaced by a counter that
+      interrupts the thread after a given number of calls, none for the first call and one or two for
+      `commit-changes!`'s and `reuse-branch!`'s later calls. No git
+      starts after the interrupt, the flag stays set, and the result is a failure with `:interrupted?`, or nil for the
+      calls whose failure is nil.
    5. `create-branch-stops-at-an-interrupted-fetch-test`: with the fetch interrupted, `create-branch!` fails with
-      `:interrupted?`, the flag is set, and the only git started is the `symbolic-ref` before the fetch.
-   6. `remote-branch-sha-stops-at-a-stopped-get-url-test`: a `get-url` call stopped at its deadline is the lookup's
-      result, and neither the second `get-url` nor the `ls-remote` runs.
+      `:interrupted?` and the fetch's message, the flag is set, and the only git started is the `symbolic-ref` before
+      the fetch. With the interrupt landing after the fetch returns, no checkout starts either, and the failure
+      carries `:interrupted?`.
+   6. `remote-branch-sha-stops-at-a-stopped-get-url-test`: a `get-url` call stopped at its deadline, which is
+      `config-list-timeout-ms`, is the lookup's result, and neither the second `get-url` nor the `ls-remote` runs. A
+      second `get-url` stopped at its deadline is the result too, and the `ls-remote` does not run.
 3. `interrupt-integration-test` (project):
    1. `an-interrupt-kills-the-command-and-its-children-test`: `run-bounded` on a real `sh` that starts a `sleep`. The
       test reads both pids from files the shell writes and checks, before anything is killed, that the shell's parent
@@ -136,21 +150,21 @@ on main between merges.
       record their calls, an interrupt while `run-bounded` waits calls the kill, then the readers' release, and
       returns the interrupt data with the flag set. Nothing is signalled; the `sh` ends by itself after 2 seconds.
    3. `remote-branch-sha-keeps-an-interrupt-test`: the stub returns the interrupt data during a `get-url` call, and
-      during the `ls-remote`; each fails the lookup with its message and leaves the flag set.
+      during the `ls-remote`; each fails the lookup with `:interrupted?` and its message, and leaves the flag set.
 4. `push-config-integration-test` (project), changed: a listing interrupted (the stub returns the interrupt data)
    stops the push with `:push/config-interrupted`, no `:interrupted?` key, no push started and the flag still set.
 5. Under babashka, 128 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
-   `workflow`; 4 of them are test support namespaces. 1688 tests, 7366 passing. The 3 failures and 3 errors fail the
+   `workflow`; 4 of them are test support namespaces. 1688 tests, 7408 passing. The 3 failures and 3 errors fail the
    same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
    `StackOverflowError` there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions.
    On the JVM, the 9 brick test namespaces of the changed code and its callers (release-executor's `shell-test`,
    `git-test`, `git-env-test` and `core-sandbox-test`, and pr-lifecycle's `fix-head-test`, `fix-loop-test`,
-   `fix-loop-head-test`, `fix-loop-stage-test` and `policy-eval-responder-test`): 166 tests, 775 assertions; and
+   `fix-loop-head-test`, `fix-loop-stage-test` and `policy-eval-responder-test`): 166 tests, 817 assertions; and
    through `-M:test:integration`, the interrupt and config-listing project namespaces and the four that push or read a
-   fix's objects: 30 tests, 167 assertions. No failures or errors.
+   fix's objects: 30 tests, 169 assertions. No failures or errors.
 6. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under babashka:
-   all 29 killed. PR 4e's 8 mutants of `release-executor.git` run again (G1, G3, G4, G5, G10, E1 to E3), and 21 are
+   all 50 killed. PR 4e's 8 mutants of `release-executor.git` run again (G1, G3, G4, G5, G10, E1 to E3), and 42 are
    new. `run-bounded` starting a process on an interrupted thread (R4), or reporting that as a kill (R5); after an
    interrupt while waiting, returning with the flag clear (R6), with the before-start message (R7), or without
    releasing the readers (R8); the anomaly without its subtype (R9); the readers' wait dropping an interrupt (R10) or
@@ -160,9 +174,14 @@ on main between merges.
    reporting a stopped `get-url` as a destination mismatch (R18), or running the second `get-url` after the first
    stopped (R19); an interrupted gh auth check reported with the missing-auth message (R20); `create-branch!` checking
    out after an interrupted fetch (R21); a local git call started on an interrupted thread (R22); `exec!` dropping a
-   not-started call's `:interrupted?` (R23); `stage-files!` put back on `process/shell` (R24). R6, R7 and R8 change
-   the interrupt branch, and run only against the test that stubs the kill, so they signal nothing. R1 to R3, of the
-   options, run in PR 4i.
+   not-started call's `:interrupted?` (R23); `stage-files!` (R24), and each of the other 13 guarded calls (R25 to
+   R37), put back on `process/shell`: `exec!`, `diff-stats`, `count-test-defs`, `commit-changes!`'s commit and
+   rev-parse, `reuse-branch!`'s three calls, `create-branch!`'s `symbolic-ref` and checkout, and the three range
+   calls; `stage-files!` or `commit-changes!`'s two calls dropping a stopped call's data (R38 to R40); `reuse-branch!`
+   reading a refused call as a missing or diverged branch (R41); `remote-branch-sha!` checking only the first
+   `get-url`'s stop (R42), or running the `get-url` calls under the default deadline (R43); the `ls-remote` (R44) or
+   the force push (R45) dropping a stopped call's data. R6, R7 and R8 change the interrupt branch, and run only
+   against the test that stubs the kill, so they signal nothing. R1 to R3, of the options, run in PR 4i.
 7. Not run, because they change code that guards or sends signals, and such mutants do not run on the development
    host: `signalable?` always true, or taking pid 1; `destroy-all!` without either guard; the interrupt branch without
    `destroy-all!`; `wait-recording-descendants` without its InterruptedException catch.
@@ -208,6 +227,12 @@ global or system git config, credentials or the remote.
    later fetch of that branch fails until the file is removed. Before this PR, an interrupted call ran on and removed
    its own locks.
 8. `run-bounded` still throws when the process cannot start, as on main; its callers catch that.
+9. A push or a PR create on a thread already interrupted starts nothing, but `raw-push!` and `create-pr!` mark it
+   `:interrupted?` as they do an interrupt during the call, so it reads as an unknown outcome: `:accepted` in the
+   release's effect report, and `:fix/push-unknown` on the fix path. On main such a call started and its wait threw
+   at once, with the same report.
+10. An interrupt that lands between `reuse-branch!`'s calls, or between `create-branch!`'s fetch and checkout, fails
+    the call with `:interrupted?` and the refused call's not-started message, not the interrupt's own.
 
 ## Related Issues/PRs
 

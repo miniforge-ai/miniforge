@@ -178,13 +178,6 @@
    ends a blocked read."
   (* 30 1000))
 
-(defn- ^{:stratum 0} stop-data
-  "The :timed-out? or :interrupted? flag and the anomaly of a
-   shell/run-bounded result, to carry into a shell-failure; {} when the
-   call was neither stopped at its deadline nor interrupted."
-  [run-result]
-  (select-keys run-result [:timed-out? :interrupted? :anomaly]))
-
 ;; Generic command runner
 (defn ^{:stratum 0} exec!
   "Run a git command in the worktree directory. `args` is an argv vector
@@ -205,7 +198,7 @@
       (if (zero? (:exit r))
         (result/shell-success {:output (str/trim (get r :out ""))})
         (result/shell-failure (str/trim (get r :err ""))
-                              (merge {:output (str/trim (get r :out ""))} (select-keys r [:interrupted?])))))
+                              (merge {:output (str/trim (get r :out ""))} (shell/stop-data r)))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
@@ -229,7 +222,7 @@
                    git-args)]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") {:output (get r :out "")})))
+        (result/shell-failure (get r :err "") (merge {:output (get r :out "")} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -294,8 +287,8 @@
             ;; NOT report shell-success with an empty/missing :commit-sha,
             ;; which would mislead callers that expect a real sha. Surface
             ;; the rev-parse failure instead.
-            (result/shell-failure (get sha-r :err "") {:commit-sha nil})))
-        (result/shell-failure (get commit-r :err "") {:commit-sha nil})))
+            (result/shell-failure (get sha-r :err "") (merge {:commit-sha nil} (shell/stop-data sha-r)))))
+        (result/shell-failure (get commit-r :err "") (merge {:commit-sha nil} (shell/stop-data commit-r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:commit-sha nil}))))
 
@@ -339,15 +332,19 @@
    already exists and holds HEAD: a retried or resumed release of the same
    run, whose branch name is fixed, carries on with the branch it made.
    Fails when the branch is missing (the create failed for another reason)
-   or does not contain HEAD (it holds other work)."
+   or does not contain HEAD (it holds other work), and with :interrupted?
+   when an interrupt kept one of its git calls from starting."
   [dir-opts branch-name base-branch create-error]
-  (let [exists?  (zero? (:exit (shell/shell-unless-interrupted dir-opts "git" "rev-parse" "--verify" "--quiet"
-                                                               (str "refs/heads/" branch-name))))
-        holds?   (and exists?
-                      (zero? (:exit (shell/shell-unless-interrupted dir-opts "git" "merge-base" "--is-ancestor"
-                                                                    "HEAD" branch-name))))
-        checkout (when holds? (shell/shell-unless-interrupted dir-opts "git" "checkout" branch-name))]
+  (let [exists-r (shell/shell-unless-interrupted dir-opts "git" "rev-parse" "--verify" "--quiet"
+                                                 (str "refs/heads/" branch-name))
+        exists?  (zero? (:exit exists-r))
+        holds-r  (when exists?
+                   (shell/shell-unless-interrupted dir-opts "git" "merge-base" "--is-ancestor" "HEAD" branch-name))
+        holds?   (and exists? (zero? (:exit holds-r)))
+        checkout (when holds? (shell/shell-unless-interrupted dir-opts "git" "checkout" branch-name))
+        stopped  (first (filter :interrupted? [exists-r holds-r checkout]))]
     (cond
+      stopped       (result/shell-failure (get stopped :err "") (merge {:branch nil} (shell/stop-data stopped)))
       (not exists?) (result/shell-failure (str "Failed to create branch: " create-error)
                                           {:branch nil})
       (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
@@ -382,9 +379,7 @@
   (when-not (and objects (fs/directory? (str objects)))
     (result/shell-failure (msg/t :push/no-object-dir {:dir (pr-str objects)}))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} bounded-exec!
+(defn ^{:stratum 0} bounded-exec!
   "`exec!` under `timeout-ms` (`shell/run-bounded`), for a local git call
    that reads config, which a FIFO can hold with no end: a call past the
    deadline is killed and fails with :timed-out? and its anomaly. An
@@ -396,9 +391,11 @@
           out (str/trim (get r :out ""))]
       (if (zero? (:exit r))
         (result/shell-success {:output out})
-        (result/shell-failure (str/trim (get r :err "")) (merge {:output out} (stop-data r)))))
+        (result/shell-failure (str/trim (get r :err "")) (merge {:output out} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:output ""}))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validate-commit-sha
   "Nil when `sha` is a full commit id (`full-commit-id`), else a
@@ -437,7 +434,7 @@
                   (if (some auth-r [:timed-out? :interrupted?])
                     (get auth-r :err "")
                     (str "gh not authenticated. Run: gh auth login\n" (get auth-r :err ""))))
-                 (stop-data auth-r)))))
+                 (shell/stop-data auth-r)))))
     (catch Exception e
       (gh-unavailable (.getMessage e))))))
 
@@ -478,7 +475,7 @@
           checkout-r (when-not (:interrupted? fetch-r)
                        (shell/shell-unless-interrupted dir-opts "git" "checkout" "-b" branch-name))]
       (cond
-        (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (stop-data fetch-r)))
+        (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (shell/stop-data fetch-r)))
         (zero? (:exit checkout-r)) (result/shell-success {:branch branch-name :base-branch default-branch})
         :else                      (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
     (catch Exception e
@@ -498,7 +495,7 @@
                                 (gh-shell-opts worktree-path nil))]
        (if (zero? (:exit r))
          (result/shell-success {:output (get r :out "")})
-         (result/shell-failure (get r :err "") (stop-data r))))
+         (result/shell-failure (get r :err "") (shell/stop-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
 
@@ -572,7 +569,7 @@
         (result/shell-success {:output (get r :out "")})
         ;; Stopped mid-push, it may have reached origin: :timed-out? or
         ;; :interrupted? marks the outcome unknown.
-        (result/shell-failure (get r :err "") (stop-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     ;; An exception with no message is named by its class.
     (catch Exception e
       (result/shell-failure (or (.getMessage e) (str e))))))
@@ -631,7 +628,7 @@
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (stop-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -665,7 +662,7 @@
                                (gh-shell-opts worktree-path github-token))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (stop-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -692,7 +689,7 @@
                                      {:error (or (not-empty (str/trim (get r :err "")))
                                                  (not-empty (str/trim (get r :out "")))
                                                  (msg/t :pr/reuse-no-url))})
-                              (merge {:pr-url nil :pr-number nil} (stop-data r)))))
+                              (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
 
@@ -708,7 +705,7 @@
                                 (gh-shell-opts worktree-path github-token))]
        (if (zero? (:exit r))
          (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
-         (result/shell-failure (get r :err "") (stop-data r))))
+         (result/shell-failure (get r :err "") (shell/stop-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
 
@@ -753,7 +750,7 @@
           r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
       (if (zero? (:exit r))
         (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
-        (result/shell-failure (get r :err "") (stop-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -944,6 +941,6 @@
                ;; marks the outcome unknown.
                :else
                (result/shell-failure (get result :err "")
-                                     (merge {:pr-url nil :pr-number nil} (stop-data result)))))
+                                     (merge {:pr-url nil :pr-number nil} (shell/stop-data result)))))
            (catch Exception e
              (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil})))))))))
