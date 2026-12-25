@@ -1,0 +1,134 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.release-executor.step-update-pr-body-test
+  "Tests for core/step-update-pr-body. Moved from pr-body-test
+   unchanged, so neither file is over the stratum layer budget; the mock
+   executor is core-sandbox-test's, the same as pr-body-test's."
+  (:require
+   [ai.miniforge.release-executor.core :as core]
+   [ai.miniforge.release-executor.core-sandbox-test :refer [create-mock-executor]]
+   [ai.miniforge.release-executor.sandbox :as sandbox]
+   [clojure.string]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+;; ============================================================================
+;; core/step-update-pr-body — pipeline step
+;; ============================================================================
+(defn- ^{:stratum 0} make-state
+  "Build a minimal pipeline state for step-update-pr-body."
+  [overrides]
+  (let [[exec _cmds] (create-mock-executor)]
+    (merge {:create-pr? true
+            :pr-number 42
+            :pr-url "https://github.com/org/repo/pull/42"
+            :branch "feat/test"
+            :executor exec
+            :environment-id "env-1"
+            :release-meta {:release/pr-title "feat: test"
+                           :release/pr-description "## Summary\nChange"
+                           :release/pr-body "## Summary\nChange"
+                           :release/commit-message "feat: test"}}
+           overrides)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} step-update-pr-body-skips-on-failure-test
+  (testing "step-update-pr-body passes through failed state unchanged"
+    (let [state (assoc (make-state {}) :failure {:type :prior-failure})]
+      (is (= state (core/step-update-pr-body state))))))
+
+(deftest ^{:stratum 1} step-update-pr-body-skips-when-no-create-pr-test
+  (testing "step-update-pr-body returns state when :create-pr? is false"
+    (let [state (make-state {:create-pr? false})]
+      (is (= state (core/step-update-pr-body state))))))
+
+(deftest ^{:stratum 1} step-update-pr-body-skips-when-no-pr-number-test
+  (testing "step-update-pr-body returns state when :pr-number is nil"
+    (let [state (make-state {:pr-number nil})]
+      (is (= state (core/step-update-pr-body state))))))
+
+(defn- ^{:stratum 1} degraded-body-state
+  "A pipeline state whose agent body is degraded (blank), so
+   step-update-pr-body fires and posts the fallback render."
+  [overrides]
+  (make-state (merge {:release-meta {:release/pr-title "feat: test"
+                                     :release/pr-description "## Summary\nChange"
+                                     :release/pr-body ""}}
+                     overrides)))
+
+(deftest ^{:stratum 1} step-update-pr-body-skips-when-agent-body-present-test
+  (testing "a real agent :release/pr-body is NOT overwritten — the guard skips
+            edit-pr-body! (replaces the old :pr-doc-content-preference test; the
+            GitHub PR body and the committed docs file are separate surfaces)"
+    (let [called (atom false)]
+      (with-redefs [sandbox/edit-pr-body!
+                    (fn [& _args] (reset! called true) {:success? true})]
+        ;; make-state's default release-meta carries a real pr-body
+        (core/step-update-pr-body (make-state {}))
+        (is (not @called) "present agent body → step skips, body preserved")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} step-update-pr-body-calls-edit-pr-body-test
+  (testing "with a DEGRADED agent body, step-update-pr-body posts the
+            fallback-rendered body via sandbox/edit-pr-body! and returns state"
+    (let [called (atom false)
+          seen-body (atom nil)]
+      (with-redefs [sandbox/edit-pr-body!
+                    (fn [_exec _env-id pr-number body _opts]
+                      (reset! called true)
+                      (reset! seen-body body)
+                      (is (= 42 pr-number))
+                      {:success? true})]
+        (let [state (degraded-body-state {})
+              result (core/step-update-pr-body state)]
+          (is @called "edit-pr-body! fires only when the agent body is degraded")
+          (is (clojure.string/includes? @seen-body "## Summary")
+              "posts the structured fallback render, not the empty agent body")
+          ;; step-update-pr-body returns state (not the edit result)
+          (is (= (:pr-number state) (:pr-number result)))
+          (is (not (contains? result :failure))))))))
+
+(deftest ^{:stratum 2} step-update-pr-body-survives-exception-test
+  (testing "step-update-pr-body catches exceptions and returns state (non-fatal)"
+    (with-redefs [sandbox/edit-pr-body!
+                  (fn [& _args]
+                    (throw (ex-info "Network error" {})))]
+      ;; degraded body so the step actually reaches edit-pr-body! and the catch
+      (let [state (degraded-body-state {})
+            result (core/step-update-pr-body state)]
+        ;; Non-fatal — no :failure key
+        (is (not (contains? result :failure)))))))
+
+(deftest ^{:stratum 2} step-update-pr-body-passes-github-token-test
+  (testing "step-update-pr-body threads github-token via gh-exec-opts"
+    (let [seen-opts (atom nil)]
+      (with-redefs [sandbox/edit-pr-body!
+                    (fn [_exec _env-id _pr-number _body opts]
+                      (reset! seen-opts opts)
+                      {:success? true})]
+        (let [state (degraded-body-state {:github-token "my-token"})]
+          (core/step-update-pr-body state)
+          (is (= {"GH_TOKEN" "my-token"} (:env @seen-opts))))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests 'ai.miniforge.release-executor.step-update-pr-body-test)
+  :leave-this-here)
