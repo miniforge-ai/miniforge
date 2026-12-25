@@ -722,6 +722,12 @@ set, so its JSON-escaped and percent-encoded forms are the value itself. The gat
    offsets;
 3. its hex encoding, in upper and lower case.
 
+In bodies and header values the forms are matched exactly. In header names they are matched without regard to
+ASCII case: the gateway's client speaks HTTP/2 to the upstream, and HTTP/2 lowercases field names (RFC 9113
+§8.2.1), so a mixed-case value echoed in a name arrives lowercased. Forms that differ only in case, such as hex
+lower and upper, share one name match. Bodies and header values keep exact matching: HTTP/2 does not change
+their case.
+
 A `Basic` envelope is never built, because the gateway sends the value in its own header.
 
 #### 5.8.9 Lifecycle
@@ -1451,9 +1457,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     stream cut mid-event, parsed as server-sent events, is whole events only: the partial event is absent and the
     last event is the parsed `:stream-interrupted` event, with no bytes after it. An event that grows past 1 MiB
     ends the stream the same way, and so does a body that ends cleanly inside an event, recording
-    `upstream-interrupted`. Each §5.8.8 form of the
-    value, split across two upstream chunks, reaches the client as the token. The value in a header name and value
-    is redacted. A streamed response is chunked; a buffered one carries the gateway's own `Content-Length`; neither
+    `upstream-interrupted`. Each §5.8.8 form of the value, split across two upstream chunks, reaches the client
+    as the token. The value in a header name and value is redacted, and so are the mixed-case value and its
+    base64 form echoed in a header name that arrives lowercased; the value lowercased in a header value or body
+    is left as it is. A streamed response is chunked; a buffered one carries the gateway's own `Content-Length`; neither
     has a digest field. A buffered body cut short, under a `Content-Length` and chunked, gets `502` and no part of
     the body; so does one over 32 MiB. A gzip body arrives decoded; an unknown coding and a `206` get `502`. An
     upstream error body arrives unchanged. An upstream with an untrusted certificate gets `502` with only the
