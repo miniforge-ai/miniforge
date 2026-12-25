@@ -72,6 +72,9 @@ Run with a temporary `MINIFORGE_HOME`:
 4. clj-kondo reports nothing on the changed file, and
    `bb lint:stratum-files` passes on it.
 
+Result on this branch: the five namespaces above ran 193 tests and 546
+assertions, with 0 failures and 0 errors.
+
 ## Deployment Plan
 
 None.
