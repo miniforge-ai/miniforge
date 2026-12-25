@@ -478,6 +478,16 @@
       (is (= "https://github.com/o/r.git" (get-in r [:data :repo-url])))
       (is (not (str/includes? (pr-str r) "s3cret"))))))
 
+(deftest ^{:stratum 2} acquire-records-open-egress-test
+  (testing "the environment record says whether the capsule's egress is open
+            (N11-delta-2 EG.41): no profile, :standard and :full leave it on
+            the runtime's default network; :restricted and :none do not"
+    (doseq [[profile open?] [[nil true] [:standard true] [:full true] [:restricted false] [:none false]]]
+      (let [env-config (cond-> {:workdir "/workspace"} profile (assoc :network-profile profile))
+            r (acquire-with-bootstrap (rootless-executor) env-config (result/ok {}))]
+        (is (result/ok? r) (str profile))
+        (is (= open? (get-in r [:data :metadata :egress/open?])) (str profile))))))
+
 (deftest ^{:stratum 2} clean-launch-passes-test
   (testing "pinned digest, rootless runtime, no mounts -> ok, decision :pass"
     (let [r (gate-check-without-image-env rootless-descriptor "img" base-env good-digest-fn)]

@@ -765,7 +765,8 @@
 
 (def ^{:stratum 0} fetch-pr-comments
   "Fetch all comments for a PR (review + issue comments).
-   Returns DAG result with :comments vector."
+   Returns an ok DAG result with a :comments vector when every page of both
+   lists is read, else an error result. See `pr-poller/fetch-pr-comments`."
   poller/fetch-pr-comments)
 
 (def ^{:stratum 0} post-pr-comment

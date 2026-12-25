@@ -140,7 +140,10 @@
   "The commit origin's branch names, via `git <git-args> ls-remote`.
    Args: [worktree-path branch github-token & [git-args]].
    Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
-   failure when origin cannot be asked or its fetch and push URLs differ."
+   failure when origin cannot be asked or its fetch and push URLs differ.
+   Reading those URLs is local and has a deadline: a read past it fails
+   with :timed-out?, an interrupted one with :interrupted? and the
+   thread's interrupt flag set."
   git/remote-branch-sha!)
 
 (def ^{:stratum 0} create-pr!

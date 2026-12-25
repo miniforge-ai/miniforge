@@ -47,7 +47,8 @@ finding (SL003), but the three-in-a-row limit was spent and the task failed.
    itself. The result now also has `:timed-out? true` when that code came back
    after the deadline had passed. Verify already read that key for its test run,
    so a test run stopped in a container now counts there as timed out, not as
-   failing tests.
+   failing tests. One stopped before it printed a summary does too; verify no
+   longer calls that a parse error, which it sends back to implement.
 7. **A linter that a policy rule runs keeps the mark.** A rule with the `:lint`
    capability reports through `:policy-verify`, which turned the linter's error
    into a plain one. When a finding and an unfinished check come together, the
@@ -57,12 +58,15 @@ finding (SL003), but the three-in-a-row limit was spent and the task failed.
 9. The readme and the comments in `.miniforge/config.edn` describe the new
    behavior.
 
-Two limits:
+Three limits:
 
 1. A change can itself make a linter hang or fail to start, for example by
    breaking a script the linter runs. The gate cannot tell that from a slow
    machine, so the run ends and names the check.
 2. A linter that always hangs now takes three times its limit to be reported.
+3. In a container or a pod the gate tells only a time-out from a finding. A linter
+   missing from the image, or a runtime that could not run it, still reads as a
+   finding there, as before. The next change fixes that.
 
 ## Testing Plan
 
@@ -74,7 +78,7 @@ Two limits:
    itself, and a policy rule whose linter cannot start.
 3. The changed tests and the implement and verify suites pass under Babashka.
    CI runs them on the JVM.
-4. 29 deliberate breakages of the new code each fail a test.
+4. 30 deliberate breakages of the new code each fail a test.
 5. stratum-lint and clj-kondo are clean on every changed Clojure file.
 
 ## Deployment Plan

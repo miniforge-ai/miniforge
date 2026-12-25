@@ -468,9 +468,11 @@
         ;; Executors signal timeout via :timed-out? (or a sentinel exit) on
         ;; the result. Surface it on the parsed map so leave-verify routes
         ;; through the non-actionable path and doesn't redirect to implement.
+        ;; A run stopped early has no summary: that is not a parse error, and
+        ;; leave-verify reads no time-out from a result marked as one.
         (if (or (:timed-out? result)
                 (:timed-out? data))
-          (assoc parsed
+          (assoc (dissoc parsed :parse-error?)
                  :passed? false
                  :timed-out? true
                  :output (messages/t :verify/timed-out

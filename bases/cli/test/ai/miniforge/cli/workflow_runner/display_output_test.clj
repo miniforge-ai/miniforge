@@ -227,6 +227,26 @@
       (is (= 3 (count (remove str/blank? (str/split-lines output))))
           "Distinct events must each print once"))))
 
+(deftest ^{:stratum 0} start-progress-prints-open-egress-on-stderr-in-every-mode-test
+  (testing "an open-egress warning prints on stderr, never stdout, whether
+            the run is plain, --quiet or --json, which a run passes as quiet
+            (N11-delta-2 EG.41); quiet still hides progress, so --json's
+            stdout stays empty"
+    (doseq [[mode quiet?] [[:plain false] [:quiet true] [:json true]]]
+      (let [stream (es/create-event-stream {:sinks []})
+            wf-id  (random-uuid)
+            err    (java.io.StringWriter.)
+            out    (binding [*err* err]
+                     (with-out-str
+                       (let [cleanup (display/start-progress! stream quiet?)]
+                         (es/publish! stream (es/capsule-open-egress stream wf-id "miniforge-task-abcd1234" :open))
+                         (es/publish! stream (es/phase-started stream wf-id :plan))
+                         (cleanup))))]
+        (is (str/includes? (str err) "Warning: governed capsule miniforge-task-abcd1234") (name mode))
+        (is (= 1 (count (str/split-lines (str/trim (str err))))) (name mode))
+        (is (not (str/includes? out "miniforge-task-abcd1234")) (name mode))
+        (is (= quiet? (str/blank? out)) (name mode))))))
+
 ;; format-demo-line edge cases
 (deftest ^{:stratum 0} format-demo-line-nil-phase-test
   (testing "format-demo-line uses ? for nil phase"
