@@ -24,8 +24,12 @@
    upstream, the port and the limits. The token, the value and, under
    `:restricted`, the address to bind arrive later in a tmpfs file the
    executor writes from stdin. The gateway reads and
-   deletes it before it listens, then prints its ready line. Every line it
-   prints is an EDN map; none holds the token or the value."
+   deletes it before it listens, then prints its ready line. On the
+   runtime's stop signal it stops accepting, waits up to the config's
+   `:drain-ms` for requests in flight, and prints its drained line with the
+   request count (§5.8.10). A config without a positive `:drain-ms` does
+   not start. Every line it prints is an EDN map; none holds
+   the token or the value."
   (:require
    [ai.miniforge.model-gateway.http.server :as server]
    [ai.miniforge.model-gateway.messages :as messages]
@@ -43,6 +47,14 @@
   (locking *out*
     (prn entry)
     (flush)))
+
+(defn ^{:stratum 0} config-problem
+  "Why the gateway cannot start with `config`, or nil: `:drain-ms-invalid`
+   unless its `:drain-ms`, which the executor sets from the backend's
+   declaration, is a positive integer. The gateway has no drain time of
+   its own."
+  [config]
+  (when-not (pos-int? (:drain-ms config)) :drain-ms-invalid))
 
 (defn ^{:stratum 0} await-secret!
   "Waits up to `wait-ms` for the secret file at `path`, reads it and
@@ -101,17 +113,27 @@
 (defn ^{:stratum 2} -main
   "Starts the gateway described by the config file at `config-path`."
   [config-path]
-  (let [config (edn/read-string (slurp config-path))
-        {:keys [token value] :as secret} (await-secret! (:secret-file config) (:secret-wait-ms config))
+  (let [config  (edn/read-string (slurp config-path))
+        invalid (config-problem config)
+        {:keys [token value] :as secret} (when-not invalid
+                                           (await-secret! (:secret-file config) (:secret-wait-ms config)))
         ctx     (when (and (string? token) (seq token) (string? value))
                   (context config secret (server/java-transport (server/http-client)
                                                               (get config :response-timeout-ms
                                                                    server/default-response-timeout-ms))))
-        problem (if ctx (:refusal ctx) :no-secret)]
+        problem (cond invalid invalid
+                      ctx     (:refusal ctx)
+                      :else   :no-secret)]
     (if problem
       (do (binding [*out* *err*]
             (println (messages/system problem {:min redact/min-value-bytes})))
           (System/exit 1))
-      (do (server/start! ctx log! config (get secret :bind "0.0.0.0"))
-          (log! {:model-gateway/ready true :port (:port config)})
-          @(promise)))))
+      (let [tally (atom {:started 0 :written 0})
+            stop  (server/start! ctx log! tally config (get secret :bind "0.0.0.0"))]
+        ;; The runtime's stop signal (SIGTERM) runs this hook: no new
+        ;; connection is accepted, and the drained line closes the
+        ;; evidence release reads (N11-delta-2 §5.8.10).
+        (.addShutdownHook (Runtime/getRuntime)
+                          (Thread. ^Runnable (fn [] (stop) (server/drain! tally log! (:drain-ms config)))))
+        (log! {:model-gateway/ready true :port (:port config)})
+        @(promise)))))

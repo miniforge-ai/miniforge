@@ -52,6 +52,11 @@
     (is (= {:type "error" :error {:type "api_error" :message message}}
            (json/parse-string (subs data-line (count "data: ")) true)))))
 
+(deftest ^{:stratum 0} test-a-config-without-a-positive-drain-time-does-not-start
+  (is (nil? (main/config-problem {:drain-ms 5000})))
+  (doseq [v [nil 0 -1 1.5 "5000"]]
+    (is (= :drain-ms-invalid (main/config-problem {:drain-ms v})) (pr-str v))))
+
 (deftest ^{:stratum 0} test-a-short-value-gives-no-context
   (doseq [v ["" "sk-short"]]
     (is (= {:refusal :value-too-short}
@@ -62,7 +67,7 @@
              (main/context {:declaration fixture/declaration} {:token fixture/token :value v} ::transport))
           (pr-str v))))
   (testing "each reason the gateway does not start has operator text"
-    (doseq [k [:no-secret :value-too-short :value-blank]]
+    (doseq [k [:no-secret :value-too-short :value-blank :drain-ms-invalid]]
       (is (str/includes? (messages/system k {:min redact/min-value-bytes}) "did not start") (name k)))
     (is (str/includes? (messages/system :value-too-short {:min redact/min-value-bytes}) "16 bytes"))))
 

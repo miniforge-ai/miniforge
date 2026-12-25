@@ -49,6 +49,22 @@
    completion is done."
   600000)
 
+(defn ^{:stratum 0} drain!
+  "Waits up to `drain-ms` until every request `tally` saw start has had
+   its evidence line written, then writes the drained line with the count
+   of request lines written (N11-delta-2 §5.8.10) and returns true. Writes
+   nothing and returns false when a request is still in flight at the
+   deadline, so release finds no drained line."
+  [tally log! drain-ms]
+  (let [deadline (+ (System/nanoTime) (* drain-ms 1000000))]
+    (loop []
+      (let [{:keys [started written]} @tally]
+        (cond
+          (= started written)            (do (log! {:model-gateway/drained true :model-gateway/requests written})
+                                             true)
+          (< (System/nanoTime) deadline) (do (Thread/sleep 10) (recur))
+          :else                          false)))))
+
 (defn ^{:stratum 0} upstream-http-request
   "The `HttpRequest` for transport request map `r`. Its timeout bounds the
    wait for the response's headers (`timeout-ms`); its expiry throws, which
@@ -171,8 +187,15 @@
 (defn ^{:stratum 2} start!
   "Starts the gateway on `port` at address `bind`: every interface under
    `:standard`, whose sidecar has only the gateway network, and the
-   internal address under `:restricted` (§5.8.2). Returns a function that
-   stops it."
-  [ctx log! {:keys [port max-body]} bind]
-  (hk/run-server (handler ctx log!)
-                 {:ip bind :port port :max-body max-body :server-header nil}))
+   internal address under `:restricted` (§5.8.2). Counts in `tally` each
+   request that starts and each evidence line written, a write that throws
+   included, for `drain!`. Returns a function that stops it."
+  [ctx log! tally {:keys [port max-body]} bind]
+  (let [counted-log! (fn [entry]
+                       (try (log! entry)
+                            (finally (swap! tally update :written inc))))
+        h            (handler ctx counted-log!)]
+    (hk/run-server (fn [req]
+                     (swap! tally update :started inc)
+                     (h req))
+                   {:ip bind :port port :max-body max-body :server-header nil})))

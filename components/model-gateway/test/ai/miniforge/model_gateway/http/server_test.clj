@@ -22,7 +22,10 @@
    [ai.miniforge.model-gateway.request-test :as fixture]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [org.httpkit.server :as hk]))
+   [org.httpkit.client :as http]
+   [org.httpkit.server :as hk])
+  (:import
+   (java.net ServerSocket)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -104,6 +107,64 @@
         ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %))
          {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
         (is (= reason (:reason (deref logged 1000 nil))) label)))))
+
+(deftest ^{:stratum 0} test-drain-writes-the-count-once-every-request-has-its-line
+  (testing "nothing in flight: the drained line at once"
+    (let [logged (atom [])]
+      (is (true? (server/drain! (atom {:started 2 :written 2}) #(swap! logged conj %) 1000)))
+      (is (= [{:model-gateway/drained true :model-gateway/requests 2}] @logged))))
+  (testing "a request in flight: the drained line once its line is written"
+    (let [logged (atom [])
+          tally  (atom {:started 1 :written 0})]
+      (future (Thread/sleep 20) (swap! tally update :written inc))
+      (is (true? (server/drain! tally #(swap! logged conj %) 1000)))
+      (is (= [{:model-gateway/drained true :model-gateway/requests 1}] @logged))))
+  (testing "a request still in flight at the deadline: no drained line"
+    (let [logged (atom [])]
+      (is (false? (server/drain! (atom {:started 1 :written 0}) #(swap! logged conj %) 20)))
+      (is (empty? @logged)))))
+
+(deftest ^{:stratum 0} test-start-counts-each-request-and-each-line-it-tried-to-write
+  ;; A line whose write throws is counted, so the drained count exceeds
+  ;; the lines release reads (`:count-mismatch`, N11-delta-2 §5.8.10).
+  (let [port   (with-open [s (ServerSocket. 0)] (.getLocalPort s))
+        url    (str "http://127.0.0.1:" port)
+        tally  (atom {:started 0 :written 0})
+        logged (atom [])
+        stop   (server/start! {:declaration fixture/declaration :token fixture/token}
+                              #(if (= 403 (:status %))
+                                 (throw (ex-info "FAKE write failure" {}))
+                                 (swap! logged conj %))
+                              tally {:port port :max-body 1024} "127.0.0.1")]
+    (try
+      (is (= 204 (:status @(http/request {:method :head :url (str url "/api/hello")}))))
+      @(http/request {:method :post :url (str url "/v1/messages")})
+      (is (= {:started 2 :written 2} @tally))
+      (is (= ["HEAD /api/hello"] (mapv :route @logged)))
+      (finally (stop)))))
+
+(deftest ^{:stratum 0} test-a-request-in-flight-at-stop-writes-its-line-before-the-drained-line
+  ;; Stopping http-kit closes a pending channel without waiting for it; its
+  ;; `:on-close` interrupts the relay, which still writes its line.
+  (let [port    (with-open [s (ServerSocket. 0)] (.getLocalPort s))
+        tally   (atom {:started 0 :written 0})
+        logged  (atom [])
+        log!    #(swap! logged conj %)
+        waiting (promise)
+        ctx     {:declaration fixture/declaration :token fixture/token :upstream "http://127.0.0.1:9"
+                 :value "FAKEvalueFAKEvalueFAKEvalue"
+                 :transport (fn [_] (deliver waiting true) (Thread/sleep 10000) (throw (ex-info "FAKE" {})))}
+        stop    (server/start! ctx log! tally {:port port :max-body 1024} "127.0.0.1")]
+    (try
+      (http/request {:method :post :url (str "http://127.0.0.1:" port "/v1/messages")
+                     :headers fixture/bearer :body "{}"})
+      (is (deref waiting 2000 false) "the request is in flight")
+      (stop)
+      (is (true? (server/drain! tally log! 2000)))
+      (is (= [{:route "POST /v1/messages" :status 502 :reason "client-closed"}
+              {:model-gateway/drained true :model-gateway/requests 1}]
+             (map #(dissoc % :ms) @logged)))
+      (finally (stop)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

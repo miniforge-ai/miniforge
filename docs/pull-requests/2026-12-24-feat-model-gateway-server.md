@@ -11,8 +11,9 @@
 Adds the model gateway's HTTP server and its entry point, which complete the program the gateway sidecar runs
 (N11-delta-2 §5.8). The server listens for the capsule, answers refusals and the `:local` route at once, and
 relays every accepted request on its own thread through #3329's relay. The entry point waits for the secret the
-executor delivers, refuses to start without a usable one, and prints one EDN evidence line per request. Stacked
-on #3329.
+executor delivers, refuses to start without a usable one, and prints one EDN evidence line per request. On the
+runtime's stop signal it drains and prints a last line with the request count, so release can tell whether it
+read every line (#3359). Stacked on #3329.
 
 ## Motivation
 
@@ -45,7 +46,14 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
       rejects a send on a channel the client closed, and runs `:on-close` after releasing its lock, so that
       callback can come after the gateway's closing send.
    5. `start!`: http-kit on the gateway port at the bind address, with the request body bound and no `Server`
-      header.
+      header. It counts in a tally each request that starts and each evidence line written, a write that throws
+      included.
+   6. `drain!`: waits up to `drain-ms` until every request that started has had its line written, then prints
+      `{:model-gateway/drained true :model-gateway/requests N}`. With a request still in flight at the deadline
+      it prints nothing, so release finds no drained line and marks the evidence missing (#3359). Counting a
+      write that throws makes N exceed the lines release reads, which it reports as `:count-mismatch`. http-kit's
+      `server-stop!` does not wait for an `as-channel` response (measured under babashka 1.13.231: it returned
+      after 1 ms with one pending), so the gateway counts requests itself.
 2. `main`, new:
    1. `await-secret!`: waits for the secret file in the tmpfs, reads it once and deletes it. A file that does
       not parse gives nothing, and the parse error is not printed, since its message could quote the file.
@@ -53,8 +61,17 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
       catalog message. A value the redactor refuses (under 16 bytes, #3325) gives `{:refusal :value-too-short}`,
       and a value of whitespace alone, however long, gives `{:refusal :value-blank}`; neither gives a context.
    3. `-main`: starts the server and prints the ready line, or prints the system catalog's reason (`no-secret`,
-      `value-too-short`, `value-blank`) on stderr and exits 1. The gateway never starts without a redactor.
-   4. `interrupted-event`: the event's data as one line of JSON (cheshire, bundled in babashka), so no message
+      `value-too-short`, `value-blank`, `drain-ms-invalid`) on stderr and exits 1. The gateway never starts without
+      a redactor.
+      Before the ready line it adds a JVM shutdown hook, which the runtime's stop signal (SIGTERM) runs: it stops
+      the server and calls `drain!` with the config's `:drain-ms`. bb runs as PID 1 in the gateway image,
+      and a shutdown hook runs on `podman stop` (measured on Podman 5.8.3). Stopping the server closes any request
+      still in flight, so its line gives `client-closed` even when the capsule had not closed it; release removes
+      the capsule first, so by then its client is gone.
+   4. `config-problem`: `:drain-ms-invalid` unless the config's `:drain-ms` is a positive integer. The executor
+      writes it from the backend's declaration (backends.edn's `:gateway :drain-ms`), and the program has no value
+      of its own, so `-main` checks it first and does not start without it, printing the system catalog's reason.
+   5. `interrupted-event`: the event's data as one line of JSON (cheshire, bundled in babashka), so no message
       can break the frame.
 3. Catalogs: `:stream-interrupted` for the capsule; `system.edn` for the operator.
 4. `program-files` lists the new sources and `system.edn`; the interface test allows `cheshire.`.
@@ -72,8 +89,16 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
    entry, and the gateway's own close is not taken for one, after a response or after a failure inside the
    gateway, with or without a response under way; the fake channel's closing send calls `:on-close`, as
    http-kit's does. A closing send rejected with `:on-close` arriving after it gives `client-closed`, and a send
-   rejected after the gateway's own close does not.
-3. Entry point: the secret file is read once and deleted, a missing or unparseable one gives nothing; the
+   rejected after the gateway's own close does not. `drain!` prints the count at once with nothing in flight,
+   prints it once a request in flight writes its line, and prints nothing when one is still in flight at its
+   deadline. A server from `start!` counts a `:local` request and a refused one whose line write throws as two
+   started and two written, with one line printed. A request in flight when the server stops gets its line, with
+   reason `client-closed`, before the drained line counts it: stopping http-kit closes the pending channel, and its
+   `:on-close` interrupts the relay. These mutants each failed the tests: a line counted only when its write
+   succeeds, a request start not counted, no wait for a request in flight, a drained line printed at the
+   deadline, and an `:on-close` that does not interrupt the relay.
+3. Entry point: a config whose `:drain-ms` is missing, zero, negative, fractional or a string does not start, and
+   5000 does; the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context, and neither
    do sixteen spaces or a longer mix of whitespace; each reason
    the gateway does not start has operator text.
@@ -86,9 +111,10 @@ No runtime change: nothing starts the gateway yet.
 
 ## Related Issues/PRs
 
-1. #3315 — N11-delta-2 §5.8 spec.
+1. #3315 — N11-delta-2 §5.8 spec. #3359 adds the drain and the drained line this PR implements.
 2. #3325 — request and response rules; #3329 — the relay; this PR is stacked on #3329.
 3. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+4. #3348 — the sidecar's release, which stops the sidecar and checks the drained line.
 
 ## Checklist
 
