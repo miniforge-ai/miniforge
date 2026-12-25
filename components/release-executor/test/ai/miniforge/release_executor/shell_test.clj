@@ -31,13 +31,6 @@
   (let [h (java.lang.ProcessHandle/of (long pid))]
     (and (.isPresent h) (.isAlive ^java.lang.ProcessHandle (.get h)))))
 
-(defn- ^{:stratum 0} kill-if-alive
-  "Test cleanup: forcibly kill `pid` if it is still running."
-  [pid]
-  (let [h (java.lang.ProcessHandle/of (long pid))]
-    (when (.isPresent h)
-      (.destroyForcibly ^java.lang.ProcessHandle (.get h)))))
-
 (deftest ^{:stratum 0} finished-command-test
   (testing "a command that exits returns its exit code and output"
     (let [r (shell/run-bounded ["sh" "-c" "echo out; echo err >&2; exit 3"] {})]
@@ -56,6 +49,59 @@
         (is (= (str (fs/canonicalize dir))
                (str/trim (:out (shell/run-bounded ["pwd" "-P"] {:dir dir})))))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} signalable-test
+  (testing "this JVM and pid 1 are never signalled; a child it started may be"
+    (let [signalable? #'shell/signalable?
+          init  (.orElse (java.lang.ProcessHandle/of 1) nil)
+          child (.start (ProcessBuilder. ^java.util.List ["true"]))]
+      (.waitFor child)
+      (is (not (signalable? (java.lang.ProcessHandle/current))))
+      ;; A pid namespace or hidepid can hide pid 1; then there is nothing to check.
+      (when init
+        (is (not (signalable? init))))
+      (is (signalable? (.toHandle child))))))
+
+(deftest ^{:stratum 0} interrupted-thread-starts-nothing-test
+  (testing "a thread already interrupted gets the interrupt back as data naming the command, before any start: a program that does not exist is never tried, and the flag stays set"
+    (let [dir     (fs/create-temp-dir {:prefix "shell-interrupted-"})
+          program (str (fs/path dir "no-such-program"))]
+      (try
+        (.interrupt (Thread/currentThread))
+        ;; Read the flag before any assertion: `is` clears a pending interrupt.
+        (let [r     (shell/run-bounded [program "-x"] {})
+              flag? (Thread/interrupted)]
+          (is flag?)
+          (is (:interrupted? r) "a start would have thrown IOException")
+          (is (= shell/interrupted-exit-code (:exit r)))
+          (is (= "" (:out r)))
+          (is (str/includes? (:err r) (str program " -x was not started")))
+          (is (= [:unavailable :anomalies.release-executor/interrupted]
+                 (mapv (:anomaly r) [:anomaly/type :anomaly/subtype]))))
+        (finally
+          (Thread/interrupted)
+          (fs/delete-tree dir)))))
+  (testing "a git command is named by its subcommand, past git's global options"
+    (.interrupt (Thread/currentThread))
+    (let [r (try (shell/run-bounded ["git" "--git-dir" "/nonexistent/.git" "--no-replace-objects"
+                                     "-c" "core.commitGraph=false" "-C" "/nonexistent"
+                                     "cat-file" "--batch" "--buffer"] {})
+                 (finally (Thread/interrupted)))]
+      (is (str/starts-with? (:err r) "git cat-file --batch was not started")))))
+
+(deftest ^{:stratum 0} an-interrupt-ends-the-wait-for-the-readers-test
+  (testing "an interrupt while release-readers! waits cancels the readers, sets the flag again and returns false instead of throwing"
+    (let [child   (.start (ProcessBuilder. ^java.util.List ["true"]))
+          _       (.waitFor child)
+          readers (vec (repeatedly 3 #(future (Thread/sleep 60000))))
+          release #'shell/release-readers!]
+      (.interrupt (Thread/currentThread))
+      ;; Read the flag before any assertion: `is` clears a pending interrupt.
+      (let [done? (release {:proc child :out (readers 1) :err (readers 2)} (readers 0))
+            flag? (Thread/interrupted)]
+        (is (false? done?))
+        (is flag?)
+        (is (every? future-cancelled? readers))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -104,9 +150,9 @@
                       ["sh" "-c" (str "sh -c 'sleep 30 & echo $! > " pid "; sleep 0.5'; sleep 30")]
                       {:timeout-ms 2000})
               helper (parse-long (str/trim (slurp pid)))]
-          (try
-            (is (:timed-out? r))
-            (is (true? (:readers-done? r)) "the stdout/stderr readers ended")
-            (is (wait-until-dead helper 3000) "the reparented helper is killed")
-            (finally (kill-if-alive helper))))
+          ;; No cleanup signal: the pid read from the file may name another
+          ;; process by now. A helper that survived ends with its sleep.
+          (is (:timed-out? r))
+          (is (true? (:readers-done? r)) "the stdout/stderr readers ended")
+          (is (wait-until-dead helper 3000) "the reparented helper is killed"))
         (finally (fs/delete-tree dir))))))
