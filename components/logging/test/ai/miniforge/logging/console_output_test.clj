@@ -25,28 +25,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} raw-thread-output
-  "Log one warn line through a logger with `output` from a raw `Thread`,
-   which conveys no bindings, with the root bindings of `*out*` and `*err*`
-   pointed at writers of their own. The roots are global, so they are set
-   only for the thread's start and join, which waits at most 5 s, and are
-   restored in `finally`. Returns {:out :err :finished?}."
-  [output]
-  (let [logger   (log/create-logger {:output output})
-        thread   (Thread. ^Runnable (fn [] (log/warn logger :test :test/raw-thread {:message "from a raw thread"})))
-        out      (java.io.StringWriter.)
-        err      (java.io.StringWriter.)
-        root-out (.getRawRoot #'*out*)
-        root-err (.getRawRoot #'*err*)]
-    (try
-      (alter-var-root #'*out* (constantly out))
-      (alter-var-root #'*err* (constantly err))
-      (.start thread)
-      (.join thread 5000)
-      (finally
-        (alter-var-root #'*out* (constantly root-out))
-        (alter-var-root #'*err* (constantly root-err))))
-    {:out (str out) :err (str err) :finished? (not (.isAlive thread))}))
+(def ^{:stratum 0} ^:private thread-join-timeout-ms
+  ;; How long the test waits for the raw thread to log and end while the
+  ;; root bindings point at its writers. One log call takes well under a
+  ;; millisecond; the margin is for a loaded host.
+  5000)
 
 (deftest ^{:stratum 0} a-bound-log-line-goes-to-stderr-test
   (doseq [output [:edn :human]]
@@ -60,10 +43,36 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-raw-thread-s-log-line-goes-to-stderr-test
+(defn- ^{:stratum 1} raw-thread-output
+  "Log one warn line through a logger with `output` from a raw `Thread`,
+   which conveys no bindings, with the root bindings of `*out*` and `*err*`
+   pointed at writers of their own. The roots are global, so they are set
+   only for the thread's start and join, which waits at most
+   `thread-join-timeout-ms`, and are restored in `finally`. Returns
+   {:out :err :finished?}."
+  [output]
+  (let [logger   (log/create-logger {:output output})
+        thread   (Thread. ^Runnable (fn [] (log/warn logger :test :test/raw-thread {:message "from a raw thread"})))
+        out      (java.io.StringWriter.)
+        err      (java.io.StringWriter.)
+        root-out (.getRawRoot #'*out*)
+        root-err (.getRawRoot #'*err*)]
+    (try
+      (alter-var-root #'*out* (constantly out))
+      (alter-var-root #'*err* (constantly err))
+      (.start thread)
+      (.join thread (long thread-join-timeout-ms))
+      (finally
+        (alter-var-root #'*out* (constantly root-out))
+        (alter-var-root #'*err* (constantly root-err))))
+    {:out (str out) :err (str err) :finished? (not (.isAlive thread))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-raw-thread-s-log-line-goes-to-stderr-test
   (doseq [output [:edn :human]]
     (testing (str output " output from a raw Thread with no *out* binding")
       (let [{:keys [out err finished?]} (raw-thread-output output)]
-        (is finished? "the thread logged and ended within 5 s")
+        (is finished? "the thread logged and ended within thread-join-timeout-ms")
         (is (str/includes? err "raw-thread") "the line is on stderr")
         (is (= "" out) "nothing is on stdout")))))

@@ -39,7 +39,7 @@ document and nothing else. That was found by reading the code, not by seeing a b
 1. JVM, new `console_output_test`:
    1. A log line from a raw `Thread` with no `*out*` binding, for `:edn` and `:human`, is on `*err*` and nothing is
       on `*out*`. The test points the root bindings of `*out*` and `*err*` at writers of its own only while it
-      starts the thread and joins it, with a 5 s limit, and restores them in `finally`.
+      starts the thread and joins it, waiting at most `thread-join-timeout-ms` (5 s), and restores them in `finally`.
    2. On a thread that binds `*out*`, the line is on `*err*` and nothing is on `*out*`.
 2. Mutant: with both bindings removed, 9 assertions fail: the raw-thread and bound tests for both outputs, and the
    redaction test's EDN case.
