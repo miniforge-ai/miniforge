@@ -92,6 +92,27 @@
         (proto/release-environment! executor "c1")
         (is (= {} @(:git-remotes executor)))))))
 
+(deftest ^{:stratum 0} with-launch-time-limit-test
+  (testing "a deadline becomes the time left at launch"
+    (is (= 30000 (:time-limit-ms (oci-gate/with-launch-time-limit {:deadline-ms 100000} 70000)))))
+  (testing "a given limit that ends sooner is kept"
+    (is (= 5000 (:time-limit-ms (oci-gate/with-launch-time-limit
+                                 {:deadline-ms 100000 :time-limit-ms 5000} 70000)))))
+  (testing "without a deadline env-config is unchanged, nil included"
+    (is (= {:time-limit-ms 5000} (oci-gate/with-launch-time-limit {:time-limit-ms 5000} 70000)))
+    (is (nil? (oci-gate/with-launch-time-limit nil 70000)))))
+
+(deftest ^{:stratum 0} deadline-passed?-test
+  (is (false? (oci-gate/deadline-passed? {:deadline-ms 100000} 99999)))
+  (is (true? (oci-gate/deadline-passed? {:deadline-ms 100000} 100000)) "no time left")
+  (is (false? (oci-gate/deadline-passed? {} 100000)) "no deadline")
+  (is (false? (oci-gate/deadline-passed? nil 100000))))
+
+(def ^{:stratum 0} ^:private deadline-lead-ms
+  "How far ahead of the launch a test deadline is: ten minutes, far longer
+   than a stubbed acquire takes."
+  600000)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private good-digest-fn (fn [_descriptor _image] valid-digest))
@@ -408,6 +429,38 @@
           (is (= valid-digest (:image @launched)))
           (is (= valid-digest (get-in @launched [:plan :image-digest])))
           (is (= :untrusted (get-in @launched [:plan :trust-level]))))))))
+
+(deftest ^{:stratum 1} acquire-bounds-the-capsule-by-its-deadline-test
+  (let [launched (atom [])
+        executor (oci-cli/map->OciCliExecutor
+                  {:config     {}
+                   :descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
+                   :image      "task-runner:latest"
+                   :network    nil})
+        acquire  (fn [deadline-ms]
+                   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                                 oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                                 oci-img/image-env              (fn [_ _] {})
+                                 oci-ctr/create-container       (fn [_d container-name _image _workdir
+                                                                     _env _resources _network
+                                                                     & {:keys [execution-plan]}]
+                                                                  (swap! launched conj execution-plan)
+                                                                  (result/ok {:container-id "c1"
+                                                                              :container-name container-name}))
+                                 oci-img/container-image-digest (fn [_ _] valid-digest)]
+                     (proto/acquire-environment! executor "abcd1234efgh"
+                                                 {:workdir "/workspace" :deadline-ms deadline-ms})))]
+    (testing "a deadline already passed launches nothing"
+      (let [r (acquire (dec (System/currentTimeMillis)))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (empty? @launched))))
+    (testing "the capsule sleeps no longer than the time left at launch"
+      (let [r     (acquire (+ (System/currentTimeMillis) deadline-lead-ms))
+            plan  (first @launched)
+            limit (:time-limit-ms plan)]
+        (is (result/ok? r))
+        (is (<= 1 limit deadline-lead-ms))
+        (is (= ["sleep" (str (quot (+ limit (dec one-second-ms)) one-second-ms))] (:command plan)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

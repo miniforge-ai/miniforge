@@ -53,7 +53,8 @@
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-    :refer [default-workdir security-gate-check]]
+    :refer [deadline-passed-result deadline-passed? default-workdir security-gate-check
+            with-launch-time-limit]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -123,10 +124,17 @@
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        (let [session-config (session-files/with-session-mount
-                              env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (security-gate-check descriptor image session-config
-                                               resolve-image-digest! image-env)]
+        ;; The time left before a run's deadline is read here, after any
+        ;; image build, so the capsule stops by that deadline. With none
+        ;; left nothing launches.
+        (let [now-ms (System/currentTimeMillis)
+              session-config (session-files/with-session-mount
+                              (with-launch-time-limit env-config now-ms)
+                              (some-> session-root deref) (container-name-for task-id))
+              gate-result (if (deadline-passed? env-config now-ms)
+                            (deadline-passed-result env-config)
+                            (security-gate-check descriptor image session-config
+                                                 resolve-image-digest! image-env))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
