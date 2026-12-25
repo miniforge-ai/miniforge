@@ -36,7 +36,6 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
-| high | ● | dogfood-resilience | `dogfood-kanban-clean.spec.edn` — bb dogfood accepts a checkout whose only changes are finished work-spec moves | dogfoodenabler |
 | high | ● | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
