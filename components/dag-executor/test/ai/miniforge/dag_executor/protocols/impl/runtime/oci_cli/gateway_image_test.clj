@@ -1,0 +1,100 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image-test
+  "The gateway image (N11-delta-2 §8.3): built from the bundled Dockerfile
+   alone, run only by the id the build wrote, kept for the process."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
+
+(def ^{:stratum 0} id (str "sha256:" (apply str (repeat 64 "b"))))
+
+(defn- ^{:stratum 0} fake-build
+  "A `run-runtime-timed` that records each call's args and the context's
+   files, and writes `iid-text` to the `--iidfile` path when given one."
+  [calls exit iid-text]
+  (fn [_timeout _descriptor & args]
+    (let [ctx (io/file (last args))]
+      (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
+      (when iid-text
+        (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
+      {:exit exit :out "" :err (if (zero? exit) "" "FAKE build error\n")})))
+
+(defn- ^{:stratum 0} instructions
+  "The lines of the bundled Dockerfile for `image-key` that start with
+   `keyword`."
+  [image-key keyword]
+  (filter #(str/starts-with? % keyword)
+          (str/split-lines (slurp (io/resource (images/dockerfile image-key))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-iidfile-text-gives-a-prefixed-id
+  (is (= id (gateway-image/image-id (str id "\n"))))
+  (is (= id (gateway-image/image-id (apply str (repeat 64 "B")))) "a bare id is prefixed and lowercased")
+  (doseq [bad ["" "sha256:abc" "docker.io/miniforge/task-gateway:latest" nil]]
+    (is (nil? (gateway-image/image-id bad)) (pr-str bad))))
+
+(deftest ^{:stratum 1} test-the-first-call-builds-and-later-calls-reuse-the-id
+  (let [calls (atom [])]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 (str id "\n"))]
+      (is (= {:image id :built? true} (:data (gateway-image/ensure-image! podman))))
+      (is (= {:image id :built? false} (:data (gateway-image/ensure-image! podman))))
+      (let [[{:keys [args context]} & more] @calls
+            ctx (last args)]
+        (is (nil? more) "one build")
+        (is (= ["Dockerfile"] context) "the context holds the Dockerfile alone")
+        (is (= ["build" "--iidfile"] (take 2 args)))
+        (is (= ["-t" "docker.io/miniforge/task-gateway:latest" "-f" (str ctx "/Dockerfile") ctx]
+               (drop 3 args)))
+        (is (not (.exists (io/file ctx))) "the build's directory is removed")))
+    (testing "another runtime kind builds its own"
+      (with-redefs [process/run-runtime-timed (fake-build calls 0 id)]
+        (is (:built? (:data (gateway-image/ensure-image! (descriptor/make-descriptor {:runtime-kind :docker})))))))))
+
+(deftest ^{:stratum 1} test-a-failed-build-is-refused-and-not-kept
+  (doseq [[exit iid-text text] [[1 (str id "\n") "FAKE build error"]
+                                [0 nil "no image id"]
+                                [0 "not an id" "no image id"]]]
+    (let [calls (atom [])]
+      (with-redefs [process/run-runtime-timed (fake-build calls exit iid-text)]
+        (let [r (gateway-image/ensure-image! podman)]
+          (is (= :egress/gateway-image-failed (get-in r [:error :code])) (pr-str exit iid-text))
+          (is (str/includes? (get-in r [:error :message]) text))
+          (is (str/includes? (get-in r [:error :message]) "before anything was created")))
+        (gateway-image/ensure-image! podman)
+        (is (= 2 (count @calls)) "the next acquisition builds again")))))
+
+(deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
+  (is (= (instructions :clojure "FROM") (instructions :gateway "FROM")))
+  (is (= (filter #(str/starts-with? % "ARG BB_") (instructions :clojure "ARG"))
+         (instructions :gateway "ARG")))
+  (is (empty? (concat (instructions :gateway "COPY") (instructions :gateway "ADD")))
+      "the context is the Dockerfile alone, so nothing is copied in")
+  (is (= ["USER 1000:1000"] (instructions :gateway "USER"))))
+
+(use-fixtures :each (fn [t] (reset! gateway-image/built-ids {}) (t) (reset! gateway-image/built-ids {})))

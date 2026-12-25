@@ -1,0 +1,82 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(dag-executor): the model gateway sidecar's image
+
+## Overview
+
+Adds the model gateway sidecar's image (N11-delta-2 §8.3): a bundled Dockerfile with the JDK base and babashka,
+its `:gateway` entry in `images.edn`, and `oci-cli.gateway-image`, which builds the image with the runtime's
+`--iidfile` option and returns the id the build wrote. Stacked on #3334. Nothing calls it yet: the sidecar
+lifecycle that runs the image comes in the next PR.
+
+## Motivation
+
+The sidecar holds the provider key, so what it runs must be what the executor built. An image's name proves
+nothing: a registry image, or one pulled, can carry the same name. The executor therefore runs the sidecar only
+from the id its own build wrote, as §8.3 requires.
+
+## Changes in Detail
+
+1. `executor/docker/Dockerfile.task-gateway`, new: `FROM` the eclipse-temurin 21 JDK digest that
+   `Dockerfile.task-runner-clojure` pins, babashka 1.13.231 downloaded and checked against the same pinned sums
+   that file uses, `USER 1000:1000`, nothing else.
+2. `runtime/images.edn`: `:gateway`, `docker.io/miniforge/task-gateway:latest`.
+3. `runtime/images.clj`: `task-runner-images` leaves out `:gateway` as it does `:default`. No capsule runs the
+   gateway image, so it is not an `:image-type` choice, and `ensure-all-images!` does not build it by name.
+   The file gets stratum labels, and `image`, `dockerfile` and `default-image` read the loaded map directly
+   so that it stays within three layers. Behavior is unchanged.
+4. `oci-cli/gateway_image.clj`, new:
+   1. `ensure-image!`: the gateway image's id for the descriptor's runtime. The first call builds it and keeps
+      the id, keyed by the runtime kind and the sha256 of the Dockerfile. Later calls in the process reuse the
+      id. A failed build is not kept, so the next acquisition builds again.
+   2. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
+      `build --iidfile <file> -t <name> -f <Dockerfile> <context>`. It reads the id from the iidfile and
+      removes the directory. The build runs out of reach of an interrupt and for at most 15 minutes. An
+      acquisition that times out during a first build leaves the build to finish, so the next acquisition
+      finds its id or its cached layers.
+   3. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
+      id is prefixed.
+   4. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
+      the launch exists.
+5. `runtime/messages/en-US.edn`: the build failure messages.
+
+## Testing Plan
+
+1. `gateway-image-test`:
+   1. Iidfile text gives a prefixed, lowercased id, and anything else gives none.
+   2. The first call builds once, with the Dockerfile alone in the context, `--iidfile`, the `:gateway` name,
+      `-f` and the context. It removes the build's directory, and a second call reuses the id. Another runtime
+      kind builds its own.
+   3. A build that fails, writes no id or writes something that is not an id is refused, and the next call
+      builds again.
+   4. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
+      and its user is 1000:1000.
+2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.
+   `images-test`: `:gateway` is fully qualified and is not a task runner.
+3. `oci-cli-image-test`, `executor-test` and `interface-test` pass unchanged. 79 tests, 434 assertions on the
+   JVM.
+4. By hand on Podman 5.8.3: the bundled Dockerfile, copied alone into a new context and built with `--iidfile`,
+   writes `sha256:<id>`. `run --pull=never <id> bb --version` prints babashka v1.13.231, and the default user is
+   uid 1000.
+
+## Deployment Plan
+
+No runtime change: nothing calls `ensure-image!` yet.
+
+## Related Issues/PRs
+
+1. #3315: the N11-delta-2 §5.8 and §8.3 spec.
+2. #3334: the gateway's topology and sidecar gate. This PR is stacked on it.
+3. #3325, #3329 and #3330: the gateway program the image runs.
+4. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+
+## Checklist
+
+- [x] Apache header on every Clojure source
+- [x] No more than three layers per namespace
+- [x] Messages through the catalog
+- [ ] Every Copilot finding fixed or answered

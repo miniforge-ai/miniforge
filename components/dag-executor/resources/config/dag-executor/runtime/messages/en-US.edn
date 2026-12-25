@@ -108,4 +108,10 @@
   :gateway/capability-missing
   "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
   :gateway/gate-refused
-  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."}}
+  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
+  :gateway/image-failed
+  "Could not build the model gateway image, so the governed launch stopped before anything was created: {reason}"
+  :gateway/image-no-id
+  "the build wrote no image id to its --iidfile"
+  :gateway/image-no-dockerfile
+  "the Dockerfile {path} is not on the classpath"}}
