@@ -137,11 +137,15 @@
       (and required
            (let [evidenced (->> evidence
                                 (mapcat (juxt :proof :satisfied-by))
-                                (mapcat #(re-seq #"[\w*+!?<>=-]+" (str %)))
+                                ;; A dot inside a name is part of it, so a file
+                                ;; name is not evidence of a function. An
+                                ;; apostrophe ends a name, as in "f's value".
+                                (mapcat #(re-seq #"[\w*+!?<>=-]+(?:\.[\w*+!?<>=-]+)*" (str %)))
                                 set)
-                 ;; Extract function-like names from acceptance criteria
+                 ;; Function names in backticks, without their namespace:
+                 ;; evidence often names the file instead.
                  fn-names (->> required
-                               (mapcat #(re-seq #"`([a-z][a-z0-9-]*!?)`" %))
+                               (mapcat #(re-seq #"`(?:[\w.-]+/)?([a-z][\w*+<>=-]*[!?]?)`" %))
                                (map second)
                                (remove #{"true" "false" "nil"}))]
              (some (complement evidenced) fn-names)))

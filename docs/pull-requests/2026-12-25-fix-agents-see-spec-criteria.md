@@ -47,8 +47,10 @@ It read them from two keys its task never has, so the check always passed.
    criteria must be strings.
 4. The already-done check reads the criteria from the task. A claim whose evidence
    leaves out a function named in backticks in a criterion now fails the plan phase.
-   Whole names are compared: evidence for `unwanted-fn` does not count for `wanted-fn`.
-   Two of the 81 specs in `work/` that list criteria name something in backticks.
+   Whole names are compared, without their namespace: evidence for `unwanted-fn` or a
+   file `wanted-fn.clj` does not count for `wanted-fn`. Names that are
+   namespace-qualified, end in `?` or contain `->` are now checked too. Three of the 81
+   specs in `work/` that list criteria have a name this check looks for.
 5. The cleaning and bullet text of criteria move from the implementer's prompt to
    `agent.acceptance-criteria`, which the reviewer's prompt and the check share. A
    criterion written as a map, which 16 of those specs have, is now shown whole; the
@@ -58,7 +60,7 @@ It read them from two keys its task never has, so the check always passed.
 
 1. The agent and phase test namespaces this touches pass under babashka, with new
    tests for each agent's task, both prompts and the already-done check.
-2. Nineteen deliberate breakages each fail a test.
+2. Twenty-two deliberate breakages each fail a test.
 3. CI runs the suites on the JVM.
 4. Not tested: whether the planner and the reviewer act on the new text. The next
    dogfood runs will show that.

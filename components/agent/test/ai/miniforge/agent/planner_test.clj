@@ -454,17 +454,26 @@
                        [{:criterion "`missing-fn` exists"}])))))
 
   (testing "given a criterion that names a function → only that whole name in
-            the evidence counts, however the evidence writes it"
-    (doseq [[proof valid?] {"unwanted-fn"                 false
-                            "wanted-fn-test"              false
-                            "wanted-fn!"                  false
-                            "(defn wanted-fn [x])"        true
-                            "Calls `sut/wanted-fn`."      true}]
+            the evidence counts, with or without a namespace"
+    (doseq [[criterion proof valid?]
+            [["`wanted-fn` exists"      "unwanted-fn"               false]
+             ["`wanted-fn` exists"      "wanted-fn-test"            false]
+             ["`wanted-fn` exists"      "wanted-fn!"                false]
+             ["`wanted-fn` exists"      "wanted-fn.clj"             false]
+             ["`wanted-fn` exists"      "(defn wanted-fn [x])"      true]
+             ["`wanted-fn` exists"      "Calls `sut/wanted-fn`."    true]
+             ["`wanted-fn` exists"      "wanted-fn's finally block" true]
+             ["`my.ns/register!` runs"  "yes"                       false]
+             ["`my.ns/register!` runs"  "register! in my/ns.clj"    true]
+             ["`ready?` is public"      "ready"                     false]
+             ["`ready?` is public"      "ns/ready? at line 3"       true]
+             ["`spec->text` is public"  "spec and text"             false]
+             ["It writes `plan.edn`"    "write-plan!"               true]]]
       (is (= valid? (:valid? (planner-plan/validate-already-satisfied
                               {:plan/status :already-satisfied
                                :plan/evidence [{:satisfied-by "a.clj:12" :proof proof}]}
-                              ["`wanted-fn` exists"])))
-          proof)))
+                              [criterion])))
+          (str criterion " / " proof))))
 
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
