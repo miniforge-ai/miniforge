@@ -27,6 +27,15 @@
 ;;                                  make a routed network no outside container
 ;;                                  reaches (:network-modes/isolated,
 ;;                                  N11-delta-2 §5.8.2)
+;;                   :network-bridge-name  The `network create` option that
+;;                                  names the network's bridge; the bridge
+;;                                  name follows it
+;;                   :isolated-network-qualified  The live facts under which
+;;                                  :network-modes/isolated holds: an `info`
+;;                                  template whose space-separated output
+;;                                  gives :fields, the accepted values of
+;;                                  :rootless and :network-backend, and the
+;;                                  least :version
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images
@@ -84,7 +93,17 @@
            ;; version lives under .Version.Version rather than top-level
            ;; .ServerVersion.
            :flags        {:info-format-template    "{{.Version.Version}}"
-                          :isolated-network-create ["--opt" "isolate=strict"]}}
+                          :isolated-network-create ["--opt" "isolate=strict"]
+                          :network-bridge-name     ["--interface-name"]
+                          ;; Measured rootful on Podman 5.8.3 with netavark
+                          ;; 1.17.2 (Test Obligation 31). Rootless is not
+                          ;; yet qualified.
+                          :isolated-network-qualified
+                          {:info-format     "{{.Host.Security.Rootless}} {{.Host.NetworkBackend}} {{.Version.Version}}"
+                           :fields          [:rootless :network-backend :version]
+                           :rootless        #{"false"}
+                           :network-backend #{"netavark"}
+                           :min-version     "5.8.3"}}}
 
  :nerdctl {:executable   "nerdctl"
            :supported?   false

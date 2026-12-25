@@ -8,41 +8,61 @@
 
 ## Overview
 
-Adds the OCI executor's isolated per-capsule network (N11-delta-2 §5.8.2, §5.8.9): a capability check, a create
-step that labels the network with the acquisition's ownership id, and a removal that checks that label and never
-detaches or removes a container. Podman advertises the new `:network-modes/isolated` capability with
-`network create --opt isolate=strict`. The sidecar PR uses these steps in `acquire-environment!` and
-`release-environment!`.
+Adds the OCI executor's isolated per-capsule network (N11-delta-2 §5.8.2, §5.8.9): a qualification check from
+the runtime's live facts, a create step that labels the network with the acquisition's ownership id and names
+its bridge, and a removal that checks that label, acts on the network's id, and never detaches or removes a
+container. Podman advertises the new `:network-modes/isolated` capability with
+`network create --opt isolate=strict`, qualified for rootful Podman 5.8.3 or later with netavark. The sidecar
+PR uses these steps in `acquire-environment!` and `release-environment!`.
 
 ## Motivation
 
 The model gateway sidecar must be reachable from its capsule and from nothing else. On Podman 5.8 with netavark,
 `isolate=strict` gives a routed network that the default network and other isolated networks cannot reach, while
-the capsule keeps its egress. `isolate=true` does not: the default network still reaches it.
+the capsule keeps its egress. `isolate=true` does not: the default network still reaches it. That result was
+measured on one configuration, so the capability holds only where the runtime's live facts match it: a static
+registry entry cannot tell a rootless or older Podman from the one measured.
 
 ## Changes in Detail
 
 1. `oci_cli/network.clj`, new:
    1. `network-name-for`: the capsule's name plus `-net`, so release can name it from the environment id.
-   2. `check-isolated`: `:egress/capability-missing` when the runtime does not advertise
-      `:network-modes/isolated`.
-   3. `create-network!`: `network create`, the registry's `:isolated-network-create` options, and the
-      `ai.miniforge.launch-attempt` label.
-   4. `remove-network!`: lists the networks labeled with the attempt. A network with the expected name and no
-      such label stays and counts as gone. An owned one is removed with `network rm`, without `-f`. A network
-      still in use fails with `:egress/network-in-use`, naming its containers; a failed list or removal fails
-      with `:egress/network-remove-failed`.
+   2. `bridge-name-for`: `mf`, a role letter and the first ten hex digits of the attempt, at most 13
+      characters. netavark turns IPv4 forwarding off on an `--internal` network's bridge, and a later network
+      can reuse that bridge name and start without egress (measured on netavark 1.17.2, N11-delta-2 §5.8.2). A
+      name the executor chose is never one the runtime allocated.
+   3. `runtime-facts`: one `info` call with the registry's template, parsed into the declared fields; nil when
+      the output does not parse. The caller reads it once per run.
+   4. `check-isolated`: `:egress/capability-missing` when the runtime does not advertise
+      `:network-modes/isolated`; `:egress/runtime-unqualified` naming the fact when the facts are unreadable,
+      rootless is not an accepted value, the network backend is not, or the version is older than the floor.
+   5. `create-network!`: `network create`, the registry's `:isolated-network-create` options, the bridge-name
+      option, and the `ai.miniforge.launch-attempt` label.
+   6. `remove-network!`: lists the networks labeled with the attempt with their full ids. A network with the
+      expected name and no such label stays and counts as gone. An owned one is removed by its id with
+      `network rm`, without `-f`, so a network created under the same name after the listing is never touched.
+      A failed `rm` lists again: an id that is gone counts as released; one still present and in use fails with
+      `:egress/network-in-use`, naming its containers; a failed list or removal fails with
+      `:egress/network-remove-failed`. Ok data names the id this call removed, or nil.
 2. `runtime/registry.edn`: Podman advertises `:network-modes/isolated` and declares
-   `:isolated-network-create ["--opt" "isolate=strict"]`. Docker does not advertise it until it is checked there.
-3. `runtime/messages/en-US.edn`: the five messages these steps return.
+   `:isolated-network-create ["--opt" "isolate=strict"]`, `:network-bridge-name ["--interface-name"]`, and
+   `:isolated-network-qualified`: the `info` template, its fields, `:rootless #{"false"}`,
+   `:network-backend #{"netavark"}` and `:min-version "5.8.3"`. Docker does not advertise the capability until
+   it is checked there.
+3. `runtime/messages/en-US.edn`: the messages these steps return.
 
 ## Testing Plan
 
-1. `network-test`, with the runtime CLI stubbed: the name, the capability check for Podman and Docker, the create
-   argv, removal of an owned network without `-f`, a foreign network left in place, a network in use, and a
-   failed list.
-2. Podman behavior behind the flags was checked by hand on Podman 5.8.2/5.8.3: label filters on `network ls`,
-   the `network inspect` container template, and `network rm` refusing a network in use (exit 2). The Podman
+1. `network-test`, with the runtime CLI stubbed: the names, version comparison, the facts read from one `info`
+   call, qualification for a qualified Podman and refusal for rootless, a non-netavark backend, an old version,
+   and unparseable or failed `info`, the capability check for Docker, the create argv, removal of an owned
+   network by id without `-f`, a foreign network left in place, a network in use, a failed list, and a network
+   replaced under the same name between the listing and `rm`, which survives while the call reports nothing
+   removed.
+2. Podman behavior behind the flags was checked by hand on a Podman 5.8.2 client with a 5.8.3 rootful machine
+   and netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network inspect` and `network rm`
+   taking an id, the `network inspect` container template, `--interface-name`, the `info` template's output
+   (`false netavark 5.8.3`), and `network rm` refusing a network in use (exit 2). The Podman
    conformance test (Test Obligation 31) lands with the sidecar PR.
 
 ## Deployment Plan

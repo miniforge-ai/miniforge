@@ -23,6 +23,9 @@
   :network/list-failed        "Could not list the networks this launch created, so {network} was not removed."
   :network/in-use             "The capsule network {network} is still used by: {containers}."
   :network/remove-failed      "Could not remove the capsule network {network}."
+  :network/unqualified        "Runtime {kind} is not qualified for isolated networks: its {fact} is {value}; the qualified values are {expected}."
+  :network/too-old            "Runtime {kind} is not qualified for isolated networks: its version {value} is older than {expected}, the least qualified version."
+  :network/facts-unreadable   "Could not read runtime {kind}'s facts with info, so it is not qualified for isolated networks."
 
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"

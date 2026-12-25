@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network-test
-  "The isolated per-capsule network's create and label-checked removal
-   (N11-delta-2 §5.8.2, §5.8.9), with the runtime CLI stubbed."
+  "The isolated per-capsule network's qualification, create and
+   label-checked removal (N11-delta-2 §5.8.2, §5.8.9), with the runtime
+   CLI stubbed."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
@@ -28,6 +29,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
+
+(def ^{:stratum 0} uuid "0123abcd-4567-89ef-0123-456789abcdef")
 
 (defn- ^{:stratum 0} run
   "Calls `f` with the runtime CLI answering each argv from `answers` (a fn of
@@ -42,17 +45,41 @@
 (deftest ^{:stratum 0} test-the-network-is-named-for-the-capsule
   (is (= "miniforge-task-0123abcd-net" (network/network-name-for "miniforge-task-0123abcd"))))
 
-;------------------------------------------------------------------------------ Layer 1
+(deftest ^{:stratum 0} test-versions-compare-numerically
+  (is (network/at-least? "5.8.3" "5.8.3"))
+  (is (network/at-least? "5.10.0" "5.8.3"))
+  (is (network/at-least? "6.0" "5.8.3"))
+  (is (network/at-least? "5.8.3-dev" "5.8.3"))
+  (is (not (network/at-least? "5.8.2" "5.8.3")))
+  (is (not (network/at-least? "unknown" "5.8.3"))))
 
-(deftest ^{:stratum 1} test-only-a-runtime-that-advertises-isolation-can-have-one
-  (is (result/ok? (network/check-isolated podman)))
-  (let [r (network/check-isolated (descriptor/make-descriptor {:runtime-kind :docker}))]
+(deftest ^{:stratum 0} test-isolation-needs-the-capability
+  (let [r (network/check-isolated (descriptor/make-descriptor {:runtime-kind :docker}) nil)]
     (is (= :egress/capability-missing (get-in r [:error :code])))))
 
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-bridge-names-are-the-executors-own-and-fit-linux
+  (is (= "mfs0123abcd45" (network/bridge-name-for uuid "s")))
+  (is (= "mfo0123abcd45" (network/bridge-name-for uuid "o")))
+  (is (= "mfsab" (network/bridge-name-for "a-b" "s"))))
+
+(defn- ^{:stratum 1} check
+  "check-isolated for Podman whose `info` answers `info`."
+  [info]
+  (let [[facts] (run (constantly info) #(network/runtime-facts podman))]
+    (network/check-isolated podman facts)))
+
+(deftest ^{:stratum 1} test-facts-come-from-one-info-call
+  (let [[facts calls] (run (constantly {:out "false netavark 5.8.3\n"}) #(network/runtime-facts podman))]
+    (is (= {:rootless "false" :network-backend "netavark" :version "5.8.3"} facts))
+    (is (= [["info" "--format" "{{.Host.Security.Rootless}} {{.Host.NetworkBackend}} {{.Version.Version}}"]]
+           calls))))
+
 (deftest ^{:stratum 1} test-create-uses-the-registry-options-and-the-ownership-label
-  (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "attempt-1"))]
+  (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"))]
     (is (result/ok? r))
-    (is (= ["network" "create" "--opt" "isolate=strict"
+    (is (= ["network" "create" "--opt" "isolate=strict" "--interface-name" "mfs0123abcd45"
             "--label" "ai.miniforge.launch-attempt=attempt-1" "n1"]
            argv))))
 
@@ -95,3 +122,20 @@
     (is (= {:released? true :removed nil} (result/unwrap r)))
     (is (= [["network" "rm" "id-1"]] (filterv #(= "rm" (second %)) calls)))
     (is (not-any? #(some #{"n1"} (drop 2 %)) (filter #(#{"rm" "inspect"} (second %)) calls)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-only-a-qualified-runtime-gets-isolation
+  (is (result/ok? (check {:out "false netavark 5.8.3"})))
+  (is (result/ok? (check {:out "false netavark 5.9.0"})))
+  (doseq [[info fact] [[{:out "true netavark 5.8.3"} :rootless]
+                       [{:out "false cni 5.8.3"} :network-backend]
+                       [{:out "false netavark 5.8.2"} :version]
+                       [{:out "false netavark"} :info]
+                       [{:out "<no value> <no value> 5.8.3 extra"} :info]
+                       [{:exit 125 :out ""} :info]]]
+    (testing (pr-str info)
+      (let [r (check info)]
+        (is (= :egress/runtime-unqualified (get-in r [:error :code])))
+        (is (= fact (get-in r [:error :data :fact])))
+        (is (string? (get-in r [:error :message])))))))

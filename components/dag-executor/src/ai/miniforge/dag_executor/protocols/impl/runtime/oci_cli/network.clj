@@ -19,13 +19,18 @@
   "The per-capsule isolated network of a governed launch whose agent
    credential the model gateway serves (N11-delta-2 §5.8.2, §5.8.9).
 
+   A runtime gets isolated networks only when it advertises the capability
+   and its live facts (`runtime-facts`) match the qualification its
+   registry entry declares: a static descriptor cannot tell a qualified
+   runtime from an unknown version or a rootless one.
+
    The network is created labeled with the acquisition's ownership id,
-   its launch attempt. Removal finds it by that label and then acts on
+   its launch attempt, and with a bridge name of its own. Removal finds it by that label and then acts on
    its immutable id, never on its name, so a network that replaced it
    under the same name stays. Removal never detaches or removes a
    container: a network another container still uses stays, and release
-   reports it. The create options that make a network isolated are
-   registry data (`:isolated-network-create`); the rest of the argv is the
+   reports it. The options that make a network isolated, name its bridge
+   and qualify the runtime are registry data; the rest of the argv is the
    same for every runtime."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -55,6 +60,43 @@
   [container-name]
   (str container-name "-net"))
 
+(defn ^{:stratum 0} bridge-name-for
+  "The bridge name of the network with `role` (one letter) for launch
+   `attempt`: at most 13 characters, within Linux's 15. The runtime never
+   allocates such a name, so a new network cannot inherit the state of a
+   removed one's bridge (N11-delta-2 §5.8.2)."
+  [attempt role]
+  (let [hex (str/replace (str attempt) "-" "")]
+    (str "mf" role (subs hex 0 (min 10 (count hex))))))
+
+(defn- ^{:stratum 0} version-parts
+  "The numeric parts that begin version string `v`, or nil."
+  [v]
+  (when-let [m (re-find #"^\d+(?:\.\d+)*" (str v))]
+    (mapv parse-long (str/split m #"\."))))
+
+(defn- ^{:stratum 0} unqualified
+  "The refusal for a runtime whose `fact` keeps it from isolated networks,
+   with catalog text `message-key` given `expected`."
+  [descriptor message-key fact value expected]
+  (result/err :egress/runtime-unqualified
+              (messages/t message-key {:kind (descriptor/kind descriptor) :fact (name fact)
+                                       :value value :expected expected})
+              {:fact fact :value value}))
+
+(defn ^{:stratum 0} runtime-facts
+  "The live facts the registry's `:isolated-network-qualified` entry
+   names, read with one `info` call, as a map of field to string; nil when
+   the runtime declares none or its output does not parse. A caller reads
+   them once per run and passes them to `check-isolated`."
+  [descriptor]
+  (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
+                                                          :isolated-network-qualified)]
+    (let [r      (run-runtime-timed default-release-timeout-ms descriptor "info" "--format" info-format)
+          values (str/split (str/trim (get r :out "")) #"\s+")]
+      (when (and (zero? (:exit r)) (= (count fields) (count values)))
+        (zipmap fields values)))))
+
 (defn- ^{:stratum 0} owned-networks
   "The networks labeled with `attempt`, as a map of name to immutable id,
    or nil when the runtime cannot list them."
@@ -74,9 +116,12 @@
               {:network network}))
 
 (defn ^{:stratum 0} create-network!
-  "Creates isolated `network` labeled with `attempt`."
-  [descriptor network attempt]
-  (let [options (registry/flag (descriptor/kind descriptor) :isolated-network-create)
+  "Creates isolated `network` with bridge name `bridge`, labeled with
+   `attempt`."
+  [descriptor network bridge attempt]
+  (let [kind    (descriptor/kind descriptor)
+        options (concat (registry/flag kind :isolated-network-create)
+                        (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
         r       (apply run-runtime-timed default-release-timeout-ms descriptor
                        (concat ["network" "create"] options
                                ["--label" (str attempt-label "=" attempt) network]))]
@@ -88,6 +133,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} at-least?
+  "True when version `v` is `floor` or later. False when either does not
+   begin with a number."
+  [v floor]
+  (let [a (version-parts v) b (version-parts floor) n (max (count a) (count b))
+        pad #(into % (repeat (- n (count %)) 0))]
+    (boolean (and a b (not (neg? (compare (pad a) (pad b))))))))
+
 (defn- ^{:stratum 1} attached-containers
   "The names of the containers attached to the network with `id`."
   [descriptor id]
@@ -95,18 +148,40 @@
                              "network" "inspect" "--format" attached-format id)]
     (vec (remove str/blank? (str/split (get r :out "") #"\s+")))))
 
-(defn ^{:stratum 1} check-isolated
-  "Ok when the runtime can create an isolated network, else
-   `:egress/capability-missing` naming the capability."
-  [descriptor]
-  (if (descriptor/capable? descriptor isolated-capability)
-    (result/ok {})
-    (result/err :egress/capability-missing
-                (messages/t :network/capability-missing
-                            {:kind (descriptor/kind descriptor) :capability isolated-capability})
-                {:capability isolated-capability})))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-isolated
+  "Ok when the runtime advertises isolated networks and its `facts`
+   (`runtime-facts`) match its registry qualification: rootless or not,
+   network backend, and least version. Else `:egress/capability-missing`,
+   or `:egress/runtime-unqualified` naming the fact that failed; facts
+   that could not be read fail as the fact `:info`."
+  [descriptor facts]
+  (let [q (registry/flag (descriptor/kind descriptor) :isolated-network-qualified)]
+    (cond
+      (not (descriptor/capable? descriptor isolated-capability))
+      (result/err :egress/capability-missing
+                  (messages/t :network/capability-missing
+                              {:kind (descriptor/kind descriptor) :capability isolated-capability})
+                  {:capability isolated-capability})
+
+      (or (nil? q) (nil? facts))
+      (result/err :egress/runtime-unqualified
+                  (messages/t :network/facts-unreadable {:kind (descriptor/kind descriptor)})
+                  {:fact :info})
+
+      (not (contains? (:rootless q) (:rootless facts)))
+      (unqualified descriptor :network/unqualified :rootless (:rootless facts)
+                   (str/join ", " (sort (:rootless q))))
+
+      (not (contains? (:network-backend q) (:network-backend facts)))
+      (unqualified descriptor :network/unqualified :network-backend (:network-backend facts)
+                   (str/join ", " (sort (:network-backend q))))
+
+      (not (at-least? (:version facts) (:min-version q)))
+      (unqualified descriptor :network/too-old :version (:version facts) (:min-version q))
+
+      :else (result/ok {}))))
 
 (defn ^{:stratum 2} remove-network!
   "Removes `network` when it carries `attempt`'s label, by the id the
