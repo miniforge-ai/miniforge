@@ -23,15 +23,7 @@
    dependencies' work) into one commit, with the merge a task with several
    dependencies gets (`dag-merge`). `land!` applies that commit's changes
    to the run's checkout, all or nothing, so the phases after the DAG check
-   what the tasks built together.
-
-   `land!` also detects the one-task same-tree case: when the combined
-   output has exactly one leaf and the merge base of the checkout's HEAD and
-   the combined commit equals HEAD (the task branched from, and was verified
-   against, the same tree as the checkout), it assocs
-   `:combined/one-task? true` into the result alongside `:combined/files`.
-   Phases that want to skip their work in this case can rely on that key
-   (see `execution-lifecycle/skipped-after-dag?`)."
+   what the tasks built together."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -101,16 +93,29 @@
                      (messages/t :dag/combined-submodule-change {:paths (str/join ", " paths)})
                      {:combined/submodules (vec paths)})))
 
-(defn ^{:stratum 0} one-task-same-tree?
-  "True when COMBINED has exactly one leaf, FROM is the merge base of the
-   checkout's HEAD and the combined commit, and HEAD equals FROM: the task
-   branched from, and was verified against, the same tree as the checkout.
-   HEAD-SHA is nil when `git rev-parse HEAD` failed — in that case the
-   predicate returns false so the caller omits the mark and proceeds."
-  [combined from head-sha]
-  (and (some? head-sha)
-       (= from head-sha)
-       (= 1 (count (:combined/leaves combined)))))
+(def ^{:stratum 0} status-args
+  "The `git status` whose output `clean-commit` reads. The last two keep
+   config from hiding a change."
+  ["status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
+
+(defn ^{:stratum 0} clean-commit
+  "The commit a checkout is at, read from STATUS, the output of
+   `status-args`. Nil when STATUS lists a change: every line that is not a
+   `# ` header is one."
+  [status]
+  (let [lines (str/split-lines status)]
+    (when (every? #(str/starts-with? % "# ") lines)
+      (some #(second (re-matches #"# branch\.oid (\S+)" %)) lines))))
+
+(defn ^{:stratum 0} one-task?
+  "True when landing COMBINED gives the tree one task's own verify ran on:
+   it has one leaf, whose branch holds the work of every task that leaf
+   depends on, and BASE, the merge base of its commit and the checkout, is
+   COMMIT, the one the checkout is at. COMMIT is nil when the checkout has
+   changes of its own or git could not say."
+  [combined base commit]
+  (and (= 1 (count (:combined/leaves combined)))
+       (= base commit)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -152,22 +157,17 @@
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
-   left as it was. Returns `{:combined/files paths}` or an anomaly.
-
-   Also detects the one-task same-tree case: when COMBINED has exactly one
-   leaf and the checkout's HEAD equals the merge base (`from`), assocs
-   `:combined/one-task? true` into the result alongside `:combined/files`.
-   When `git rev-parse HEAD` fails (non-zero exit), the key is omitted and
-   landing proceeds normally."
+   left as it was. Returns `{:combined/files paths}`, with
+   `:combined/one-task? true` when `one-task?` holds, or an anomaly."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
       (let [from    (str/trim (:out base))
-            head-r  (merge-git/run-git worktree "rev-parse" "HEAD")
-            head    (when (zero? (:exit head-r)) (str/trim (:out head-r)))
-            one-t?  (one-task-same-tree? combined from head)
+            status  (apply merge-git/run-git worktree status-args)
+            commit  (when (zero? (:exit status)) (clean-commit (:out status)))
+            mark    (when (one-task? combined from commit) {:combined/one-task? true})
             raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
                            (conj config-proof-diff-args from sha))
             entries (raw-entries (:out raw))
@@ -178,8 +178,7 @@
         (cond
           (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
           (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
-          (empty? entries)            (cond-> {:combined/files []}
-                                        one-t? (assoc :combined/one-task? true))
+          (empty? entries)            (merge {:combined/files []} mark)
           blocked                     blocked
           :else
           (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
@@ -187,8 +186,7 @@
               (git-failure :conflict :dag/combined-does-not-apply {} check)
               (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
                 (if (zero? (:exit applied))
-                  (cond-> {:combined/files (mapv :path entries)}
-                    one-t? (assoc :combined/one-task? true))
+                  (merge {:combined/files (mapv :path entries)} mark)
                   (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -206,7 +204,7 @@
 
 (defn ^{:stratum 2} land-combined!
   "Land COMBINED, a DAG result's :combined-output, in WORKTREE. Returns nil
-   when there is nothing to land, `{:combined/files paths}` once landed,
+   when there is nothing to land, `land!`'s result once landed,
    COMBINED itself when it is :unavailable, or an anomaly: the merge's,
    or the landing's."
   [worktree combined]

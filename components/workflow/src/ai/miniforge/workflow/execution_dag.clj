@@ -246,11 +246,9 @@
    next phase runs as usual, and no :implement result is recorded for a
    pipeline that has no such phase there.
 
-   When the landed result carries `:combined/one-task? true` (the combined
-   output had exactly one leaf and the merge base equalled the checkout's
-   HEAD before the DAG ran), assocs `:execution/dag-one-task? true` on the
-   context so pipeline entries with `:skip-after-dag? :one-task` can skip
-   their work (the task already verified the same tree)."
+   When the landing says one task's branch holds all of it
+   (`:combined/one-task?`), the context has `:execution/dag-one-task? true`,
+   and a pipeline entry with `:skip-after-dag? :one-task` can be skipped."
   [ctx dag-result pipeline transition-to-completed-fn transition-to-failed-fn]
   (let [artifacts    (:artifacts dag-result)
         task-count   (count artifacts)

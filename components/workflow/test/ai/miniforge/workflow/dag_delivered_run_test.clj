@@ -43,17 +43,6 @@
 (def ^{:stratum 0} entries
   [{:phase :plan}
    {:phase :implement}
-   {:phase :verify :on-fail :implement}
-   {:phase :review :agent :reviewer :on-fail :implement :skip-after-dag? true}
-   {:phase :release :agent :releaser :skip-after-dag? true}
-   {:phase :done}])
-
-(def ^{:stratum 0} entries-one-task-verify
-  "Pipeline where verify also participates in skip-after-dag, using the
-   :one-task dispatch tag that requires both DAG pull requests and the
-   one-task same-tree mark."
-  [{:phase :plan}
-   {:phase :implement}
    {:phase :verify :on-fail :implement :skip-after-dag? :one-task}
    {:phase :review :agent :reviewer :on-fail :implement :skip-after-dag? true}
    {:phase :release :agent :releaser :skip-after-dag? true}
@@ -115,27 +104,6 @@
                             context/transition-to-completed
                             context/transition-to-failed))))
 
-(defn ^{:stratum 1} after-dag-one-task
-  "A context for entries-one-task-verify whose plan phase just ran a
-   successful DAG. ONE-TASK? controls whether :execution/dag-one-task? is
-   true on the context; PR-INFOS are the DAG's pull requests. Because the
-   mark comes from landing real git output, we inject it directly after
-   apply-dag-success returns, so the test never runs a real verify phase."
-  [one-task? pr-infos]
-  (let [workflow {:workflow/id :dag-one-task-run
-                  :workflow/version "1.0.0"
-                  :workflow/pipeline entries-one-task-verify}
-        planned (assoc (context/create-context workflow {:task "Test"} {})
-                       :execution/attempt-phase :plan)
-        ctx (dag/apply-dag-success planned
-                                   (cond-> {:artifacts [] :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}
-                                     (seq pr-infos) (assoc :pr-infos pr-infos))
-                                   nil
-                                   context/transition-to-completed
-                                   context/transition-to-failed)]
-    (cond-> ctx
-      one-task? (assoc :execution/dag-one-task? true))))
-
 (defn ^{:stratum 1} run-phases
   "Step CTX through ENTRIES' interceptors until it leaves :running or STEPS
    run out, with the runner's phase CALLBACKS (default none). Returns
@@ -151,20 +119,6 @@
                                               context/transition-to-completed
                                               context/transition-to-failed)
                 (dec n)))))))
-
-(defn ^{:stratum 1} run-one-task-phases
-  "Step CTX through entries-one-task-verify's interceptors until it leaves
-   :running or STEPS run out. Returns [ctx phases-entered]."
-  [ctx statuses steps]
-  (let [ran (atom [])
-        pipeline (mapv (partial interceptor ran statuses) entries-one-task-verify)]
-    (loop [ctx ctx n steps]
-      (if (or (zero? n) (not= :running (:execution/status ctx)))
-        [ctx @ran]
-        (recur (execution/execute-phase-step pipeline ctx {} context/merge-metrics
-                                             context/transition-to-completed
-                                             context/transition-to-failed)
-               (dec n))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -280,28 +234,15 @@
       (is (some #(= :dag-combined-output-failed (:type %)) (:execution/errors result)))
       (is (= pr-infos (:execution/dag-pr-infos result))))))
 
-(deftest ^{:stratum 2} one-task-mark-and-prs-skips-verify-test
-  (testing "one-task mark + PRs: verify is skipped (the task already verified the same tree)"
-    (let [start (after-dag-one-task true pr-infos)
-          [result ran] (run-one-task-phases start {} 10)]
-      (is (= :verify (:execution/current-phase start)))
-      (is (= [:done] ran) "verify, review and release are all skipped")
+(deftest ^{:stratum 2} one-task-run-skips-its-own-verify-test
+  (testing "given one task's branch with all the landed work and its PR → verify is recorded as skipped, not entered"
+    (let [[result ran] (run-phases (after-dag pr-infos {:execution/dag-one-task? true} {}) {} 10)]
+      (is (= [:done] ran))
       (is (= :completed (:execution/status result)))
-      (is (true? (get-in result [:execution/phase-results :verify :result :output :skipped]))
-          "verify is recorded as skipped"))))
-
-(deftest ^{:stratum 2} one-task-mark-without-prs-enters-verify-test
-  (testing "one-task mark but no PRs: verify runs (tasks opened no pull requests)"
-    (let [start (after-dag-one-task true nil)
-          [result ran] (run-one-task-phases start {} 10)]
-      (is (some #{:verify} ran) "verify entered")
-      (is (= :completed (:execution/status result))))))
-
-(deftest ^{:stratum 2} prs-without-one-task-mark-enters-verify-test
-  (testing "PRs present but no one-task mark: verify runs (multi-task or different-tree plan)"
-    (let [start (after-dag-one-task false pr-infos)
-          [result ran] (run-one-task-phases start {} 10)]
-      (is (some #{:verify} ran) "verify entered")
+      (is (true? (get-in result [:execution/phase-results :verify :result :output :skipped])))))
+  (testing "given the same run whose task opened no PR → verify, review and release run"
+    (let [[result ran] (run-phases (after-dag nil {:execution/dag-one-task? true} {}) {} 10)]
+      (is (= [:verify :review :release :done] ran))
       (is (= :completed (:execution/status result))))))
 
 (use-fixtures :once isolation/with-isolated-host)

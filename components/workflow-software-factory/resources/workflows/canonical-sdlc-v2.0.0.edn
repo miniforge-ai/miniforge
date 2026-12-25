@@ -45,8 +45,8 @@
    :budget {:tokens 50000}}
   {:phase :verify
    :on-fail :implement
-   ;; When the plan had exactly one task and that task's merge base equals
-   ;; the checkout's HEAD, the task already verified the same tree: skip.
+   ;; When one task's branch holds all of the tasks' work, that task has
+   ;; already verified the tree this phase would check.
    :skip-after-dag? :one-task}
   ;; When the plan's tasks opened their own pull requests, each task has
   ;; already reviewed and released its work: the run skips these two.

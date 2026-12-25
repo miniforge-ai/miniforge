@@ -183,13 +183,13 @@ implement:
   `:skip-after-dag? true` is skipped, because each task already did that
   phase's work. canonical-sdlc marks review and release this way. When the
   tasks opened none, those phases run for the run itself.
-  A pipeline entry with `:skip-after-dag? :one-task` is skipped only when
-  the plan had exactly one task AND that task's merge base was the
-  run's checkout HEAD before the DAG ran: the task already verified the same
-  tree, so running verify again on that tree adds nothing. canonical-sdlc
-  marks verify this way, so a single-task plan skips the run's own verify
-  pass. A multi-task plan, or one whose task branched off an older commit,
-  still runs verify so the combined result is checked as a whole.
+- canonical-sdlc marks verify `:skip-after-dag? :one-task`. It is skipped
+  when the tasks opened pull requests and one task's branch holds all of
+  their work: the plan had one task, or its tasks form a chain that ends in
+  one. That task's verify already ran on the tree the run's verify would
+  check. When the tasks end in two or more branches, or the run's checkout has
+  uncommitted changes or a commit that the task's branch lacks, verify runs on
+  the combined changes.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect. Nothing the run does later
   changes what those pull requests hold.
