@@ -958,6 +958,7 @@
                  "components/dag-primitives/src"
                  "components/dag-executor/src"
                  "components/dag-executor/resources"
+                 "components/model-gateway/src"
                  "components/subprocess/src"
                  "components/subprocess/resources"
                  "components/pr-lifecycle/src"
