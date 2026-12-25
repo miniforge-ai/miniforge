@@ -44,6 +44,18 @@
         destructured (mapcat positions/entry-keys (mapcat seq (filter map? nodes)))]
     (filter keyword? (concat nodes destructured))))
 
+(defn ^{:stratum 0} private-name
+  "The name FORM defs privately, as a string: a `defn-`'s, or the name a
+   `def`, `defn`, `defmacro` or `defmulti` gives `:private` metadata
+   (`^:private`). Nil for any other form."
+  [form]
+  (when (and (seq? form) (symbol? (second form)))
+    (let [[head def-name] form]
+      (when (or (= 'defn- head)
+                (and (contains? '#{def defn defmacro defmulti} head)
+                     (:private (meta def-name))))
+        (str def-name)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} names
@@ -57,7 +69,8 @@
 
 (defn ^{:stratum 1} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
-   keywords and def'd names found in it), and each keyword
+   keywords and def'd names found in it) but those it defs privately
+   (`private-name`), which no other file can refer to, and each keyword
    `form-keywords` finds in CONTENT as some platform reads it
    (`platform/platform-forms`), named in its text or not
    (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
@@ -66,8 +79,9 @@
   [content candidates]
   (if-let [forms (platform/read-forms content)]
     (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms forms)))
-          produced (remove #(str/starts-with? % "::") keywords)]
-      (into (set produced) (remove #(str/starts-with? % ":")) candidates))
+          produced (remove #(str/starts-with? % "::") keywords)
+          private  (into #{} (keep private-name) (tree-seq platform/nested? platform/elements forms))]
+      (into (set produced) (remove #(or (str/starts-with? % ":") (contains? private %))) candidates))
     candidates))
 
 ;------------------------------------------------------------------------------ Rich Comment
@@ -87,6 +101,10 @@
   ;; A key destructured in a let is named, though not produced
   (names "(defn render [opts] (let [{:keys [class]} opts] class))")
   ;; => #{":keys" ":class"}
+
+  ;; A private def's name is no other file's to refer to
+  (tokens "(defn- helper [] 1)\n(defn run [] (helper))" #{"helper" "run"})
+  ;; => #{"run"}
 
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})

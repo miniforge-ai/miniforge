@@ -159,6 +159,14 @@
   (testing "given a `#?@` whose branch is no list, which Clojure refuses to splice → it is read as one form"
     (is (= #{":solo" "modes"} (produced-in "(def modes [#?@(:clj :solo)])")))))
 
+(deftest ^{:stratum 1} private-def-names-are-not-produced
+  (testing "given a name def'd privately → it is not produced; a public def beside it is"
+    (is (= #{"run-all"} (produced-in "(defn- helper [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(def ^{:stratum 0} ^:private cap 3)\n(defn run-all [] cap)")))
+    (is (= #{"run-all"} (produced-in "(def ^{:stratum 0 :private true} cap 3)\n(defn ^:private load! [] cap)\n(defn run-all [] (load!))"))))
+  (testing "given a private def inside a reader conditional → it is not produced"
+    (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)")))))
+
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
     (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
