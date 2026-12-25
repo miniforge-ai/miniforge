@@ -373,11 +373,17 @@
    Returns result monad with build info, :image-id the id of the image this
    build made (`--iidfile`), or error. A build that reports no id failed.
    The id is read only after the build succeeds: Docker Buildx removes the
-   --iidfile before it builds, so a failed build can leave none."
+   --iidfile before it builds, so a failed build can leave none. Since the
+   runtime removes and recreates the file by name, it sits in a temp
+   directory of its own, which only this user can enter, not in the shared
+   temp directory."
   [descriptor image-name dockerfile-path]
   (if-let [abs-path (find-dockerfile-path dockerfile-path)]
     (let [context-dir (.getParent (clojure.java.io/file abs-path))
-          iidfile (File/createTempFile "miniforge-image-id-" ".txt")
+          iid-dir (Files/createTempDirectory "miniforge-image-id-" (make-array FileAttribute 0))
+          ;; Made empty, as File/createTempFile did, so each runtime finds
+          ;; the file it was given.
+          iidfile (.toFile (Files/createFile (.resolve iid-dir "iid") (make-array FileAttribute 0)))
           [result image-id] (try
                               (let [result (run-runtime descriptor "build"
                                                         "--iidfile" (str iidfile)
@@ -386,7 +392,7 @@
                                                         context-dir)]
                                 [result (when (and (zero? (:exit result)) (.exists iidfile))
                                           (normalize-image-id (slurp iidfile)))])
-                              (finally (.delete iidfile)))]
+                              (finally (.delete iidfile) (.delete (.toFile iid-dir))))]
       (if (and (zero? (:exit result)) image-id)
         (result/ok {:image image-name
                     :image-id image-id

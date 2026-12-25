@@ -70,6 +70,10 @@ and an upgrade with a changed Dockerfile builds the new image.
          hash and the build, for example while a caller waited on another's build, gave an id kept under the
          hash of a context it was not built from. A failed build's `:image-not-built` data names the bundled
          Dockerfile as `:dockerfile`; its `:cause` names the copy's path, which is gone by then.
+      5. After the review of 0e5407a11: `build-image!` puts its `--iidfile` in a new temp directory of its own,
+         which `Files/createTempDirectory` makes for this user alone, and removes the file and the directory after
+         the build. Docker Buildx removes the file before it builds and writes it again by name later, so a file in
+         the shared temp directory could be replaced in between. The build-context copy is made the same way.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id
@@ -82,7 +86,8 @@ and an upgrade with a changed Dockerfile builds the new image.
       2. With an image present under its name or not, a task image is built once, and the result is the built id,
          not the present image's id. A second ensure reuses it with no build, and nothing is pulled.
       3. Another context hash or another runtime builds again, and so does a built image that is gone.
-      4. `build-image!` passes `--iidfile`, returns the id and removes the file, and a build with no id fails.
+      4. `build-image!` passes `--iidfile`, returns the id and removes the file, and a build with no id fails. The
+         file's directory is not the shared temp directory, has mode `rwx------`, and is removed.
       5. `context-sha256` of `build-context` changes when any file in the directory changes; there is no context
          without a Dockerfile.
       6. `acquire-environment!` on a task image present under its name runs the capsule from the id this process

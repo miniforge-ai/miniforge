@@ -329,14 +329,27 @@
             missing Dockerfile are errors"
     (let [f    (java.io.File/createTempFile "Dockerfile" ".t")
           args (atom nil)
+          dir-perms (atom nil)
           iid  (str "sha256:" (apply str (repeat 64 "c")))]
       (.deleteOnExit f)
-      (with-redefs [oci-run/run-runtime (fn [_d & a] (reset! args (vec a)) (spit (nth a 2) iid) {:exit 0 :out ""})]
+      (with-redefs [oci-run/run-runtime (fn [_d & a]
+                                          (reset! args (vec a))
+                                          (reset! dir-perms (java.nio.file.attribute.PosixFilePermissions/toString
+                                                             (java.nio.file.Files/getPosixFilePermissions
+                                                              (.toPath (.getParentFile (io/file (nth a 2))))
+                                                              (make-array java.nio.file.LinkOption 0))))
+                                          (spit (nth a 2) iid)
+                                          {:exit 0 :out ""})]
         (is (= {:image "img:1" :image-id iid :dockerfile (.getAbsolutePath f) :built? true}
                (:data (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))
         (is (= ["build" "--iidfile"] (take 2 @args)))
         (is (= ["-t" "img:1" "-f" (.getAbsolutePath f) (.getParent f)] (drop 3 @args)))
-        (is (not (.exists (io/file (nth @args 2)))) "the iidfile is removed"))
+        (is (not (.exists (io/file (nth @args 2)))) "the iidfile is removed")
+        (is (= "rwx------" @dir-perms) "the iidfile's directory is this user's alone")
+        (is (not= (.getCanonicalPath (io/file (System/getProperty "java.io.tmpdir")))
+                  (.getCanonicalPath (.getParentFile (io/file (nth @args 2)))))
+            "not the shared temp directory")
+        (is (not (.exists (.getParentFile (io/file (nth @args 2))))) "and is removed too"))
       (with-redefs [oci-run/run-runtime (fn [& _] {:exit 0 :out ""})]
         (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))))
       (with-redefs [oci-run/run-runtime (fn [& _] {:exit 1 :out "" :err "bad"})]
