@@ -141,6 +141,17 @@
                      :message (or message
                                   (msg/t :http-provider.system/unknown-api-error))})))
 
+(defn- ^{:stratum 0} transport-error
+  "The failed LLM response for ANOMALY, the transport anomaly
+   `http-post-request` returned: the canonical http_error. Its :anomaly
+   is ANOMALY itself when the run's cancel or deadline ended the request
+   (:reason :cancelled), so a caller sees that :timeout and its reason;
+   any other is re-wrapped as :anomalies/unavailable, as before."
+  [anomaly]
+  (responses/llm-error :anomalies/unavailable "http_error" (:anomaly/message anomaly)
+                       (when (= :cancelled (get-in anomaly [:anomaly/data :reason]))
+                         {:failure-anomaly anomaly})))
+
 (defn- ^{:stratum 0} response-parse-error
   "Wrap a canonical JSON-parse anomaly in the LLM failure shape without
    discarding its operation, HTTP status, or exception provenance."
@@ -199,11 +210,11 @@
    response maps. After W2 convergence, http-post-request returns
    `:anomaly/type :unavailable` (no subtype) on failure — the legacy
    category `:anomalies/unavailable` is reconstituted explicitly for
-   `llm-error` so downstream classification stays identical."
+   `llm-error` so downstream classification stays identical
+   (`transport-error`, which keeps a cancelled request's anomaly)."
   [response]
-  ;; If response is already a canonical anomaly map, re-wrap it as :anomalies/unavailable so downstream classification stays identical
   (if (anomaly/anomaly? response)
-    (responses/llm-error :anomalies/unavailable "http_error" (:anomaly/message response))
+    (transport-error response)
     (let [body   (parse-response-body response)
           status (:status response)]
       (cond
@@ -237,7 +248,8 @@
 (defn ^{:stratum 1} parse-provider-response
   "Shared response handling for the direct provider backends: a
    transport-layer anomaly converts to the canonical http_error
-   failure; otherwise JSON parse, HTTP status check, then
+   failure (`transport-error`, which keeps a cancelled request's
+   anomaly); otherwise JSON parse, HTTP status check, then
    provider-specific extraction. `extract-fn` takes the
    parsed body and returns `{:content string :usage usage-map}`, plus
    `:cost-usd` and `:stop-reason` when the provider reported them (see
@@ -253,7 +265,7 @@
    complete one (`end_turn`)."
   [extract-fn response]
   (if (anomaly/anomaly? response)
-    (responses/llm-error :anomalies/unavailable "http_error" (:anomaly/message response))
+    (transport-error response)
     (let [body   (parse-response-body response)
           status (:status response)]
       (cond

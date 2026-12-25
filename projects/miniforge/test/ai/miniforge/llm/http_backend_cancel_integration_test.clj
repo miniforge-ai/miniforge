@@ -33,42 +33,71 @@
 (defn- ^{:stratum 0} hold-mid-body!
   "Serve one request on SERVER: read it, send the status line, headers and
    the first bytes of a 100-byte body, deliver SENT, then hold the
-   connection open without sending the rest."
-  [^ServerSocket server sent]
+   connection open without sending the rest until RELEASE is delivered."
+  [^ServerSocket server sent release]
   (with-open [^Socket socket (.accept server)]
     (.read (.getInputStream socket) (byte-array 8192))
     (doto (.getOutputStream socket)
       (.write (.getBytes "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"par"))
       (.flush))
     (deliver sent true)
-    (Thread/sleep 30000)))
+    (deref release 30000 nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-cancel-ends-a-request-the-server-holds-test
-  (testing "the server stops mid-body; the run's cancel turns true 300 ms
-            in; the call returns its :timeout anomaly then, not at the
-            600 s idle timeout"
-    (with-open [server (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
-      (let [sent      (promise)
-            serving   (future (hold-mid-body! server sent))
-            cancel-at (+ (System/currentTimeMillis) 300)
-            started   (System/currentTimeMillis)
-            call      (future (cancellation/call-with-cancel-signal
-                               #(> (System/currentTimeMillis) cancel-at)
-                               #(http-backend/http-post-request
-                                 (str "http://127.0.0.1:" (.getLocalPort server) "/v1/messages")
-                                 {"Content-Type" "application/json"}
-                                 {:model "m"})))
-            result    (deref call 5000 ::still-waiting)
-            took      (- (System/currentTimeMillis) started)]
-        (future-cancel serving)
-        (is (true? (deref sent 1000 false)) "the server held its reply mid-body")
-        (is (not= ::still-waiting result))
-        (is (= :timeout (:anomaly/type result)))
-        (is (= (msg/t :http.system/run-cancelled) (:anomaly/message result)))
-        (is (= :cancelled (get-in result [:anomaly/data :reason])))
-        (is (< took 3000))))))
+(defn- ^{:stratum 1} cancelled-mid-body
+  "Run CALL, a function of the server's URL, under a cancel check, against
+   a server that holds its reply mid-body. The cancel turns true only
+   once the server has sent its partial reply and CALL is still waiting.
+   Returns {:sent? :pending? :result :ms-after-cancel}."
+  [call]
+  (with-open [server (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
+    (let [sent      (promise)
+          release   (promise)
+          cancelled (atom false)
+          serving   (future (hold-mid-body! server sent release))
+          url       (str "http://127.0.0.1:" (.getLocalPort server) "/v1/messages")
+          pending   (future (cancellation/call-with-cancel-signal #(deref cancelled) #(call url)))
+          sent?     (deref sent 5000 false)
+          waiting?  (not (realized? pending))
+          armed     (System/currentTimeMillis)
+          _         (reset! cancelled true)
+          result    (deref pending 5000 ::still-waiting)
+          took      (- (System/currentTimeMillis) armed)]
+      (deliver release true)
+      (deref serving 1000 nil)
+      {:sent? sent? :pending? waiting? :result result :ms-after-cancel took})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-cancel-ends-a-request-the-server-holds
+  (testing "given a server holding its reply mid-body and a cancel armed
+            only then → the transport call returns its :timeout anomaly,
+            not at the 600 s idle timeout"
+    (let [{:keys [sent? pending? result ms-after-cancel]}
+          (cancelled-mid-body #(http-backend/http-post-request % {"Content-Type" "application/json"} {:model "m"}))]
+      (is (true? sent?) "the server sent its partial reply")
+      (is (true? pending?) "the call was still waiting when the cancel was armed")
+      (is (= :timeout (:anomaly/type result)))
+      (is (= (msg/t :http.system/run-cancelled) (:anomaly/message result)))
+      (is (= :cancelled (get-in result [:anomaly/data :reason])))
+      (is (< ms-after-cancel 3000)))))
+
+(deftest ^{:stratum 2} test-http-complete-keeps-the-cancellation-anomaly
+  (testing "given a cancelled request through http-complete, for each
+            response parser → a failed response whose :anomaly is the
+            cancellation's :timeout, with :reason :cancelled"
+    (doseq [backend [{:provider "Anthropic" :api-key-env "MINIFORGE_TEST_UNUSED_KEY"}
+                     {:provider "Ollama"}]]
+      (let [{:keys [sent? pending? result]}
+            (cancelled-mid-body #(http-backend/http-complete (assoc backend :api-endpoint %)
+                                                             {:prompt "q" :model "m"}
+                                                             {:api-key "test-key"}))]
+        (is (true? sent?) (:provider backend))
+        (is (true? pending?) (:provider backend))
+        (is (false? (:success result)) (:provider backend))
+        (is (= :timeout (get-in result [:anomaly :anomaly/type])) (:provider backend))
+        (is (= :cancelled (get-in result [:anomaly :anomaly/data :reason])) (:provider backend))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.llm.http-backend-cancel-integration-test))

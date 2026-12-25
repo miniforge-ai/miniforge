@@ -55,8 +55,28 @@ returns.
 | File | Change |
 |------|--------|
 | `llm/.../llm_client/http_backend.clj` | `await-response` waits for the response one poll interval at a time and returns `::cancelled` once the cancel check is true. `http-post-request` returns `cancelled-anomaly` then. |
+| `llm/.../llm_client/http_wire.clj` | New `transport-error`, used by `parse-provider-response` and `parse-ollama-response`: a transport anomaly is still the `http_error` failure, and a cancelled request's anomaly (`:reason :cancelled`) is kept as its `:anomaly`. |
 | `llm/resources/config/llm/messages/en-US.edn` | `:http.system/run-cancelled`. |
-| `projects/miniforge/test/.../llm/http_backend_cancel_integration_test.clj` (new) | The held-body test. |
+| `projects/miniforge/test/.../llm/http_backend_cancel_integration_test.clj` (new) | The held-body test, through `http-post-request` and through `http-complete`. |
+
+### Review fixes
+
+Copilot's review of 69aa1b547:
+
+1. Thread 5055747042: the cancel was lost on the completion path. Both
+   response parsers turned every transport anomaly into an
+   `:unavailable` `http_error`, so `llm/chat` saw neither the `:timeout`
+   nor `:reason :cancelled`. `transport-error` keeps the cancellation
+   anomaly as the failed response's `:anomaly` (through `llm-error`'s
+   `:failure-anomaly`, as `response-parse-error` does), with the
+   `http_error` type and the catalog text. Any other transport failure
+   is wrapped as before. The CLI backends already report a cancel as a
+   `:timeout` with `:cancelled`.
+2. Thread 5055747067: the test armed the cancel on a 300 ms timer that
+   started before the server had sent anything. The cancel is now armed
+   only after the server has sent its partial reply, and the test checks
+   the call is still waiting then. The server is released at the end
+   instead of sleeping 30 s.
 
 ### Known limits
 
@@ -87,12 +107,16 @@ Run with a temporary `MINIFORGE_HOME`:
 1. `http-backend-cancel-integration-test` (new, under
    `projects/miniforge/test`, since it serves HTTP on a socket and waits
    for the cancel): the server holds its reply mid-body, and the run's
-   cancel turns true 300 ms in. The call must return the `:timeout`
-   anomaly with the catalog text and `:reason :cancelled` in under 3 s,
-   and the server must have sent its partial reply first.
+   cancel turns true only after the server has sent its partial reply,
+   with the call still waiting. `http-post-request` must return the
+   `:timeout` anomaly with the catalog text and `:reason :cancelled` in
+   under 3 s. `http-complete`, for an Anthropic and an Ollama backend
+   (the two response parsers), must return a failed response whose
+   `:anomaly` is that `:timeout`, with `:reason :cancelled`.
 2. The llm component's tests, unchanged.
-3. A source mutant: `http-post-request` dereffing the response directly,
-   as before. The new test must fail.
+3. Source mutants: `http-post-request` dereffing the response directly,
+   as before; `transport-error` re-wrapping the cancellation as
+   `:unavailable`, as before. The new tests must fail.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 5. The project test requires only llm src namespaces, so CI's project
@@ -102,6 +126,12 @@ Results: the llm component's 34 test namespaces and the new project
 test, 364 tests and 2151 assertions, with 0 failures and 0 errors. The
 new test takes 514 ms. The source mutant fails it with 5 failed
 assertions. The other tests over 100 ms are on main and unchanged.
+
+After the review fixes: `http-backend-cancel-integration-test` and
+`http-providers-test` ran 38 tests and 219 assertions, with 0 failures
+and 0 errors. The re-wrapping mutant failed 4 assertions, the
+`:anomaly` checks for both backends. The two project tests take 257 ms
+and 519 ms. The other llm namespaces were not rerun; CI runs them.
 
 ## Deployment Plan
 
