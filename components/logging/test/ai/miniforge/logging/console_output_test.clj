@@ -31,9 +31,9 @@
   ;; millisecond; the margin is for a loaded host.
   5000)
 
-(deftest ^{:stratum 0} a-bound-log-line-goes-to-stderr-test
+(deftest ^{:stratum 0} test-a-bound-log-line-goes-to-stderr
   (doseq [output [:edn :human]]
-    (testing (str output " output on a thread that binds *out*")
+    (testing (str "given " output " output on a thread that binds *out* → the line on stderr, none on stdout")
       (let [err (java.io.StringWriter.)
             out (with-out-str
                   (binding [*err* err]
@@ -69,9 +69,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-raw-thread-s-log-line-goes-to-stderr-test
+(deftest ^{:stratum 2} test-a-raw-thread-s-log-line-goes-to-stderr
   (doseq [output [:edn :human]]
-    (testing (str output " output from a raw Thread with no *out* binding")
+    (testing (str "given " output " output from a raw Thread with no *out* binding → the line on stderr, none on stdout")
       (let [{:keys [out err finished?]} (raw-thread-output output)]
         (is finished? "the thread logged and ended within thread-join-timeout-ms")
         (is (str/includes? err "raw-thread") "the line is on stderr")

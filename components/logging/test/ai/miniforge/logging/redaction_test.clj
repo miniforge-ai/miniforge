@@ -100,14 +100,14 @@
         (is (str/includes? text (redaction/marker)))
         (is (str/includes? text ":github-token"))))))
 
-(deftest ^{:stratum 2} console-writes-no-secret-test
-  (testing "the default EDN output prints no token"
+(deftest ^{:stratum 2} test-the-console-writes-no-secret
+  (testing "given the default EDN output → no token printed, the marker in its place"
     (let [text (err-str
                 #(log/info (log/create-logger {:output :edn}) :release :release/pushed
                            (select-keys fixture [:message :data])))]
       (is (= [] (leaked text)))
       (is (str/includes? text (redaction/marker)))))
-  (testing "the stdout sink prints no token"
+  (testing "given the stdout sink → no token printed, the marker in its place"
     (let [text (with-out-str
                  (log/info (log/create-logger {:sinks [(sinks/stdout-sink)]})
                            :release :release/pushed

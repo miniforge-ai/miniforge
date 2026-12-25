@@ -31,7 +31,7 @@ document and nothing else. That was found by reading the code, not by seeing a b
    (`create-sinks-from-config`), and a caller that picks it asks for stdout. The event-stream component's own
    console `stdout-sink` is unchanged for the same reason.
 3. `redaction_test.clj`: the two tests that read the default EDN output now read `*err*`, through `err-str`, and
-   `stdout-writes-no-secret-test` is renamed `console-writes-no-secret-test`. Its `stdout-sink` case still reads
+   `stdout-writes-no-secret-test` is renamed `test-the-console-writes-no-secret`. Its `stdout-sink` case still reads
    stdout.
 
 ## Testing Plan
