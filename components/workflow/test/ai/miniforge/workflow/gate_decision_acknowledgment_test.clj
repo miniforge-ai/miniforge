@@ -9,7 +9,8 @@
             [ai.miniforge.workflow.execution-transition :as transition]
             [ai.miniforge.workflow.gate-decision-test-support :as support]
             [ai.miniforge.workflow.phase-event-test-support :as journal]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.util.concurrent CountDownLatch)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,18 +51,20 @@
   [[result _calls]]
   (-> result :execution/errors last :anomaly :anomaly/data))
 
-(defn- ^{:stratum 0} sleep-on-decision!
+(defn- ^{:stratum 0} await-on-decision!
   "A subscriber that makes an interruptible blocking call on the gate
-   decision. On an interrupted thread the call throws and clears the flag."
+   decision: it awaits a latch that is already open. The call returns at
+   once, unless the thread is interrupted; then it throws and clears the
+   flag."
   [event]
   (when (= :gate/decision (:event/type event))
-    (Thread/sleep 1)))
+    (.await (CountDownLatch. 0))))
 
-(defn- ^{:stratum 0} interrupt-then-step
-  "Interrupt the thread, then run the gated step on `stream`."
-  [stream]
+(defn- ^{:stratum 0} interrupt-then
+  "Interrupt the thread, then run `step!`."
+  [step!]
   (.interrupt (Thread/currentThread))
-  (support/execute (support/interceptor [:review-approved]) (support/context stream) false))
+  (step!))
 
 (defn- ^{:stratum 0} other-envelope [_stream event]
   (assoc event :envelope/id (random-uuid)))
@@ -107,7 +110,8 @@
     (is (= 0 (:event/sequence-number decision)))))
 
 (defn- ^{:stratum 1} verify-pending-interrupt-refuses [stream _options]
-  (let [[step-result interrupted?] (step-and-flag (partial interrupt-then-step stream))]
+  (let [step! (partial gated-step [:review-approved] (support/context stream))
+        [step-result interrupted?] (step-and-flag (partial interrupt-then step!))]
     (is interrupted?)
     (is (empty? (support/decisions stream)) "nothing reaches the journal")
     (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
@@ -153,7 +157,7 @@
 
 (deftest ^{:stratum 1} interrupt-cleared-by-a-subscriber-still-refuses
   (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-on-decision!)]})
-        _ (events/subscribe! stream :sleeper sleep-on-decision!)
+        _ (events/subscribe! stream :awaiter await-on-decision!)
         [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
     (is interrupted?)
     (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
@@ -193,7 +197,8 @@
 
 (deftest ^{:stratum 1} pending-interrupt-refuses-before-publication
   (let [stream (support/legacy-stream)
-        [step-result interrupted?] (step-and-flag (partial interrupt-then-step stream))]
+        step! (partial gated-step [:review-approved] (support/context stream))
+        [step-result interrupted?] (step-and-flag (partial interrupt-then step!))]
     (is interrupted?)
     (is (empty? (support/decisions stream)) "the decision is not published")
     (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
