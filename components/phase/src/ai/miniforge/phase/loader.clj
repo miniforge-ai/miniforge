@@ -15,22 +15,20 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.loader
   "Generic resource-driven loader for phase implementation namespaces."
   (:require
    [clojure.edn :as edn]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Configuration
 
-(def ^:dynamic phase-loader-config-resource
+(def ^{:stratum 0} ^:dynamic phase-loader-config-resource
   "Classpath resource path for phase implementation namespace declarations."
   "config/phase/namespaces.edn")
 
-(defonce loaded-phase-namespaces (atom nil))
+(defonce ^{:stratum 0} loaded-phase-namespaces (atom nil))
 
-(defn- normalize-phase-namespace
+(defn- ^{:stratum 0} normalize-phase-namespace
   "Normalize configured phase namespace entries to symbols."
   [entry]
   (cond
@@ -38,17 +36,17 @@
     (string? entry) (symbol entry)
     :else nil))
 
-(defn- read-phase-loader-config
+(defn- ^{:stratum 0} read-phase-loader-config
   "Read a single phase loader config resource."
   [resource]
   (let [config (-> resource slurp edn/read-string)]
     (get config :phase/namespaces [])))
 
 ;------------------------------------------------------------------------------ Layer 1
-;; Discovery
 
-(defn load-phase-loader-configs
-  "Load phase loader namespace declarations from all matching classpath resources."
+(defn ^{:stratum 1} configured-phase-namespaces
+  "Phase implementation namespaces declared by all matching classpath
+   resources, each once."
   []
   (->> (enumeration-seq (.getResources (clojure.lang.RT/baseLoader)
                                        phase-loader-config-resource))
@@ -58,42 +56,35 @@
        distinct
        vec))
 
-(defn configured-phase-namespaces
-  "Return the currently configured phase implementation namespaces."
-  []
-  (load-phase-loader-configs))
-
-;------------------------------------------------------------------------------ Layer 2
-;; Loading
-
-(defn load-phase-implementations!
-  "Require all configured phase implementation namespaces.
-
-   This is an intentional runtime loader boundary: phase implementations are
-   selected by classpath EDN resources so products can compose different phase
-   sets without hard-coding every implementation namespace here."
-  []
-  (let [phase-namespaces (configured-phase-namespaces)]
-    (doseq [phase-ns phase-namespaces]
-      (require phase-ns))
-    (reset! loaded-phase-namespaces phase-namespaces)
-    phase-namespaces))
-
-(defn ensure-phase-implementations-loaded!
-  "Load configured phase implementation namespaces once per process."
-  []
-  (or @loaded-phase-namespaces
-      (load-phase-implementations!)))
-
-(defn reset-loader!
+(defn ^{:stratum 1} reset-loader!
   "Reset loader state for tests."
   []
   (reset! loaded-phase-namespaces nil))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} ensure-phase-implementations-loaded!
+  "Require all configured phase implementation namespaces, once per process.
+
+   This is an intentional runtime loader boundary: phase implementations are
+   selected by classpath EDN resources so products can compose different phase
+   sets without hard-coding every implementation namespace here.
+
+   The first caller loads and any other waits for it. A plan file's tasks
+   start in parallel with nothing loaded yet, and on the JVM two threads
+   requiring the same namespace at once see it half loaded."
+  []
+  (or @loaded-phase-namespaces
+      (locking loaded-phase-namespaces
+        (or @loaded-phase-namespaces
+            (let [phase-namespaces (configured-phase-namespaces)]
+              (doseq [phase-ns phase-namespaces]
+                (require phase-ns))
+              (reset! loaded-phase-namespaces phase-namespaces))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (configured-phase-namespaces)
-  (load-phase-implementations!)
   (ensure-phase-implementations-loaded!)
   (reset-loader!)
   :leave-this-here)

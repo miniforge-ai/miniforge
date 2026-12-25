@@ -31,39 +31,17 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
+   [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
+   [ai.miniforge.pr-lifecycle.schema :as pr-schema]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Schemas + watermark persistence
-(def ^{:stratum 0} WatermarkEntry
-  [:map
-   [:last-seen-at :string]
-   [:advanced-at :string]])
-
-(def ^{:stratum 0} PrInfo
-  [:map
-   [:pr/number int?]
-   [:pr/url :string]
-   [:pr/title :string]
-   [:pr/branch :string]
-   [:pr/sha :string]
-   [:pr/updated-at :string]])
-
-(def ^{:stratum 0} PrComment
-  [:map
-   [:comment/id int?]
-   [:comment/body {:optional true} [:maybe :string]]
-   [:comment/author {:optional true} [:maybe :string]]
-   [:comment/author-association {:optional true} [:maybe :string]]
-   [:comment/created-at :string]
-   [:comment/type keyword?]
-   [:comment/path {:optional true} [:maybe :string]]
-   [:comment/line {:optional true} [:maybe int?]]])
-
+;; Watermark persistence
 (defn- ^{:stratum 0} validate!
   [result-schema value]
   (schema/validate result-schema value))
@@ -71,22 +49,9 @@
 (def ^{:stratum 0} ^:private watermarks-file-name
   "watermarks.edn")
 
-;; JSON field lists for gh CLI queries — named constants (rule 007) so the shared
-;; structured string does not drift between poll-open-prs and poll-prs.
-(def ^{:stratum 0} ^:private pr-common-json-fields
-  "JSON fields shared by pr-list and pr-view queries: PR identity + head ref."
+(def ^{:stratum 0} ^:private pr-json-fields
+  "The fields `normalize-pr` reads, as gh's --json option takes them."
   "number,url,title,headRefName,headRefOid,updatedAt")
-
-(def ^{:stratum 0} ^:private pr-view-json-fields
-  "JSON fields for `gh pr view` — same as pr-common-json-fields plus state for open filtering."
-  "number,url,title,headRefName,headRefOid,updatedAt,state")
-
-(def ^{:stratum 0} ^:private pr-list-page-limit
-  "Maximum open PRs to fetch per `gh pr list` call, passed as the --limit argument.
-   50 covers the expected concurrency of open bot-authored PRs (miniforge typically
-   has fewer than 10 open at once) while staying well within gh's default page
-   size of 100 and avoiding pagination overhead."
-  "50")
 
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
@@ -152,33 +117,26 @@
          (sort-by :comment/created-at)
          vec)))
 
-(defn- ^{:stratum 0} parse-pr-view-json
-  "Parse a single `gh pr view` JSON string into a DAG result.
+;; Comment fetching
+(defn ^{:stratum 0} fetch-pr-comments
+  "Read PR `pr-number`'s inline and conversation comments, as an ok result
+   of {:comments [...]}, through `pr-reviews/fetch-comments`: every page of
+   both lists, or an error result. A partial read is never ok, so callers
+   cannot take a failed read for a PR with no new comments.
 
-   Returns dag/ok with the parsed PR map, or dag/err on parse failure.
-   Isolated from the poll-prs loop so the loop's recur stays outside any
-   try — Clojure does not allow recur across try."
-  [raw]
-  (try
-    (dag/ok {:pr (json/parse-string raw true)})
-    (catch Exception e
-      (dag/err :json-parse-error (.getMessage e)))))
+   Each comment: {:comment/id int :comment/body string :comment/author string
+                  :comment/author-association string :comment/created-at string
+                  :comment/type keyword :comment/path string :comment/line int}"
+  [worktree-path pr-number]
+  (pr-reviews/fetch-comments worktree-path pr-number))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} PrWatermarks
-  "PR number → watermark; also what a repo's watermarks.edn holds."
-  [:map-of int? WatermarkEntry])
-
-(def ^{:stratum 1} Watermarks
-  "The watermarks of one repository, with the slug they are saved under."
-  [:map [:repo-slug [:maybe :string]] [:prs [:map-of int? WatermarkEntry]]])
 
 ;; PR listing
 (defn- ^{:stratum 1} normalize-pr
   [pr]
   (validate!
-   PrInfo
+   pr-schema/PrInfo
    {:pr/number (:number pr)
     :pr/url (:url pr)
     :pr/title (:title pr)
@@ -209,28 +167,6 @@
       (let [slug (str/trim (:output (:data result) ""))]
         (when (seq slug) slug)))))
 
-;; Comment fetching
-(defn- ^{:stratum 1} normalize-comment
-  [comment comment-type]
-  (validate!
-   PrComment
-   (cond-> {:comment/id (:id comment)
-            :comment/body (:body comment)
-            :comment/author (get-in comment [:user :login])
-            ;; OWNER / MEMBER / COLLABORATOR / CONTRIBUTOR / NONE ... —
-            ;; the classifier's trust gate reads it.
-            :comment/author-association (:author_association comment)
-            :comment/created-at (:created_at comment)
-            :comment/type comment-type}
-     (:path comment)
-     (assoc :comment/path (:path comment))
-
-     (:original_line comment)
-     (assoc :comment/line (:original_line comment))
-
-     (:line comment)
-     (assoc :comment/line (:line comment)))))
-
 ;; Comment posting
 (defn ^{:stratum 1} post-comment
   "Post an issue comment on a PR.
@@ -251,9 +187,7 @@
                :pr-number pr-number})
       result)))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} load-watermarks
+(defn ^{:stratum 1} load-watermarks
   "The watermarks saved for repo `repo-slug` (owner/name), as {:repo-slug s
    :prs {pr-number {:last-seen-at string :advanced-at string}}}. An anomaly
    when the slug is not owner/name or the file does not hold a watermark
@@ -264,10 +198,10 @@
     (cond
       (nil? loaded)                       (empty-watermarks repo-slug)
       (anomaly/anomaly? loaded)           loaded
-      (schema/valid? PrWatermarks loaded) (assoc (empty-watermarks repo-slug) :prs loaded)
+      (schema/valid? pr-schema/PrWatermarks loaded) (assoc (empty-watermarks repo-slug) :prs loaded)
       :else                               (invalid-watermarks file))))
 
-(defn ^{:stratum 2} save-watermarks!
+(defn ^{:stratum 1} save-watermarks!
   "Merge `watermarks` into those saved for their repo (see
    `merge-watermarks`) under the file lock, and write them atomically.
    Returns the merged watermarks, which include PRs other monitors saved, or
@@ -276,25 +210,27 @@
   [{:keys [repo-slug prs]}]
   (let [file  (store/repo-file repo-slug watermarks-file-name)
         saved (if file
-                (store/update-file! file #(if (or (nil? %) (schema/valid? PrWatermarks %))
+                (store/update-file! file #(if (or (nil? %) (schema/valid? pr-schema/PrWatermarks %))
                                             (merge-watermarks % prs)
                                             %))
                 (store/no-repo repo-slug))]
     (cond
       (anomaly/anomaly? saved)           saved
-      (schema/valid? PrWatermarks saved) (assoc (empty-watermarks repo-slug) :prs saved)
+      (schema/valid? pr-schema/PrWatermarks saved) (assoc (empty-watermarks repo-slug) :prs saved)
       :else                              (invalid-watermarks file))))
 
-(defn ^{:stratum 2} advance-watermark
+(defn ^{:stratum 1} advance-watermark
   "Advance the watermark for a PR to the given timestamp.
 
    Returns updated watermarks map (pure — call save-watermarks! to persist)."
   [watermarks pr-number timestamp]
   (validate!
-   Watermarks
+   pr-schema/Watermarks
    (assoc-in watermarks [:prs pr-number]
              {:last-seen-at timestamp
               :advanced-at (str (java.util.Date.))})))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} poll-open-prs
   "Poll GitHub for open PRs authored by a given login.
@@ -311,8 +247,8 @@
                 ["gh" "pr" "list"
                  "--author" author
                  "--state" "open"
-                 "--json" pr-common-json-fields
-                 "--limit" pr-list-page-limit]
+                 "--json" pr-json-fields
+                 "--limit" "50"]
                 worktree-path)]
     (if (dag/ok? result)
       (try
@@ -326,105 +262,35 @@
       result)))
 
 (defn ^{:stratum 2} poll-prs
-  "Poll GitHub for a specific set of PRs by number.
+  "Poll GitHub for the PRs numbered `pr-numbers`, one lookup each, so a PR
+   is found however many others are open.
 
-   Each PR is fetched individually via `gh pr view`. Open PRs are returned
-   normalized; closed/merged PRs are dropped. A single gh failure short-
-   circuits the whole poll — the caller receives that error unchanged.
-
-   Arguments:
-   - worktree-path: Path to git repo (provides gh auth context)
-   - pr-numbers:    Set of int PR numbers to fetch
-
-   Returns DAG result with :prs vector of open PRs:
-   [{:pr/number int :pr/url string :pr/title string
-     :pr/branch string :pr/sha string :pr/updated-at string}]"
+   Returns DAG result with :prs, the ones still open, in the shape
+   `poll-open-prs` returns. The first lookup that fails, or whose reply
+   cannot be read, is the result of the whole poll: a PR nobody could look
+   up is not a closed one."
   [worktree-path pr-numbers]
-  (if (empty? pr-numbers)
-    (dag/ok {:prs []})
-    (loop [remaining (seq pr-numbers)
-           open-prs  []]
-      (if-not remaining
-        (dag/ok {:prs open-prs})
-        (let [pr-number    (first remaining)
-              result       (run-gh ["gh" "pr" "view" (str pr-number)
-                                    "--json" pr-view-json-fields]
-                                   worktree-path)]
-          (if-not (dag/ok? result)
-            result
-            ;; parse-pr-view-json isolates the try so recur stays outside it —
-            ;; Clojure disallows recur across try.
-            (let [parse-result (parse-pr-view-json (:output (:data result)))]
-              (if-not (dag/ok? parse-result)
-                parse-result
-                (recur (next remaining)
-                       (let [pr (:pr (:data parse-result))]
-                         (if (= "OPEN" (:state pr))
-                           (conj open-prs (normalize-pr pr))
-                           open-prs)))))))))))
-
-(defn- ^{:stratum 2} parse-gh-comments
-  "Parse JSON output from gh api into normalized comment maps."
-  [raw comment-type]
-  (when-not (str/blank? raw)
-    (try
-      (let [parsed (json/parse-string raw true)]
-        (into [] (map #(normalize-comment % comment-type)) parsed))
-      (catch Exception _e []))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} fetch-pr-comments
-  "Fetch all comments for a PR via GitHub REST API.
-
-   Fetches both review comments (inline code comments) and issue comments
-   (general PR conversation comments).
-
-   Arguments:
-   - worktree-path: Path to git repo
-   - pr-number: PR number
-
-   Returns DAG result with :comments vector of normalized comment maps:
-   [{:comment/id int :comment/body string :comment/author string
-     :comment/author-association string
-     :comment/created-at string :comment/type keyword
-     :comment/path string :comment/line int}]"
-  [worktree-path pr-number]
-  (let [;; Fetch inline review comments
-        review-result (run-gh
-                       ["gh" "api"
-                        (str "repos/{owner}/{repo}/pulls/" pr-number "/comments?per_page=100")]
-                       worktree-path)
-        ;; Fetch general issue/conversation comments
-        issue-result (run-gh
-                      ["gh" "api"
-                       (str "repos/{owner}/{repo}/issues/" pr-number "/comments?per_page=100")]
-                      worktree-path)]
-
-    (cond
-      ;; Both failed
-      (and (dag/err? review-result) (dag/err? issue-result))
-      (dag/err :fetch-comments-failed
-               "Failed to fetch both review and issue comments"
-               {:review-error (:error review-result)
-                :issue-error (:error issue-result)})
-
-      ;; At least one succeeded — merge what we have
-      :else
-      (let [review-comments (when (dag/ok? review-result)
-                              (parse-gh-comments (:output (:data review-result))
-                                                 :review-comment))
-            issue-comments (when (dag/ok? issue-result)
-                             (parse-gh-comments (:output (:data issue-result))
-                                                :issue-comment))
-            all-comments (into (vec (or review-comments []))
-                               (or issue-comments []))]
-        (dag/ok {:comments all-comments})))))
-
-;------------------------------------------------------------------------------ Layer 4
+  (reduce
+   (fn [polled pr-number]
+     (let [result (run-gh ["gh" "pr" "view" (str pr-number)
+                           "--json" (str pr-json-fields ",state")]
+                          worktree-path)]
+       (if (dag/err? result)
+         (reduced result)
+         (try+
+           (let [reply (json/parse-string (:output (:data result)) true)
+                 pr    (normalize-pr reply)]
+             (cond-> polled
+               (= "OPEN" (:state reply)) (update-in [:data :prs] conj pr)))
+           (catch Object _
+             (reduced (dag/err :gh-output-unparseable
+                               (ex-message (:throwable &throw-context))
+                               {:pr-number pr-number})))))))
+   (dag/ok {:prs []})
+   pr-numbers))
 
 ;; Orchestrated polling
-(defn ^{:stratum 4} poll-pr-for-new-comments
+(defn ^{:stratum 2} poll-pr-for-new-comments
   "Poll a single PR for new comments since its watermark.
 
    Fetches comments, filters by watermark, advances watermark.
@@ -478,9 +344,8 @@
   (poll-open-prs "/path/to/repo" "miniforge[bot]")
   ;; => {:success true :data {:prs [{:pr/number 123 ...}]}}
 
-  ;; Poll a known set of PR numbers (e.g. from a DAG plan)
-  (poll-prs "/path/to/repo" #{101 102 103})
-  ;; => {:success true :data {:prs [{:pr/number 101 ...}]}}   ; only open ones
+  ;; Poll the PRs with these numbers that are still open
+  (poll-prs "/path/to/repo" #{101 102})
 
   ;; Fetch comments for a PR
   (fetch-pr-comments "/path/to/repo" 123)
