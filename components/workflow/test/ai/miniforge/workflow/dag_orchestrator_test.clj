@@ -75,6 +75,9 @@
 (defn- ^{:stratum 0} spec-run-context [intent]
   {:execution/input {:intent intent}})
 
+(defn- ^{:stratum 0} task-create-pr [run-opts task-def]
+  (:create-pr? (dag-orch/task-sub-opts {:execution/opts run-opts} task-def)))
+
 (defn- ^{:stratum 0} make-plan-task
   "Build a plan-task map for `execute-plan-as-dag` tests.
    `:task/type` is always `:implement`; `:task/dependencies` defaults to []."
@@ -345,6 +348,17 @@
           opts (dag-orch/task-sub-opts ctx task-def)]
       (is (= "feat/spec" (:branch opts))
           "zero-dep tasks fork from the spec branch resolved off context"))))
+
+(deftest ^{:stratum 1} task-sub-opts-follows-the-run-create-pr-test
+  (let [task-def (make-task-def id-a "A")]
+    (testing "a run started without PRs opens none for its tasks"
+      (is (false? (task-create-pr {:create-pr? false} task-def))))
+    (testing "a run that asks for PRs, or says nothing, opens one per task"
+      (is (true? (task-create-pr {:create-pr? true} task-def)))
+      (is (true? (task-create-pr {} task-def)))
+      (is (true? (:create-pr? (dag-orch/task-sub-opts {} task-def)))))
+    (testing "the single arity takes it from the run as well"
+      (is (false? (:create-pr? (dag-orch/task-sub-opts {:execution/opts {:create-pr? false}})))))))
 
 (deftest ^{:stratum 1} task-sub-input-threads-pr-provenance-test
   (testing "2-arity threads the parent run id + spec path into the sub-input
