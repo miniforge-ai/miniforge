@@ -60,8 +60,9 @@ schema, so `pr-poller` could not require `pr-reviews`.
 4. The error result changes. Before, `:fetch-comments-failed`, only when
    both reads failed. Now, the first failed list's error:
    `:gh-command-failed`, `:gh-exception` or `:gh-output-unparseable`. No
-   caller reads the code. `responder-comments` reads the message, the
-   monitor loop passes the error on, and `pr-policy-respond` reads neither.
+   caller reads the code. `responder-comments` reads the message,
+   `monitor-loop/run-cycle` puts the error in the cycle result, and
+   `pr-policy-respond` reads neither.
 5. `pr-poller` goes from five layers to three, which clears its stratum-lint
    SL003 finding: the schemas left, and the fetch is one call.
 6. `pr-reviews` docstrings that described the old reader are updated.
@@ -78,8 +79,9 @@ New and changed tests. Each test that runs `gh` replaces
    function is removed.
 2. `monitor_state_persistence_test/unread-comment-list-is-an-error-not-a-quiet-cycle-test`
    runs a monitor cycle with the conversation comments unreadable. The cycle
-   reports `:gh-command-failed` and 0 new comments, and the inline comment is
-   new on the next cycle that reads both lists.
+   reports `:gh-command-failed` and 0 new comments, and routes nothing. On
+   the next cycle that reads both lists, the inline comment is new and
+   routed.
 3. `fetch_actionable_comments_result_test/fetch-result-returns-anomaly-when-one-list-is-unread`:
    `mf pr respond`'s fetch returns its `:fault` anomaly, with gh's message.
 4. New `pr_policy_respond_test/fetch-step-test`: with both lists read, the
@@ -133,7 +135,7 @@ relies on.
 
 1. #3322 made `pr-reviews/fetch-comments` read every page of both lists or
    return an error. This PR sends `pr-poller/fetch-pr-comments` through it.
-   Its review found that the poller was still lenient.
+   The poller's partial reads were found during the work on #3321 to #3323.
 2. #2750: the PR monitor feature set. This PR does not change the
    controller items there.
 
