@@ -18,6 +18,7 @@
   :release-notes/unknown "unknown"
   :release-notes/none "none"
   :release-notes/not-looked-up "not looked up"
+  :dogfood/check-heading "🔍 Checking dogfooding prerequisites..."
   :dogfood/no-cli-needed "no CLI needed"
   :dogfood/unknown-backend "not a backend miniforge run accepts"
   :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"}}

@@ -59,7 +59,7 @@
    A `--backend` run flag is the backend the check checks, as it is the
    one the run would use."
   [& args]
-  (println "🔍 Checking dogfooding prerequisites...")
+  (println (msg/t :dogfood/check-heading))
   (let [{:keys [spec-path github-auth checks kanban-moves backend backend-known? backend-command backend-ok?]}
         (prerequisite-status args)
         label (dogfood-env/backend-label backend)]
