@@ -33,6 +33,7 @@
    "ai/miniforge/model_gateway/request.clj"
    "ai/miniforge/model_gateway/response.clj"
    "ai/miniforge/model_gateway/http/relay.clj"
+   "ai/miniforge/model_gateway/http/server.clj"
    "ai/miniforge/messages/interface.clj"
    "ai/miniforge/messages/core.clj"
    "config/model-gateway/messages/en-US.edn"])
