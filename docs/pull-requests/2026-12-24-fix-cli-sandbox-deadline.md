@@ -12,7 +12,7 @@ PR #3328 gives a governed run a deadline (N11 §2.2), and the capsule
 that `run-pipeline` acquires stops itself by it (#3332). `mf run --sandbox`
 acquires its capsule earlier, in the CLI, before `run-pipeline` computes
 the run's limit, so that capsule still ran `sleep infinity`. This PR,
-stacked on PR_THREE, closes that gap:
+stacked on #3338, closes that gap:
 
 1. `workflow-runner` `base-context` now computes the run's limit first,
    with the new `workflow/with-run-time-limit`.
@@ -64,7 +64,7 @@ Run with a temporary `MINIFORGE_HOME`:
    reaches the capsule's env-config through `setup-sandbox-context`.
 2. The CLI run tests (`run-test`, `run-exit-code-test`,
    `workflow-runner.execution-test`, `execution-mode-test`,
-   `governed-client-test` and others) and the tests #3328 and PR_THREE
+   `governed-client-test` and others) and the tests #3328 and #3338
    list still pass.
 3. Mutant: `workflow/capsule-deadline-ms` replaced by one that returns
    nil. It must be caught.
@@ -72,18 +72,18 @@ Run with a temporary `MINIFORGE_HOME`:
    `bb lint:stratum-files` passes on them.
 
 Result on this branch, the whole chain: 49 namespaces, the ones #3328
-and PR_THREE list, ran 470 tests and 1554 assertions, with 0 failures
+and #3338 list, ran 470 tests and 1554 assertions, with 0 failures
 and 0 errors. All 9 mutants of the chain were caught, this one
 included. The sandbox test case takes under 10 ms.
 
 ## Deployment Plan
 
-None. Merge in order, back to back: #3332, #3328, PR_THREE, then this
+None. Merge in order, back to back: #3332, #3328, #3338, then this
 PR.
 
 ## Related Issues/PRs
 
-1. PR_THREE, this PR's base: a nested run keeps its parent's deadline.
+1. #3338, this PR's base: a nested run keeps its parent's deadline.
 2. #3328: a governed run's deadline.
 3. #3332: the OCI capsule stops itself by its deadline.
 4. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
