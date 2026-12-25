@@ -31,7 +31,7 @@ bb dogfood work/worktree-persistence-scratch-branch.spec.edn
 ```
 
 If no spec path is provided, `bb dogfood` uses the current default in
-`tasks/dogfood.clj`.
+`tasks/dogfood_command.clj`.
 
 ## Prerequisites
 

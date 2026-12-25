@@ -30,7 +30,10 @@
 (defn ^{:stratum 0} command-available? [cmd]
   (zero? (:exit (p/sh {:continue true :out :discard :err :discard} "which" cmd))))
 
-(defn ^{:stratum 0} git-clean? []
+(defn ^{:stratum 0} git-clean?
+  "True when the working tree and the index both match HEAD. Untracked
+   files do not count."
+  []
   (and (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
                            "git" "diff" "--quiet")))
        (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
@@ -50,7 +53,10 @@
   (or (System/getenv "MINIFORGE_HOME")
       (str (fs/home) "/.miniforge")))
 
-(defn ^{:stratum 0} read-edn-file [path]
+(defn ^{:stratum 0} read-edn-file
+  "The EDN value in the file at `path`, or nil when the file is missing
+   or cannot be read as EDN."
+  [path]
   (when (fs/exists? path)
     (try
       (edn/read-string (slurp (str path)))
@@ -101,7 +107,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} resolve-github-auth []
+(defn ^{:stratum 2} resolve-github-auth
+  "The GitHub token a run would use and where it came from:
+   `{:source :env :token ...}` when `GITHUB_TOKEN` is set, else
+   `{:source :gh-auth :token ...}` when gh is logged in and
+   `gh auth token` prints a token, else nil."
+  []
   (let [env-token (System/getenv "GITHUB_TOKEN")]
     (cond
       (some? env-token)

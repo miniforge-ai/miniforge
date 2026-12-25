@@ -42,5 +42,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} resolve-spec-path [args]
+(defn ^{:stratum 1} resolve-spec-path
+  "The spec path the task arguments name: the first argument, or
+   `default-spec-path` when there is none."
+  [args]
   (or (first args) default-spec-path))
