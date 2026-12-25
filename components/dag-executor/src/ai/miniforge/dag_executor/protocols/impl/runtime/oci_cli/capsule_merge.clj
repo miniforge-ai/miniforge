@@ -48,16 +48,26 @@
    git's ref-name rules accept with no revision syntax (`~`, `^`, `@{`,
    `:`), so `parent-ref` names a ref; and s is a full commit id. No
    component starts with `.` or ends in `.lock`, and b is not `HEAD` or
-   `@`, which name the remote's default branch, not a branch of that name."
-  [{:keys [branch commit-sha] :as parent}]
+   `@`, which name the remote's default branch, not a branch of that name.
+   A map is checked before it is destructured: destructuring reads a seq of
+   keys and values as a map, so `(:branch \"b\" ...)` would pass."
+  [parent]
   (and (map? parent)
-       (string? branch)
-       (not (str/blank? branch))
-       (not (str/starts-with? branch "-"))
-       (not (#{"HEAD" "@"} branch))
-       (not (re-find #"\.\.|@\{|//|^/|/$|\.$|(^|/)\.|\.lock(/|$)|[\x00-\x20\x7f~^:?*\[\\]" branch))
-       (string? commit-sha)
-       (some? (re-matches #"[0-9a-f]{40}|[0-9a-f]{64}" commit-sha))))
+       (let [{:keys [branch commit-sha]} parent]
+         (and (string? branch)
+              (not (str/blank? branch))
+              (not (str/starts-with? branch "-"))
+              (not (#{"HEAD" "@"} branch))
+              (not (re-find #"\.\.|@\{|//|^/|/$|\.$|(^|/)\.|\.lock(/|$)|[\x00-\x20\x7f~^:?*\[\\]" branch))
+              (string? commit-sha)
+              (some? (re-matches #"[0-9a-f]{40}|[0-9a-f]{64}" commit-sha))))))
+
+(defn ^{:stratum 0} parents-given?
+  "True when env-config lists merge parents: any value but nil or an empty
+   list. A value that is not a list counts, so it is refused, not skipped."
+  [env-config]
+  (let [parents (:workspace/merge-parents env-config)]
+    (not (or (nil? parents) (and (sequential? parents) (empty? parents))))))
 
 (defn ^{:stratum 0} merge-strategy
   "git's strategy for merging `others` into the checked-out branch: ort
@@ -163,12 +173,16 @@
         (map :commit-sha others)))
 
 (defn ^{:stratum 1} parents-refusal
-  "The error for a parent list `merge-parents!` cannot use, or nil: fewer
-   than two parents, one that is not `valid-parent?`, or a first parent
-   other than the checked-out `branch`."
+  "The error for a parent list `merge-parents!` cannot use, or nil: a
+   value that is not a list (a set or a map has no order), fewer than two
+   parents, one that is not `valid-parent?`, or a first parent other than
+   the checked-out `branch`."
   [branch parents]
   (let [data {:merge/parents parents}]
     (cond
+      (not (sequential? parents))
+      (result/err :merge-parent-invalid (messages/t :oci/merge-parents-not-a-list {:parents (pr-str parents)}) data)
+
       (< (count parents) 2)
       (result/err :merge-parent-invalid (messages/t :oci/merge-parents-too-few {:count (count parents)}) data)
 
@@ -250,10 +264,10 @@
    the remote), :merge-parent-stale (at another commit), :merge-conflict
    (with :merge/conflicts), :merge-unrelated-histories or :merge-failed.
    The caller removes the container on any error."
-  [descriptor container-name workdir {:keys [branch] :workspace/keys [merge-parents merge-message]}]
-  (let [parents (vec merge-parents)
+  [descriptor container-name workdir {:keys [branch] :workspace/keys [merge-parents merge-message] :as env-config}]
+  (let [parents (cond-> merge-parents (sequential? merge-parents) vec)
         exec!   (container-exec-fn descriptor container-name workdir)]
-    (if (empty? parents)
+    (if-not (parents-given? env-config)
       (result/ok nil)
       (or (parents-refusal branch parents)
           (git-version-refusal parents (exec! version-cmd merge-env))

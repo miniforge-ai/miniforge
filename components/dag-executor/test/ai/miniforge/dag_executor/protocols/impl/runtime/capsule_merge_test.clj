@@ -143,11 +143,14 @@
         (is (empty? calls))))))
 
 (deftest ^{:stratum 2} test-a-parent-list-it-cannot-use-is-refused
-  (testing "given one parent, a branch with revision syntax, an option or a
-            path trick, a commit that is not a full id, a parent that is not
-            a map, or a first parent that is not the checked-out branch →
-            each is refused before any command runs"
-    (doseq [parents (concat [[p1] [p2 p1] [p1 "task/p2"]]
+  (testing "given parents that are not a list, one parent, a branch with
+            revision syntax, an option or a path trick, a commit that is not a
+            full id, a parent that is not a map (a seq of keys and values
+            included), or a first parent that is not the checked-out branch →
+            each is refused before any command runs, and none throws"
+    (doseq [parents (concat [:task 5 "task/p2" p2 #{p1 p2} [p1] [p2 p1] [p1 "task/p2"]
+                             [p1 (list :branch "task/p2" :commit-sha (sha "b"))]
+                             [p1 (list :branch "task/p2" :commit-sha)] [p1 (list p2)]]
                             (for [bad ["main~1" "task/p2^" "a:b" "-x" "a..b" "@{-1}" "a b" "/a" "a/" "a.lock" "" nil :task
                                        "HEAD" "@" ".hidden" "task/.hidden" "task.lock/child"]]
                               [p1 (assoc p2 :branch bad)])
@@ -300,12 +303,15 @@
         (is (= ["f"] (get-in r [:error :data :merge/conflicts])))))))
 
 (deftest ^{:stratum 2} test-parents-to-merge-with-no-repository-are-an-error
-  (testing "given parents and no repo-url → an error, not the no-op a
-            workspace with nothing to clone gets, since there is no clone
-            to merge into"
+  (testing "given parents, or a value that is not a list of them, and no
+            repo-url → an error with the value as given, not the no-op a
+            workspace with nothing to clone gets, since there is no clone to
+            merge into"
     (let [calls (atom [])]
       (with-redefs [oci-ctr/exec-in-container (fn [_d _c cmd _opts _started] (swap! calls conj cmd) (ok 0 ""))]
-        (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                                 {:workspace/merge-parents [p1 p2]})]
-          (is (= :merge-parents-without-repo (get-in r [:error :code])))
-          (is (empty? @calls)))))))
+        (doseq [parents [[p1 p2] :task]]
+          (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                                   {:workspace/merge-parents parents})]
+            (is (= :merge-parents-without-repo (get-in r [:error :code])) (pr-str parents))
+            (is (= parents (get-in r [:error :data :merge/parents])))))
+        (is (empty? @calls))))))

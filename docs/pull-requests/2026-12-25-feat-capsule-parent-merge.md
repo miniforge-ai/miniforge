@@ -39,11 +39,16 @@ git's built-in drivers. The merge also turns hooks off.
 ## Changes in Detail
 
 1. New `oci_cli/capsule_merge.clj`, `merge-parents!`, in this order:
-   1. Refuse, before any command runs, a list it cannot use: fewer than two parents, a branch that is not a
-      plain name (git's ref-name rules: no `~`, `^`, `:`, `@{`, `..`, leading `-` or `/`, trailing `/`, `.` or
+   1. Refuse, before any command runs, a list it cannot use: a value that is not a list (a keyword, a number, a
+      string, or a set or map, which has no order), fewer than two parents, an entry that is not a map, a branch
+      that is not a plain name (git's ref-name rules: no `~`, `^`, `:`, `@{`, `..`, leading `-` or `/`, trailing `/`,
+      `.` or
       `.lock`, space or control character, and no component that starts with `.` or ends in `.lock`; not `HEAD`
       or `@`, which would name the remote's default branch), a commit that is not a full id, or a first parent
-      that is not the checked-out `:branch`. The error is `:merge-parent-invalid`.
+      that is not the checked-out `:branch`. The error is `:merge-parent-invalid`, and none of these throws.
+      `valid-parent?` checks for a map before it destructures the entry. Destructuring reads a seq of keys and
+      values as a map, so `(:branch "b" :commit-sha "<id>")` used to pass, with nil read back as its branch and
+      commit, and a seq of odd length threw.
    2. Check the capsule's git. `git --version` older than 2.33 is `:merge-git-too-old`, which names the version.
       git accepts `-s ort` from 2.30 (`all_strategy[]` in `builtin/merge.c` at v2.30.0), but 2.33 is the release
       that declared ort ready for general use, and the host's merge uses ort too. Output it cannot parse passes,
@@ -77,10 +82,14 @@ git's built-in drivers. The merge also turns hooks off.
    the branch the clone checked out, `main` when `:branch` is not given, as the merge's first parent. It then
    reads `:base-sha`, which is the merge commit, and returns `:merged-parents`. Parents with no `repo-url` to
    clone are `:merge-parents-without-repo`, not the no-op a workspace with nothing to clone gets. On any error,
-   acquisition removes the container, as it does for every bootstrap failure (`removing-unless-ok`).
+   acquisition removes the container, as it does for every bootstrap failure (`removing-unless-ok`). The clone
+   and the two identity commands run before the parent list is checked. They use no parent value, only
+   `:branch`. Whether parents were given at all is `capsule-merge/parents-given?`: any value but nil or an empty
+   list, so a value that is not a list is refused rather than skipped or thrown on. The error data carries the
+   value as given.
 3. `kubernetes.clj`, `acquire-environment!`: its Job does not merge parents, so a task with
    `:workspace/merge-parents` is refused with `:merge-parents-unsupported`, before any call to the cluster. It is
-   not run on one parent.
+   not run on one parent. It uses `parents-given?` too.
 4. Messages for each error and for the commit message are in the runtime catalog (`runtime/messages/en-US.edn`).
 
 ## Testing Plan
@@ -91,8 +100,9 @@ git's built-in drivers. The merge also turns hooks off.
       and `LC_ALL=C` as the only env on every command.
    2. Three parents: octopus, with both other commits.
    3. No parents: nothing runs.
-   4. Each list it cannot use is refused with no command run: one parent, a first parent that is not `:branch`,
-      a parent that is not a map, 18 bad branch names and 6 bad commit ids.
+   4. Each list it cannot use is refused with no command run: a keyword, a number, a string, a map and a set as
+      the list; one parent; a first parent that is not `:branch`; a parent that is not a map, including a seq of
+      keys and values, one of odd length, and a seq holding a map; 18 bad branch names and 6 bad commit ids.
    5. A parent with no ref is unresolvable. The error names it, and nothing is merged.
    6. A parent at another commit, and a checked-out first parent at another commit: each is stale. The error
       names the branch and both commits, and nothing is merged.
@@ -104,9 +114,11 @@ git's built-in drivers. The merge also turns hooks off.
       and octopus's failure text under a single-parent merge, which stays `:merge-failed`.
    9. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
       the clone and both identity commands. `:base-sha` is the merge commit. A conflict comes back as the
-      bootstrap's error. Parents with no `repo-url` are an error and run nothing. With no `:branch`, the merge
+      bootstrap's error. Parents with no `repo-url`, or a value that is not a list, are an error carrying the
+      value and run nothing. With no `:branch`, the merge
       takes the clone's default, `main`, as its first parent.
-2. `kubernetes_job_creation_test`: a task with parents to merge is refused before any provider call.
+2. `kubernetes_job_creation_test`: a task with parents to merge, or a value that is not a list, is refused before
+   any provider call.
 3. New `oci_cli_git_version_test`: git just below each floor is below it and git at it is not; output that is not
    a version is not below; `credential-git-check` passes 2.31.0 and refuses 2.30.9.
 4. The existing namespaces that drive bootstrap and acquisition: `oci_cli_test`, `oci_cli_security_gate_test`
@@ -145,6 +157,25 @@ git's built-in drivers. The merge also turns hooks off.
       7. A `git --version` that fails to run let through: 5 failures and 1 error.
    3. stratum-lint check, then `--fix` on a copy: no finding in the source; the new test namespace takes its
       layer 1 label. clj-kondo: no error or warning.
+
+5. After Copilot's overview of b95aefd25e:
+   1. `capsule_merge_test`, `kubernetes_job_creation_test`, `oci_cli_test`, `oci_cli_security_gate_test`,
+      `oci_cli_fake_runtime_test`, `oci_cli_container_test` and `oci_cli_git_version_test`: 138 tests, 736
+      assertions, no failure. The refusal test, with its new cases, takes 31.5 ms, warm; the Kubernetes refusal
+      test 19.0 ms.
+   2. Mutants, each run against `capsule_merge_test` and `kubernetes_job_creation_test` (13 tests), and each fails
+      tests:
+      1. `valid-parent?` destructuring before its `map?` check: 2 failures and 1 error.
+      2. No `sequential?` check on the list: 1 error.
+   3. stratum-lint check, then `--fix` on a copy: no finding. clj-kondo: no error or warning.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 609/600 reportable lines. The PR was at 585 when Copilot's overview of b95aefd25e
+said that merge parents in another shape could throw or reach container commands instead of being refused. The
+trace confirmed it in this PR's own validation: a value that is not a list, or an entry that is a seq of odd length,
+threw; an entry that is a seq of keys and values passed, and its nil branch reached a `git rev-parse` in the
+capsule. The fix and its test cases are the 24 lines over 585. They change code this PR adds, so they land with it.
 
 ## Deployment Plan
 

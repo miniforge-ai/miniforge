@@ -33,6 +33,7 @@
   :oci/merge-message-parent  "Parent {index}: {branch} at {sha}"
   :oci/merge-parents-too-few "A merge needs at least two parent branches; the task lists {count}"
   :oci/merge-parent-invalid  "Parent {parent} is not a plain branch name with a full commit id"
+  :oci/merge-parents-not-a-list "The task's parents must be an ordered list of branches, not {parents}"
   :oci/merge-first-parent-mismatch "The first parent branch {first} is not the branch the workspace checked out ({branch})"
   :oci/merge-parent-stale    "Parent branch {branch} is at {actual}, not at {expected}, the commit its task pushed"
   :oci/merge-parent-unresolvable "Parent branch {branch} is not on the remote, so it cannot be merged into the task's workspace"

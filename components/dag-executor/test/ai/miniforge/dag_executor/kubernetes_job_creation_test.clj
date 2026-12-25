@@ -138,7 +138,12 @@
           error (:error (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
                                                        {:branch "task/p1" :workspace/merge-parents parents}))]
       (is (= :merge-parents-unsupported (:code error)))
-      (is (= parents (get-in error [:data :merge/parents]))))))
+      (is (= parents (get-in error [:data :merge/parents])))
+      (is (= :merge-parents-unsupported
+             (get-in (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                    {:workspace/merge-parents :task})
+                     [:error :code]))
+          "a value that is not a list is refused too, not thrown on"))))
 
 (deftest ^{:stratum 1} test-invalid-settings-disable-the-executor-without-provider-io
   (with-redefs [shell/sh reject-io! command/run! reject-io! client/cluster-info reject-io!]
