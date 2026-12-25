@@ -19,7 +19,8 @@
   "Read-through context cache for MCP file exploration tools.
 
    Provides context_read, context_grep, and context_glob tool handlers that
-   serve content from a pre-loaded cache (instant) with filesystem fallback.
+   serve content from a pre-loaded cache (instant) with filesystem fallback,
+   and context_write and context_edit, which change files in the worktree.
    Cache misses are recorded for meta-loop learning.
 
    This namespace holds the tool handlers and their MCP response helpers.
@@ -108,6 +109,21 @@
   "Alias of `state/set-workdir!`."
   state/set-workdir!)
 
+(defn- ^{:stratum 0} edited-content
+  "The text of `target` with the one place `old` occurs replaced by `new`, as
+   {:content text}, or {:refusal message} when it cannot be edited or `old`
+   does not occur in it exactly once."
+  [path ^java.io.File target old new]
+  (let [file?   (.isFile target)
+        content (when file? (read-write/utf-8-content target))
+        matches (some-> content (text/count-occurrences old))]
+    (cond
+      (not file?)     {:refusal (msg/t :context/edit-missing {:path path})}
+      (nil? content)  {:refusal (msg/t :context/edit-not-utf-8 {:path path})}
+      (zero? matches) {:refusal (msg/t :context/edit-no-match {:path path})}
+      (< 1 matches)   {:refusal (msg/t :context/edit-ambiguous {:path path :count matches})}
+      :else           {:content (str/replace content old new)})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} grep-response
@@ -145,39 +161,19 @@
         (str/join "\n" matches)
         (msg/t :context/no-glob-matches)))))
 
-(defn ^{:stratum 1} handle-context-write
-  "Handler for the context_write MCP tool. Writes the full file content to the
-   worktree (write-root) and refreshes the cache so a later context_read returns
-   the new content. Agent-agnostic edit path — works for any MCP client and,
-   unlike native Write/Edit, needs no prior native Read of the file. Paths are
-   relative to the worktree; absolute paths and `..` escapes are rejected."
-  [params]
-  (let [path    (get params "path")
-        content (get params "content")]
-    (cond
-      (or (str/blank? path) (not (string? content)))
-      (error-response (msg/t :context/write-error {:path (str path)}))
-
-      (not (read-write/within-write-root? (read-write/resolve-write-path path)))
-      (error-response (msg/t :context/write-unsafe {:path (str path)}))
-
-      :else
+(defn- ^{:stratum 1} with-write-target
+  "Call `f` with the file `path` names in the worktree (write-root) and return
+   its response. A path that leads out of the worktree is refused, and an
+   exception from `f` becomes an error response."
+  [path f]
+  (let [target (read-write/resolve-write-path path)]
+    (if (read-write/within-write-root? target)
       (try
-        (let [target (io/file (read-write/resolve-write-path path))]
-          (io/make-parents target)
-          (spit target content)
-          ;; Cache the written content stamped with the new file's mtime so
-          ;; read-through serves this write — cache-stale? trusts a freshly
-          ;; stamped entry over an older/absent source-root copy.
-          (swap! state/cache-state #(-> %
-                                        (assoc-in [:files path] content)
-                                        (assoc-in [:mtimes path] (.lastModified target))))
-          (text-response (msg/t :context/write-ok
-                                {:path path
-                                 :bytes (alength (.getBytes ^String content "UTF-8"))})))
+        (f (io/file target))
         (catch Exception e
           (error-response (msg/t :context/write-failed
-                                 {:path path :error (ex-message e)})))))))
+                                 {:path path :error (ex-message e)}))))
+      (error-response (msg/t :context/write-unsafe {:path path})))))
 
 ;; Tool handler functions (compose Layer 0 + Layer 1)
 (defn ^{:stratum 1} handle-context-read
@@ -192,6 +188,45 @@
       (error-response (msg/t :context/read-error {:path path})))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} handle-context-write
+  "Handler for the context_write MCP tool. Writes the full file content to the
+   worktree (write-root) and refreshes the cache so a later context_read returns
+   the new content. Agent-agnostic edit path — works for any MCP client and,
+   unlike native Write/Edit, needs no prior native Read of the file. Paths are
+   relative to the worktree; absolute paths and `..` escapes are rejected."
+  [params]
+  (let [path    (get params "path")
+        content (get params "content")]
+    (if (or (str/blank? path) (not (string? content)))
+      (error-response (msg/t :context/write-error {:path (str path)}))
+      (with-write-target path
+        (fn [target]
+          (read-write/write-through! path target content)
+          (text-response (msg/t :context/write-ok
+                                {:path path
+                                 :bytes (alength (.getBytes ^String content "UTF-8"))})))))))
+
+(defn ^{:stratum 2} handle-context-edit
+  "Handler for the context_edit MCP tool. Replaces the one place `old_string`
+   occurs in a file of the worktree with `new_string`, leaves every other byte
+   of the file alone, and refreshes the cache as `handle-context-write` does.
+   When `old_string` does not occur, or occurs more than once, nothing is
+   written and the response says which."
+  [params]
+  (let [path (get params "path")
+        old  (get params "old_string")
+        new  (get params "new_string")]
+    (if (or (str/blank? path) (not (string? old)) (= "" old)
+            (not (string? new)) (= old new))
+      (error-response (msg/t :context/edit-error {:path (str path)}))
+      (with-write-target path
+        (fn [target]
+          (let [{:keys [content refusal]} (edited-content path target old new)]
+            (if refusal
+              (error-response refusal)
+              (do (read-write/write-through! path target content)
+                  (text-response (msg/t :context/edit-ok {:path path}))))))))))
 
 (defn ^{:stratum 2} handle-context-grep
   "Handler for context_grep MCP tool."

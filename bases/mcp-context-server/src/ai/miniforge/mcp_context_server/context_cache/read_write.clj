@@ -52,6 +52,27 @@
   ;; write-root a second time.
   (some? (state/confined-path (state/write-root) (.getAbsolutePath (io/file target)))))
 
+(defn ^{:stratum 0} write-through!
+  "Write `content` to `target`, the file `path` resolves to in the worktree,
+   and cache it under `path`. The entry carries the new file's mtime, so
+   `cache-stale?` trusts it over an older or absent source-root copy."
+  [path target content]
+  (io/make-parents target)
+  (spit target content)
+  (swap! state/cache-state #(-> %
+                                (assoc-in [:files path] content)
+                                (assoc-in [:mtimes path] (.lastModified (io/file target))))))
+
+(defn ^{:stratum 0} utf-8-content
+  "The text of file `f`, or nil when its bytes are not UTF-8. Decoding those
+   loses them, so text written back would change parts of the file nobody
+   edited."
+  [f]
+  (let [raw     (java.nio.file.Files/readAllBytes (.toPath (io/file f)))
+        decoded (String. ^bytes raw "UTF-8")]
+    (when (java.util.Arrays/equals ^bytes raw (.getBytes decoded "UTF-8"))
+      decoded)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} load-cache!
