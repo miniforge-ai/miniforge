@@ -11,8 +11,11 @@
 PR 4i of 26 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has
 `release/run-bounded` kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's
 base is PR 4f's branch, so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and
-an interface export, and each local git call on the fix path now runs under a 60-second deadline through it
-(`bounded-git/run`). A FIFO in place of the repository's config, a
+an interface export, and the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and
+`policy-eval.git-dir`) now run under a 60-second deadline through it (`bounded-git/run`). The push's config listing and
+`get-url` calls already have PR 4f's 30-second deadline, and the gates' git gets one in PR 4h (Known Limits 3). The
+agent session that writes the fix runs its own `git status` and `git diff` (`agent/file_artifacts`, through
+`clojure.java.shell`); those are outside this PR. A FIFO in place of the repository's config, a
 file it includes, the index or an object file then ends the step that reads it, instead of holding the fix loop with no
 end. An interrupt fails the step with the thread's flag left set, so the fix path's next git call starts no git; a fix
 that an interrupt stopped is still taken back. The next PR, 4h (`fix/pr-fix-bounded-gates`), bounds the gates' git and
@@ -30,8 +33,9 @@ pr-lifecycle's gh calls.
 ## Changes in Detail
 
 1. `release-executor`:
-   1. `shell/run-bounded`'s new options: `:env`, the environment the child starts from, used as given (default: this
-      process's without the repository-binding variables); `:in`, stdin text or bytes (default: empty); `:out :bytes`.
+   1. `shell/run-bounded`'s new options: `:env`, the environment the child starts from, used as given, a Clojure map
+      or a `java.util.Map` (default: this process's without the repository-binding variables); `:in`, stdin text or
+      bytes (default: empty); `:out :bytes`. Its docstrings now say stdin is empty by default.
    2. The interface exports `release/run-bounded` and `release/interrupted-exit-code`; the shell namespace's docstring
       names the fix path's calls.
 2. `bounded-git` (new namespace):
@@ -43,7 +47,8 @@ pr-lifecycle's gh calls.
       finish after an interrupt.
 3. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as bytes;
    `fix-stage`'s `index-paths`, `git-exit`, `git-result` and `stage-file!`; and `policy-eval.git-dir`'s `metadata` and
-   `tracked-exactly?`. A timeout or an interrupt reads as the failure each already handled.
+   `tracked-exactly?`. A timeout or an interrupt reads as the failure each already handled. `git-exit`'s docstring
+   names the two exits git never returns, 124 and -1.
 4. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
    empty: `fix-stage`'s `process/shell` calls inherited this process's stdin.
 5. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
@@ -53,7 +58,7 @@ pr-lifecycle's gh calls.
 ## Testing Plan
 
 1. `release-executor.shell-test/options-test` (brick): `:env` is the child's environment (an unset `HOME` stays unset),
-   `:in` its stdin, and `:out :bytes` keeps a 0xFF byte.
+   also when it is a `java.util.Map`; `:in` is its stdin, and `:out :bytes` keeps a 0xFF byte.
 2. `bounded-git-test` (brick):
    1. `an-interrupted-thread-starts-no-git-test`: `run` on an interrupted thread starts no git and returns exit -1,
       empty stdout and `:interrupted?`, the flag still set; a checked object read (`read-object`) then reads nothing,
@@ -66,25 +71,31 @@ pr-lifecycle's gh calls.
       writes, with both deadlines at 500 ms. `git-dir/metadata`, `fix-head/git-out`, `fix-head/remote-tip` (its error
       names the `get-url` call), `fix-objects/read-commit` and `fix-stage/stage-files!` each fail, all within 20
       seconds. Each step fails at its first git call, so the later calls of staging and the commit are not reached.
+      The test does not check that each failure is a timeout; under babashka with git 2.54 each of those calls
+      returned exit 124 with `:timed-out?` after its deadline.
    2. `staging-and-the-commit-run-no-git-outside-bounded-git-test`: with `process/shell` and `process/sh` made to
       throw, `stage-files!`, `commit-tree!`, `move-head!` and `git-dir/tracked-exactly?` still succeed, and HEAD holds
-      the change. That covers the calls the FIFO test does not reach (mutants I5 to I8).
+      the change. That covers the calls the FIFO test does not reach (mutants I5 to I8). It does not catch a call moved
+      to `clojure.java.shell` or to a direct `process/process`.
    3. `a-take-back-on-an-interrupted-thread-puts-files-back-test`: a file the fix wrote is put back by
       `take-back-fix!` on an interrupted thread, and the flag is set afterwards (I3, I4).
 4. Under babashka, 129 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
-   `workflow`; 4 of them are test support namespaces. 1691 tests, 7377 passing. The 3 failures and 3 errors fail the
+   `workflow`; 4 of them are test support namespaces. 1691 tests, 7420 passing. The 3 failures and 3 errors fail the
    same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
    `StackOverflowError` there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions.
    On the JVM, the 7 brick test namespaces of the changed code and its callers (release-executor's `shell-test`, and
    pr-lifecycle's `bounded-git-test`, `fix-head-test`, `fix-loop-test`, `fix-loop-head-test`, `fix-loop-stage-test`
-   and `policy-eval-responder-test`): 113 tests, 482 assertions; and through `-M:test:integration`, the new project
+   and `policy-eval-responder-test`): 113 tests, 483 assertions; and through `-M:test:integration`, the new project
    namespace and the three that push or read a fix's objects: 24 tests, 106 assertions. No failures or errors.
-5. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under babashka:
-   all 66 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 11 are new:
-   `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3); `batch-output` sending no id (I1) or reading text
-   (I2); `uninterrupted` leaving the flag set (I3) or not setting it again (I4); and `git-result` (I5), `git-exit`
-   (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put back on `process/shell`.
+5. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
+   babashka: all 67 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 12
+   are new: `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3), or taking `:env` only as a Clojure map
+   (I9); `batch-output` sending no id (I1) or reading text (I2); `uninterrupted` leaving the flag set (I3) or not
+   setting it again (I4); and `git-result` (I5), `git-exit` (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put
+   back on `process/shell`. I8 is caught by an error, not a failed assertion: the test's stand-in throws `ex-info`
+   with map data, which `try+`'s `catch Exception` does not catch. I9 is caught by an error too: the
+   ClassCastException it brings back.
 6. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
    either, the FIFO test waits the 5-minute default per call, or with no end.
 
@@ -114,7 +125,8 @@ credentials or the remote.
    which also runs `github-review-threads/repository-coordinates`' `git config --get remote.origin.url` after the
    push) still have no deadline. PR 4h (`fix/pr-fix-bounded-gates`) runs them with one.
 4. A git killed at its deadline or on an interrupt gets SIGKILL, so it cannot remove a lock file it holds:
-   `<git dir>/index.lock.lock` while it stages into the fix's index lock, or `refs/heads/<branch>.lock` during
+   `<git dir>/index.lock.lock` while it stages into the fix's index lock or, in the commit step, refreshes it
+   (`update-index -q --refresh`) or writes its tree (`write-tree`), or `refs/heads/<branch>.lock` during
    `update-ref`. A stale `index.lock.lock` fails every later fix's staging; a stale ref lock makes the user's own git
    refuse to move the branch ("File exists"). Either stays until the file is removed; `fix-stage/discard-index!`
    removes only `index.lock`. Before this PR such a call waited with no end, or, after an interrupt, ran on and
@@ -124,12 +136,19 @@ credentials or the remote.
 6. `git-dir/metadata` and `policy-eval.fs/safe-worktree-path` also run outside the fix loop (`workflow/release.clj`,
    `responder-fix`, and the CLI's `hook-eval`). Those callers get the deadline and the interrupt handling too.
 7. An interrupt during a step is reported as that step's failure: during the apply step's path checks as a path
-   refusal (`:fix-path-traversal`), and the loop then ends as `:fix-head-unreadable` or `:fix-head-moved`. No result
-   field says the loop was interrupted; the thread's flag does.
+   refusal (`:fix-path-traversal`), after which the loop ends as `:fix-head-unreadable`, or as
+   `:max-attempts-exceeded` on its last attempt; during `fix-head/commit-files` as `:fix-commit-rejected`; and during
+   `fix-head/unpushable-commits` as `:fix-head-moved`, whose message (`:fix/commit-moved`) says the commit is not one
+   commit on the base, though the read was stopped. No result field says the loop was interrupted; the thread's flag
+   does. The files are put back in each case.
 8. A FIFO at a path the fix writes holds `apply-fix-to-worktree`'s write (`spit`), which is the JVM's and has no
-   deadline. That is so on main.
+   deadline. So do the JVM's own reads: `fix-stage/stage-files!` copying the index into the lock (`io/copy`), with the
+   lock held, when a FIFO replaces the index after `diff-index` read it; and `fix-file-bytes` reading a path that
+   became a FIFO after its `isRegularFile` check. That is so on main.
 9. An interrupt that arrives while one of a take-back's path checks runs git stops that check, so that path is left as
    the fix wrote it, uncommitted. The checks of the other paths still run.
+10. `bounded-git/run` throws when git cannot start (PR 4f's Known Limits 8), so its callers wrap it in a catch-all
+    that reads that as nil.
 
 ## Related Issues/PRs
 
