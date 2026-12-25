@@ -73,7 +73,7 @@
                   worktree/run-shell   (fn [& _] {:exit 0 :out "" :err ""})
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
         (is (result/ok? r))
         (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))))))
 
@@ -83,7 +83,7 @@
                   worktree/run-git (fn [& args] (swap! calls conj args))
                   worktree-paths/ensure-directory (fn [path] (swap! calls conj path))]
       (is (thrown? AssertionError
-                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)))
       (is (empty? @calls)))))
 
 (deftest ^{:stratum 0} test-pinned-submodules-are-ready-before-acquisition-succeeds
@@ -91,7 +91,7 @@
     (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-      (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+      (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)))
       (let [[updated status] (take-last 2 @calls)]
         (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive" "--checkout" "--" "."] (rest updated)))
         (is (= ["submodule" "status" "--recursive" "--" "."] (git-mock/subcommand status)))
@@ -107,7 +107,7 @@
                 worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
                 worktree-paths/ensure-directory (fn [_] nil)
                 worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-    (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+    (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
       (is (result/err? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
       (is (= "pinned revision unavailable" (get-in r [:error :message])))
@@ -136,7 +136,7 @@
                     worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")
+        (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)
         ;; Final positional arg of `worktree add` should be the resolved sha,
         ;; not the literal branch name. Without this, `git worktree add -b
         ;; new path main` fails when main is already checked out in another
@@ -160,7 +160,7 @@
                     worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
           (is (result/ok? r))
           (is (= "/tmp/base/task-abc" (:worktree-path (:data r)))))))))
 
@@ -183,7 +183,7 @@
                     worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
           (is (result/ok? r))
           (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))
           ;; Verify --detach was attempted
@@ -199,7 +199,7 @@
                   worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
         (is (not (result/ok? r)))
         (is (= :worktree-create-failed (get-in r [:error :code])))))))
 
@@ -707,7 +707,7 @@
                     worktree/run-git        (fn [& _] {:exit 0 :out "" :err ""})
                     worktree/run-shell      (fn [& _] {:exit 0 :out "" :err ""})
                     worktree-paths/ensure-directory (fn [_] nil)]
-        (worktree-provision/create-worktree "/base" "/repo" "task-x" "main")
+        (worktree-provision/create-worktree "/base" "/repo" "task-x" "main" nil)
         (is @check-called?
             "create-worktree must delegate to check-legacy-tmp-worktrees!")))))
 
@@ -781,7 +781,7 @@
         (binding [worktree-paths/*warn-fn* (fn [_] (reset! warned? true))]
           (let [r (worktree-provision/create-worktree
                    "/home/user/.miniforge/worktrees"
-                   "/repo" "task-coexist" "main")]
+                   "/repo" "task-coexist" "main" nil)]
             (is (result/ok? r)
                 "creation must succeed — the warning is advisory, not an error")
             (is @warned?
@@ -796,7 +796,7 @@
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (let [observed (try+
-                       (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")
+                       (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)
                        (catch Object _ (cancellation-state &throw-context))
                        (finally (Thread/interrupted)))]
         (is (instance? InterruptedException (:failure observed)))
@@ -810,6 +810,6 @@
                     worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
                     worktree-paths/ensure-directory (fn [_] nil)
                     worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)]
           (is (= (= " " marker) (result/ok? r)))
           (is (= (when (not= " " marker) "/tmp/base/task-abc") @rolled-back)))))))
