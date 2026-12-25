@@ -39,8 +39,13 @@
                     dag/clone-and-checkout!       (fn [& _] (reset! cloned? true) (dag/ok {}))
                     clone-target/infer-repo-url   (fn [_ _] "https://github.com/o/r.git")
                     clone-target/infer-branch     (fn [_ _] "feature/x")]
-        (let [r (sut/prepare-sandbox {} {})]
+        (let [r (sut/prepare-sandbox {} {} nil)]
           (is (dag/ok? r))
           (is (= "env-1" (:environment-id (dag/unwrap r))))
           (is (= {:repo-url "https://github.com/o/r.git" :branch "feature/x"} @acquired))
-          (is (false? @cloned?)))))))
+          (is (false? @cloned?)))
+        (testing "a governed run's deadline, set on the context first, goes to
+                  the capsule, whose executor gives it the time left at launch"
+          (let [deadline (+ (System/currentTimeMillis) 60000)]
+            (sut/setup-sandbox-context {:run-time-limit {:deadline-ms deadline}} true {} {} true)
+            (is (= deadline (:deadline-ms @acquired)))))))))

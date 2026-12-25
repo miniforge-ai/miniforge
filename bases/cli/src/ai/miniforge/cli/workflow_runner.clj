@@ -329,13 +329,17 @@
                         ;; --worktree does not override it: that path is where
                         ;; the backend preflight runs, and where the run works
                         ;; only when no task worktree can be acquired.
-                        (cond-> (assoc ctx
-                                       :repo-url repo-url
-                                       :branch branch
-                                       :repo-path (:source-root ctx)
-                                       :execution-mode mode
-                                       :runtime-config (runtime-env/selection-config))
-))
+                        ;; A governed run's time limit is set here, before
+                        ;; `setup-sandbox-context` can acquire its capsule,
+                        ;; so that capsule stops at the limit too (N11 §2.2).
+                        (workflow/with-run-time-limit
+                         workflow
+                         (assoc ctx
+                                :repo-url repo-url
+                                :branch branch
+                                :repo-path (:source-root ctx)
+                                :execution-mode mode
+                                :runtime-config (runtime-env/selection-config))))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try

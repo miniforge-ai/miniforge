@@ -31,7 +31,8 @@
    [ai.miniforge.cli.runtime-env :as runtime-env]
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as clone-target]
-   [ai.miniforge.dag-executor.interface :as dag]))
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.interface :as workflow]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,14 +57,20 @@
 ;; both without one. A branch the remote lacks now fails acquisition rather
 ;; than silently leaving the default branch checked out. The run was refused
 ;; before this when the spec has no repository to clone.
-(defn ^{:stratum 0} prepare-sandbox [spec enriched-spec]
+;; RUN-LIMIT, a governed run's :run-time-limit, makes the capsule stop
+;; itself by the run's deadline (N11 §2.2): the executor gives it the time
+;; left as it launches, and with none left the run's timeout is thrown. nil
+;; leaves it running until release.
+(defn ^{:stratum 0} prepare-sandbox [spec enriched-spec run-limit]
   (let [prep-result (dag/prepare-runtime-executor!
                      (runtime-env/selection-config {:image-type :clojure}))]
     (if-not (dag/ok? prep-result)
       prep-result
       (let [executor   (:executor (dag/unwrap prep-result))
-            env-config {:repo-url (clone-target/infer-repo-url spec enriched-spec)
-                        :branch (clone-target/infer-branch spec enriched-spec)}
+            deadline   (workflow/capsule-deadline-ms run-limit)
+            env-config (cond-> {:repo-url (clone-target/infer-repo-url spec enriched-spec)
+                                :branch (clone-target/infer-branch spec enriched-spec)}
+                         deadline (assoc :deadline-ms deadline))
             env-result (dag/acquire-environment! executor (random-uuid) env-config)]
         (if-not (dag/ok? env-result)
           env-result
@@ -80,7 +87,7 @@
     (do
       (when-not quiet
         (println (display/colorize :yellow "🐳 Setting up sandbox container...")))
-      (let [result (prepare-sandbox spec enriched-spec)]
+      (let [result (prepare-sandbox spec enriched-spec (get base-context :run-time-limit))]
         (if-not (dag/ok? result)
           [(assoc base-context :sandbox-error result) nil]
           (let [{:keys [executor environment-id sandbox-workdir]} (dag/unwrap result)]

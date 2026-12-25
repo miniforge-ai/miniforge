@@ -265,6 +265,19 @@
      :resume-workspace or an :expected-start-commit) is refused."
   pipeline/run-pipeline)
 
+(def ^{:stratum 0} with-run-time-limit
+  "OPTS with a governed run's :run-time-limit, computed now. Args:
+   [workflow opts]. Call it before acquiring a run's capsule yourself, and
+   give the capsule `capsule-deadline-ms` of the limit (N11 §2.2)."
+  pipeline/with-run-time-limit)
+
+(def ^{:stratum 0} capsule-deadline-ms
+  "The :deadline-ms for a capsule acquired now under a :run-time-limit,
+   nil without one; its executor gives it the time left at launch. Args:
+   [run-limit]. Throws the run's :anomalies.executor/timeout when the
+   deadline has passed."
+  pipeline/capsule-deadline-ms)
+
 (def ^{:stratum 0} build-pipeline
   "Build the interceptor pipeline from a workflow config. Args: [workflow].
    Returns a vector of phase interceptors."

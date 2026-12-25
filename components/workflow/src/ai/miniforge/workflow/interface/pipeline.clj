@@ -18,6 +18,7 @@
 (ns ai.miniforge.workflow.interface.pipeline
   "Interceptor-pipeline workflow APIs."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.workflow.chain-binding-evidence :as binding-evidence]
    [ai.miniforge.workflow.boundary.chain-admission :as chain-admission]
@@ -25,7 +26,9 @@
    [ai.miniforge.workflow.chain-loader :as chain-loader]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orchestrator]
-   [ai.miniforge.workflow.runner :as runner]))
+   [ai.miniforge.workflow.runner :as runner]
+   [ai.miniforge.workflow.runner-outcome :as outcome]
+   [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +45,20 @@
    Returns the final execution context map; throws a slingshot anomaly on
    governed-mode misconfiguration."
   runner/run-pipeline)
+
+(defn ^{:stratum 0} with-run-time-limit
+  "OPTS, the run-pipeline opts of a run of WORKFLOW starting now, with the
+   run's :run-time-limit when it has one: a governed run does (N11 §2.2).
+   A caller that acquires the run's capsule itself calls this first, then
+   gives the capsule `capsule-deadline-ms` of that limit."
+  [workflow opts]
+  (time-limit/with-run-time-limit workflow opts (clock/now-ms)))
+
+(def ^{:stratum 0} capsule-deadline-ms
+  "The :deadline-ms for a capsule acquired now for a run with this
+   :run-time-limit; nil without one. Throws the run's
+   :anomalies.executor/timeout when the deadline has passed."
+  outcome/capsule-deadline-ms)
 
 (def ^{:stratum 0} cancelled?
   "True for a run result that ended :cancelled (N2 2.2)."
