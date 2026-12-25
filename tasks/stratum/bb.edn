@@ -4,6 +4,7 @@
          :requires ([stratum.client])
          :task (let [[path & files] *command-line-args*]
                  (System/exit (stratum.client/status (partial stratum.client/connect! path) files)))}
-  serve {:doc "Serve bounded stratum requests using a local tool checkout"
-         :requires ([stratum.service])
-         :task (stratum.service/listen! *command-line-args*)}}}
+  serve {:doc "Serve bounded stratum requests with the operator-provided parser"
+         :requires ([stratum.service] [stratum-lint.interface :as parser])
+         :task (stratum.service/listen! {:lint parser/lint-source :fix parser/fix-source}
+                                      *command-line-args*)}}}

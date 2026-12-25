@@ -22,6 +22,7 @@
             [stratum.client :as client]
             [stratum.lifecycle :as lifecycle]
             [stratum.policy :as policy]
+            [stratum.server :as server]
             [stratum.service :as service])
   (:import [java.io DataOutputStream]
            [java.net UnixDomainSocketAddress]
@@ -29,10 +30,6 @@
            [java.nio.charset StandardCharsets]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} tool
-  "The stub must receive only this operator-supplied classpath."
-  "/tool")
 
 (def ^{:stratum 0} source
   "A body that cannot be mistaken for a host path."
@@ -68,7 +65,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} with-service! [socket exercise!]
+(defn- ^{:stratum 1} with-service! [socket tool exercise!]
   (let [bound (promise)
         signal! #(deliver bound true)]
     (lifecycle/with-worker! #(service/serve! socket tool signal!) (partial ready! bound exercise!))))
@@ -83,13 +80,10 @@
             [[truncated (bytes-of body)]]
             (map #(vector (alength ^bytes %) %) malformed))))
 
-(defn- ^{:stratum 1} fake-tool [observed opts [_bb & argv]]
-  (let [file (fs/file (:dir opts) (last argv))
-        diagnostic "0.clj:1:2: SL003 private details\n"]
-    (swap! observed conj [argv (keys (:env opts)) (slurp file)])
-    (if (some #{policy/fix-flag} argv)
-      (do (spit file correction) {:exit 0 :out ""})
-      {:exit 1 :out diagnostic :err "private"})))
+(defn- ^{:stratum 1} fake-tool [observed]
+  (let [diagnostic {:row 1 :col 2 :code "SL003" :msg "private"}]
+    {:lint (fn [body label] (swap! observed conj [:lint body label]) [diagnostic])
+     :fix (fn [body label] (swap! observed conj [:fix body label]) {:source correction})}))
 
 (defn- ^{:stratum 1} round-trip! [file invoke]
   (let [expected (str file ":1:2: SL003\n")]
@@ -98,16 +92,19 @@
     (is (= 0 (invoke [policy/fix-flag file])))
     (is (= correction (slurp file)))))
 
-(deftest ^{:stratum 1 :integration true} test-signal-and-source-race
+(deftest ^{:stratum 1} test-parser-contract
+  (let [finding {:row 1 :col 2 :code "SL000" :msg "private"}
+        refused {:fix (constantly {:findings [finding]})}
+        failed {:fix (constantly nil) :lint (constantly nil)}]
+    (is (= [1 [["0" "1" "2" "SL000"]] [source]] (server/inspect refused [true [source]])))
+    (doseq [fix? [true false]]
+      (is (thrown? Exception (server/inspect failed [fix? [source]]))))))
+
+(deftest ^{:stratum 1 :integration true} test-source-race
   (fs/with-temp-dir [root {:prefix "st-"}]
     (let [file (str (fs/path root "scratch.clj"))
-          sigkill 9
-          killed (+ policy/signal-base sigkill)
           changed "(ns concurrent-edit)"
           args [policy/fix-flag file]]
-      (spit file source)
-      (is (= killed (client/status (constantly [killed [] nil]) args)))
-      (is (= source (slurp file)))
       (doseq [[request fixed] [[[file] nil] [args [source]] [args [correction]]]]
         (spit file source)
         (letfn [(edit! [_] (spit file changed) [0 [] fixed])]
@@ -149,9 +146,8 @@
                 (doseq [[size data] frames]
                   (is (refused? socket size data))
                   (is (= [0 [] nil] (client/connect! socket valid)))))
-              (record! [& _] (swap! calls inc) {:exit 0 :out ""})]
-        (with-redefs [lifecycle/execute! record!]
-          (with-service! socket check-frames!)))
+              (record! [_body _label] (swap! calls inc) [])]
+        (with-service! socket {:lint record!} check-frames!))
       (is (= (count frames) @calls)))))
 
 (deftest ^{:stratum 2 :integration true} test-only-source-and-coordinates-cross-the-socket
@@ -160,12 +156,9 @@
           socket (str (fs/path root "s"))
           invoke (partial client/status (partial client/connect! socket))
           observed (atom [])
-          check (into ["-cp" tool] policy/entry)
-          scratch "0.clj"]
+          first-label "0"]
       (spit file source)
-      (with-redefs [lifecycle/execute! (partial fake-tool observed)]
-        (with-service! socket (partial round-trip! file invoke)))
-      (is (= [[(conj check scratch) ["HOME"] source]
-              [(conj check policy/fix-flag scratch) ["HOME"] source]] @observed))
+      (with-service! socket (fake-tool observed) (partial round-trip! file invoke))
+      (is (= [[:lint source first-label] [:fix source first-label]] @observed))
       (testing "given a closed socket → a warning-only hook still receives a tool error"
         (is (= policy/tool-error (invoke [file])))))))

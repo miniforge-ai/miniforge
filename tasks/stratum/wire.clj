@@ -43,11 +43,6 @@
 (defn- ^{:stratum 0} valid-fixes? [files fixed]
   (and (vector? fixed) (= files (count fixed)) (every? string? fixed)))
 
-(defn- ^{:stratum 0} valid-status? [exit issues fixed]
-  (and (integer? exit)
-       (or (= exit (if (seq issues) 1 0))
-           (and (<= policy/signal-base exit policy/max-exit) (nil? fixed)))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} request! [[fix? contents :as request]]
@@ -61,8 +56,8 @@
 (defn ^{:stratum 1} response! [fix? files [exit issues fixed :as response]]
   (check! (and (vector? response) (= response [exit issues fixed])
                (vector? issues) (every? (partial valid-issue? files) issues)
-               (valid-status? exit issues fixed)
-               (if (and fix? (< exit policy/signal-base)) (valid-fixes? files fixed) (nil? fixed)))
+               (= exit (if (seq issues) 1 0))
+               (if fix? (valid-fixes? files fixed) (nil? fixed)))
           :stratum/invalid-response)
   response)
 

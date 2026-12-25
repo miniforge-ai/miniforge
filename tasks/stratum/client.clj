@@ -73,13 +73,8 @@
   (try
     (let [fix? (= policy/fix-flag (first args))
           files (if fix? (next args) args)
-          batches (partition-all (:stratum/batch-files @policy/settings) files)]
+          batches (partition-all (:stratum/batch-files @policy/settings) files)
+          inspect (comp (partial batch! exchange fix?) vec)]
       (wire/check! (seq files) :stratum/no-files)
-      (loop [results [] remaining batches]
-        (let [[exit :as result] (batch! exchange fix? (vec (first remaining)))
-              accepted (conj results result)]
-          (cond
-            (>= exit policy/signal-base) exit
-            (next remaining) (recur accepted (next remaining))
-            :else (verified-status accepted)))))
+      (verified-status (mapv inspect batches)))
     (catch Exception _ policy/tool-error)))

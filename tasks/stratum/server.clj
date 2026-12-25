@@ -16,44 +16,33 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns stratum.server
-  "The offline service receives file contents. Only its operator chooses the tool."
-  (:require [babashka.fs :as fs]
-            [stratum.lifecycle :as lifecycle]
-            [stratum.policy :as policy]
-            [stratum.wire :as wire]))
+  "Use the pinned public functions in the offline process. No file paths enter the parser."
+  (:require [stratum.wire :as wire]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} findings [out]
-  ;; Do not pass through tool logs or source excerpts.
-  (let [diagnostic #"(?m)^([0-9]+)\.clj:([0-9]+):([0-9]+): (SL[0-9]+)\b"]
-    (mapv #(subvec % 1) (re-seq diagnostic out))))
+(defn- ^{:stratum 0} location [idx {:keys [row col code]}]
+  [(str idx) (str row) (str col) code])
 
-(defn- ^{:stratum 0} tool-command [classpath fix? names]
-  (let [binary (str (fs/which "bb"))
-        command (into [binary "-cp" classpath] policy/entry)]
-    (into (cond-> command fix? (conj policy/fix-flag)) names)))
-
-(defn- ^{:stratum 0} options [directory]
-  {:dir directory
-   :env {"HOME" directory}
-   :out :string
-   :err :string})
+(defn- ^{:stratum 0} inspect-one [{:keys [fix lint]} fix? idx body]
+  (let [label (str idx)
+        result (if fix? (fix body label) {:findings (lint body label)})]
+    (wire/check! (or (seq (:findings result))
+                     (if fix? (string? (:source result)) (sequential? (:findings result))))
+                 :stratum/invalid-result)
+    (assoc result :source (or (:source result) body))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} inspect! [classpath [fix? contents]]
-  (fs/with-temp-dir [root {}]
-    (let [names (mapv #(str % ".clj") (range (count contents)))
-          files (mapv #(fs/file root %) names)
-          command (tool-command classpath fix? names)]
-      (doseq [[file body] (map vector files contents)] (spit file body :encoding wire/encoding))
-      (let [{:keys [exit out]} (lifecycle/execute! (options (str root)) command)
-            fixed (when (and fix? (#{0 1} exit)) (mapv #(slurp % :encoding wire/encoding) files))]
-        [exit (findings out) fixed]))))
+(defn ^{:stratum 1} inspect [tool [fix? contents]]
+  (let [results (mapv (partial inspect-one tool fix?) (range) contents)
+        locations (fn [idx result] (map (partial location idx) (:findings result)))
+        issues (into [] cat (map-indexed locations results))
+        fixed (when fix? (mapv :source results))]
+    [(if (seq issues) 1 0) issues fixed]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} respond! [socket classpath]
+(defn ^{:stratum 2} respond! [socket tool]
   (let [request (wire/request! (wire/receive! socket))]
-    (wire/send! socket (inspect! classpath request))))
+    (wire/send! socket (inspect tool request))))

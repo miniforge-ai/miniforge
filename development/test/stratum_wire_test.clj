@@ -67,6 +67,6 @@
         extra-field (conj finding "extra")]
     (is (= valid (wire/response! false 1 valid)))
     (doseq [bad [nil [0] [0 [] nil "extra"] [0 nil nil] [1 [] nil]
-                 [1 [wrong-index] nil] [1 [extra-field] nil] [policy/tool-error [] nil] [(inc policy/max-exit) [] nil]]]
+                 [1 [wrong-index] nil] [1 [extra-field] nil] [policy/tool-error [] nil] [policy/signal-base [] nil]]]
       (is (thrown? Exception (wire/response! false 1 bad))))
     (is (thrown? Exception (wire/response! true 1 valid)))))

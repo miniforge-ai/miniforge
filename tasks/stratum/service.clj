@@ -26,19 +26,19 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} serve! [socket-path classpath ready!]
+(defn ^{:stratum 0} serve! [socket-path tool ready!]
   (let [timeout (:stratum/tool-timeout-ms @policy/settings)]
     (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
       (.bind listener (UnixDomainSocketAddress/of (str socket-path)))
       (ready!)
       (while (.isOpen listener)
         (with-open [socket (.accept listener)]
-          (lifecycle/within! timeout #(server/respond! socket classpath)))))))
+          (lifecycle/within! timeout #(server/respond! socket tool)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} listen!
-  "Serve the named Unix socket using a fixed local classpath until the task stops."
-  [[socket-path classpath & extra]]
-  (wire/check! (and socket-path classpath (empty? extra)) :stratum/invalid-arguments)
-  (serve! socket-path classpath (constantly nil)))
+  "Serve the named Unix socket using a fixed local tool until the task stops."
+  [tool [socket-path & extra]]
+  (wire/check! (and socket-path tool (empty? extra)) :stratum/invalid-arguments)
+  (serve! socket-path tool (constantly nil)))
