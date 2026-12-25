@@ -1,0 +1,77 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(artifact): a conformance fixture for artifact stores
+
+## Overview
+
+`artifact/run-store-conformance` checks any `ArtifactStore` against what the protocol
+promises. Both bundled stores pass every check they can run. Part of #2734 (delivery item 5
+of the contract).
+
+## Motivation
+
+The hosting-target contract gives each port a fixture that an adapter's owner can run.
+`ArtifactStore` had none. Its promises were tested by a private test that runs only on the
+two bundled stores.
+
+## Layer
+
+Domain, in the `artifact` component.
+
+## Changes in Detail
+
+1. `store_conformance.clj` is new, with its helpers in `store_conformance/trial.clj`. It has
+   nine checks.
+   1. An artifact that was never saved is not there.
+   2. A saved artifact loads as it was saved, one with a nil field included.
+   3. A second save replaces everything but the links.
+   4. A query finds what matches, once each, in a vector.
+   5. A link is listed once on both sides, however often it is made.
+   6. A refused link changes nothing.
+   7. A store opened next has every change that `close` confirmed.
+   8. A store cut off from its storage does not say it kept a save. This needs the
+      `:disconnect!` hook.
+   9. Another identity can neither replace an artifact nor save one. This needs the
+      `:save-as-other!` hook.
+2. `artifact` interface: `run-store-conformance` and `save-refused`.
+3. `artifact_store_conformance_test.clj` runs the fixture on both bundled stores over a real
+   directory. It replaces `store_promises_test.clj`, whose three tests are now checks 2
+   to 7.
+4. `hosting-target-contract.md` describes the fixture.
+
+### Decisions
+
+1. **Check 8 accepts a save that throws.** The protocol does not say how a store reports
+   a change it could not store. It says only that `close` returns true when all were kept.
+2. **The Datalevin store does not run check 8.** It maps its file into memory, so deleting
+   the file does not cut it off.
+
+## Testing Plan
+
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 17
+   stores, each broken in one way, fail the checks of that fault and no others.
+2. The project test: each bundled store passes every check it has the hooks for.
+3. No result repeats an artifact's content.
+
+## Deployment Plan
+
+Merge to main. No shipped code path calls the fixture.
+
+## Related Issues/PRs
+
+1. #2734: the contract, its ports and the suite.
+2. #2979: the promises, and the two stores' fixes to keep them.
+3. #3209: the publication storage fixture, whose shape this follows.
+
+## Follow-ups
+
+The suite command runs this fixture once its next needs join it.
+
+## Checklist
+
+- [x] Added or updated tests.
+- [x] Updated the contract.
