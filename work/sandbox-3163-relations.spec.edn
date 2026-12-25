@@ -1,0 +1,24 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3163
+{:spec/id #uuid "85351fa9-dc64-505b-b0af-c0eacc57aaee"
+ :spec/title "Resolve versioned Sandbox relations on scoped objects"
+ :spec/description "Parent #3162. N16 §2. The existing caller-identity port is closed over five run actions and workflow resources. Preserve those contracts. Admission needs a bounded decision on the actual object before either identity adapter can safely delegate."
+ :spec/intent {:type :feature :scope ["components/tenancy/**" "components/caller-identity/**" "components/relation-checker/**" "projects/agent-environments/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["The reference evaluator checks typed actions on the target object using only pinned sets and issuer mappings."
+  "Activation rejects cycles, unknown revisions, incompatible object kinds and invalid bindings."
+  "Missing authority, evaluation limits and overlapping denials cannot yield an allow."
+  "Two same-name principals in different tenants receive no cross-tenant access."
+  "An engagement-scoped human role gives no implicit rights to an agent or another project."
+  "Read, list, count, cursor and watch checks expose the same authorized objects at a given revision."
+  "Existing Jobs conformance passes with the five actions and closed run resource unchanged."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :blocker
+                 :axes #{:correctness :observation}
+                 :theme :sandbox
+                 :rationale "Admission needs a bounded decision on the actual object before either identity adapter can safely delegate."
+                 :blocks ["sandbox-3164-federation.spec.edn" "sandbox-3165-authority.spec.edn"]
+                 :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

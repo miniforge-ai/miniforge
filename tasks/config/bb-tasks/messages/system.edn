@@ -5,6 +5,7 @@
  {:severity/error "Error:"
   :severity/warning "Warning:"
   :list/separator ", "
+  :storage-guard-check/missing-jdk "Expected a usable Java {major} installation on the ARM64 runner."
   :storage-guard-check/wrong-architecture "Expected a native ARM64 runtime."
   :storage-guard-check/failed "Native guard verification failed."
   :stratum/restage-failed "Failed to re-stage {file} after autofix:"
@@ -16,4 +17,6 @@
   :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
   :release-notes/unknown "unknown"
   :release-notes/none "none"
-  :release-notes/not-looked-up "not looked up"}}
+  :release-notes/not-looked-up "not looked up"
+  :dogfood/no-cli-needed "no CLI needed"
+  :dogfood/unknown-backend "not a backend miniforge run accepts"}}

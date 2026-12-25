@@ -1,0 +1,24 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3169
+{:spec/id #uuid "6e17bbf6-cf79-5bef-bf51-67f8d172ac24"
+ :spec/title "Expose delegated Sandbox and Jobs tools independently"
+ :spec/description "Parent #3162. N16 §6 and N5 delta. Reuse existing MCP protocol work and Jobs API. Coordinate with #3156 and miniforge-ai/miniforge-control#378. Plain agents need the same authorization decisions and retry guarantees as human operators."
+ :spec/intent {:type :feature :scope ["bases/sandbox-mcp/**" "bases/workflow-mcp/**" "components/sandbox-client/**" "projects/sandbox/deps.edn" "projects/job-service/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["Separate opt-in servers expose bounded discovery, dry-run, operation status and receipts."
+  "A plain agent uses Sandbox without mf or a host shell."
+  "Jobs delegation preserves the existing workflow service contract and notification-only MFC channel."
+  "The same authorized intent across CLI, UI and MCP produces one operation."
+  "A different principal can reattach only after a fresh scoped read check."
+  "Expired proof, sibling overspend, role escalation and self-approval fail before effects."
+  "A delegated tool cannot install software on the host or provide its own authorization decision."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :high
+                 :axes #{:correctness :ux}
+                 :theme :sandbox
+                 :rationale "Plain agents need the same authorization decisions and retry guarantees as human operators."
+                 :blocks []
+                 :blocked-by ["sandbox-3167-service.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}

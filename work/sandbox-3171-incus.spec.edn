@@ -1,0 +1,24 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3171
+{:spec/id #uuid "8bdf10f5-64bf-5607-809f-034581eaea01"
+ :spec/title "Qualify Incus VM and container capabilities separately"
+ :spec/description "Parent #3162. N16 §§3–5,7. Reuse the provider contracts and #2734 fixtures. Inspect any prior Incus work before implementing. Incus is an optional follow-up once the common provider path has independent evidence."
+ :spec/intent {:type :feature :scope ["components/agent-environment-incus/**" "projects/agent-environments/**" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["Installation and the common local lifecycle work without Incus."
+  "Discovery reports only verified storage, limits, isolation and lifecycle operations."
+  "Independent placement checks distinguish actual VM isolation from shared-kernel containers."
+  "Two tenants retain separate credentials, storage and clone writes after recovery on a disposable target."
+  "Revocation stops access and independent inventory detects residue."
+  "Preview checks establish origin separation for each supported profile."
+  "Sanitized reports record platform prerequisites and mark untested hardware and profiles unrun."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :high
+                 :axes #{:correctness :observation}
+                 :theme :sandbox
+                 :rationale "Incus is an optional follow-up once the common provider path has independent evidence."
+                 :blocks []
+                 :blocked-by ["sandbox-3167-service.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}
