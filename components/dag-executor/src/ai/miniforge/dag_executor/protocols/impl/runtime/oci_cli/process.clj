@@ -30,9 +30,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} default-stop-timeout
-  "Minimum graceful-stop timeout (seconds). Also the floor for the timeout
-   computed from an execution plan's :time-limit-ms — `--stop-timeout`
-   never goes below this."
+  "Graceful-stop timeout (seconds) `release-environment!` passes to the
+   runtime's `stop -t`: the wait between SIGTERM and SIGKILL."
   5)
 
 (def ^{:stratum 0} default-exec-timeout-ms

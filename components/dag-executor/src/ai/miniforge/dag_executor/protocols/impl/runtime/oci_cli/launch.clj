@@ -38,12 +38,25 @@
 ;; ============================================================================
 (def ^{:stratum 0} default-workdir "/workspace")
 
+(defn- ^{:stratum 0} keep-alive-command
+  "The capsule's main process. With a time limit in milliseconds it is
+   `sleep` for that many seconds, rounded up: when it exits the container
+   stops, and every command running in it ends, so the capsule stops
+   itself once the limit has passed (N11 §2.2). Without a limit it runs
+   until the capsule is released."
+  [time-limit-ms]
+  (let [ms-per-second 1000] ; `sleep` takes whole seconds
+    (if time-limit-ms
+      ["sleep" (str (quot (+ time-limit-ms (dec ms-per-second)) ms-per-second))]
+      ["sleep" "infinity"])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} build-launch-plan
   "Assemble the execution plan for a pending launch from what the launch site
    actually knows: the resolved image digest, the caller's mounts / env /
-   trust level from env-config, and the capsule's keep-alive command. Optional
+   trust level from env-config, and the capsule's keep-alive command, which
+   env-config's :time-limit-ms bounds (`keep-alive-command`). Optional
    fields (:time-limit-ms :memory-limit-mb :network-profile :secrets-refs)
    pass through only when env-config carries them — absent fields stay absent
    rather than being filled with guesses. The :env keys are normalized to
@@ -79,7 +92,7 @@
                        (= :untrusted trust-level)
                        (merge (untrusted-env-blanks image-env keep-names)))]
      (cond-> {:image-digest image-digest
-              :command      ["sleep" "infinity"]
+              :command      (keep-alive-command (:time-limit-ms env-config))
               :mounts       (get env-config :mounts [])
               :env          (cond-> plan-env
                               (:repo-url env-config)

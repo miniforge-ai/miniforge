@@ -43,6 +43,11 @@
 
 (def ^{:stratum 0} ^:private base-env {:workdir "/workspace" :mounts []})
 
+(def ^{:stratum 0} ^:private one-second-ms
+  "A time limit of exactly one second, in milliseconds: the keep-alive
+   rounding tests go one millisecond past it."
+  1000)
+
 (defn- ^{:stratum 0} err-rules [r] (set (map :security/rule (get-in r [:error :data :security/findings]))))
 
 (def ^{:stratum 0} ^:private proxy-blanks
@@ -130,6 +135,15 @@
              plan))
       (is (= {:valid? true} (execution-plan/validate-plan plan))))))
 
+(deftest ^{:stratum 1} build-launch-plan-rounds-the-keep-alive-up-test
+  (testing "a limit that is not whole seconds sleeps the next whole second,
+            so the capsule never stops before the limit"
+    (is (= ["sleep" "2"]
+           (:command (oci-gate/build-launch-plan valid-digest
+                                                 {:time-limit-ms (inc one-second-ms)}))))
+    (is (= ["sleep" "1"]
+           (:command (oci-gate/build-launch-plan valid-digest {:time-limit-ms one-second-ms}))))))
+
 (deftest ^{:stratum 1} build-launch-plan-passes-optional-fields-through-test
   (testing "optional plan fields thread from env-config when present"
     (let [plan (oci-gate/build-launch-plan
@@ -143,6 +157,8 @@
                  :secrets-refs    ["ref-1"]})]
       (is (= :trusted (:trust-level plan)))
       (is (= 60000 (:time-limit-ms plan)))
+      (is (= ["sleep" "60"] (:command plan))
+          "the time limit bounds the keep-alive, so the capsule stops itself (N11 §2.2)")
       (is (= 1024 (:memory-limit-mb plan)))
       (is (= :none (:network-profile plan)))
       (is (= ["ref-1"] (:secrets-refs plan)))
