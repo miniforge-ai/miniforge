@@ -162,6 +162,11 @@
    is :timeout, whose :cause is the last failed add's error, when an add
    failed. What an attempt the deadline cut short left is removed first.
 
+   An interrupt while resolving the base ends provisioning before any add
+   or removal starts: :exec-interrupted, with the thread's flag kept, as
+   for the lock (`create-worktree`). The timed rev-parse returns exit 130
+   with the flag set, and resolves no sha.
+
    An interrupted add ends the attempts: what it left is removed with the
    thread's interrupt flag clear (`cleanup/after-failure!`), then its
    InterruptedException is thrown with the flag set, as the submodules'
@@ -184,6 +189,9 @@
             (if git-error
               (deadline/passed (:error (result/err :worktree-create-failed git-error)))
               (deadline/passed)))
+
+        (and (zero? tried) (.isInterrupted (Thread/currentThread)))
+        (result/err :exec-interrupted (messages/t :worktree/base-interrupted {:branch branch}))
 
         (and (nil? attempt) detached-fallback?)
         (result/err :worktree-create-failed git-error)
@@ -229,9 +237,10 @@
    OPTS' :deadline-ms, a governed run's (N11 §2.2), or nil: every wait
    ends by it, for the lock, resolving the base, `git worktree add` and the
    submodules, and a worktree that is not ready is still cleaned up. The
-   deadline is checked again before the submodules start and after they
-   finish. Past it the error is :timeout, whose :cause is the error of a
-   step it ended. An interrupt while waiting for the lock is
+   deadline is checked again before the submodules start, between their
+   checkout and its verification, and after they finish. Past it the
+   error is :timeout, whose :cause is the error of a step it ended. An
+   interrupt while waiting for the lock or resolving the base is
    :exec-interrupted, and one during `git worktree add` or the submodules
    is thrown. OPTS' :detached-fallback? lets a governed run's placeholder
    fall back to a detached HEAD (`create-empty-worktree`)."
@@ -245,7 +254,8 @@
         (-> (create-empty-worktree base-path repo-path worktree-name branch opts)
             (by-deadline deadline-ms repo-path worktree-name)
             (result/and-then #(submodules/initialize! repo-path
-                                                      (deadline/submodule-timeout-ms configured deadline-ms) %))
+                                                      (deadline/submodule-timeout-ms configured deadline-ms)
+                                                      deadline-ms %))
             (by-deadline deadline-ms repo-path worktree-name)))
       (finally
         (.unlock ^ReentrantLock worktree-lock)))))

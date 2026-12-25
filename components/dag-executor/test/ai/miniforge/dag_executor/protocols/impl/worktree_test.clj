@@ -971,6 +971,34 @@
             (is @warned?
                 "warning was emitted before creation proceeded")))))))
 
+(deftest ^{:stratum 0} test-an-interrupted-base-lookup-ends-provisioning-before-any-add
+  (testing "given the base's rev-parse interrupted, as a cancelled timed git returns it →
+            :exec-interrupted with the flag kept, and no add or removal starts"
+    (let [calls  (atom [])
+          record (fn [& args]
+                   (let [whole (vec (git-mock/subcommand args))
+                         sub   (cond (= "rm" (first args))       ["rm"]
+                                     (= "rev-parse" (first whole)) whole
+                                     :else                        (vec (take 2 whole)))]
+                     (swap! calls conj sub)
+                     (if (= "rev-parse" (first sub))
+                       (do (.interrupt (Thread/currentThread))
+                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+                       {:exit 0 :out "" :err ""})))]
+      (with-redefs [worktree/run-git record
+                    worktree/run-shell record
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [[r interrupted?] (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                                         {:deadline-ms (+ (System/currentTimeMillis) 60000)})
+                                     (.isInterrupted (Thread/currentThread))]
+                                    (finally (Thread/interrupted)))]
+          (is (= :exec-interrupted (get-in r [:error :code])))
+          (is (= (messages/t :worktree/base-interrupted {:branch "main"}) (get-in r [:error :message])))
+          (is (true? interrupted?))
+          (is (= (git-mock/base-lookup "main") (first @calls)))
+          (is (not-any? #{["worktree" "add"] ["worktree" "remove"] ["rm"]} @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
@@ -1101,6 +1129,16 @@
     (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" "develop"} ["origin"])]
       (is (= :worktree-base-missing (get-in r [:error :code])))
       (is (not-any? #(some #{"add"} %) calls)))))
+
+(deftest ^{:stratum 1} test-a-submodule-checkout-that-ends-at-the-deadline-runs-no-status
+  (testing "given a submodule update that succeeds as the deadline passes →
+            no submodule status runs, the worktree is removed, and the
+            result is the run's :timeout"
+    (let [[r calls] (expiring-at #{["submodule" "update"]} {} {})]
+      (is (deadline-error? r))
+      (is (some #{["submodule" "update"]} calls))
+      (is (not-any? #{["submodule" "status"]} calls))
+      (is (= removal (take-last 4 calls))))))
 
 (deftest ^{:stratum 1} an-interrupted-add-is-removed-and-thrown-without-another-add-test
   (let [calls (atom [])

@@ -109,6 +109,30 @@ Copilot's review of 4cc6b6a9c found two more, each traced and fixed:
    now carries the last failed add's error, `:worktree-create-failed`
    with git's stderr, as its `:cause`.
 
+Copilot's review of a830d754f found two more:
+
+1. A cancelled rev-parse of the base was read as no sha (thread
+   5055706729). The timed runner returns exit 130 with the flag set, and
+   `resolve-branch-sha` returns nil for any failure, so the first
+   `git worktree add` started after the cancel. `create-empty-worktree`
+   now checks the flag before its first add: an interrupt there returns
+   `:exec-interrupted` with the catalog text
+   `:worktree/base-interrupted`, the flag kept, and no add or removal
+   started, as for an interrupt while waiting for the lock.
+2. The deadline is not strict (thread 5055706704). See Known limits:
+   one timed git call can end up to about 2 s past the deadline while
+   `worktree-lock` is held. These waits are the shared runner's policy.
+   A follow-up PR, `fix/worktree-provision-strict-deadline`, gives
+   provisioning's git calls a strict drain and stop policy; it does not
+   fit this PR's budget.
+3. Tracing item 2 found a gap in this PR: `submodules/initialize!` ran
+   `submodule status` right after `submodule update`, with no deadline
+   check between them, so an update that ended at the deadline was
+   followed by a status that started past it. `initialize!` now takes the
+   deadline. Past it after the update, no status runs, and
+   `create-worktree` removes the worktree and returns `:timeout`
+   (`by-deadline`), as after its other steps.
+
 This was split from PR #3328 so that PR stays within its budget. This is the lower stratum, the dag-executor, and it stands
 alone. PR #3328 already passes `:deadline-ms` for governed runs.
 
@@ -119,8 +143,9 @@ alone. PR #3328 already passes `:deadline-ms` for governed runs.
 | `worktree/deadline.clj` (new) | `ms-left`, `past?`, `passed` (the `:timeout` error, with an optional `:cause`), `timeout-ms` (the time left, at least 1 ms, because the process runner reads 0 as no bound), `add-git` (a `git worktree add` bounded by it), `submodule-timeout-ms` (the configured timeout cut to it), and `lock-by!` (`lock`, or `tryLock` with the time left). |
 | `worktree.clj` | `resolve-branch-sha` takes a timeout, nil for none. |
 | `worktree/provision.clj` | `worktree-lock` is a `ReentrantLock`. `create-worktree` takes a fifth argument, `deadline-ms`, and is the only place that takes the lock. It unlocks in a `finally` on the same thread, once per lock taken. `create-empty-worktree` no longer takes the lock itself. It is private, and `create-worktree`, its only caller, holds the lock while it runs. Its three `git worktree add` calls (`add-attempts`) go through `add-git`, and it resolves the base within the time left. The cleanup after a failed add (`remove-attempt!`) runs `git worktree unlock` on the path before `worktree prune`, ignoring its exit, which is non-zero when nothing is locked. It also runs when the deadline ends provisioning after an add has started. New `by-deadline` checks the deadline after the worktree is made and after the submodules. |
+| `worktree/submodules.clj` | `initialize!` takes the deadline, and runs no `submodule status` once it has passed after the checkout. |
 | `worktree/executor.clj` | `acquire-environment!` passes env-config's `:deadline-ms` to `create-worktree`. |
-| `config/dag-executor/runtime/messages/en-US.edn` | `:worktree/deadline-passed`, `:worktree/lock-interrupted`. |
+| `config/dag-executor/runtime/messages/en-US.edn` | `:worktree/deadline-passed`, `:worktree/lock-interrupted`, `:worktree/base-interrupted`. |
 | `worktree_test.clj` | The existing `create-worktree` calls pass `nil` for the new argument. Eight new tests, listed below. |
 | `projects/miniforge/test/.../dag_executor/worktree_locked_entry_test.clj` (new) | A locked entry whose directory is gone is recovered by the next `create-worktree`. A project test: it runs real git and takes over 100 ms. |
 
@@ -134,10 +159,24 @@ within three layers. With the helpers inside it, it had five.
 
 ### Known limits
 
-A `git worktree add` still running at the deadline is killed: the
-process runner kills its process tree with SIGKILL, children first,
-then git itself, without waiting. What that leaves depends on whether
-git cleans up after its killed child before the kill reaches it. These
+Each timed git call (`run-runtime-timed`, `oci_cli/process.clj`) ends
+by one of two paths, never both, and neither stops exactly at the
+deadline:
+
+1. Git exits before the deadline while a child keeps its stdout or
+   stderr open. `settle-drains!` (`runtime/process.clj`) reads until the
+   later of the deadline and 1 s after the exit: up to 1 s past.
+2. Git is still running at the deadline. `destroy-process-tree!` sends
+   SIGTERM to the tree, children first, waits up to 1 s for git, then
+   sends SIGKILL and waits up to 1 s more (`process_shutdown/stop!`): up
+   to 2 s past, for a checkout that ignores SIGTERM.
+
+Provisioning checks the deadline before the base's rev-parse, before
+each add, before the submodules, between their checkout and its
+verification, and after them, so only one call overruns: about 2 s at
+most. `worktree-lock` is held for that time before the cleanup starts,
+and the cleanup after a killed add is not bounded (case 2 below). What a killed add leaves depends on whether git cleans
+up after its killed child before the kill reaches it. These
 cases were run against this branch's code, in a temporary repository
 with git 2.54.0. The checkout was made slow with a smudge filter that
 sleeps 6 s, and each deadline was 1.5 s ahead. Cases 1, 2 and 4 ran
@@ -209,6 +248,12 @@ Run with a temporary `MINIFORGE_HOME`:
    8. An add that the timed runner reports interrupted: the
       InterruptedException is thrown with the flag set, no second add
       starts, and the removal runs with the flag clear.
+   9. A rev-parse of the base that the timed runner reports interrupted:
+      `:exec-interrupted` with the catalog text, the flag kept, and no
+      add or removal run.
+   10. A submodule update that succeeds as the deadline passes: no
+       `submodule status` runs, the worktree is removed, and the result
+       is `:timeout`.
 2. New project test `worktree-locked-entry-test`, on a real repository.
    It makes the task's worktree, locks it with `git worktree lock`, and
    deletes its directory, as an add killed before git's cleanup leaves
@@ -236,6 +281,8 @@ Run with a temporary `MINIFORGE_HOME`:
    8. An interrupted add treated as a failed one, and retried.
    9. The interrupted add's removal run with the flag still set.
    10. The timeout without the failed add as its cause.
+   11. No check of the interrupt flag after the base's rev-parse.
+   12. No deadline check between the submodule update and its status.
 6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -280,6 +327,21 @@ interrupted add retried, 4 failed assertions; its removal run with the
 flag set, 1; the timeout without the failed add as its cause, 1. The
 new interrupted-add test takes 4 ms and the lock-wait test 57 ms. The
 project test took 908 ms.
+
+After the third review's fix (the interrupted rev-parse): `worktree-test`
+ran 47 tests and 142 assertions, with 0 failures and 0 errors. The new
+test, `test-an-interrupted-base-lookup-ends-provisioning-before-any-add`,
+takes under 1 ms. A source mutant without the flag check failed 3
+assertions. The other namespaces do not reach this check and were not
+rerun.
+
+After the submodule fix (review item 3): `worktree-test`,
+`worktree-lifecycle-test`, `worktree-detached-persist-test`,
+`host-guarded-test` and the project test `worktree-locked-entry-test`
+ran 75 tests and 221 assertions, with 0 failures and 0 errors. The new
+test, `test-a-submodule-checkout-that-ends-at-the-deadline-runs-no-status`,
+takes 1 ms. Source mutant 12 failed it, 1 assertion. The project test
+took 1131 ms.
 
 ## Deployment Plan
 

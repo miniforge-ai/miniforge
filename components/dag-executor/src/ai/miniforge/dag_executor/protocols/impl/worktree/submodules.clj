@@ -19,6 +19,7 @@
   "Bounded checkout and readiness verification for every pinned submodule."
   (:require [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
             [ai.miniforge.dag-executor.protocols.impl.worktree.boundary.submodules :as boundary]
+            [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
             [ai.miniforge.dag-executor.result :as result]
             [clojure.string :as str])
   (:import [java.util.concurrent TimeUnit]))
@@ -42,11 +43,19 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} initialize! [repo timeout-ms data]
+(defn ^{:stratum 2} initialize!
+  "Check out DATA's worktree's pinned submodules within TIMEOUT-MS, then
+   verify them with `submodule status`. Once DEADLINE-MS (nil for none)
+   has passed after the checkout, no status runs and DATA comes back
+   unverified: the caller, `provision/create-worktree`, then removes the
+   worktree and returns :timeout (`by-deadline`), as after its other
+   steps."
+  [repo timeout-ms deadline-ms data]
   (let [started (System/nanoTime)
         directory (:worktree-path data)
         updated (worktree/run-git {:timeout-ms timeout-ms} "-C" directory
                                   "submodule" "update" "--init" "--recursive" "--checkout" "--" ".")]
-    (if-not (zero? (:exit updated))
-      (boundary/rollback! repo data updated)
-      (verify! repo data started timeout-ms))))
+    (cond
+      (not (zero? (:exit updated))) (boundary/rollback! repo data updated)
+      (deadline/past? deadline-ms)  (result/ok data)
+      :else                         (verify! repo data started timeout-ms))))
