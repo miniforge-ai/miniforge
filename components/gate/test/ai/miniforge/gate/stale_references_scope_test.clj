@@ -35,6 +35,8 @@
          (stale/ns-name-of "(ns ai.miniforge.codex-gap.ledger\n  \"doc\"\n  (:require [x]))")))
   (is (= "ai.miniforge.codex-gap.ledger"
          (stale/ns-name-of "(ns ^{:stratum 0} ai.miniforge.codex-gap.ledger)")))
+  (is (= "ai.miniforge.codex-gap.ledger"
+         (stale/ns-name-of "(ns ^{:no-doc true} ai.miniforge.codex-gap.ledger)")))
   (is (nil? (stale/ns-name-of "{:tasks {codex-gap-report {:doc \"x\"}}}")))
   (is (= "ai.miniforge.codex-gap" (stale/namespace-family "ai.miniforge.codex-gap.ledger")))
   (is (= "producer" (stale/namespace-family "producer"))))

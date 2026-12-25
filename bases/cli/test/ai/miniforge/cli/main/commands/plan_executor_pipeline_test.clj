@@ -36,6 +36,11 @@
 
 (def ^{:stratum 0} ^:private cwd-repository "/cwd-repo")
 
+(def ^{:stratum 0} ^:private repositories
+  "The repository holding each plan file path the tests use. A path not here
+   is in no repository."
+  {"/plan-repo/work/plan.edn" "/plan-repo"})
+
 (defn- ^{:stratum 0} plan-with-tasks
   [n]
   {:plan/id "plan-pipeline-test"
@@ -47,15 +52,6 @@
                        :task/acceptance-criteria []
                        :task/type :implement}))})
 
-(defn- ^{:stratum 0} completed-sub-workflow
-  "Stub pipeline: records each call's options and returns a completed run."
-  [calls]
-  (fn [_sub-workflow _input opts]
-    (swap! calls conj opts)
-    {:execution/status :completed
-     :execution/artifacts [{:artifact/id (random-uuid)}]
-     :execution/metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}))
-
 (defn- ^{:stratum 0} stub-workflow-context
   "The parts of `create-workflow-context` the DAG reads, without the
    event publication and git probe."
@@ -66,15 +62,23 @@
          :event-stream event-stream
          :control-state control-state))
 
+(defn- ^{:stratum 0} completed-sub-workflow
+  "Stub pipeline: records each call's workflow id and options and returns
+   a completed run."
+  [calls]
+  (fn [sub-workflow _input opts]
+    (swap! calls conj {:workflow-id (:workflow/id sub-workflow) :opts opts})
+    {:execution/status :completed
+     :execution/artifacts [{:artifact/id (random-uuid)}]
+     :execution/metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} execute-plan!
-  "Execute a plan of `n` tasks with `opts` and its collaborators stubbed;
-   `repositories` maps a path to the root of the repository holding it.
-   Returns [result options-of-each-task's-run]."
-  [n opts repositories]
-  (let [calls (atom [])
-        stream (es/create-event-stream {:sinks []})]
+(defn- ^{:stratum 1} execute-stubbed-plan
+  "Run `execute-plan` on a plan of `n` tasks with `opts`, every effect
+   stubbed, each task's sub-workflow recorded in `calls`."
+  [calls n opts]
+  (let [stream (es/create-event-stream {:sinks []})]
     (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
                   worktree/worktree-root (fn
                                            ([] cwd-repository)
@@ -88,24 +92,34 @@
                   main-display/print-error (constantly nil)
                   control/register-workflow-control! (constantly nil)
                   control/release-workflow-control! (constantly nil)]
-      [(plan-executor/execute-plan (plan-with-tasks n) (assoc opts :quiet true))
-       @calls])))
+      (plan-executor/execute-plan (plan-with-tasks n) opts))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} plan-run-executes-tasks-through-the-run-pipeline-test
   (testing "with an LLM backend configured, each task runs as a sub-workflow"
-    (let [[result calls] (execute-plan! 2 {} {})]
+    (let [calls (atom [])
+          result (execute-stubbed-plan calls 2 {:quiet true})]
       (is (true? (:success? result)))
       (is (= 2 (:tasks-completed result)))
       (is (zero? (:tasks-failed result 0)))
-      (is (= 2 (count calls)) "each task ran through the pipeline fn"))))
+      (is (= 2 (count @calls)) "each task ran through the pipeline fn"))))
+
+(deftest ^{:stratum 2} plan-run-no-pr-opens-no-pr-for-any-task-test
+  (testing "--no-pr reaches every task's sub-workflow"
+    (let [calls (atom [])]
+      (execute-stubbed-plan calls 2 {:quiet true :no-pr true})
+      (is (= [false false] (mapv (comp :create-pr? :opts) @calls)))))
+  (testing "without it every task opens its PR"
+    (let [calls (atom [])]
+      (execute-stubbed-plan calls 2 {:quiet true})
+      (is (= [true true] (mapv (comp :create-pr? :opts) @calls))))))
 
 (deftest ^{:stratum 2} a-plans-tasks-run-in-the-repository-holding-its-file-test
-  (let [repositories {"/plan-repo/work/plan.edn" "/plan-repo"}
-        task-repo (fn [path]
-                    (let [[_result calls] (execute-plan! 1 {:spec path} repositories)]
-                      (:repo-path (first calls))))]
+  (let [task-repo (fn [path]
+                    (let [calls (atom [])]
+                      (execute-stubbed-plan calls 1 {:quiet true :spec path})
+                      (get-in (first @calls) [:opts :repo-path])))]
     (testing "given a plan file in a repository → its task runs in that repository"
       (is (= "/plan-repo" (task-repo "/plan-repo/work/plan.edn"))))
     (testing "given a plan file in no repository → its task runs in the working directory's"
