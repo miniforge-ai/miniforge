@@ -141,6 +141,13 @@ prints the warning on stderr when it is quiet, for when a governed path gains th
 
 A Kubernetes capsule records no egress, so it warns that its egress could not be confirmed as restricted.
 
+Known limit: on a current-profile event stream (`create-current-event-stream`) the `:capsule/open-egress` event, and
+with it the CLI warning, is not delivered, and only the log line fires. That stream admits only its typed drafts, and
+it has none for this event yet. No run gets such a stream today: every CLI run, governed or not, gets
+`es/create-event-stream`. `:workflow/workspace-persisted` has the same gap on main, and the `:oci/container-*`
+constructors build the same envelope, though nothing publishes them today. Current-profile drafts for these events go
+in their own event-stream PR, which must land before any workflow run gets a current stream.
+
 ## Related Issues/PRs
 
 1. #3315 adds N11-delta-2, whose EG.41 and TO 43 (§5.8.2) this implements. This PR cites them, so it merges after
