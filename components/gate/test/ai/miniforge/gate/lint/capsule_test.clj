@@ -30,6 +30,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} token
+  "The token of the call each test looks at."
+  "5f0c2f6e-3a0b-4a44-9d4e-0d6c1d1a7b11")
+
+(def ^{:stratum 0} other-token
+  "The token of some other call."
+  "a1f7c0de-7c1b-4b0e-8a55-3c2f9e6d4b22")
+
 (defn ^{:stratum 0} answer
   "An executor's answer: CODE, with ERR on stderr."
   [code err]
@@ -60,31 +68,47 @@
 (defn ^{:stratum 1} in-shell
   "The outcome of ARGV run by `sh` as a capsule runs it."
   [argv]
-  (let [{:keys [exit out err]} (shell/sh "sh" "-c" (sut/command-line argv))]
-    (sut/outcome (assoc-in (answer exit err) [:data :stdout] out))))
+  (let [{:keys [exit out err]} (shell/sh "sh" "-c" (sut/command-line token argv))]
+    (sut/outcome token (assoc-in (answer exit err) [:data :stdout] out))))
 
 (deftest ^{:stratum 1} test-an-answer-the-linter-did-not-give-is-not-a-finding
   (doseq [[given expected result]
           [["the runtime's own exit code" :not-started (answer 1 "Error: no such container")]
            ["exit 0 without the linter's end" :not-started (answer 0 "")]
+           ["a refusal that quotes the command line" :not-started
+            (answer 126 (str "exec failed: " (sut/command-line token ["x"])))]
+           ["the end of another call's linter" :not-started (answer 1 (sut/ended-line other-token 1))]
            ["no exit code" :not-started {:ok? false :error {:message "pod not found"}}]
            ["output past the capture limit" :overflowed (answer subprocess/output-limit-exit-code "too much")]
            ["a stop at the deadline" :timed-out (assoc (answer 124 "") :timed-out? true)]]]
     (testing (str "given " given " → " expected)
-      (is (= expected (:outcome (sut/outcome result))))))
+      (is (= expected (:outcome (sut/outcome token result))))))
   (testing "given no exit code → the executor's reason is kept"
-    (is (= "pod not found" (:err (sut/outcome {:ok? false :error {:message "pod not found"}}))))))
+    (is (= "pod not found" (:err (sut/outcome token {:ok? false :error {:message "pod not found"}}))))))
 
 (deftest ^{:stratum 1} test-an-interrupted-call-is-interrupted
   (testing "given an interrupt before the linter ended → interrupted"
-    (is (= :interrupted (:outcome (while-interrupted #(sut/outcome (answer 130 "")))))))
+    (is (= :interrupted (:outcome (while-interrupted #(sut/outcome token (answer 130 "")))))))
   (testing "given an interrupt after the linter ended → its own exit"
-    (is (= :exited (:outcome (while-interrupted #(sut/outcome (answer 1 sut/ended-mark))))))))
+    (is (= :exited (:outcome (while-interrupted #(sut/outcome token (answer 1 (sut/ended-line token 1)))))))))
+
+(deftest ^{:stratum 1} test-what-the-runtime-did-after-the-linter-ended-does-not-count
+  (doseq [[given result]
+          [["a runtime that then fails" (answer 1 (str (sut/ended-line token 0) "error: stream closed"))]
+           ["a call that then runs into its deadline" (assoc (answer 124 (sut/ended-line token 0)) :timed-out? true)]]]
+    (testing (str "given a linter that passed and " given " → the linter's exit 0")
+      (is (= [:exited 0] ((juxt :outcome :exit) (sut/outcome token result)))))))
+
+(deftest ^{:stratum 1} test-only-this-call-s-line-is-removed
+  (testing "given a linter that prints another call's line → it stays in the output"
+    (let [printed (sut/ended-line other-token 0)]
+      (is (= [1 (str printed "\n")]
+             ((juxt :exit :err) (sut/outcome token (answer 1 (str printed (sut/ended-line token 1))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-linter-that-ended-keeps-its-exit-code-and-output
-  (doseq [code [0 127 subprocess/output-limit-exit-code]]
+  (doseq [code [0 124 127 subprocess/output-limit-exit-code]]
     (testing (str "given a linter that exits " code " → that code is its own")
       (let [run (in-shell ["sh" "-c" (str "echo finding; echo note >&2; exit " code)])]
         (is (= [:exited code] ((juxt :outcome :exit) run)))
@@ -93,6 +117,7 @@
 
 (deftest ^{:stratum 2} test-a-program-the-shell-cannot-start-is-not-a-finding
   (doseq [[given program] [["a program that is not installed" "miniforge-no-such-linter"]
+                           ["a program named like the line" (str "miniforge-no-such" (sut/ended-line other-token 0))]
                            ["a file that is not executable" (plain-file)]]]
     (testing (str "given " given " → not started, with the shell's reason")
       (let [run (in-shell [program "src/a.clj"])]

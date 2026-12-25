@@ -22,8 +22,9 @@
    An executor answers with an exit code whatever happened: the linter's
    own, or the runtime CLI's when the container is gone, the call was
    interrupted or no such program is installed. So the shell in the
-   capsule prints `ended-mark` once the linter has ended, and an exit
-   code without it is not the linter's."
+   capsule prints the linter's exit status on a line of its own once the
+   linter has ended (`ended-line`). That status is the linter's; without
+   the line, there is none."
   (:require [ai.miniforge.gate.shell-quote :as shell-quote]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.string :as str]
@@ -31,38 +32,41 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ended-mark
-  "The line the capsule's shell prints on stderr once the linter has
-   ended, with the newline that sets it apart from the linter's output."
-  "\nminiforge: the linter ended\n")
+(defn ^{:stratum 0} ended-line
+  "The line the capsule's shell prints on stderr once a linter has ended
+   with exit STATUS. TOKEN, a UUID of that one call, keeps it apart from
+   anything else on stderr."
+  [token status]
+  (str "\nminiforge: lint call " token " ended with exit " status "\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} command-line
-  "ARGV as a shell command line that ends with ARGV's exit code, having
-   printed `ended-mark` unless ARGV never started. A shell reports a
-   program it cannot start as 126 or 127, codes a program can also exit
-   with, so for those two it looks for the program."
-  [argv]
+  "ARGV as a shell command line that then prints TOKEN's `ended-line`,
+   unless ARGV never started. A shell reports a program it cannot start as
+   126 or 127, codes a program can also exit with, so for those two it
+   looks for the program."
+  [token argv]
   (str (shell-quote/command-line argv) " && s=0 || s=$?\n"
        "case $s in 126|127) [ -x \"$(command -v " (shell-quote/command-line (take 1 argv)) ")\" ] || exit $s;; esac\n"
-       "printf '%s' " (shell-quote/command-line [ended-mark]) " >&2\n"
-       "exit $s"))
+       "printf " (shell-quote/command-line [(ended-line token "%s")]) " \"$s\" >&2"))
 
 (defn ^{:stratum 1} outcome
-  "RESULT, an executor's answer for a `command-line`, in subprocess's
-   outcome shape. Without the mark the linter was interrupted, was stopped
-   for its output's size, or never ran to its end."
-  [result]
+  "RESULT, an executor's answer for TOKEN's `command-line`, in subprocess's
+   outcome shape. With the `ended-line` the exit is the one it names,
+   whatever became of the call after. Without it the linter was stopped at
+   its deadline, was interrupted, was stopped for its output's size, or
+   never ran to its end."
+  [token result]
   (let [data   (get result :data)
         exit   (get data :exit-code)
         text   (str (get data :stderr (get-in result [:error :message])))
-        ended? (str/includes? text ended-mark)
+        [line status] (re-find (re-pattern (ended-line token "(\\d+)")) text)
         output {:out (str (get data :stdout))
-                :err (str/replace-first text ended-mark "\n")}]
+                :err (cond-> text line (str/replace-first line "\n"))}]
     (cond
+      line                                       (assoc output :outcome :exited :exit (parse-long status))
       (get result :timed-out?)                   (assoc output :outcome :timed-out)
-      ended?                                     (assoc output :outcome :exited :exit exit)
       (.isInterrupted (Thread/currentThread))    (assoc output :outcome :interrupted)
       (= subprocess/output-limit-exit-code exit) (assoc output :outcome :overflowed)
       :else                                      (assoc output :outcome :not-started))))
@@ -73,19 +77,21 @@
   "ARGV through CTX's executor, in the capsule's workdir, stopped after
    TIMEOUT-MS: its `outcome`."
   [ctx argv timeout-ms]
-  (let [exec!   (get ctx :execution/execute-fn)
+  (let [token   (str (random-uuid))
+        exec!   (get ctx :execution/execute-fn)
         workdir (get ctx :execution/capsule-workdir)
         opts    (cond-> {:timeout-ms timeout-ms} workdir (assoc :workdir workdir))]
     (outcome
+     token
      (try+
        (exec! (get ctx :execution/executor)
               (get ctx :execution/environment-id)
-              (command-line argv)
+              (command-line token argv)
               opts)
        (catch Object _
          {:error {:message (ex-message (:throwable &throw-context))}})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (println (command-line ["sh" "lint.sh" "src/a.clj"]))
+  (println (command-line (random-uuid) ["sh" "lint.sh" "src/a.clj"]))
   :leave-this-here)

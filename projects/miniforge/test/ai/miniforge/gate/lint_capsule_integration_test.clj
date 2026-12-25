@@ -53,6 +53,17 @@
                              "if [ \"$1\" = get ]; then echo p; exit 0; fi\n"
                              "echo 'Error: no such container' >&2; exit 1\n")))
 
+(defn ^{:stratum 0} dropping-cli!
+  "CLI, a runtime's, wrapped by one in DIR that exits 1 after each command
+   it ran, as one does when it loses the connection before it has the exit
+   code."
+  [dir cli]
+  (env-test/executable! (io/file dir "dropping")
+                        (str "#!/bin/sh\n"
+                             "'" cli "' \"$@\"; s=$?\n"
+                             "case \" $* \" in *' exec '*) exit 1;; esac\n"
+                             "exit $s\n")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} lint-through
@@ -79,6 +90,13 @@
                               ["sh" "-c" (str "echo 'a.clj:1:1: bad'; exit " code)])]
         (is (= [:exited code] ((juxt :outcome :exit) run)) (pr-str run))
         (is (= "a.clj:1:1: bad\n" (:out run)))))))
+
+(deftest ^{:stratum 2} a-runtime-that-fails-after-the-linter-does-not-fail-it-test
+  (doseq [[where executor-over working-cli!] adapters]
+    (testing (str "given a linter in " where " that passes, then a lost connection → its own exit 0")
+      (let [dir (env-test/temp-dir)
+            run (lint-through (executor-over (dropping-cli! dir (working-cli! dir))) ["true"])]
+        (is (= [:exited 0] ((juxt :outcome :exit) run)) (pr-str run))))))
 
 (deftest ^{:stratum 2} a-linter-that-never-ran-is-not-a-finding-test
   (doseq [[where executor-over working-cli!] adapters

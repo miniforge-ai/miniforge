@@ -48,17 +48,20 @@ which happened. Copilot's review of that pull request found all three.
 
 ## Changes in Detail
 
-1. **The capsule's shell says when the linter has ended** (`gate.lint.capsule`,
-   new). The command line prints one line on stderr after the linter ends, then
-   exits with the linter's code. A result without that line is not the linter's.
-   It is read as interrupted, as cut off for its output's size, or as not
-   started.
+1. **The capsule's shell says how the linter ended** (`gate.lint.capsule`, new).
+   After the linter ends, the command line prints one line on stderr with the
+   linter's exit status. The gate reads the status from that line and not from the
+   executor, so a runtime that fails afterwards does not fail a linter that passed.
+   A result without the line is not the linter's. It is read as timed out, as
+   interrupted, as cut off for its output's size, or as not started.
 2. **A program the shell cannot start does not count as ended.** Shells report
    one as exit 126 or 127, which a program can also return. For those two codes
    the command line looks for the program, and prints the line only if it is
    there. A linter's own exit 127 stays a finding, as on the host.
-3. **The line is removed** before anything reads the output, so it is not in a
-   denial, nor in the comparison with the base's findings.
+3. **The line holds a random token of its own call.** The same words in the linter's
+   output, or in an error that quotes the command, are not taken for it. The line is
+   removed before anything reads the output, so it is not in a denial, nor in the
+   comparison with the base's findings.
 4. **An executor that throws `ex-info` is handled.** The old `catch` did not
    match one, so it escaped the gate.
 5. The code that ran a linter through an executor moved out of
@@ -78,17 +81,19 @@ Two limits:
 
 ## Testing Plan
 
-1. New unit tests run the command line with a real `sh`: linters that exit 0, 127
-   and 141, a program that is not installed, and a file that is not executable.
-   They also cover each answer a runtime can give instead.
+1. New unit tests run the command line with a real `sh`: linters that exit 0, 124,
+   127 and 141, a program that is not installed, one whose name holds another call's
+   line, and a file that is not executable. They also cover each answer a runtime
+   can give instead, an error that quotes the command line, and a runtime that fails
+   or runs into the deadline after the linter ended.
 2. A gate test covers a linter the capsule does not have: denied, and marked as a
    check that never finished.
 3. Integration tests go through the real container and pod adapters, with
    stand-in `docker` and `kubectl` programs: a finding, the linter's own exit
    127, a missing linter, a runtime that refuses the call, a runtime CLI that
-   does not exist, and an interrupt.
+   does not exist, a runtime that fails after the linter passed, and an interrupt.
 4. These suites pass under Babashka. CI runs them on the JVM.
-5. 15 deliberate breakages of the new code each fail a test.
+5. 18 deliberate breakages of the new code each fail a test.
 6. The command line behaves the same in bash, dash and zsh.
 7. stratum-lint and clj-kondo are clean on every changed Clojure file.
 
