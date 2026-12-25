@@ -19,6 +19,13 @@
  {:if "always() && steps.reader.outcome == 'success'"
   :env {:GH_TOKEN "${{ steps.reader.outputs.token }}"}
   :run "gh api --method DELETE installation/token"}
+ :source
+ {:uses "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+  :with {:ref "${{ github.sha }}"
+         :path "source"
+         :fetch-depth 0
+         :submodules true
+         :persist-credentials false}}
  :allowed-secrets #{"OSS_DISCOVERY_OPENROUTER_API_KEY" "OPENROUTER_API_KEY"}
  :factory ["bb catalog:isolated prepare" "bb catalog:isolated execute" "bb catalog:isolated verify"]
  :skip-probe "inputs.lint_probe != true"}

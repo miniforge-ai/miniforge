@@ -24,6 +24,10 @@ current checkout, including the lint transport shared by the gate and hook.
 - Before checking out Miniforge, mint a read-only installation token for
   `stratum-lint` alone. Fetch the pinned revision with no saved credential.
   Revoke the token even if checkout fails. Setup requires successful revocation.
+- Fetch full source history after planning. Check out the event SHA explicitly.
+  This leaves the protected main branch's freshly fetched tip reachable when
+  planning selected a newer baseline than the event. A bundle may require
+  that baseline. The host still runs trusted tasks from the event revision.
 - Run the factory on a copy of the public checkout in a pinned Linux Node
   image. Only the job directory is writable on the host. Mount the toolchain
   and the socket directory read-only. Drop capabilities and prohibit new
@@ -42,7 +46,9 @@ current checkout, including the lint transport shared by the gate and hook.
   under its own nonzero ID. Its job and home directories are owner-only.
 - Use the repository's socket transport through the normal lint task.
   The worker sees only the read-only socket mount. The client sends source
-  bodies. No launcher shadows Babashka, and no shell or Clojure is generated.
+  bodies. The factory adds only the lint socket variable to the agent
+  environment allowlist. No launcher shadows Babashka, and no shell or
+  Clojure is generated.
 - Read the digest, worker layout, resource limits and startup policy from
   `tasks/resources/config/catalog-isolation.edn`. Reject missing or malformed
   values before starting either container. The two roles share the digest.

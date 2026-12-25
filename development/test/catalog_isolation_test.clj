@@ -96,7 +96,7 @@
         (is (= (:worker expected) (options "--mount" command)))
         (is (some #(str/starts-with? % (str "PATH=" (:catalog/binaries policy) ":")) command))
         (is (some #{(:tls expected)} command))
-        (is (contains? (set command) (:socket expected)))
+        (is (every? (set (options "--env" command)) (:lint-env expected)))
         (is (= (if execute? (:model-env expected) #{}) (set inherited)))))))
 
 (deftest ^{:stratum 1 :integration true} test-phase-selects-credentials-and-verification-never-starts-a-worker

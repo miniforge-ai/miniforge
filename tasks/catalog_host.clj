@@ -57,18 +57,15 @@
 
 (defn ^{:stratum 1} runner-paths [settings uid temp]
   (let [root (fs/path temp (:catalog/workspace settings))
-        job (fs/path root "job")
-        passwd (fs/path root "passwd")
-        user (str uid ":" uid)
         jdk (System/getenv "JAVA_HOME")
         cli (-> (fs/which "clojure") fs/canonicalize fs/parent fs/parent str)]
     (require! (str/ends-with? cli "/ClojureTools") :clojure)
     (require! (and jdk (str/starts-with? jdk "/opt/hostedtoolcache/Java_")) :jdk)
     {:policy settings
-     :job job
-     :passwd passwd
+     :job (fs/path root "job")
+     :passwd (fs/path root "passwd")
      :uid uid
-     :user user
+     :user (str uid ":" uid)
      :jdk jdk
      :cli cli}))
 

@@ -60,6 +60,7 @@
       (is (= (:reader contract) reader))
       (is (= (assoc-in (:tool contract) [:with :ref] revision) tool))
       (is (= (:revoke contract) (dissoc revoke :name)))
+      (is (= (:source contract) (first factory)))
       (is (not (str/includes? after "steps.reader")))
       (is (every? (:allowed-secrets contract) (map second (re-seq #"secrets\.([A-Z_]+)" after))))
       (is (= (:factory contract) (keep :run factory)))

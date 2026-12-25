@@ -123,7 +123,8 @@
         destination (:catalog/job policy)
         working (path destination source-name)
         cacerts (fs/canonicalize (fs/path jdk "lib" "security" "cacerts"))
-        env (assoc (worker-settings policy cli) lint/socket-env socket)]
+        ;; Keep the isolated client in the agent's own tool calls. Never forward the signing socket.
+        env (assoc (worker-settings policy cli) lint/socket-env socket "MINIFORGE_AGENT_ENV_ALLOW" lint/socket-env)]
     (concat unprivileged ["--rm" "--user" user "--workdir" working]
             (mapcat environment env)
             (mount job destination true)

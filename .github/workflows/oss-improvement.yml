@@ -137,8 +137,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: gh api --method DELETE installation/token
-      - uses: actions/checkout@v4
+      # Fetch every branch after planning, then detach at the event SHA. Do not rewind origin/main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.sha }}
           path: source
           fetch-depth: 0
           submodules: true
