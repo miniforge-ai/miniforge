@@ -121,10 +121,12 @@
 
 (defn ^{:stratum 0} remove!
   "Delete the export `export!` returned, where CTX's checkout is, with a
-   pending interrupt held off so that the delete still runs after one."
+   pending interrupt held off so that the delete still runs after one. A
+   cleanup (`git-change/cleanup!`): a delete that fails or does not finish
+   is logged and never changes the gate's verdict."
   [ctx {:keys [dir]}]
   (when dir
-    (resource-cleanup/holding-interrupt (partial git-change/run ctx ["rm" "-rf" "--" dir]))))
+    (resource-cleanup/holding-interrupt (partial git-change/cleanup! ctx ["rm" "-rf" "--" dir]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

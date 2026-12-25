@@ -21,15 +21,18 @@
    stale-references gates deny then instead of skipping; on an interrupted thread
    the no-secrets gate fails instead of passing, with the flag still set;
    and the scratch index (with git's lock on it) and base export a gate
-   makes are removed after an interrupt. Project tests: they build repositories and wait out a
-   deadline."
+   makes are removed after an interrupt. A cleanup command that does not
+   end is stopped at its own bound. Project tests: they build repositories
+   and wait out a deadline."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-config :as git-config]
             [ai.miniforge.gate.git-fixtures :refer [head-of on-thread temp-git-repo without-blocking]]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.base :as base]
+            [ai.miniforge.logging.interface :as log]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -37,6 +40,31 @@
 (def ^{:stratum 0} ^:private short-deadline-ms
   "The deadline the FIFO test runs git under."
   500)
+
+(def ^{:stratum 0} ^:private nanos-per-ms
+  "Nanoseconds in a millisecond, to read a System/nanoTime span."
+  1e6)
+
+(def ^{:stratum 0} ^:private cleanup-bound-ms
+  "The bound the hung cleanup runs under: long enough that the command
+   starts and records its pid first on a loaded host."
+  3000)
+
+(def ^{:stratum 0} ^:private hung-seconds
+  "How long the hung cleanup would run if nothing stopped it."
+  60)
+
+(def ^{:stratum 0} ^:private hung-script
+  "POSIX sh: write this shell's pid to $1, then become a sleep of $2
+   seconds, so the pid in $1 is the sleep's."
+  "echo $$ > \"$1\" && exec sleep \"$2\"")
+
+(defn- ^{:stratum 0} alive?
+  "True when process PID is still running. It reads the process table and
+   sends no signal."
+  [pid]
+  (let [^java.util.Optional found (java.lang.ProcessHandle/of (long pid))]
+    (and (.isPresent found) (.isAlive ^java.lang.ProcessHandle (.get found)))))
 
 (def ^{:stratum 0} ^:private plain-artifact
   "An artifact with nothing the no-secrets gate reports."
@@ -102,10 +130,28 @@
           (let [started (System/nanoTime)
                 out     (without-blocking config #(git-change/run {:execution/worktree-path dir}
                                                                   (git-change/git-argv "rev-parse" "HEAD")))
-                ms      (/ (- (System/nanoTime) started) 1e6)]
+                ms      (/ (- (System/nanoTime) started) nanos-per-ms)]
             (when (some? out) (release-fifo! config))
             (is (nil? out) "nil at the deadline, not ::blocked past it")
             (is (<= short-deadline-ms ms) "it waited for the deadline")))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 1} test-a-hung-cleanup-ends-at-its-bound
+  (testing "given a cleanup command that does not end → stopped at its bound, not waited out, logged as a cleanup failure, and no longer running"
+    (let [dir              (str (fs/create-temp-dir))
+          pid-file         (str dir "/pid")
+          [logger entries] (log/collecting-logger)]
+      (try
+        (with-redefs [git-config/cleanup-timeout-ms cleanup-bound-ms]
+          (let [started (System/nanoTime)
+                out     (git-change/cleanup! {:execution/worktree-path dir :execution/logger logger}
+                                             ["sh" "-c" hung-script "sh" pid-file (str hung-seconds)])
+                ms      (/ (- (System/nanoTime) started) nanos-per-ms)]
+            (is (nil? out))
+            (is (<= cleanup-bound-ms ms) "it waited for the bound")
+            (is (< ms (.toMillis java.util.concurrent.TimeUnit/SECONDS hung-seconds)) "it did not wait for the command")
+            (is (= [:gate/cleanup-failed] (mapv :log/event @entries)))
+            (is (not (alive? (parse-long (str/trim (slurp pid-file))))))))
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} test-lint-and-stale-references-deny-on-a-fifo-config

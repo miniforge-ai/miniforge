@@ -101,6 +101,16 @@
   :git-change/interrupted
   "interrupted"
 
+  ;; Gate cleanup commands run through git-change/cleanup! — a log entry for one that did not succeed
+  :git-change/cleanup-failed
+  "A gate's cleanup command ({command}) did not succeed: {ending}. The gate's verdict stands; what it removes may be left behind."
+
+  :git-change/exited
+  "exited {exit}"
+
+  :git-change/not-started
+  "could not start"
+
   ;; Lint gate — git could not list the files the change touches
   :lint/no-changes
   "Git could not list the files this change touches, so the repository's declared linters cannot run on them."

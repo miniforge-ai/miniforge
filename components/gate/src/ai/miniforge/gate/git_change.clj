@@ -37,11 +37,14 @@
 
    A gate check wrapped by `failing-closed` denies when one of its calls
    ended without exiting (the deadline, the capture limit, an interrupt),
-   with an error marked :check/unfinished."
+   with an error marked :check/unfinished. A cleanup command after the
+   reads runs through `cleanup!`, under its own bound and outside that
+   watch."
   (:require [ai.miniforge.gate.git-change-config :as git-config]
             [ai.miniforge.gate.git-change-runner :as runner]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.logging.interface :as log]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.string :as str]))
@@ -85,6 +88,17 @@
    (let [r (watch/noted ctx (runner/attempt ctx argv git-config/timeout-ms))]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
+
+(defn- ^{:stratum 0} cleanup-ending
+  "How R, a cleanup command's result from `runner/attempt`, ended, as the
+   cleanup-failed message names it. Nil R, an executor that threw, reads
+   as not started."
+  [r]
+  (let [outcome (get r :outcome :not-started)]
+    (cond
+      (= :exited outcome)                           (messages/t :git-change/exited {:exit (get r :exit)})
+      (contains? watch/unfinished-outcomes outcome) (watch/reason git-config/cleanup-timeout-ms outcome)
+      :else                                         (messages/t :git-change/not-started))))
 
 (defn ^{:stratum 0} watch-only
   "CTX with only what `failing-closed` added to it: the context for a call
@@ -221,6 +235,21 @@
     (if (contains? ctx :execution/base-texts)
       (get-in ctx [:execution/base-texts path])
       (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
+
+(defn ^{:stratum 1} cleanup!
+  "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,
+   as `run` does, but under `git-config/cleanup-timeout-ms`
+   (config/gate/git-change.edn) and outside any `failing-closed` watch, so
+   how it ends never changes a gate's verdict. Any ending but exit 0 is
+   logged as a cleanup failure on CTX's :execution/logger. Returns nil."
+  [ctx argv]
+  (let [r (runner/attempt ctx argv git-config/cleanup-timeout-ms)]
+    (when-not (= 0 (get r :exit))
+      (log/warn (get ctx :execution/logger) :gate :gate/cleanup-failed
+                {:message (messages/t :git-change/cleanup-failed {:command (str/join " " argv)
+                                                                  :ending  (cleanup-ending r)})
+                 :data    {:argv argv :outcome (get r :outcome) :exit (get r :exit)}}))
+    nil))
 
 (defn ^{:stratum 1} checked
   "CHECK's result for ARTIFACT on CTX, or `unfinished-denial` of TYPE and
