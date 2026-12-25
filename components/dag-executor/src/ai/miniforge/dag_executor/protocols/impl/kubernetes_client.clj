@@ -4,6 +4,7 @@
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-client
   "Keep legacy transport separate from deadline-bound Pod readiness observations."
   (:require [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
+            [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
             [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
@@ -19,6 +20,11 @@
   "A completed or failed capsule cannot be admitted as an interactive Running Pod."
   #{"Failed" "Succeeded"})
 
+(def ^{:stratum 0 :private true} pod-state-path
+  "kubectl jsonpath: the Pod's phase, then ` name=ready:exit` for each
+   container, the exit code empty unless the container has terminated."
+  "jsonpath={.status.phase}{range .status.containerStatuses[*]} {.name}={.ready}:{.state.terminated.exitCode}{end}")
+
 (def ^{:stratum 0 :private true} deadline-reasons
   "Why the transport ends a call at its deadline (`deadline-capture/failure`)."
   #{:deadline :incomplete-output})
@@ -27,10 +33,26 @@
   "Preserve the legacy 200-character cluster availability summary."
   200)
 
+(defn- ^{:stratum 0} pod-state
+  "{:phase p :containers {name {:ready? b :exit code-or-nil}}} from what
+   `pod-state-path` printed. Any terminated container, `pod-containers` or
+   one a webhook added, fails readiness (`probe-ready`)."
+  [out]
+  (let [[phase & containers] (str/split (str/trim (str out)) #"\s+")]
+    {:phase phase
+     :containers (into {} (keep #(when-let [[_ container ready exit] (re-matches #"([^=]+)=(true|false):(-?\d*)" %)]
+                                   [container {:ready? (= "true" ready) :exit (parse-long exit)}]))
+                       containers)}))
+
 (defn- ^{:stratum 0} interrupted []
   (let [error (result/err :pod-interrupted (messages/t :kubernetes/pod-interrupted))]
     (.interrupt (Thread/currentThread))
     error))
+
+(def ^{:stratum 0} copy-timeout-ms
+  "Ceiling on one `kubectl cp`, or one session-file `kubectl exec`, as on an
+   OCI capsule's copy (`default-copy-timeout-ms`)."
+  120000)
 
 (defn ^{:stratum 0} executable
   "`path` to kubectl, or the packaged default."
@@ -51,20 +73,34 @@
        :err (.getMessage error)
        :out ""})))
 
+(defn ^{:stratum 1} run-kubectl-bounded
+  "Run kubectl `args` with `payload` (bytes, or nil) on its stdin, stopped
+   at `timeout-ms`. A run that does not finish (the deadline, an interrupt,
+   stdin or output not confirmed) is a failed reply whose :err names it;
+   an interrupt stays set on the thread."
+  [kubectl-path timeout-ms payload & args]
+  (let [reply (command/run! (deadline/after-ms timeout-ms) (into [(executable kubectl-path)] args) payload)]
+    (if-let [reason (:reason reply)]
+      (assoc reply :err (messages/t :kubernetes/kubectl-stopped {:op (first args) :ms timeout-ms :reason (name reason)}))
+      reply)))
+
 (defn- ^{:stratum 1} probe-ready [executable namespace job-name until]
   (let [listing (command/run! until [executable "get" "pods" "-n" namespace
                                     "-l" (str "job-name=" job-name) "-o" "jsonpath={.items[0].metadata.name}"])
         pod-name (when (= 0 (:exit listing)) (some-> (:out listing) str/trim))
         status (when-not (or (str/blank? pod-name) (.isInterrupted (Thread/currentThread)))
-                 (command/run! until [executable "get" "pod" pod-name "-n" namespace
-                                      "-o" "jsonpath={.status.phase}"]))
-        phase (when (= 0 (:exit status)) (some-> (:out status) str/trim))]
+                 (command/run! until [executable "get" "pod" pod-name "-n" namespace "-o" pod-state-path]))
+        {:keys [phase containers]} (when (= 0 (:exit status)) (pod-state (:out status)))
+        [ended {:keys [exit]}] (first (filter (comp :exit val) containers))]
     (cond
       (or (.isInterrupted (Thread/currentThread)) (deadline/expired? until)) nil
-      (= "Running" phase) (result/ok {:pod-name pod-name
-                                     :status :running})
       (contains? terminal-phases phase)
-      (result/err :pod-failed (messages/t :kubernetes/pod-ended {:phase phase})))))
+      (result/err :pod-failed (messages/t :kubernetes/pod-ended {:phase phase}))
+      ended
+      (result/err :pod-failed (messages/t :kubernetes/container-ended {:container ended :exit exit}))
+      (and (= "Running" phase) (every? #(get-in containers [% :ready?]) resources/pod-containers))
+      (result/ok {:pod-name pod-name
+                  :status :running}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -104,6 +104,11 @@
     (is (= 3 (count @(:fixture/queries runtime))))
     (is (= 1 (count (cached runtime))))))
 
+(deftest ^{:stratum 2} test-the-environment-records-the-workdir-the-pod-uses
+  (doseq [[workdir expected] [[nil "/workspace"] ["/repo/" "/repo"] ["//x/../repo/." "/repo"]]]
+    (let [runtime (assoc (runtime) :fixture/options (if workdir {:workdir workdir} {}))]
+      (is (= expected (:workdir (:data (acquire! runtime pods/read-pod!)))) (pr-str workdir)))))
+
 (deftest ^{:stratum 2} test-only-reservation-coordinates-join-the-verified-executor-receipt
   (let [id (random-uuid)
         reservation {:capsule/id id :capsule/generation 4 :job-uid "forged" :pod-uid "forged"}
