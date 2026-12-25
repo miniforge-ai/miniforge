@@ -81,7 +81,8 @@
     (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
            (gateway/evidence (str ready line "not edn {\n" (drained 1)))))
     (is (= {:evidence/model-gateway []} (gateway/evidence (str ready (drained 0)))))
-    (doseq [out ["" ready (str ready line) (str ready (drained 1) line)]]
+    (doseq [out ["" ready (str ready line) (str ready (drained 1) line)
+                 (str ready line (drained 1) "not edn {\n") (str ready line (drained 1) ready)]]
       (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out)))
     (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 1}}
            (gateway/evidence (str ready line (drained 2))))

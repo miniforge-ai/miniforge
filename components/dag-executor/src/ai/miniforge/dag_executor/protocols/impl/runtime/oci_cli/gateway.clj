@@ -214,14 +214,14 @@
    count equals the request lines before it. Else
    `{:evidence/model-gateway-unavailable why}`: `:not-drained` without a
    drained line last, `:count-mismatch` with the two counts otherwise.
-   Neither the ready line nor the drained line is a request line."
+   Neither the ready line nor the drained line is a request line. The last
+   line is taken as written, before unreadable and ready lines are dropped,
+   so a drained line any line follows does not end the output."
   [out]
-  (let [entries (into [] (comp (map log-entry)
-                               (filter some?)
-                               (remove :model-gateway/ready))
-                      (str/split-lines (str out)))
+  (let [entries (mapv log-entry (str/split-lines (str out)))
         drained (peek entries)
-        lines   (when (seq entries) (pop entries))]
+        lines   (into [] (comp (filter some?) (remove :model-gateway/ready))
+                      (when (seq entries) (pop entries)))]
     (cond
       (not (:model-gateway/drained drained))
       {:evidence/model-gateway-unavailable {:reason :not-drained}}

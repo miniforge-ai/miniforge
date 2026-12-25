@@ -33,7 +33,9 @@ did not read as EDN.
       gateway's own wait ends before the runtime kills it. 6 s for 5000 ms.
    3. `evidence` now returns the evidence entry: `{:evidence/model-gateway lines}` when the drained line ends the
       output and its count equals the request lines before it, else the unavailable marker with `:not-drained`, or
-      with `:count-mismatch` and both counts. Neither the ready line nor the drained line is a request line.
+      with `:count-mismatch` and both counts. Neither the ready line nor the drained line is a request line. The
+      last line is read as written, before unreadable and ready lines are dropped, so a drained line that any
+      line follows does not end the output and gives `:not-drained`.
 2. `oci-cli/process`: `exit-failure`, the data a failed runtime call's exit code means: `:timed-out` with its
    timeout, `:interrupted`, `:capture-limit`, or `:runtime-failed` with the code. `read-evidence` uses it for both
    `stop` and `logs`; the mapping for `logs` is unchanged.
@@ -67,14 +69,15 @@ part of that order.
       timeout. The gateway's config carries the declared value, and the fallback without one.
    5. `evidence` keeps the lines with the drained line last, including none with a count of 0. It gives
       `:not-drained` for empty output, the ready line alone, request lines without a drained line, and a request
-      line after the drained line, and `:count-mismatch` for a count above or below the lines read.
+      line, an unreadable line or a ready line after the drained line, and `:count-mismatch` for a count above or
+      below the lines read.
    6. The earlier release tests pass unchanged apart from the order assertion: another acquisition's record
       reads nothing, unreadable logs are marked missing, a failed release keeps the evidence, and release finishes
       under an interrupt.
 2. Mutants, each failing the tests: no stop before `logs`, a grace equal to the drain, a stop timeout not derived
    from the grace, the record's `:drain-ms` ignored, the config's `:drain-ms` not from the declaration, the
-   declared `:drain-ms` ignored, no drained-line check, no count check, the stop's cause dropped, and the stop's
-   timeout reported as the release timeout.
+   declared `:drain-ms` ignored, no drained-line check, no count check, the stop's cause dropped, the stop's
+   timeout reported as the release timeout, and the last line taken after unreadable and ready lines are dropped.
 3. A probe on Podman 5 on macOS ran the real `start!` and `release!` with the gateway program from #3330, the
    gateway image, a local stub upstream that holds each request for 30 s, a client container on the gateway
    network, and a fake credential:
