@@ -34,6 +34,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} min-value-bytes
+  "The shortest credential value the gateway serves, in bytes. A blank value
+   has no forms, and a pattern of none matches at every position. A short
+   one matches ordinary text, so redaction would rewrite responses; below
+   6 bytes the aligned base64 forms do not all exist, so §5.8.8's matching
+   is incomplete. Provider keys are far longer; 16 bytes refuses a blank,
+   placeholder or truncated value and no real key."
+  16)
+
 (defn ^{:stratum 0} bytes->latin1
   "Byte array `b` as a string of one char per byte."
   ^String [^bytes b]
@@ -91,15 +100,21 @@
 (defn ^{:stratum 2} redactor
   "A redactor of credential `value` by `token`, both strings. Each form of
    the value is replaced by the token's form at the same position in
-   `forms`. A value form that occurs twice keeps its first replacement."
-  [^String value ^String token]
-  (let [pairs        (->> (map vector
-                               (forms (.getBytes value StandardCharsets/UTF_8))
-                               (forms (.getBytes token StandardCharsets/UTF_8)))
-                          (filter (comp seq first)))
-        replacements (reduce (fn [m [v t]] (if (contains? m v) m (assoc m v (or t ""))))
-                             {}
-                             pairs)
-        by-length    (sort-by (comp - count) (keys replacements))]
-    {:replacements replacements
-     :pattern      (Pattern/compile (str/join "|" (map #(Pattern/quote %) by-length)))}))
+   `forms`. A value form that occurs twice keeps its first replacement.
+   Returns `{:refusal :value-too-short}` for a value shorter than
+   `min-value-bytes`, blank or nil included: the gateway does not start
+   without a redactor."
+  [value ^String token]
+  (let [value-bytes (.getBytes (str value) StandardCharsets/UTF_8)]
+    (if (< (alength value-bytes) min-value-bytes)
+      {:refusal :value-too-short}
+      (let [pairs        (->> (map vector
+                                   (forms value-bytes)
+                                   (forms (.getBytes token StandardCharsets/UTF_8)))
+                              (filter (comp seq first)))
+            replacements (reduce (fn [m [v t]] (if (contains? m v) m (assoc m v (or t ""))))
+                                 {}
+                                 pairs)
+            by-length    (sort-by (comp - count) (keys replacements))]
+        {:replacements replacements
+         :pattern      (Pattern/compile (str/join "|" (map #(Pattern/quote %) by-length)))}))))
