@@ -40,9 +40,17 @@
                            "git" "diff" "--cached" "--quiet")))))
 
 (def ^{:stratum 0} backends-edn-path
-  "Backend metadata, read as a file since the bb task classpath does not
-   include the CLI resources dir."
+  "The CLI's backend catalog, which names the shipped default backend. Read
+   as a file since the bb task classpath does not include the CLI resources
+   dir."
   "bases/cli/resources/config/cli/backends.edn")
+
+(def ^{:stratum 0} runtime-backends-path
+  "The backend registry `miniforge run` and `miniforge doctor` check a
+   backend against (the llm component's `backends`), read as a file for the
+   same reason. It lists every backend a run accepts and whether each runs
+   through a CLI."
+  "components/llm/resources/llm/backends.edn")
 
 (defn ^{:stratum 0} miniforge-home-override
   "`value` when it is set and not blank, else nil. The CLI reads
@@ -59,10 +67,29 @@
       (edn/read-string (slurp (str path)))
       (catch Exception _ nil))))
 
+(defn ^{:stratum 0} known-backend?
+  "True when the runtime `registry` lists `backend`. A run on any other
+   value stops before its first phase."
+  [registry backend]
+  (contains? registry backend))
+
 (defn ^{:stratum 0} backend-command
-  "CLI command a backend needs on PATH, or nil if the backend is unknown."
-  [backend-config backend]
-  (get-in backend-config [:backend/specs backend :command]))
+  "The command a run on `backend` needs on PATH, from the runtime
+   `registry`: the entry's `:cmd` when it runs through a CLI
+   (`:requires-cli?`), nil when it needs none or is not listed."
+  [registry backend]
+  (let [{:keys [cmd requires-cli?]} (get registry backend)]
+    (when requires-cli? cmd)))
+
+(defn ^{:stratum 0} backend-label
+  "`backend` as `bb dogfood` prints it: a keyword without its colon,
+   namespace kept, \"none\" for nil, and any other value as EDN, so a
+   string shows its quotes."
+  [backend]
+  (cond
+    (keyword? backend) (subs (str backend) 1)
+    (nil? backend) "none"
+    :else (pr-str backend)))
 
 (defn ^{:stratum 0} backend-keyword
   "The backend keyword a configured value names. A string or symbol, as an
@@ -88,14 +115,15 @@
   "The backend a run uses, in the order `miniforge run` chooses one: the
    spec's own `:spec/llm-backend`, then `env-backend` (the value of
    MINIFORGE_LLM_BACKEND), then the user config's `[:llm :backend]`, then
-   the shipped default in `backend-config`. The value found is read with
-   `backend-keyword`."
+   the shipped default in `backend-config`. The spec's value is taken as
+   written, since a run refuses a spec whose backend is not a keyword; the
+   others are read with `backend-keyword`, as the CLI reads them."
   [{:keys [spec env-backend user-config backend-config]}]
-  (backend-keyword
-   (or (:spec/llm-backend spec)
-       (some-> env-backend keyword)
-       (get-in user-config [:llm :backend])
-       (get-in backend-config [:backend/defaults :current]))))
+  (or (:spec/llm-backend spec)
+      (backend-keyword
+       (or (some-> env-backend keyword)
+           (get-in user-config [:llm :backend])
+           (get-in backend-config [:backend/defaults :current])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

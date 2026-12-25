@@ -20,7 +20,8 @@
    [babashka.fs :as fs]
    [babashka.process :as p]
    [dogfood-command :as dogfood-command]
-   [dogfood-env :as dogfood-env]))
+   [dogfood-env :as dogfood-env]
+   [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,9 +29,12 @@
   (let [spec-path (dogfood-command/resolve-spec-path args)
         github-auth (dogfood-env/resolve-github-auth)
         backend-config (dogfood-env/read-edn-file dogfood-env/backends-edn-path)
+        registry (dogfood-env/read-edn-file dogfood-env/runtime-backends-path)
         backend (dogfood-env/run-backend backend-config spec-path)
-        command (dogfood-env/backend-command backend-config backend)
-        backend-ok? (boolean (and command (dogfood-env/command-available? command)))
+        known? (dogfood-env/known-backend? registry backend)
+        command (dogfood-env/backend-command registry backend)
+        backend-ok? (and known?
+                         (or (nil? command) (dogfood-env/command-available? command)))
         checks {:spec-exists (fs/exists? spec-path)
                 :github-auth (some? github-auth)
                 :llm-backend backend-ok?
@@ -39,6 +43,7 @@
      :github-auth github-auth
      :checks checks
      :backend backend
+     :backend-known? known?
      :backend-command command
      :backend-ok? backend-ok?}))
 
@@ -48,19 +53,19 @@
   "Validate dogfooding prerequisites. Usage: bb dogfood:check [spec-path]"
   [& args]
   (println "🔍 Checking dogfooding prerequisites...")
-  (let [{:keys [spec-path github-auth checks backend backend-command backend-ok?]}
-        (prerequisite-status args)]
+  (let [{:keys [spec-path github-auth checks backend backend-known? backend-command backend-ok?]}
+        (prerequisite-status args)
+        label (dogfood-env/backend-label backend)]
     (println "  target-spec:" spec-path)
     (doseq [[check passed?] checks]
       (println (format "  %s %s"
                        (if passed? "✅" "❌")
                        (name check))))
     (println (format "  %s backend"
-                     (if backend-ok?
-                       (format "✅ %s (%s)" (name backend) backend-command)
-                       (format "❌ %s (%s missing)"
-                               (if backend (name backend) "none")
-                               (or backend-command "no command")))))
+                     (cond
+                       backend-ok? (format "✅ %s (%s)" label (or backend-command (msg/t :dogfood/no-cli-needed)))
+                       backend-known? (format "❌ %s (%s missing)" label backend-command)
+                       :else (format "❌ %s (%s)" label (msg/t :dogfood/unknown-backend)))))
     (println (format "  %s github-auth-source"
                      (case (:source github-auth)
                        :env "✅ env:GITHUB_TOKEN"
@@ -100,7 +105,7 @@
                      (dogfood-command/shell-single-quote spec-path))]
     (println "🤖 Dogfood dry run")
     (println "  spec:" spec-path)
-    (println "  backend:" (if backend (name backend) "none"))
+    (println "  backend:" (dogfood-env/backend-label backend))
     (println "  github-auth:" (or (some-> github-auth :source name) "none"))
     (println "  stream-dump:" dump-path)
     (println)

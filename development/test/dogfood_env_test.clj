@@ -36,18 +36,51 @@
 
 (def ^{:stratum 0} ^:private opencode-backend :opencode)
 
+(def ^{:stratum 0} ^:private http-backend :anthropic-api)
+
+(def ^{:stratum 0} ^:private http-command "http")
+
+(def ^{:stratum 0} ^:private non-keyword-backend 42)
+
+(def ^{:stratum 0} ^:private unlisted-backend :unknown)
+
+(def ^{:stratum 0} ^:private namespaced-backend :vendor/opencode)
+
+(def ^{:stratum 0} ^:private namespaced-label "vendor/opencode")
+
+(def ^{:stratum 0} ^:private quoted-codex-label "\"codex\"")
+
+(def ^{:stratum 0} ^:private no-backend-label "none")
+
 (def ^{:stratum 0} ^:private chosen-home "/srv/miniforge")
 
-(deftest ^{:stratum 0} ^:integration test-shipped-default-backend-names-a-command
-  (testing "given the shipped backends.edn → its default backend names a command"
-    (let [shipped-config (sut/read-edn-file sut/backends-edn-path)
-          default-backend (get-in shipped-config [:backend/defaults :current])]
-      (is (some? (sut/backend-command shipped-config default-backend))))))
+(def ^{:stratum 0} ^:private empty-value "")
+
+(def ^{:stratum 0} ^:private whitespace-value "  ")
+
+(deftest ^{:stratum 0} ^:integration test-shipped-default-backend-is-one-a-run-accepts
+  (testing "given the shipped CLI catalog and runtime registry → the catalog's default is in the registry"
+    (let [default-backend (get-in (sut/read-edn-file sut/backends-edn-path) [:backend/defaults :current])
+          registry (sut/read-edn-file sut/runtime-backends-path)]
+      (is (sut/known-backend? registry default-backend)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private backend-config {:backend/specs {claude-backend {:command claude-command}}
-                                             :backend/defaults {:current opencode-backend}})
+(deftest ^{:stratum 1} test-backend-label-shows-the-value-as-written
+  (testing "given a keyword → its text without the colon, namespace kept"
+    (is (= (name claude-backend) (sut/backend-label claude-backend)))
+    (is (= namespaced-label (sut/backend-label namespaced-backend))))
+  (testing "given a string → the string with its quotes"
+    (is (= quoted-codex-label (sut/backend-label (name codex-backend)))))
+  (testing "given a value that is neither → its EDN text, without throwing"
+    (is (= (str non-keyword-backend) (sut/backend-label non-keyword-backend))))
+  (testing "given nil → none"
+    (is (= no-backend-label (sut/backend-label nil)))))
+
+(def ^{:stratum 1} ^:private backend-config {:backend/defaults {:current opencode-backend}})
+
+(def ^{:stratum 1} ^:private registry {claude-backend {:cmd claude-command :requires-cli? true}
+                                       http-backend {:cmd http-command :requires-cli? false}})
 
 (def ^{:stratum 1} ^:private codex-spec {:spec/llm-backend codex-backend})
 
@@ -55,8 +88,8 @@
 
 (deftest ^{:stratum 1} test-blank-miniforge-home-counts-as-unset
   (testing "given a blank value → nil, as if MINIFORGE_HOME were unset"
-    (is (nil? (sut/miniforge-home-override "")))
-    (is (nil? (sut/miniforge-home-override "  "))))
+    (is (nil? (sut/miniforge-home-override empty-value)))
+    (is (nil? (sut/miniforge-home-override whitespace-value))))
   (testing "given no value → nil"
     (is (nil? (sut/miniforge-home-override nil))))
   (testing "given a path → that path"
@@ -67,7 +100,7 @@
     (is (= claude-backend (sut/backend-keyword (name claude-backend))))
     (is (= claude-backend (sut/backend-keyword (symbol (name claude-backend))))))
   (testing "given a namespaced string → a namespaced keyword, as the CLI reads it"
-    (is (= :vendor/opencode (sut/backend-keyword "vendor/opencode"))))
+    (is (= namespaced-backend (sut/backend-keyword namespaced-label))))
   (testing "given a keyword → the same keyword"
     (is (= claude-backend (sut/backend-keyword claude-backend)))))
 
@@ -88,15 +121,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-backend-names-its-command
-  (testing "given a declared backend → its command"
-    (is (= claude-command (sut/backend-command backend-config claude-backend))))
+  (testing "given a backend that runs through a CLI → its command"
+    (is (= claude-command (sut/backend-command registry claude-backend))))
   (testing "given the backend as a string in user config → its command"
     (is (= claude-command
-           (sut/backend-command backend-config
+           (sut/backend-command registry
                                 (sut/select-backend {:user-config string-user-config
                                                      :backend-config backend-config})))))
-  (testing "given an undeclared backend → nil"
-    (is (nil? (sut/backend-command backend-config :unknown)))))
+  (testing "given a listed backend that needs no CLI → known, with no command"
+    (is (sut/known-backend? registry http-backend))
+    (is (nil? (sut/backend-command registry http-backend))))
+  (testing "given a backend the registry does not list → unknown, with no command"
+    (is (not (sut/known-backend? registry unlisted-backend)))
+    (is (nil? (sut/backend-command registry unlisted-backend)))))
 
 (deftest ^{:stratum 2} test-backend-follows-the-cli-order
   (testing "given a spec that names a backend → the spec's backend, over the env var and user config"
@@ -114,6 +151,11 @@
     (is (= claude-backend
            (sut/select-backend {:user-config string-user-config
                                 :backend-config backend-config}))))
+  (testing "given a spec backend that is not a keyword → that value as written, which no registry lists"
+    (let [backend (sut/select-backend {:spec {:spec/llm-backend (name codex-backend)}
+                                       :backend-config backend-config})]
+      (is (= (name codex-backend) backend))
+      (is (not (sut/known-backend? registry backend)))))
   (testing "given no backend set anywhere → the shipped default"
     (is (= opencode-backend (sut/select-backend {:backend-config backend-config})))))
 

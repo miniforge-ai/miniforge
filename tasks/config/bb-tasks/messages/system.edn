@@ -16,4 +16,6 @@
   :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
   :release-notes/unknown "unknown"
   :release-notes/none "none"
-  :release-notes/not-looked-up "not looked up"}}
+  :release-notes/not-looked-up "not looked up"
+  :dogfood/no-cli-needed "no CLI needed"
+  :dogfood/unknown-backend "not a backend miniforge run accepts"}}
