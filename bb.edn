@@ -643,17 +643,17 @@
    :task (apply bench/verify *command-line-args*)}
 
   dogfood:check
-  {:doc "Check dogfooding prerequisites"
+  {:doc "Check dogfooding prerequisites (usage: bb dogfood:check [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/check *command-line-args*)}
 
   dogfood:dry-run
-  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path])"
+  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/dry-run *command-line-args*)}
 
   dogfood
-  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path])"
+  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path [run-flags...]]; flags go to bb miniforge run)"
    :requires ([dogfood])
    :task (apply dogfood/run *command-line-args*)}
 
