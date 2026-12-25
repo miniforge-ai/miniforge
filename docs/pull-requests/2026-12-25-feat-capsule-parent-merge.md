@@ -1,0 +1,123 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(dag-executor): merge a task's parent branches inside its capsule
+
+## Overview
+
+A governed capsule's workspace bootstrap can now merge a DAG task's parent branches. env-config's
+`:workspace/merge-parents` lists every parent in order as `{:branch :commit-sha}`, the commit that parent's task
+pushed. The clone checks out the first parent, as `:branch`. `capsule-merge/merge-parents!` checks that each
+parent is at its commit, then merges the other parents' commits into the workspace, in the capsule, with no
+credential. The workspace's base commit is then the merge commit.
+
+Nothing calls this yet. A second PR, in `workflow`, passes the parents for a governed task with more than one
+parent. Until then, such a task still stops with `branch-unresolvable` (#3351's known limit).
+
+## Motivation
+
+The DAG's merge of several parents (`dag_merge*.clj` in `workflow`) runs on the host. It reads each parent's
+branch from the host repository, merges them in a temporary host worktree, and on a conflict runs an
+implementer agent in that worktree. In governed mode the parents' work exists only on the remote, pushed from
+their capsules, so the host has no such branches. And the host must not handle content a capsule made:
+
+1. Host hooks. The host merge runs `git -C <host repo>` with the operator's git config. `worktree add` runs the
+   host's post-checkout hook and `merge --no-verify` still runs post-merge (`--no-verify` skips only
+   pre-merge-commit and commit-msg), so the operator's hook programs run over the capsule-made tree.
+2. In-tree attributes. A `.gitattributes` file in that tree picks which merge driver, filter (smudge and clean)
+   and diff driver git uses for each path. The programs behind those names come from the host's git config, such
+   as a git-lfs filter, which fetches objects over the network. So content a capsule wrote chooses which
+   host-configured programs run on the host.
+
+In the capsule, neither applies. The task images (`Dockerfile.task-runner`, `Dockerfile.task-runner-clojure`) set
+only `user.email`, `user.name` and `init.defaultBranch`, and install no git-lfs. So `.gitattributes` can pick only
+git's built-in drivers. The merge also turns hooks off.
+
+## Changes in Detail
+
+1. New `oci_cli/capsule_merge.clj`, `merge-parents!`, in this order:
+   1. Refuse, before any command runs, a list it cannot use: fewer than two parents, a branch that is not a
+      plain name (git's ref-name rules: no `~`, `^`, `:`, `@{`, `..`, leading `-` or `/`, trailing `/`, `.` or
+      `.lock`, space or control character), a commit that is not a full id, or a first parent that is not the
+      checked-out `:branch`. The error is `:merge-parent-invalid`.
+   2. Check each parent's commit: the first against the workspace's HEAD, the rest against
+      `refs/remotes/origin/<branch>`. The clone fetched every branch: it has `--branch` but no `--depth` or
+      `--single-branch`, so no fetch and no credential are needed. A parent with no ref is
+      `:merge-parent-unresolvable`. A parent at another commit, as when its task's last push failed after an
+      earlier one landed, is `:merge-parent-stale`, which names the branch and both commits. In either case
+      nothing is merged.
+   3. Merge those commits: ort for one other parent, octopus for more. It runs `git -c core.hooksPath=/dev/null
+      merge` with the host merge's pinned flags (`--no-edit --no-gpg-sign --no-verify --no-ff`) and
+      `--no-verify-signatures`. The env is `LC_ALL=C`, so git's messages are in English, and no credential is
+      passed. The commit message is `:workspace/merge-message` and a line naming each parent and its commit.
+   4. Map a failed merge to an error. These cases were checked against git 2.54 output:
+      1. Unmerged index entries (`ls-files --unmerged -z`): `:merge-conflict`, with the paths in
+         `:merge/conflicts`. This covers ort and an octopus conflict on its last head.
+      2. Octopus with no unmerged entries and "Automated merge did not work": `:merge-conflict`. When a head
+         before the last conflicts, octopus exits 2 and leaves no unmerged entries. The paths come from its
+         "ERROR: content conflict in" lines.
+      3. "refusing to merge unrelated histories": `:merge-unrelated-histories`.
+      4. Anything else: `:merge-failed`, with git's exit code and output.
+2. `capsule_git.clj`, `bootstrap-workspace!`: runs `merge-parents!` after the clone and the `--local` `user.email`
+   and `user.name` config, so the merge commit's author and committer are the workspace's own identity. It then
+   reads `:base-sha`, which is the merge commit, and returns `:merged-parents`. Parents with no `repo-url` to
+   clone are `:merge-parents-without-repo`, not the no-op a workspace with nothing to clone gets. On any error,
+   acquisition removes the container, as it does for every bootstrap failure (`removing-unless-ok`).
+3. `kubernetes.clj`, `acquire-environment!`: its Job does not merge parents, so a task with
+   `:workspace/merge-parents` is refused with `:merge-parents-unsupported`, before any call to the cluster. It is
+   not run on one parent.
+4. Messages for each error and for the commit message are in the runtime catalog (`runtime/messages/en-US.edn`).
+
+## Testing Plan
+
+1. JVM, `components/dag-executor`, new `capsule_merge_test`, with a stubbed `exec-in-container` that records
+   each command and its options:
+   1. Two parents: ort, hooks off, the pinned flags, the second parent's commit, a message naming both parents,
+      and `LC_ALL=C` as the only env on every command.
+   2. Three parents: octopus, with both other commits.
+   3. No parents: nothing runs.
+   4. Each list it cannot use is refused with no command run: one parent, a first parent that is not `:branch`,
+      a parent that is not a map, 13 bad branch names and 6 bad commit ids.
+   5. A parent with no ref is unresolvable. The error names it, and nothing is merged.
+   6. A parent at another commit, and a checked-out first parent at another commit: each is stale. The error
+      names the branch and both commits, and nothing is merged.
+   7. Seven git outcomes, each with its error and conflict paths. They include octopus with no unmerged entries,
+      and octopus's failure text under a single-parent merge, which stays `:merge-failed`.
+   8. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
+      the clone and both identity commands. `:base-sha` is the merge commit. A conflict comes back as the
+      bootstrap's error. Parents with no `repo-url` are an error and run nothing.
+2. `kubernetes_job_creation_test`: a task with parents to merge is refused before any provider call.
+3. The existing namespaces that drive bootstrap and acquisition: `oci_cli_test`, `oci_cli_security_gate_test`
+   (which covers removing the container when bootstrap fails), `oci_cli_fake_runtime_test` and
+   `oci_cli_container_test`. Results are under Results below.
+4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+   warning.
+
+### Results
+
+To be filled in from the run before push.
+
+## Deployment Plan
+
+No behaviour change until the workflow passes `:workspace/merge-parents`. With none, bootstrap runs the same
+commands as before, and the Kubernetes executor's checks are unchanged.
+
+## Related Issues/PRs
+
+1. #3351 passes a governed run's execution mode, executor and repository to each DAG task, and states the
+   multi-parent limit this work removes.
+2. The next PR, in `workflow`, passes each governed multi-parent task's parents with the commit each pushed, and
+   maps these errors to the DAG's multi-parent anomalies. Before it, another PR makes a governed task whose work
+   is not on the remote at its end fail rather than report done.
+
+## Checklist
+
+- [x] The merge runs in the capsule, with hooks off and no credential
+- [x] Each parent is checked against the commit its task pushed before anything is merged
+- [x] An octopus conflict with no unmerged entries is a conflict, not a generic failure
+- [x] The merge commit takes the identity bootstrap sets
+- [x] Kubernetes refuses a task it cannot merge for
+- [ ] Every Copilot finding fixed or answered

@@ -227,6 +227,11 @@
       (cond
         (result/err? effective) effective
         (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
+        ;; Its Job does not merge a DAG task's parents into the workspace,
+        ;; so a task that needs them is refused, not run on one parent.
+        (seq (:workspace/merge-parents env-config))
+        (result/err :merge-parents-unsupported (messages/t :kubernetes/merge-parents-unsupported)
+                    {:merge/parents (vec (:workspace/merge-parents env-config))})
         :else
         (acquisition/acquire! (partial creation/create! kubectl-path job-spec
                                                      (:kubernetes/creation-request-timeout-ms config))

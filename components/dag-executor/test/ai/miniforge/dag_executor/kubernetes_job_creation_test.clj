@@ -131,6 +131,13 @@
           (is interrupted?))
         (finally (Thread/interrupted))))))
 
+(deftest ^{:stratum 1} test-a-task-with-parents-to-merge-is-refused-before-provider-io
+  (with-redefs [shell/sh reject-io! command/run! reject-io! client/wait-for-pod-ready reject-io!]
+    (let [error (:error (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                       {:workspace/merge-parents ["task/p2"]}))]
+      (is (= :merge-parents-unsupported (:code error)))
+      (is (= ["task/p2"] (get-in error [:data :merge/parents]))))))
+
 (deftest ^{:stratum 1} test-invalid-settings-disable-the-executor-without-provider-io
   (with-redefs [shell/sh reject-io! command/run! reject-io! client/cluster-info reject-io!]
     (doseq [options [[] false "" (capsule-resources 0)]

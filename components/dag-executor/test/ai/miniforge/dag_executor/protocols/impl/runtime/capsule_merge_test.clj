@@ -17,12 +17,15 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.capsule-merge-test
   "`capsule-merge/merge-parents!` against a fake container: the commands it
-   runs, in order, with what env, and the error each git outcome gives.
+   runs, in order, with what env, and the error each git outcome gives;
+   and `bootstrap-workspace!` running it after the clone and git identity.
    The git output in the fakes is what git 2.54 prints in each case."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -85,6 +88,17 @@
       (some #{"merge"} cmd) merge-result
       (some #{"ls-files"} cmd) (ok 0 unmerged)
       :else (ok 127 "" "unexpected command"))))
+
+(defn- ^{:stratum 1} bootstrap-fake
+  "exec-in-container for a bootstrap: clone and config succeed, the
+   workspace's `rev-parse HEAD` gives `head-after`, and the rest is `git`'s."
+  [calls git head-after]
+  (fn [_d _c cmd _opts _started]
+    (swap! calls conj cmd)
+    (cond
+      (some #{"clone" "config"} cmd) (ok 0 "")
+      (= ["rev-parse" "HEAD"] (take-last 2 cmd)) (ok 0 (str head-after "\n"))
+      :else (git cmd))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -179,3 +193,51 @@
         (is (= code (:code error)) (pr-str [(map :branch parents) (get-in merge [:data :exit-code])]))
         (is (= conflicts (get-in error [:data :merge/conflicts])))
         (is (= parents (get-in error [:data :merge/parents])))))))
+
+(deftest ^{:stratum 2} bootstrap-merges-the-other-parents-after-the-git-identity-test
+  (testing "the clone fetches every branch, so each parent has a
+            remote-tracking ref; the merge runs after the clone and both
+            identity commands, so the merge commit has the workspace's own
+            author; :base-sha is the merge commit"
+    (let [calls (atom [])
+          merge-sha (sha "f")]
+      (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container   (bootstrap-fake calls (fake-git) merge-sha)]
+        (let [r     (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                                     {:repo-url "https://github.com/o/r.git"
+                                                      :branch "task/p1"
+                                                      :workspace/merge-parents [p1 p2]})
+              index (fn [pred] (first (keep-indexed (fn [i c] (when (pred c) i)) @calls)))
+              clone (first (filter #(some #{"clone"} %) @calls))]
+          (is (not-any? #(re-find #"^--(depth|single-branch|shallow-|filter)" %) clone)
+              "a shallow or single-branch clone has no ref for the other parents")
+          (is (= merge-sha (get-in r [:data :base-sha])))
+          (is (= [p1 p2] (get-in r [:data :merged-parents])))
+          (is (= "task/p1" (get-in r [:data :base-branch])))
+          (is (< (index #(some #{"clone"} %))
+                 (index #(= "user.email" (nth % 4 nil)))
+                 (index #(= "user.name" (nth % 4 nil)))
+                 (index #(some #{"merge"} %)))))))))
+
+(deftest ^{:stratum 2} bootstrap-returns-the-merge-s-error-test
+  (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
+                oci-ctr/container-git-count (fn [_ _ _] 0)
+                oci-ctr/exec-in-container   (bootstrap-fake (atom [])
+                                                            (fake-git :merge-result (ok 1 "CONFLICT\n") :unmerged "100644 x 1\tf\u0000")
+                                                            (sha "f"))]
+    (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                             {:repo-url "https://github.com/o/r.git" :branch "task/p1"
+                                              :workspace/merge-parents [p1 p2]})]
+      (is (= :merge-conflict (get-in r [:error :code])))
+      (is (= ["f"] (get-in r [:error :data :merge/conflicts]))))))
+
+(deftest ^{:stratum 2} parents-to-merge-with-no-repository-are-an-error-test
+  (testing "with no repo-url there is no clone to merge into: an error, not
+            the no-op a workspace with nothing to clone gets"
+    (let [calls (atom [])]
+      (with-redefs [oci-ctr/exec-in-container (fn [_d _c cmd _opts _started] (swap! calls conj cmd) (ok 0 ""))]
+        (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                                 {:workspace/merge-parents [p1 p2]})]
+          (is (= :merge-parents-without-repo (get-in r [:error :code])))
+          (is (empty? @calls)))))))
