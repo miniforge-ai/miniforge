@@ -149,6 +149,11 @@ commit, the commit the host has checked out, with `:base-source
 :local` and that commit as `:base-sha`. Nothing falls back. Without it,
 main's `rev-parse` resolves it the same way.
 
+A local run whose repository path is not a git repository gets no
+branch from `resolve-default`, which returns nil there. No branch is
+passed, so the worktree executor's own default, "main", applies, as it
+did on main.
+
 ### Why a local run's default can be `origin/develop`
 
 With git 2.54, `git worktree add -b task <path> develop`, where
