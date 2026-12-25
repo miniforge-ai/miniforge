@@ -60,7 +60,7 @@ is read, so a set override still wins first.
 | `config/config/profile.edn` (new) | `{:read-timeout-ms 5000}`. |
 | `config/messages.clj` (new) | The component's system-locale translator, `t`. A separate namespace so `profile.clj` stays within three layers. |
 | `config/config/messages/system.edn` | Nine `:profile/...` texts. |
-| `config/interface.clj` | The `load-profile` and `resolve-token` docstrings state the anomaly. |
+| `config/interface.clj` | The `load-profile` and `resolve-token` docstrings name the three anomaly types. |
 | `profile_test.clj` | Seven new tests. |
 
 ### Behaviour changes

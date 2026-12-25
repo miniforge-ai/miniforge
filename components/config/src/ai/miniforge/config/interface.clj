@@ -156,7 +156,8 @@
 
 (defn ^{:stratum 0} resolve-token
   "Resolve git token for a host kind using profile + env var chain.
-   Returns a string, nil, or the profile's :invalid-input anomaly."
+   Returns a string, nil, or the anomaly `load-profile` returned:
+   :invalid-input, :timeout or :unavailable. See `profile/resolve-token`."
   [host-kind & [opts]]
   (profile/resolve-token host-kind opts))
 
