@@ -105,6 +105,12 @@ the code it rested on has changed since May. The rewrite:
    into existing frontmatter, or replaces the one there, and keeps the
    other fields. Acceptance criterion 3 covers both a body with its own
    frontmatter and one `step-update-pr-body` replaced.
+9. After the fourth review: Copilot's overview asked two questions the
+   design did not answer. What does a dependent of a dropped or
+   superseded task build on, and how does a task queued behind its
+   dependencies proceed once its 5 min claim expires? Both are now open
+   questions in the design, each with its options. Neither is decided
+   here.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
@@ -114,7 +120,7 @@ intent-hash dedup.
 
 | File | Change |
 |------|--------|
-| `docs/design/in-flight-pr-registry.md` (new) | The proposal: problem, what main has today, design, claim FSM, milestones M1 to M5, constraints, acceptance criteria. |
+| `docs/design/in-flight-pr-registry.md` (new) | The proposal: problem, what main has today, design, claim FSM, milestones M1 to M5, constraints, acceptance criteria, open questions. |
 | `docs/pull-requests/2026-12-24-docs-in-flight-pr-registry-design.md` (new) | This document. |
 
 ## Testing Plan
@@ -159,7 +165,10 @@ Documentation only. Each code reference was checked on `github/main`:
     `render-pr-body-fallback`'s body, and `with-provenance` prepends the
     provenance frontmatter unless the body already opens with one, in
     which case it returns the body unchanged.
-13. `markdownlint` passes on the design doc.
+13. `resolve-base-branch` returns the default branch for a one-parent
+    task whose parent registered no branch, and `skip-dependent-tasks`
+    skips every task that depends, directly or not, on a failed task.
+14. `markdownlint` passes on the design doc.
 
 ## Deployment Plan
 

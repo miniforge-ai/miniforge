@@ -200,3 +200,32 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 8. A run killed while `:working` leaves a `:suspect` claim that blocks a fresh run on the same intent until the old
    runtime is fenced, and is then recoverable under N2-delta §11.
 9. Two concurrent dogfood runs on one intent: one opens a PR, and the other yields with telemetry.
+
+## Open questions
+
+1. **What a dependent of a dropped or "wait for PR #N" task builds on (M3).** On main, a task with one parent forks from
+   the parent's branch in the run's branch registry. `resolve-base-branch` falls back to the spec's default branch when
+   the parent registered none. A dependent of a dropped task would then fork from the default branch without the open
+   PR's code, and its PR would not stack on that PR. Options:
+   1. Register the winning PR's head branch under the dropped task's id: `:branch`, after fetching it to the host, and
+      `:pr-branch` for the PR base. Dependents fork from it and stack on it. The other run can still push to or rebase
+      that branch, so a dependent can start from a tip that later moves.
+   2. The marker completes only when the PR merges, and dependents then fork from the default branch, which has the
+      code. Dependents wait as long as the review takes. A PR closed unmerged fails the marker, which skips its
+      dependents (`skip-dependent-tasks`).
+   3. Drop a task only when no task in the plan depends on it. Otherwise it becomes a marker under option 1 or 2.
+
+   Whichever is chosen, a dropped or marker parent must not reach the silent fallback to the default branch.
+2. **How a task queued behind its dependencies keeps its claim (M2).** The planner claims every DAG task at fan-out,
+   and `:claimed` holds for 5 min. A task whose dependencies run longer reaches dispatch with its claim expired, and
+   `start` refuses it. Options:
+   1. Claim at dispatch, not at fan-out. The planner still looks intents up at fan-out to dedupe. If another run claims
+      the intent in between, the task takes the conflict path at dispatch: a "wait for PR #N" marker, or dropped.
+   2. A `:queued` state for fan-out claims, held while the run's liveness signal (`:claim/heartbeat-source`) holds,
+      not for a fixed TTL, that moves to `:claimed` at dispatch. Unlike `:working`, a lost signal may clear it: no work
+      has started, and `start` refuses a claimant that no longer holds the claim.
+   3. The DAG loop renews the TTL of its unstarted claims on each pass. A loop that stalls stops renewing, and they
+      expire as `:claimed` does now.
+
+   Under each option, a task whose claim expired before dispatch claims again. It proceeds when the intent is free and
+   takes the conflict path when another run holds it.
