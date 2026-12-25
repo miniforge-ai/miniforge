@@ -1,0 +1,181 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.capsule-merge-test
+  "`capsule-merge/merge-parents!` against a fake container: the commands it
+   runs, in order, with what env, and the error each git outcome gives.
+   The git output in the fakes is what git 2.54 prints in each case."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as sut]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} sha [c] (apply str (repeat 40 c)))
+
+(def ^{:stratum 0} ^:private octopus-conflict-output
+  ;; git 2.54, octopus, a conflict on a head before the last: exit 2 and no
+  ;; unmerged index entries.
+  (str "Trying simple merge with p2\nSimple merge did not work, trying automatic merge.\n"
+       "Auto-merging f\nERROR: content conflict in f\nfatal: merge program failed\n"
+       "Automated merge did not work.\nShould not be doing an octopus.\n"
+       "Merge with strategy octopus failed.\n"))
+
+(defn- ^{:stratum 0} ok [exit stdout & [stderr]]
+  (result/ok {:exit-code exit :stdout stdout :stderr (or stderr "")}))
+
+(defn- ^{:stratum 0} run-merge
+  "merge-parents! with env-config `config` in a fake container answering
+   with `git`. Returns {:result :calls}, each call [cmd opts]."
+  [config git]
+  (let [calls (atom [])]
+    (with-redefs [oci-ctr/exec-in-container (fn [_d _c cmd opts _started]
+                                              (swap! calls conj [cmd opts])
+                                              (git cmd))]
+      {:result (sut/merge-parents! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                   (merge {:branch "task/p1"} config))
+       :calls  @calls})))
+
+(defn- ^{:stratum 0} merge-call [calls]
+  (first (filter (fn [[cmd _]] (some #{"merge"} cmd)) calls)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private p1 {:branch "task/p1" :commit-sha (sha "a")})
+
+(def ^{:stratum 1} ^:private p2 {:branch "task/p2" :commit-sha (sha "b")})
+
+(def ^{:stratum 1} ^:private p3 {:branch "task/p3" :commit-sha (sha "c")})
+
+(defn- ^{:stratum 1} fake-git
+  "A container whose HEAD is at `head` and whose remote-tracking refs are
+   `remote`, by default where p1, p2 and p3 say; its merge gives `merge-result`
+   and its ls-files `unmerged`."
+  [& {:keys [head remote merge-result unmerged]
+      :or {head (:commit-sha p1)
+           remote {"refs/remotes/origin/task/p2" (:commit-sha p2)
+                   "refs/remotes/origin/task/p3" (:commit-sha p3)}
+           merge-result (result/ok {:exit-code 0 :stdout "" :stderr ""})
+           unmerged ""}}]
+  (fn [cmd]
+    (cond
+      (= "rev-parse" (second cmd))
+      (let [ref (str/replace (last cmd) #"\^\{commit\}$" "")]
+        (if-let [found (if (= "HEAD" ref) head (get remote ref))]
+          (ok 0 (str found "\n"))
+          (ok 1 "")))
+      (some #{"merge"} cmd) merge-result
+      (some #{"ls-files"} cmd) (ok 0 unmerged)
+      :else (ok 127 "" "unexpected command"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} one-other-parent-is-merged-with-ort-by-commit-test
+  (testing "the second parent's commit is merged with ort, hooks off, in the
+            workspace, with LC_ALL=C and no other env; the message names
+            each parent and its commit"
+    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]
+                                             :workspace/merge-message "Merge for task t"}
+                                            (fake-git))
+          [cmd] (merge-call calls)
+          message (nth cmd (inc (.indexOf ^java.util.List cmd "-m")))]
+      (is (= {:merged-parents [p1 p2]} (:data result)))
+      (is (= ["git" "-c" "core.hooksPath=/dev/null" "merge" "-s" "ort"] (take 6 cmd)))
+      (is (every? (set cmd) ["--no-edit" "--no-gpg-sign" "--no-verify" "--no-verify-signatures" "--no-ff"]))
+      (is (= (:commit-sha p2) (last cmd)))
+      (is (str/starts-with? message "Merge for task t\n"))
+      (is (str/includes? message (str "Parent 1: task/p1 at " (:commit-sha p1))))
+      (is (str/includes? message (str "Parent 2: task/p2 at " (:commit-sha p2))))
+      (is (every? (fn [[_ o]] (and (= "/workspace" (:workdir o)) (= {"LC_ALL" "C"} (:env o)))) calls)
+          "no credential reaches any command"))))
+
+(deftest ^{:stratum 2} two-other-parents-are-merged-with-octopus-test
+  (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2 p3]} (fake-git))
+        [cmd] (merge-call calls)]
+    (is (result/ok? result))
+    (is (= "octopus" (nth cmd 5)))
+    (is (= [(:commit-sha p2) (:commit-sha p3)] (take-last 2 cmd)))))
+
+(deftest ^{:stratum 2} no-parent-runs-nothing-test
+  (doseq [parents [nil []]]
+    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents parents} (fake-git))]
+      (is (= (result/ok nil) result))
+      (is (empty? calls)))))
+
+(deftest ^{:stratum 2} a-parent-list-it-cannot-use-is-refused-test
+  (testing "one parent; a branch with revision syntax, an option or a path
+            trick; a commit that is not a full id; a parent that is not a
+            map; a first parent that is not the checked-out branch. Each is
+            refused before any command runs"
+    (doseq [parents (concat [[p1] [p2 p1] [p1 "task/p2"]]
+                            (for [bad ["main~1" "task/p2^" "a:b" "-x" "a..b" "@{-1}" "a b" "/a" "a/" "a.lock" "" nil :task]]
+                              [p1 (assoc p2 :branch bad)])
+                            (for [bad [nil "" "abc123" (str/upper-case (sha "b")) (subs (sha "b") 1) (str (sha "b") "\n")]]
+                              [p1 (assoc p2 :commit-sha bad)]))]
+      (let [{:keys [result calls]} (run-merge {:workspace/merge-parents parents} (fake-git))]
+        (is (= :merge-parent-invalid (get-in result [:error :code])) (pr-str parents))
+        (is (empty? calls) (pr-str parents))))))
+
+(deftest ^{:stratum 2} a-parent-not-on-the-remote-is-unresolvable-test
+  (testing "a parent whose task never pushed: an error naming it, and
+            nothing is merged"
+    (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2 p3]}
+                                            (fake-git :remote {"refs/remotes/origin/task/p2" (:commit-sha p2)}))]
+      (is (= :merge-parent-unresolvable (get-in result [:error :code])))
+      (is (= "task/p3" (get-in result [:error :data :merge/branch])))
+      (is (str/includes? (get-in result [:error :message]) "task/p3"))
+      (is (nil? (merge-call calls)) "nothing is merged"))))
+
+(deftest ^{:stratum 2} a-parent-at-another-commit-is-stale-test
+  (testing "a parent whose ref is not at the commit its task pushed, as when
+            its last push failed after an earlier one landed, and a
+            checked-out first parent at another commit: an error naming the
+            branch and both commits, and nothing is merged"
+    (doseq [[git branch actual] [[(fake-git :remote {"refs/remotes/origin/task/p2" (sha "d")}) "task/p2" (sha "d")]
+                                 [(fake-git :head (sha "e")) "task/p1" (sha "e")]]]
+      (let [{:keys [result calls]} (run-merge {:workspace/merge-parents [p1 p2]} git)
+            error (:error result)
+            expected (:commit-sha (if (= "task/p1" branch) p1 p2))]
+        (is (= :merge-parent-stale (:code error)) branch)
+        (is (= {:merge/branch branch :merge/expected-sha expected :merge/actual-sha actual}
+               (select-keys (:data error) [:merge/branch :merge/expected-sha :merge/actual-sha])))
+        (is (every? #(str/includes? (:message error) %) [branch expected actual]))
+        (is (nil? (merge-call calls)) "nothing is merged")))))
+
+(deftest ^{:stratum 2} each-git-failure-has-its-own-error-test
+  (testing "ort conflict, octopus conflict without unmerged entries, octopus
+            conflict on the last head, unrelated histories, and any other
+            failure"
+    (doseq [[parents merge unmerged code conflicts]
+            [[[p1 p2] (ok 1 "CONFLICT (content): Merge conflict in f\n") "100644 x 1\tf\u0000100644 y 2\tf\u0000100644 z 3\tf\u0000"
+              :merge-conflict ["f"]]
+             [[p1 p2 p3] (ok 2 octopus-conflict-output) "" :merge-conflict ["f"]]
+             [[p1 p2 p3] (ok 1 "Automatic merge failed\n") "100644 x 1\tg\u0000" :merge-conflict ["g"]]
+             [[p1 p2] (ok 2 octopus-conflict-output) "" :merge-failed nil]
+             [[p1 p2 p3] (ok 2 "Merge with strategy octopus failed.\n") "" :merge-failed nil]
+             [[p1 p2] (ok 128 "" "fatal: refusing to merge unrelated histories\n") "" :merge-unrelated-histories nil]
+             [[p1 p2] (ok 128 "" "fatal: unable to write new index file\n") "" :merge-failed nil]]]
+      (let [{:keys [result]} (run-merge {:workspace/merge-parents parents}
+                                        (fake-git :merge-result merge :unmerged unmerged))
+            error (:error result)]
+        (is (= code (:code error)) (pr-str [(map :branch parents) (get-in merge [:data :exit-code])]))
+        (is (= conflicts (get-in error [:data :merge/conflicts])))
+        (is (= parents (get-in error [:data :merge/parents])))))))
