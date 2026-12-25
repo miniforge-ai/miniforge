@@ -90,9 +90,11 @@ Two limits, which main has too:
    8. Given a handler's exception caused by an interrupt or a JVM error, that cause
       leaves the loop, an interrupt is set on the thread again, and the monitor
       reports that it stopped as `:failed`.
+   9. Given a subscriber that throws on the `loop-started` event, the monitor reports
+      that it stopped as `:failed`.
 2. The tests for the monitor loop, its handlers and the poller pass under Babashka.
    CI runs them on the JVM.
-3. Twenty-two deliberate breakages of the loop and the cycle each fail a test.
+3. Twenty-three deliberate breakages of the loop and the cycle each fail a test.
 
 ## Deployment Plan
 

@@ -177,11 +177,12 @@
     ;; Clear any :stop-reason from a prior run on this atom so loop-stopped
     ;; reports THIS run's reason (nil → :failed at exit), not a stale one.
     (swap! monitor assoc :running? true :started-at (java.util.Date.) :stop-reason nil)
-    (state/log-loop-start! monitor author)
-    (state/emit! monitor (mevents/loop-started nil (:config @monitor)))
-    ;; `recur`, so a monitor that polls for days does not grow the stack.
     (cleanup/finish!
-     #(loop [] (when (step-monitor-loop! monitor author) (recur)))
+     (fn []
+       (state/log-loop-start! monitor author)
+       (state/emit! monitor (mevents/loop-started nil (:config @monitor)))
+       ;; `recur`, so a monitor that polls for days does not grow the stack.
+       (loop [] (when (step-monitor-loop! monitor author) (recur))))
      #(let [{:keys [stop-reason]} (swap! monitor assoc :running? false)]
         (state/emit! monitor (mevents/loop-stopped nil (or stop-reason :failed)))))
     (when logger

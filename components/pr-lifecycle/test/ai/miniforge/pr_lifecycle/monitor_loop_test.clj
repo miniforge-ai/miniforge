@@ -225,23 +225,13 @@
 ;; ---------------------------------------------------------------------------
 ;; Without :pr-numbers config: poll-open-prs is called (smoke test).
 (deftest ^{:stratum 1} pr-numbers-absent-uses-poll-open-prs-test
-  (testing "without :pr-numbers config, poll-open-prs is called and poll-prs is not"
-    (let [poll-open-called (atom false)
-          poll-prs-called  (atom false)
-          monitor          (make-test-monitor {})]   ; no :pr-numbers key
-      (with-redefs [poller/poll-open-prs            (fn [& _]
-                                                      (reset! poll-open-called true)
-                                                      (dag/ok {:prs []}))
-                    poller/poll-prs                  (fn [& _]
-                                                      (reset! poll-prs-called true)
-                                                      (dag/ok {:prs []}))
-                    poller/poll-pr-for-new-comments  no-new-comments
-                    poller/save-watermarks!          identity]
-        (sut/run-monitor-loop monitor "bot"))
-      (is (true? @poll-open-called)
-          "poll-open-prs must be called when :pr-numbers is absent")
-      (is (false? @poll-prs-called)
-          "poll-prs must NOT be called when :pr-numbers is absent"))))
+  (testing "given no :pr-numbers → the loop asks poll-open-prs, never poll-prs"
+    (let [asked (atom [])
+          stub  (fn [poll] (fn [& _] (swap! asked conj poll) (dag/ok {:prs []})))]
+      (with-redefs [poller/poll-open-prs (stub :open)
+                    poller/poll-prs      (stub :numbers)]
+        (sut/run-monitor-loop (make-test-monitor) "bot"))
+      (is (= [:open] @asked)))))
 
 ;; ---------------------------------------------------------------------------
 ;; (9) One PR's error does not stop the loop
@@ -290,6 +280,15 @@
               left    (try+ (sut/run-monitor-loop monitor "bot") (catch Throwable t t))]
           (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left]))
           (is (= [:failed false] [(:stop/reason (last (:events @bus))) (sut/monitor-running? monitor)])))))))
+
+(deftest ^{:stratum 1} a-start-event-that-throws-ends-the-loop-as-failed-test
+  (testing "given a subscriber whose filter throws on loop-started → the monitor reports that it stopped"
+    (let [bus     (events/create-event-bus)
+          monitor (make-test-monitor {:event-bus bus})]
+      (events/subscribe! bus :broken identity
+                         #(when (= :pr-monitor/loop-started (:event/type %)) (throw (ex-info "filter" {}))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"filter" (sut/run-monitor-loop monitor "bot")))
+      (is (= [:failed false] [(:stop/reason (last (:events @bus))) (sut/monitor-running? monitor)])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -399,16 +398,8 @@
     (let [bus     (events/create-event-bus)
           monitor (make-test-monitor {:pr-numbers #{101 102} :event-bus bus})]
       (run-with-stubs-pr-numbers monitor poll-prs-no-prs)
-      (is (= :no-open-prs (:stop-reason @monitor))
-          "stop-reason must be :no-open-prs")
-      (is (false? (:running? @monitor))
-          ":running? must be false")
-      (let [stopped-events (filter #(= :pr-monitor/loop-stopped (:event/type %))
-                                   (:events @bus))]
-        (is (= 1 (count stopped-events))
-            "exactly one loop-stopped event emitted")
-        (is (= :no-open-prs (:stop/reason (first stopped-events)))
-            "loop-stopped carries :no-open-prs as stop/reason")))))
+      (is (= [:no-open-prs false] ((juxt :stop-reason :running?) @monitor)))
+      (is (= [:no-open-prs] (keep :stop/reason (:events @bus)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; (8) pr-numbers dispatch: poll error triggers retry
