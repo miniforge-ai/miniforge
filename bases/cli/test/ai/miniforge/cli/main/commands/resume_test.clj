@@ -124,7 +124,7 @@
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
@@ -193,7 +193,7 @@
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
@@ -247,7 +247,7 @@
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
@@ -280,7 +280,8 @@
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
    stubbed; returns what reached `run-pipeline`, the event stream, the
-   control registration and the printed info lines. Like the runner, the stub calls `:on-run-owned` with the
+   control registration, the printed info lines and the backend override
+   the LLM client was created with (`:backend`). Like the runner, the stub calls `:on-run-owned` with the
    run id; with `::owner-busy` it refuses the run first, as the owner lock
    does for a live run, and the result has `:refused? true`. The workflow
    id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
@@ -292,7 +293,9 @@
         create-stream es/create-event-stream]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   selection-config/resolve-selection-profile (fn [_] :configured-default)
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (fn [_workflow _spec _quiet backend]
+                                              (swap! captured assoc :backend backend)
+                                              :llm-client)
                   es/create-event-stream (fn [] (:stream (swap! captured assoc :stream (create-stream {:sinks []}))))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
@@ -864,6 +867,18 @@
                                                           :execution/current-phase :verify
                                                           :execution/fsm-state {:_state :running}}}
                                       {::pipeline five-phase-pipeline :from-phase :plan}))))))
+
+(deftest ^{:stratum 1} a-resume-runs-on-the-backend-flag-test
+  (let [failed-run {:completed-phases [:plan]
+                    :failed? true
+                    :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
+                    :phase-results {:plan {}}}
+        client-backend (fn [opts] (get (resume-with failed-run opts) :backend ::no-client))]
+    (testing "given --backend → the resumed run's client is made for that backend"
+      (let [flag-backend :claude]
+        (is (= flag-backend (client-backend {:backend flag-backend})))))
+    (testing "without it → no override, so the workflow's or config.edn's backend is used"
+      (is (nil? (client-backend {}))))))
 
 (deftest ^{:stratum 1} a-run-with-no-phase-left-is-refused-test
   (let [every-phase {:completed-phases [:plan :implement :verify]

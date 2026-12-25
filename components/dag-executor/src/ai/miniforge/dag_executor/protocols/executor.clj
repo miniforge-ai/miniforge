@@ -87,7 +87,13 @@
      {:exit-code int
       :stdout string            ; If capture-output?
       :stderr string            ; If capture-output?
-      :duration-ms long}")
+      :duration-ms long}
+     A command stopped at its deadline also has `:timed-out? true` on the
+     result itself, beside :data: its :exit-code alone could be the
+     command's own. When a container executor had to stop the runtime CLI
+     as well, `:captured {:stdout string :stderr string}` there is what it
+     had read by then. A container command stopped because its output passed
+     the capture limit has `:output-limit? true`.")
 
   (exec-argv [this environment-id command opts]
     "The host argv that runs `command` in the environment the way `execute!`

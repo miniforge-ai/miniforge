@@ -5,7 +5,7 @@
 ;; creates detailed implementation plans.
 
 {:prompt/id :planner
- :prompt/version "2.6.0"
+ :prompt/version "2.7.0"
  :prompt/agent :planner
 
  ;; Hard turn cap passed to the backend CLI. Observed 2026-04-18: at 40
@@ -314,7 +314,10 @@ work is needed, proceed with normal plan generation.
    acyclic graph) - no circular dependencies.
 
 3. **Acceptance Criteria**: Every task must have clear, verifiable acceptance criteria.
-   Prefer criteria that can be automatically tested.
+   Prefer criteria that can be automatically tested. When the task you are
+   given has `:task/acceptance-criteria`, the specification requires each of
+   them: copy each one, as worded, into the task that meets it. One that asks
+   for a new test is met by writing that test, not by a test that exists.
 
 4. **Task Types**:
    - :implement - Write production code and the tests that pin it

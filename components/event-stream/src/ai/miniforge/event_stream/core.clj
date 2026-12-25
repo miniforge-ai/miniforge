@@ -963,20 +963,18 @@
 (defn ^{:stratum 2} cp-decision-created
   "Emit when an agent submits a decision request."
   [stream workflow-id agent-id decision-id summary & [priority-or-opts]]
-  (let [opts (if (map? priority-or-opts)
-               priority-or-opts
-               {:priority priority-or-opts})]
-  (-> (create-envelope stream :control-plane/decision-created workflow-id
-                       (str "Decision needed from " agent-id ": " summary))
-      (assoc :cp/agent-id agent-id
-             :cp/decision-id decision-id
-             :cp/summary summary)
-      (cond->
-        (:priority opts) (assoc :cp/priority (:priority opts))
-        (:type opts) (assoc :cp/type (:type opts))
-        (:context opts) (assoc :cp/context (:context opts))
-        (:options opts) (assoc :cp/options (vec (:options opts)))
-        (:deadline opts) (assoc :cp/deadline (:deadline opts))))))
+  (let [{:keys [priority context options deadline] decision-type :type}
+        (if (map? priority-or-opts) priority-or-opts {:priority priority-or-opts})]
+    (cond-> (-> (create-envelope stream :control-plane/decision-created workflow-id
+                                 (str "Decision needed from " agent-id ": " summary))
+                (assoc :cp/agent-id agent-id
+                       :cp/decision-id decision-id
+                       :cp/summary summary))
+      priority      (assoc :cp/priority priority)
+      decision-type (assoc :cp/type decision-type)
+      context       (assoc :cp/context context)
+      options       (assoc :cp/options (vec options))
+      deadline      (assoc :cp/deadline deadline))))
 
 (defn ^{:stratum 2} cp-decision-resolved
   "Emit when a human resolves a decision."

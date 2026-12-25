@@ -123,9 +123,10 @@
    markdownlint --fix and re-stages): stratum-lint infers each def's real
    stratum from the same-file reference graph and regroups under
    regenerated headings, so a decorative/misordered heading never reaches
-   a commit. Files without Layer headings are ignored by the linter, so
-   unannotated legacy namespaces pass untouched — enforcement tightens
-   file-by-file as headings appear.
+   a commit. Every staged file is fixed, with Layer headings or without:
+   --fix infers strata from the reference graph, not from headings, so a
+   file with none gains them, and the post-fix check then holds it to the
+   layer budget like any other.
 
    A file with unstaged changes beyond what's staged (e.g. after `git add
    -p`) is lint-checked instead of autofixed — --fix operates on the

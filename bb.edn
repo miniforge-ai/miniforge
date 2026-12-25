@@ -850,6 +850,16 @@
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
 
+  catalog:isolated
+  {:doc "Run a disposable factory container with a file-only stratum lint socket"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/isolated! *command-line-args*)}
+
+  catalog:worker
+  {:doc "Configure disposable signing and execute the catalog request inside the worker"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/execute-worker! (System/getenv "RUNNER_TEMP"))}
+
   catalog:setup-factory
   {:doc "Install pinned factory tools and normal commit hooks"
    :requires ([oss-operations])
