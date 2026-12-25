@@ -26,6 +26,7 @@
 ;;    [:max-backoff-ms                 {:optional true} :int]
 ;;    [:backoff-base-ms                {:optional true} :int]
 ;;    [:pause-poll-interval-ms         {:optional true} :int]
+;;    [:governed-time-limit-seconds    {:optional true} :int]
 ;;    [:default-workdir                {:optional true} :string]
 ;;    [:task-branch-prefix             {:optional true} :string]
 ;;    [:default-docker-image           {:optional true} :string]]
@@ -44,6 +45,11 @@
   :max-backoff-ms         30000
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
+  ;; Wall-clock limit of a governed run whose workflow sets no
+  ;; [:workflow/config :max-total-time-seconds]. Its capsule stops itself
+  ;; once the limit has passed (N11 §2.2); 3600 is N11 §5.3's default
+  ;; :resources/timeout-seconds.
+  :governed-time-limit-seconds 3600
 
   ;; Environment defaults
   :default-workdir        "/workspace"

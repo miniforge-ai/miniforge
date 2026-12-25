@@ -527,7 +527,7 @@
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace]}]
+                       runtime-config resume-workspace time-limit-ms]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -540,7 +540,10 @@
                 env-config (cond-> {}
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
-                             repo-path (assoc :repo-path repo-path))]
+                             repo-path (assoc :repo-path repo-path)
+                             ;; A governed run's limit: its capsule stops
+                             ;; itself once the limit has passed (N11 §2.2).
+                             time-limit-ms (assoc :time-limit-ms time-limit-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]

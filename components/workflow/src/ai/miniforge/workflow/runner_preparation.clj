@@ -4,6 +4,7 @@
 (ns ai.miniforge.workflow.runner-preparation
   "Construct pipelines and execution contexts without an upward runner dependency."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.llm.interface :as llm-impl]
             [ai.miniforge.phase.interface :as phase]
@@ -13,7 +14,8 @@
             [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
-            [ai.miniforge.workflow.runner-environment :as env]))
+            [ai.miniforge.workflow.runner-environment :as env]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,7 +46,12 @@
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
    one that also needs an environment is refused
-   (`refuse-skipped-environment-conflict!`)."
+   (`refuse-skipped-environment-conflict!`).
+
+   A governed run's opts' carry its :run-time-limit, from now
+   (`time-limit/with-run-time-limit`), and the capsule it acquires is given
+   that limit. The deadline is computed before acquisition, so it is never
+   later than the time the capsule stops itself (N11 §2.2)."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -52,8 +59,9 @@
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    [nil opts]
-    (let [repo-url (get opts :repo-url (get input :repo-url))
+    [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))]
+    (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
+          repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))
           repo-path (get opts :repo-path (get input :repo-path "."))
           acquired (env/acquire-execution-environment!
@@ -64,7 +72,8 @@
                      :execution-mode  (:execution-mode opts)
                      :executor-config (:executor-config opts)
                      :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)})
+                     :resume-workspace (:resume-workspace opts)
+                     :time-limit-ms   (get-in opts [:run-time-limit :time-limit-ms])})
           _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
                   (merge opts {:branch branch} acquired)
@@ -176,6 +185,7 @@
                :execution/mode mode
                :execution/capsule-workdir (get opts :capsule-workdir)
                :execution/started-at (java.time.Instant/now)
+               :execution/time-limit (get opts :run-time-limit)
                :execution/environment-metadata environment-metadata
                :execution/execute-fn (when governed? dag-exec/execute!)
                :execution/exec-fn capsule-exec-fn

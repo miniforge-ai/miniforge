@@ -29,6 +29,7 @@
       [:max-backoff-ms                 {:optional true} :int]
       [:backoff-base-ms                {:optional true} :int]
       [:pause-poll-interval-ms         {:optional true} :int]
+      [:governed-time-limit-seconds    {:optional true} :int]
       [:default-workdir                {:optional true} :string]
       [:task-branch-prefix             {:optional true} :string]
       [:default-docker-image           {:optional true} :string]]"
@@ -71,6 +72,12 @@
 (defn ^{:stratum 1} backoff-base-ms      [] (get @defaults :backoff-base-ms 1000))
 
 (defn ^{:stratum 1} pause-poll-interval-ms [] (get @defaults :pause-poll-interval-ms 1000))
+
+(defn ^{:stratum 1} governed-time-limit-seconds
+  "Wall-clock limit of a governed run whose workflow sets no
+   [:workflow/config :max-total-time-seconds] (`runner-time-limit`). The
+   fallback is N11 §5.3's default :resources/timeout-seconds, one hour."
+  [] (get @defaults :governed-time-limit-seconds (* 60 60)))
 
 (defn ^{:stratum 1} default-workdir      [] (get @defaults :default-workdir "/workspace"))
 
