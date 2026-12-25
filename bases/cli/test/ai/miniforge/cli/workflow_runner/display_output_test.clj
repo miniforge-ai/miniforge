@@ -411,14 +411,13 @@
 
 ;; print-result (output format dispatch)
 (deftest ^{:stratum 1} print-result-json-test
-  (testing "print-result with :json output produces valid JSON"
+  (testing "print-result with :json prints the result's document, not the
+            context's other keys"
     (let [result {:execution/status :completed :data "hello"}
-          out (capture-stdout #(display/print-result result {:output :json}))]
-      (is (not (str/blank? out)))
-      ;; Should be parseable JSON
-      (let [parsed (json/parse-string out true)]
-        (is (map? parsed))
-        (is (= "hello" (:data parsed)))))))
+          out (capture-stdout #(display/print-result result {:output :json}))
+          parsed (json/parse-string out)]
+      (is (= "completed" (get parsed "execution/status")))
+      (is (not (contains? parsed "data"))))))
 
 (deftest ^{:stratum 1} print-result-pretty-quiet-test
   (testing "print-result with :pretty and quiet=true produces no output"
@@ -443,8 +442,9 @@
       (is (str/includes? out ":large-payload"))
       (is (str/includes? out ":nested")))))
 
-(deftest ^{:stratum 1} print-result-json-encodes-a-run-context-test
-  (testing "a run's context holds an atom, a fn and an Instant; :json still prints it"
+(deftest ^{:stratum 1} print-result-json-leaves-out-a-run-context-s-handles-test
+  (testing "a run's context holds an atom, a fn and an Instant; :json prints
+            its status and time and none of its handles"
     (let [out (capture-stdout
                #(display/print-result {:execution/status :completed
                                        :execution/started-at (java.time.Instant/parse "2026-10-28T00:00:00Z")
@@ -454,8 +454,9 @@
           doc (json/parse-string out)]
       (is (= "completed" (get doc "execution/status")))
       (is (= "2026-10-28T00:00:00Z" (get doc "execution/started-at")))
-      (is (string? (get-in doc ["execution/opts" "event-stream"])))
-      (is (string? (get doc "execution/logger"))))))
+      (is (not (contains? doc "execution/opts")))
+      (is (not (contains? doc "execution/logger")))
+      (is (not (str/includes? out "clojure.lang"))))))
 
 (deftest ^{:stratum 1} print-result-quiet-suppresses-only-human-output-test
   (testing "quiet suppresses the human-readable branches"

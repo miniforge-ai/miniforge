@@ -121,7 +121,8 @@
       (is (not (str/includes? err "workflow runner"))))))
 
 (deftest ^{:stratum 1} json-throw-prints-one-error-document-test
-  (testing "a run that throws: stdout is one error object, and the throw propagates"
+  (testing "a run that throws: stdout is one N5 §8.4.4 error document, and
+            the throw propagates"
     (let [{:keys [out thrown]}
           (run-capturing {:output :json}
                          #(response/throw-anomaly! :anomalies/not-found
@@ -130,8 +131,10 @@
           docs (json-documents out)]
       (is (some? thrown))
       (is (= 1 (count docs)))
-      (is (= "error" (get (first docs) "status")))
-      (is (= "Workflow not found: wf-json" (get (first docs) "error"))))))
+      (is (= #{"error"} (set (keys (first docs)))))
+      (is (= "anomalies/not-found" (get-in (first docs) ["error" "code"])))
+      (is (= "Workflow not found: wf-json" (get-in (first docs) ["error" "message"])))
+      (is (= "wf-json" (get-in (first docs) ["error" "details" "workflow-id"]))))))
 
 (deftest ^{:stratum 1} json-cleanup-throw-prints-one-error-document-test
   (testing "cleanup throws after the pipeline completed: one error document, not result plus error"
@@ -143,7 +146,9 @@
           docs (json-documents out)]
       (is (some? thrown))
       (is (= 1 (count docs)))
-      (is (= "manifest IO failed" (get (first docs) "error"))))))
+      (is (= "unclassified" (get-in (first docs) ["error" "code"])) "a throw that is not an anomaly")
+      (is (= "manifest IO failed" (get-in (first docs) ["error" "message"])))
+      (is (= {} (get-in (first docs) ["error" "details"]))))))
 
 (deftest ^{:stratum 1} json-turns-live-progress-off-test
   (testing "progress prints from whichever thread publishes, where stderr

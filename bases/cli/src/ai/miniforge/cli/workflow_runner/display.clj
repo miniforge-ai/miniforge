@@ -72,6 +72,8 @@
 
 (def ^{:stratum 0} print-result printing/print-result)
 
+(def ^{:stratum 0} print-error-document printing/print-error-document)
+
 ;; Error help
 (def ^{:stratum 0} print-error-header error-help/print-error-header)
 

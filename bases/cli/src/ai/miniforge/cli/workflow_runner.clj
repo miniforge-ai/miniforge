@@ -244,10 +244,7 @@
         (catch Exception e
           (if json?
             (binding [*out* stdout]
-              (display/print-result {:status "error"
-                                     :error (or (:anomaly/message (ex-data e)) (ex-message e))
-                                     :data (ex-data e)}
-                                    opts))
+              (display/print-error-document e))
             (when-not quiet
               (println (display/colorize :red (messages/t :workflow-runner/run-error
                                                           {:error (or (:anomaly/message (ex-data e))
