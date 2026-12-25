@@ -35,8 +35,6 @@ and its capsule. This PR, stacked on #3328, bounds the runs it starts:
    deadline, runs no tests once it has passed, and gives its test
    command at most the time left.
 6. A multi-parent task's merge stops its host git at the deadline.
-7. A direct HTTP backend call (an API-key provider) stops waiting for
-   its reply when the run is cancelled or passes its deadline.
 
 ## Motivation
 
@@ -80,7 +78,9 @@ Copilot's review of this PR found three gaps in the DAG loop:
 ### The deadline sweep
 
 A sweep of every blocking call between a run's start and its last
-deadline check found four more gaps in code this PR owns:
+deadline check found four more gaps. This PR fixes the first three. The
+fourth is llm component code that needs nothing from this PR, so its
+fix is its own PR off main, `fix/llm-http-cancel`:
 
 1. `verify/acquire-test-run-slot!` waited for a DAG's shared test-run
    slot with `Semaphore.acquire`, with no bound. It checked only for a
@@ -131,11 +131,6 @@ deadline check found four more gaps in code this PR owns:
    `subprocess` in its deps.
 9. `workflow/merge_resolution.clj`: its private `run-git` copy is gone;
    it calls `dag-merge-git/run-git`.
-10. `llm/.../http_backend.clj`: `await-response` polls the response
-    every `[:stream :poll-interval-ms]` (250 ms) and ends when the run's
-    cancel check, which includes the deadline, is true. The call then
-    returns a `:timeout` anomaly with the catalog text
-    `:http.system/run-cancelled`.
 
 A DAG task's run still runs in a local worktree, not a capsule, because
 `task-sub-opts` passes no `:execution-mode`. That is unchanged here: the
@@ -151,10 +146,7 @@ worktree has no keep-alive to bound.
    the deadline: its capsule's stop and removal (up to 120 s each), its
    worktree's removal and its terminal checkpoint. The parent's timeout
    waits for it. It is cleanup, so it is not cut short.
-4. An HTTP request the run stopped waiting for is not aborted: http-kit
-   has no abort for a request in flight. It holds no thread and ends at
-   the server's reply or the 600 s idle timeout.
-5. `dag-monitor/monitor-dag-prs`, the `:pr-monitor` phase, polls for
+4. `dag-monitor/monitor-dag-prs`, the `:pr-monitor` phase, polls for
    about 50 minutes and checks only for a stop. No shipped workflow
    includes that phase.
 
@@ -185,33 +177,21 @@ Run with a temporary `MINIFORGE_HOME`:
 6. `dag-merge-deadline-integration-test` (new, under
    `projects/miniforge/test`: it runs real git): a merge's git ends at
    the deadline, and `merge-parents` binds the run's deadline.
-7. `http-backend-cancel-integration-test` (new, under
-   `projects/miniforge/test`: it serves HTTP on a socket): a server
-   holds its reply mid-body, the run is cancelled after 300 ms, and
-   the call returns the `:timeout` anomaly with the catalog text and
-   `:reason :cancelled` in under 3 s.
-8. The tests #3328 lists still pass.
-9. Mutants, each a replaced function, and each must be caught: the
+7. The tests #3328 lists still pass.
+8. Mutants, each a replaced function, and each must be caught: the
    nested check replacing the enclosing one, `task-sub-opts` dropping
    the limit, `with-run-time-limit` ignoring an inherited deadline, the
    DAG pause wait ignoring the deadline, the rate-limit cooldown not
    bounded, the test-slot wait ignoring the deadline, the test timeout
-   not cut, merge git unbounded, and the HTTP wait ignoring the cancel.
-10. Source mutants, each an edit to the source that is then restored:
-    the DAG timeout needing a ready task, rate-limit recovery ignoring
-    the deadline, the rate-limit decision ignoring it, verify running
-    after the deadline, and `merge-parents` not binding it.
-11. clj-kondo reports nothing on the changed files, and
+   not cut, and merge git unbounded.
+9. Source mutants, each an edit to the source that is then restored:
+   the DAG timeout needing a ready task, rate-limit recovery ignoring
+   the deadline, the rate-limit decision ignoring it, verify running
+   after the deadline, and `merge-parents` not binding it.
+10. clj-kondo reports nothing on the changed files, and
     `bb lint:stratum-files` passes on them.
 
-Result on this branch, after the merges with PR #3328's third-review
-fixes, PR #3332 and main's PR #3326: 61 namespaces ran 601 tests and 2246 assertions,
-with 0 failures and 0 errors. All 13 var mutants were caught: the nine
-above and four of #3328's, which still hold here. All 5 source mutants
-were caught, each failing 1 or 2 assertions, and each source file was
-restored and checked with `cmp`. The new component tests take 34 ms or
-less. The two new project tests take 327 ms (merge git) and 511 ms
-(HTTP cancel).
+RESULTS
 
 ## Deployment Plan
 

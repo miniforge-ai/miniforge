@@ -23,7 +23,6 @@
    [cheshire.core :as json]
    [org.httpkit.client :as http]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.http-wire :as http-wire]
@@ -43,33 +42,6 @@
    (str "HTTP request failed: " (.getMessage cause))
    {:operation :http-request
     :url url}))
-
-(defn- ^{:stratum 0} cancelled-anomaly
-  "The anomaly for a request the run's cancel ended (`await-response`)."
-  [url]
-  (anomaly/anomaly
-   :timeout
-   (msg/t :http.system/run-cancelled)
-   {:operation :http-request
-    :url url
-    :reason :cancelled}))
-
-(defn- ^{:stratum 0} await-response
-  "PENDING's http-kit response, or ::cancelled once the run's cancel
-   check (`cancellation/*cancel-requested?*`), which a governed run's
-   deadline also sets, says so first. The check is read every
-   [:stream :poll-interval-ms]. http-kit's client holds no thread for a
-   request, so the one left behind ends on its own, at the server's reply
-   or the idle timeout."
-  [pending]
-  (let [slice (long (settings/client-default [:stream :poll-interval-ms]))]
-    (loop []
-      (let [response  (deref pending slice ::pending)
-            cancelled (when-let [check cancellation/*cancel-requested?*] (check))]
-        (cond
-          (not= ::pending response) response
-          cancelled                 ::cancelled
-          :else                     (recur))))))
 
 (defn- ^{:stratum 0} resolve-api-key
   "Resolve the API key for a direct provider backend: a non-blank
@@ -168,19 +140,16 @@
 
    The idle timeout is set explicitly: these calls are non-streaming, so
    the server sends nothing until the model is done, and a long
-   completion outlasts http-kit's 60 s default. The wait for the reply
-   ends sooner when the run is cancelled or passes its deadline
-   (`await-response`, N11 §2.2), with a :timeout anomaly."
+   completion outlasts http-kit's 60 s default."
   [url headers body]
   (try
-    (let [response (await-response (http/post url
-                                               {:headers headers
-                                                :body (json/generate-string body)
-                                                :idle-timeout (http-idle-timeout-ms)}))]
-      (cond
-        (= ::cancelled response) (cancelled-anomaly url)
-        (:error response)        (http-failure-anomaly (:error response) url)
-        :else                    response))
+    (let [response @(http/post url
+                               {:headers headers
+                                :body (json/generate-string body)
+                                :idle-timeout (http-idle-timeout-ms)})]
+      (if-let [cause (:error response)]
+        (http-failure-anomaly cause url)
+        response))
     (catch Exception e
       (http-failure-anomaly e url))))
 
