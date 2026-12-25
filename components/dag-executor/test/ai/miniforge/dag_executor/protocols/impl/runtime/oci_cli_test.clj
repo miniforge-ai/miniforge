@@ -476,7 +476,21 @@
       (testing "a resolved token is not sent over plain http"
         (is (nil? (git-auth {:host-kind :generic :https-url "http://git.example.com/r.git"})))))
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)]
-      (is (nil? (git-auth {:host-kind :github}))))))
+      (is (nil? (git-auth {:host-kind :github}))))
+    (testing "only a string is a token: anything else is :git-token-invalid,
+              naming the host kind and never the value"
+      (let [refused (anomaly/anomaly :invalid-input "profile.edn: :tokens :github must be a non-blank string" {})]
+        (doseq [token [4242 refused]]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] token)]
+            (let [r (git-auth {:host-kind :github})]
+              (is (= :git-token-invalid (get-in r [:error :code])))
+              (is (= (runtime-messages/t :oci/git-token-invalid {:host-kind :github})
+                     (get-in r [:error :message])))
+              (is (not (clojure.string/includes? (pr-str r) "4242")))
+              (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
+    (testing "a credential env is built from a string token only"
+      (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
+                                                 {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -849,6 +863,22 @@
             (is (not-any? (fn [[cmd _]] (some #{unexpected} cmd)) network) clone-url)
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
+(deftest ^{:stratum 0} a-refused-token-gives-later-remote-calls-no-credential-test
+  (testing "persist after the token turned invalid: no Authorization header on any call"
+    (let [calls (atom [])]
+      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container
+                    (fn [_d _id cmd opts _started]
+                      (swap! calls conj [cmd opts])
+                      {:data {:exit-code 0
+                              :stdout (if (and (vector? cmd) (some #{"ls-remote"} cmd))
+                                        "sha\trefs/heads/task/x\n"
+                                        "sha")}})]
+        (proto/persist-workspace! (recorded-remote-executor) "c1" {:branch "task/x"})
+        (is (seq @calls))
+        (is (not-any? #(clojure.string/includes? (pr-str (:env (second %))) "Authorization") @calls))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} cancel-once-started
@@ -1203,6 +1233,18 @@
         (let [[cmd env] (first (filter #(some #{"clone"} (first %)) @envs))]
           (is (some #{"http://git.example.com/r.git"} cmd))
           (is (some #{(str "Authorization: Basic " (basic-auth "bob" "pw"))} (vals env))))))))
+
+(deftest ^{:stratum 1} bootstrap-workspace-refuses-a-token-that-is-not-a-string-test
+  (testing "the bootstrap fails with :git-token-invalid and runs no command"
+    (let [cmds (atom [])]
+      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
+                    oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
+                                                (swap! cmds conj cmd)
+                                                (result/ok {:exit-code 0 :stdout ""}))]
+        (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
+                                                    {:repo-url "https://github.com/o/r.git"})]
+          (is (= :git-token-invalid (get-in r [:error :code])))
+          (is (empty? @cmds)))))))
 
 (deftest ^{:stratum 1} bootstrap-workspace-refuses-git-older-than-2-31-test
   (testing "an image whose git ignores GIT_CONFIG_COUNT fails with a clear

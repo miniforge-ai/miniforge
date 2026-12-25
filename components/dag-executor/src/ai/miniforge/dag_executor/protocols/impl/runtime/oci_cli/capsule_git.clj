@@ -130,7 +130,11 @@
    was recorded."
   [descriptor git-remotes environment-id until]
   (if-let [remote (some-> git-remotes deref (get environment-id))]
-    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote) until)
+    (let [auth (git-auth remote)]
+      ;; A refused token (`git-auth`) gives no credential here; the clone
+      ;; refused it first (`bootstrap-workspace!`).
+      (capsule-credential-env descriptor environment-id (:https-url remote)
+                              (when-not (result/err? auth) auth) until))
     {}))
 
 (defn ^{:stratum 1} bootstrap-workspace!
@@ -145,7 +149,9 @@
    capsule carries none, and no push URL is set. Clones every branch, so
    release can compare against a base other than the checked-out branch.
    The result carries the :clone-url it cloned, which persist and restore
-   fall back to when no credential resolves later (`workspace-exec-fn`)."
+   fall back to when no credential resolves later (`workspace-exec-fn`).
+   A token `git-auth` refuses, one that is not a string, fails the
+   bootstrap with its :git-token-invalid error before any command runs."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
     (let [branch    (get env-config :branch "main")
@@ -156,7 +162,10 @@
                                     :error-prefix (messages/t :oci/bootstrap-failed)
                                     :sanitize? true)
           clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
-          result (-> (if auth (credential-git-check (exec! ["git" "--version"])) (result/ok nil))
+          result (-> (cond
+                       (result/err? auth) auth
+                       auth (credential-git-check (exec! ["git" "--version"]))
+                       :else (result/ok nil))
                      (chain-container-command
                       #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth nil)))
                      ;; Use --local (not --global) since container rootfs is read-only
