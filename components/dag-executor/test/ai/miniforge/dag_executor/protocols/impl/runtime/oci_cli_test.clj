@@ -878,7 +878,7 @@
                                                 (result/ok {:exit-code 0
                                                             :stdout (cond
                                                                       (= ["git" "--version"] cmd) "git version 2.43.0\n"
-                                                                      (some #{"symbolic-ref"} cmd) "main\n"
+                                                                      (some #{"for-each-ref"} cmd) "main\n"
                                                                       :else "")}))]
         (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
                                                     {:repo-url "git@github.com:o/r.git"})]

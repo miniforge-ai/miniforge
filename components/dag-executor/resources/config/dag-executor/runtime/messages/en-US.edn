@@ -26,7 +26,7 @@
   :oci/command-timeout-log   "[oci-cli] runtime command timeout {ms}ms exceeded; destroying process tree."
   :oci/output-limit          "Runtime command output passed the {bytes}-byte capture limit — process stopped"
   :oci/command-failed        "Command failed"
-  :oci/default-branch-unresolved "The run names no branch, and the HEAD of {repo} is not on a branch, so its clone has no base branch. Name the branch to start from."
+  :oci/default-branch-unresolved "The run names no branch, and the HEAD of {repo} is not on a branch it has, so its clone has no base branch. Name the branch to start from."
   :oci/command-failed-detail "{prefix}: {command}{stderr}"
   :oci/bootstrap-failed      "Workspace bootstrap failed"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"

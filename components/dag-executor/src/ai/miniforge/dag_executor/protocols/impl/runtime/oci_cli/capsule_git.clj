@@ -123,24 +123,32 @@
   [env-config clone-url]
   (some-> (git-remote env-config) (assoc :clone-url clone-url)))
 
+(def ^{:stratum 0} checked-out-branch-command
+  "Args, after `git -C <workdir>`, that print the exact name of the
+   branch checked out, with no `heads/` a same-named tag would add, or
+   nothing when HEAD is detached or names a branch that does not exist."
+  ["for-each-ref" "--format=%(if)%(HEAD)%(then)%(refname:lstrip=2)%(end)" "refs/heads/"])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} cloned-base-branch
   "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
-   branch the clone checked out, read by SYMREF, the result of
-   `git symbolic-ref --quiet --short HEAD` in it. A clone of a remote
-   whose HEAD is detached at a commit no branch points to is detached too
-   and has no base branch: an error naming the repository by its
-   `repo-name`, in its text and its data."
-  [branch symref repo-url]
-  (if-let [base (if branch
-                  (str branch)
-                  (when (result/ok? symref) (not-empty (str/trim (str (get-in symref [:data :stdout]))))))]
-    (result/ok base)
-    (let [repo (repo-name repo-url)]
-      (result/err :capsule-default-branch-unresolved
-                  (messages/t :oci/default-branch-unresolved {:repo repo})
-                  {:repo repo}))))
+   branch the clone checked out, read by LISTED, the result of
+   `checked-out-branch-command` in it. A failed lookup is returned as it
+   is. A lookup that prints no branch has no base branch: the clone of a
+   remote whose HEAD is detached at a commit no branch points to, or
+   names a branch the remote does not have. That is an error naming the
+   repository by its `repo-name`, in its text and its data."
+  [branch listed repo-url]
+  (let [checked-out (when (result/ok? listed) (not-empty (str/trim (str (get-in listed [:data :stdout])))))
+        repo        (repo-name repo-url)]
+    (cond
+      branch               (result/ok (str branch))
+      (result/err? listed) listed
+      checked-out          (result/ok checked-out)
+      :else                (result/err :capsule-default-branch-unresolved
+                                       (messages/t :oci/default-branch-unresolved {:repo repo})
+                                       {:repo repo}))))
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
@@ -211,7 +219,7 @@
         result
         (let [base  (cloned-base-branch branch
                                         (when-not branch
-                                          (exec! ["git" "-C" workdir "symbolic-ref" "--quiet" "--short" "HEAD"]))
+                                          (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
                                         repo-url)
               sha-r (when (result/ok? base) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
           (cond

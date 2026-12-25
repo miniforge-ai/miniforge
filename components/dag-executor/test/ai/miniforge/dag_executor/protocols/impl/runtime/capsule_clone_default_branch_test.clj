@@ -26,31 +26,19 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} the-clone-names-a-branch-only-when-one-is-given-test
-  (is (= ["git" "clone" "--branch" "feature" "--" "https://h/r.git" "/work"]
-         (capsule-git/clone-command "feature" "https://h/r.git" "/work")))
-  (is (= ["git" "clone" "--" "https://h/r.git" "/work"]
-         (capsule-git/clone-command nil "https://h/r.git" "/work"))
-      "no --branch: the remote's HEAD decides"))
+(def ^{:stratum 0} ^:private repo-url "https://h/r.git")
 
-(deftest ^{:stratum 0} the-base-branch-is-the-one-named-else-the-one-cloned-test
-  (testing "a named branch is the base, and the clone is not asked"
-    (is (= (result/ok "feature") (capsule-git/cloned-base-branch "feature" nil "https://h/r.git"))))
-  (testing "with none named, the branch the clone checked out"
-    (is (= (result/ok "develop")
-           (capsule-git/cloned-base-branch nil (result/ok {:stdout "develop\n"}) "https://h/r.git"))))
-  (testing "a detached clone, or a symbolic-ref that printed nothing: an
-            error naming the repository, not \"main\""
-    (doseq [symref [(result/err :container-command-failed "fatal: ref HEAD is not a symbolic ref")
-                    (result/ok {:stdout "\n"})]]
-      (let [r (capsule-git/cloned-base-branch nil symref "https://h/r.git")]
-        (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
-        (is (= (messages/t :oci/default-branch-unresolved {:repo "h/r.git"})
-               (get-in r [:error :message])))
-        (is (= {:repo "h/r.git"} (get-in r [:error :data])))))))
+(def ^{:stratum 0} ^:private shown-repo
+  "`repo-url` as the error names it."
+  "h/r.git")
 
-(deftest ^{:stratum 0} the-error-names-the-repository-by-host-and-path-test
-  (testing "no userinfo, query or fragment reaches the error"
+(deftest ^{:stratum 0} test-the-lookup-reads-the-exact-checked-out-branch
+  (testing "given the lookup's args → for-each-ref over refs/heads/, printing only HEAD's branch, without heads/"
+    (is (= ["for-each-ref" "--format=%(if)%(HEAD)%(then)%(refname:lstrip=2)%(end)" "refs/heads/"]
+           capsule-git/checked-out-branch-command))))
+
+(deftest ^{:stratum 0} test-the-error-names-the-repository-by-host-and-path
+  (testing "given a URL with userinfo, a query or a fragment → none of them reaches the error"
     (doseq [[url shown] [["https://h/o/r.git" "h/o/r.git"]
                          ["ssh://user:pass-4242@h/o/r.git" "h/o/r.git"]
                          ["https://h/o/r.git?access_token=tok-4242#frag" "h/o/r.git"]
@@ -60,6 +48,39 @@
         (is (= (messages/t :oci/default-branch-unresolved {:repo shown}) (get-in r [:error :message])) url)
         (is (= {:repo shown} (get-in r [:error :data])) url)
         (is (not (re-find #"4242|tok-|pass" (pr-str r))) url)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} unresolved?
+  "True when R is the error for a clone of `repo-url` with no base branch."
+  [r]
+  (and (= :capsule-default-branch-unresolved (get-in r [:error :code]))
+       (= (messages/t :oci/default-branch-unresolved {:repo shown-repo}) (get-in r [:error :message]))
+       (= {:repo shown-repo} (get-in r [:error :data]))))
+
+(deftest ^{:stratum 1} test-the-clone-names-a-branch-only-when-one-is-given
+  (testing "given a branch → the clone checks it out"
+    (is (= ["git" "clone" "--branch" "feature" "--" repo-url "/work"]
+           (capsule-git/clone-command "feature" repo-url "/work"))))
+  (testing "given no branch → no --branch, so the remote's HEAD decides"
+    (is (= ["git" "clone" "--" repo-url "/work"]
+           (capsule-git/clone-command nil repo-url "/work")))))
+
+(deftest ^{:stratum 1} test-a-failed-branch-lookup-is-returned-as-it-is
+  (testing "given a lookup that failed, such as a stopped container → its error, not a request to name a branch"
+    (let [failed (result/err :container-command-failed "container c1 is not running")]
+      (is (= failed (capsule-git/cloned-base-branch nil failed repo-url))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-base-branch-is-the-one-named-else-the-one-cloned
+  (testing "given a named branch → it is the base, and the clone is not asked"
+    (is (= (result/ok "feature") (capsule-git/cloned-base-branch "feature" nil repo-url))))
+  (testing "given no name and a lookup that prints one branch → that branch"
+    (is (= (result/ok "develop")
+           (capsule-git/cloned-base-branch nil (result/ok {:stdout "\n\ndevelop\n\n"}) repo-url))))
+  (testing "given no name and a lookup that prints no branch → an error naming the repository, not \"main\""
+    (is (unresolved? (capsule-git/cloned-base-branch nil (result/ok {:stdout "\n\n"}) repo-url)))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.capsule-clone-default-branch-test))
