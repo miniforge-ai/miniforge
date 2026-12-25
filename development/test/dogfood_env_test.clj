@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns dogfood-env-test
-  "What `bb dogfood` reads from files before a run: EDN config, and the
-   command the configured backend needs."
+  "What `bb dogfood` reads before a run: EDN config, the command the
+   configured backend needs, and MINIFORGE_HOME and backend values read
+   the way the CLI reads them."
   (:require
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]
@@ -29,6 +30,10 @@
 
 (def ^{:stratum 0} ^:private claude-command "claude")
 
+(def ^{:stratum 0} ^:private claude-backend :claude)
+
+(def ^{:stratum 0} ^:private chosen-home "/srv/miniforge")
+
 (deftest ^{:stratum 0} ^:integration test-shipped-default-backend-names-a-command
   (testing "given the shipped backends.edn → its default backend names a command"
     (let [shipped-config (sut/read-edn-file sut/backends-edn-path)
@@ -37,7 +42,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private backend-config {:backend/specs {:claude {:command claude-command}}})
+(def ^{:stratum 1} ^:private backend-config {:backend/specs {claude-backend {:command claude-command}}})
+
+(deftest ^{:stratum 1} test-blank-miniforge-home-counts-as-unset
+  (testing "given a blank value → nil, as if MINIFORGE_HOME were unset"
+    (is (nil? (sut/miniforge-home-override "")))
+    (is (nil? (sut/miniforge-home-override "  "))))
+  (testing "given no value → nil"
+    (is (nil? (sut/miniforge-home-override nil))))
+  (testing "given a path → that path"
+    (is (= chosen-home (sut/miniforge-home-override chosen-home)))))
+
+(deftest ^{:stratum 1} test-backend-value-reads-as-a-keyword
+  (testing "given a string or a symbol → the keyword of its text"
+    (is (= claude-backend (sut/backend-keyword (name claude-backend))))
+    (is (= claude-backend (sut/backend-keyword (symbol (name claude-backend))))))
+  (testing "given a namespaced string → a namespaced keyword, as the CLI reads it"
+    (is (= :vendor/opencode (sut/backend-keyword "vendor/opencode"))))
+  (testing "given a keyword → the same keyword"
+    (is (= claude-backend (sut/backend-keyword claude-backend)))))
 
 (deftest ^{:stratum 1} test-edn-file-reads-as-its-value-or-nil
   (fs/with-temp-dir [dir {:prefix "dogfood-env-"}]
@@ -57,6 +80,9 @@
 
 (deftest ^{:stratum 2} test-backend-names-its-command
   (testing "given a declared backend → its command"
-    (is (= claude-command (sut/backend-command backend-config :claude))))
+    (is (= claude-command (sut/backend-command backend-config claude-backend))))
+  (testing "given the backend as a string in user config → its command"
+    (is (= claude-command
+           (sut/backend-command backend-config (sut/backend-keyword (name claude-backend))))))
   (testing "given an undeclared backend → nil"
     (is (nil? (sut/backend-command backend-config :unknown)))))

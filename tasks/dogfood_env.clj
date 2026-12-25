@@ -44,14 +44,11 @@
    include the CLI resources dir."
   "bases/cli/resources/config/cli/backends.edn")
 
-(def ^{:stratum 0} ^:private user-config-path
-  (str (or (System/getenv "MINIFORGE_HOME")
-           (str (fs/home) "/.miniforge"))
-       "/config.edn"))
-
-(defn- ^{:stratum 0} miniforge-home []
-  (or (System/getenv "MINIFORGE_HOME")
-      (str (fs/home) "/.miniforge")))
+(defn ^{:stratum 0} miniforge-home-override
+  "`value` when it is set and not blank, else nil. The CLI reads
+   MINIFORGE_HOME the same way, so a blank value counts as unset."
+  [value]
+  (when-not (str/blank? value) value))
 
 (defn ^{:stratum 0} read-edn-file
   "The EDN value in the file at `path`, or nil when the file is missing
@@ -67,6 +64,15 @@
   [backend-config backend]
   (get-in backend-config [:backend/specs backend :command]))
 
+(defn ^{:stratum 0} backend-keyword
+  "The backend keyword a configured value names. A string or symbol, as an
+   older `config set` wrote, becomes the keyword of its full text, as the
+   CLI's `get-llm-backend` reads it."
+  [value]
+  (if (or (string? value) (symbol? value))
+    (keyword (str value))
+    value))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} gh-authenticated? []
@@ -74,7 +80,13 @@
        (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
                            "gh" "auth" "status")))))
 
-(defn ^{:stratum 1} stream-dump-path
+(defn- ^{:stratum 1} miniforge-home []
+  (or (miniforge-home-override (System/getenv "MINIFORGE_HOME"))
+      (str (fs/home) "/.miniforge")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} stream-dump-path
   "Per-run timestamped path the LLM client tees every stream line to.
 
    The 2026-06-06 review-redirect-convergence dogfood (`adhoc-
@@ -95,17 +107,17 @@
                     (java.time.LocalDateTime/now))]
     (str (miniforge-home) "/stream-dumps/dogfood-" ts ".log")))
 
-(defn ^{:stratum 1} configured-backend
+(defn ^{:stratum 2} configured-backend
   "Resolve the active LLM backend the way a real run does: MINIFORGE_LLM_BACKEND
    overrides everything (matches cli.config/load-merged-config, which applies
    the env var as an override over the file), then the user config file, then
-   the shipped default in backends.edn (OpenCode)."
+   the shipped default in backends.edn (OpenCode). The value found is read
+   with `backend-keyword`."
   [backend-config]
-  (or (some-> (System/getenv "MINIFORGE_LLM_BACKEND") keyword)
-      (get-in (read-edn-file user-config-path) [:llm :backend])
-      (get-in backend-config [:backend/defaults :current])))
-
-;------------------------------------------------------------------------------ Layer 2
+  (backend-keyword
+   (or (some-> (System/getenv "MINIFORGE_LLM_BACKEND") keyword)
+       (get-in (read-edn-file (str (miniforge-home) "/config.edn")) [:llm :backend])
+       (get-in backend-config [:backend/defaults :current]))))
 
 (defn ^{:stratum 2} resolve-github-auth
   "The GitHub token a run would use and where it came from:

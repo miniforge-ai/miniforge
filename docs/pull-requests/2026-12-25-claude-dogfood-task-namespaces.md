@@ -30,8 +30,9 @@ The helpers move to two new namespaces:
 `run`, calls the moved helpers through their new namespaces, and drops
 to 3 layers.
 
-One behaviour changes. The default spec, used when `bb dogfood` gets no
-arguments, was `work/event-log-tool-visibility.spec.edn`. #950 moved
+Three behaviours change.
+
+The default spec, used when `bb dogfood` gets no arguments, was `work/event-log-tool-visibility.spec.edn`. #950 moved
 that spec to `work/done/`, so on main `bb dogfood` with no arguments
 fails its own `spec-exists` check. The constant's docstring says it
 follows the top ready row of the dogfood-resilience theme in
@@ -41,6 +42,17 @@ that spec.
 A new test checks that the default spec exists, so the PR that
 later moves it to `work/done/` fails CI until the default names the
 next ready spec.
+
+A blank `MINIFORGE_HOME` now counts as unset, as the CLI reads it
+(`config.user/miniforge-home-override`). On main, `bb dogfood` with
+`MINIFORGE_HOME=` read `/config.edn` and created `/stream-dumps`.
+
+A backend in the user config written as a string or a symbol, as an
+older `config set` wrote it, is now read as the keyword of its text,
+as the CLI's `get-llm-backend` reads it. On main, a user config of
+`{:llm {:backend "claude"}}` failed `bb dogfood:check`'s
+`llm-backend` check even with Claude installed, because the command
+lookup is keyed by keywords.
 
 ## Motivation
 
@@ -58,16 +70,17 @@ the move (rule 720), and writing them found the missing default spec.
 
 | File | Change |
 |------|--------|
-| `tasks/dogfood_env.clj` (new) | `command-available?`, `gh-authenticated?`, `resolve-github-auth`, `git-clean?`, `backends-edn-path`, `user-config-path`, `miniforge-home`, `stream-dump-path`, `read-edn-file`, `configured-backend` and `backend-command`. Each body is identical to its form on main. The ones `dogfood` calls are now public, and the three of those that were private and had no docstring get one stating their contract (rule 009). |
+| `tasks/dogfood_env.clj` (new) | `command-available?`, `gh-authenticated?`, `resolve-github-auth`, `git-clean?`, `backends-edn-path`, `miniforge-home`, `stream-dump-path`, `read-edn-file`, `configured-backend` and `backend-command`. The ones `dogfood` calls are now public, and the three of those that were private and had no docstring get one stating their contract (rule 009). Two new helpers, `miniforge-home-override` and `backend-keyword`, read a MINIFORGE_HOME value and a configured backend the way the CLI does. `miniforge-home` reads through the first, and `configured-backend` returns the second's reading of the value it finds. The `user-config-path` def, which read MINIFORGE_HOME a second way, is gone: `configured-backend` builds the path from `miniforge-home`. Every other body is identical to its form on main. |
 | `tasks/dogfood_command.clj` (new) | `default-spec-path`, `resolve-spec-path` and `shell-single-quote`. Each body is identical to its form on main, except that `default-spec-path` names the spec above. The two that `dogfood` calls are now public, and `resolve-spec-path` gets a docstring stating its contract (rule 009). |
 | `tasks/dogfood.clj` | Requires the two namespaces and calls the moved helpers through them. `clojure.edn` and `clojure.string` are no longer required, because nothing left in the file uses them. It gains the Layer 0–2 headings and stratum labels the autofix adds, which rule 210 requires. |
 | `development/test/dogfood_command_test.clj` (new) | The first argument names the spec, the default spec exists, and shell quoting handles a space and a single quote. The default-spec test reads the repo, so it is marked `^:integration` (rule 400). |
-| `development/test/dogfood_env_test.clj` (new) | `read-edn-file` returns a file's value, and nil for a missing file or one that is not EDN. `backend-command` names a known backend's command and nil for an unknown one. The shipped backend config is found, and its default backend names a command; that test reads the repo, so it is marked `^:integration` (rule 400). |
+| `development/test/dogfood_env_test.clj` (new) | `read-edn-file` returns a file's value, and nil for a missing file or one that is not EDN. `backend-command` names a known backend's command, also when the backend was written as a string, and nil for an unknown one. A blank or missing MINIFORGE_HOME value counts as unset. A string, symbol or keyword backend reads as its keyword. The shipped backend config is found, and its default backend names a command; that test reads the repo, so it is marked `^:integration` (rule 400). |
 | `DOGFOODING.md` | The default spec is now in `tasks/dogfood_command.clj`. |
 
-There are three commits. The first adds the two namespaces as copies.
+There are four commits. The first adds the two namespaces as copies.
 The second switches `dogfood.clj` to them and deletes the originals.
-The third fixes the default spec and adds the tests. A file over the
+The third fixes the default spec and adds the tests. The fourth reads
+MINIFORGE_HOME and the configured backend the way the CLI does. A file over the
 layer limit can only be touched by a commit that leaves it within the
 limit, and doing the first two in one commit would exceed the 200-line
 commit budget.
@@ -78,10 +91,12 @@ check in that case. That behaviour is on main and does not change here.
 
 ## Testing Plan
 
-- The new tests pass (6 tests, 10 assertions). With the default spec
+- The new tests pass (8 tests, 19 assertions). With the default spec
   as it is on main, `read-edn-file` made to throw on bad EDN, and
   `backends-edn-path` pointed at a missing file, exactly the three
-  matching tests fail. `bb test:dev` skips only `^:external` tests,
+  matching tests fail. With `miniforge-home-override` and
+  `backend-keyword` each returning its value unchanged, the two tests
+  for them and the string-backend case of the command test fail. `bb test:dev` skips only `^:external` tests,
   so the two `^:integration` tests run in CI.
 - Each moved form was compared with its form on main and is identical,
   apart from the stratum labels the lint autofix adds, the dropped `-`
@@ -93,6 +108,12 @@ check in that case. That behaviour is on main and does not change here.
   print the same output as on main, apart from the stream-dump
   timestamp. After the third, `bb dogfood:check` with no arguments
   passes `spec-exists`.
+- With `MINIFORGE_HOME=`, `bb dogfood:dry-run` printed
+  `mkdir -p '/stream-dumps'` before the fourth commit and
+  `~/.miniforge/stream-dumps` after it.
+- With `MINIFORGE_HOME` pointed at a directory whose `config.edn` is
+  `{:llm {:backend "claude"}}`, `bb dogfood:check` failed
+  `llm-backend` before the fourth commit and passed it after.
 - clj-kondo reports nothing on the changed files.
   `bb lint:stratum-files` reports no findings on the three namespaces
   or the two test files, and running it again leaves them unchanged.
@@ -102,8 +123,9 @@ check in that case. That behaviour is on main and does not change here.
 ## Deployment Plan
 
 None. `bb dogfood` with no arguments now starts the default spec
-instead of failing its spec check. Every other invocation behaves as
-before.
+instead of failing its spec check. A blank `MINIFORGE_HOME` and a
+string or symbol backend in the user config now work as they do in
+`miniforge run`. Every other invocation behaves as before.
 
 ## Related Issues/PRs
 
@@ -115,7 +137,7 @@ before.
 
 - [x] Apache 2.0 header on the new namespaces and tests
 - [x] Each moved form's body identical to its form on main, except the
-  default spec's value
+  default spec's value, `miniforge-home` and `configured-backend`
 - [x] Tests for the moved helpers, each seen to fail when its behaviour
   breaks
 - [x] `bb lint:stratum-files` reports no findings on the changed files
