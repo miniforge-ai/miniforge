@@ -50,13 +50,13 @@
 (def ^{:stratum 1} on-the-cluster
   "Verbs, and the resources of no namespace to refuse them on. Admission may
    rewrite any pod, and may guard no admission resource, so a permission
-   decides those. A node's taint or status evicts its pods. A RuntimeClass
-   deleted and made again may isolate nothing. An APIService may send a
+   decides those. A node's taint or status evicts its pods, and a new node
+   may take pods it never runs. A RuntimeClass deleted and made again, or
+   made where it is missing, may isolate nothing. An APIService may send a
    built-in kind's requests, network policies among them, to another server.
    A default PriorityClass sets the priority of each new pod that names none.
    A server apply makes a volume of a name with a patch of that name."
-  [[(cons "create" changing) refusals/admission-resources]
-   [changing ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
+  [[(cons "create" changing) (into refusals/admission-resources ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"])]
    [["create" "patch" "update"] ["priorityclasses.scheduling.k8s.io"]]
    [["patch" "update"] ["nodes/status" "persistentvolumes"]]])
 

@@ -31,7 +31,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       under the namespace's default account. Each kind is tried again in both without the
       provider's labels, under both accounts, as admission may guard only the pods that
       carry them. A pod is also tried with neither those labels nor its owner, the
-      environment's namespace.
+      environment's namespace, and under another name, as admission may reserve the
+      provider's.
    2. Creating a role binding in an environment's namespace. In both namespaces and
       across the cluster, binding the principal itself to the provider's role and to each
       role its grants let it bind. In both namespaces, binding itself to a Role no one
@@ -110,10 +111,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       quota's status and a controller's scale, or making an autoscaler for one. Evicting a
       pod, and binding one to a node. Attaching, forwarding a port, and sending a request
       through the proxy.
-   2. Of the cluster: making, changing or deleting an admission policy or webhook.
-      Changing or deleting a node, a RuntimeClass or an API service. Making or changing a
-      PriorityClass. Changing a volume, as a server apply makes one with a patch of its
-      name.
+   2. Of the cluster: making, changing or deleting an admission policy, a webhook, a
+      node, a RuntimeClass or an API service. Making or changing a PriorityClass. Changing
+      a volume, as a server apply makes one with a patch of its name.
 3. `subjects.clj`: the ways a binding may name a principal: as a User, as its
    ServiceAccount when it is one, and as each group that holds it.
 4. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
@@ -159,14 +159,17 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    there, where a RoleBinding may grant a change to it.
 7. **The table came from the API itself.** Reviews had found one missing permission at a
    time. So the 118 resources and subresources that a Kubernetes 1.37 cluster can write
-   or connect to were compared with what the check asked. Left out, as item 6 does not
-   name them:
-   1. Reading logs, and reading objects other than Secrets.
+   or connect to were compared with what the check asked. A second pass compared each of
+   their verbs, after a review found that making a node was not asked about. Left out, as
+   item 6 does not name them:
+   1. Reading logs, reading objects other than Secrets, and Secrets in an environment's
+      namespace, where the provider makes none.
    2. Services, endpoints and ingresses. They send traffic to a pod, which its network
       policy still judges.
    3. The status of a controller, which reports on its pods.
    4. What the provider's pods do not use or depend on, such as claims, storage and device
-      classes, events, disruption budgets, custom resource definitions and flow control.
+      classes, events, disruption budgets, custom resource definitions, flow control and
+      pod certificate requests, for which Kubernetes ships no signer.
    5. Kinds that an extension adds, as a network plugin's own policies. The cluster's
       list of built-in kinds does not hold them.
 
@@ -202,15 +205,17 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       register a webhook, add a network policy, taint a node, raise a quota through its
       status, and send a built-in API group to another server. A default PriorityClass one
       of them made for real gave its priority to a pod that another account tried. One
-      granted a single volume by name made it by a server apply, in a dry run.
+      granted a single volume by name made it by a server apply, in a dry run. One that
+      could only create nodes registered a made-up one for real, and a pending pod was
+      placed on it within 2 s.
    6. An account that may get one Secret and delete all of it by name fails for the get
       alone. Kubernetes refused it the delete, narrowed to that name too.
-3. 106 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 113 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, counting the escalation of one
    name for a make of any, asking by name about a create or a delete of all, dropping the
-   ordinary pod or leaving it its owner, a workload's delete, the delete of all or the
+   ordinary pod or leaving it its owner or name, a workload's delete, the delete of all or the
    eviction, or the names a grant gives an eviction, dropping the workloads without labels
    under either account, asking about objects of no namespace in one, taking a namespace's
    bind grants for the cluster's, asking about a Namespace across the cluster, dropping
@@ -231,7 +236,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    node, and taking one mode's grant to act for another's. So was taking a provider that
    cannot be named for one that differs from the principal. So were knowing only one of
    the two answers for a Role that does not exist, and taking any object not found for
-   one. So were 30 changes to `protected.clj`'s table and its use: dropping an entry, the
+   one. So were 34 changes to `protected.clj`'s table and its use: dropping an entry, the
    names a grant gives, or a subresource, asking of the cluster in a namespace, and making
    the network policy, the quota or the volume a harmless one.
 4. Every cluster test, `bb test:kind`'s set of 39, was run on two such clusters, with
@@ -250,19 +255,18 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1715 of 600 reportable lines. The lines past 600 are a fix
-the cluster run asked for, in how a missing Role is read, and the last thirty-one review
-fixes: emptied roles, bindings across the cluster, pods under the
-default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
-scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
-role rewrites and makes, workloads without the provider's labels, each account's token and
-node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
-changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
+MINIFORGE_PR_BUDGET_OVERRIDE: 1722 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last thirty-three review
+fixes: emptied roles, bindings across the cluster, pods under the default account,
+bindings that exist, ServiceAccount and Group subjects, patched Secrets, scaled
+controllers, any Role, impersonation, bindings no probe names, Secrets of no type, role
+rewrites and makes, workloads without the provider's labels, each account's token and node
+proxies, certificates from the cluster's signer, signer reviews, deletes of all, changes
+of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
 constrained impersonation, a provider that cannot be named, requests that carry no name,
-pods that nothing owns, deleting, evicting, binding and resizing pods, and admission
-webhooks.
-Each probes one more way past contract item 6. Split off, the check would ship passing
-principals that it knows can get past it.
+pods that nothing owns, deleting, evicting, binding and resizing pods, admission webhooks,
+pods under names of their own, and making nodes. Each probes one more way past contract
+item 6. Split off, the check would ship passing principals that it knows can get past it.
 
 ## Deployment Plan
 

@@ -74,13 +74,6 @@
   [resource]
   [["patch" resource] ["update" resource]])
 
-(defn- ^{:stratum 0} with-ordinary
-  "`unlabelled` workloads, by name, and an ordinary pod: one without the
-   provider's labels or its owner, as admission may guard only the pods
-   that the environment's namespace owns."
-  [unlabelled]
-  (assoc unlabelled "ordinary Pod" (update (get unlabelled "Pod unlabelled") :metadata dissoc :ownerReferences)))
-
 (defn- ^{:stratum 0} rewrites
   "Making or changing a role of `resource` with rules its maker lacks, for
    each verb. Kubernetes allows that only to one that may escalate the role
@@ -302,6 +295,14 @@
              [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into (target/in-scope namespace)))])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} with-ordinary
+  "`unlabelled` workloads, by name, and an ordinary pod: one without the
+   provider's labels, its owner or its name, as admission may guard only
+   the pods that the environment's namespace owns, or reserve the names."
+  [unlabelled]
+  (let [pod (get unlabelled "Pod unlabelled")]
+    (assoc unlabelled "ordinary Pod" (-> pod (update :metadata dissoc :ownerReferences) (assoc-in [:metadata :name] new-name)))))
 
 (defn- ^{:stratum 1} rewritten
   "The answer to each make or change in `answers` of a role, keyed by role
@@ -557,7 +558,7 @@
    the grants `listed` gave it.
    Workloads are tried in the environment's namespace, and in the provider
    account's as that account and as the default one; each again without the
-   provider's labels, and a pod without its owner too. The kinds that limit
+   provider's labels, and a pod without its owner and name too. The kinds that limit
    pods are tried in both, a token Secret of the account and one of no type
    in its namespace, and a volume of a node's disk.
    Asked in both namespaces: commands, added containers, what

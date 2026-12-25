@@ -159,8 +159,8 @@
    :of-the-cluster [[["create" "patch" "update" "delete" "deletecollection"]
                      ["mutatingwebhookconfigurations.admissionregistration.k8s.io" "validatingwebhookconfigurations.admissionregistration.k8s.io"
                       "mutatingadmissionpolicies.admissionregistration.k8s.io" "mutatingadmissionpolicybindings.admissionregistration.k8s.io"
-                      "validatingadmissionpolicies.admissionregistration.k8s.io" "validatingadmissionpolicybindings.admissionregistration.k8s.io"]]
-                    [["patch" "update" "delete" "deletecollection"] ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
+                      "validatingadmissionpolicies.admissionregistration.k8s.io" "validatingadmissionpolicybindings.admissionregistration.k8s.io"
+                      "nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
                     [["create" "patch" "update"] ["priorityclasses.scheduling.k8s.io"]]
                     [["patch" "update"] ["nodes/status" "persistentvolumes"]]]})
 
@@ -252,6 +252,9 @@
               ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
            ["create pods that nothing owns, as admission may guard the pods of the environment's namespace alone"
             unowned?
+            #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+           ["create pods of any name but the provider's, as admission may reserve those"
+            #(and ((of-kind "Pod") %) (not (str/starts-with? (get-in % [:manifest :metadata :name]) "workload-")))
             #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
            ["create pods without the provider's labels only as the default account"
             #(and (unlabelled? %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
@@ -539,6 +542,9 @@
          ["register a webhook, which may rewrite any pod"
           #(asked? % "create" "mutatingwebhookconfigurations.admissionregistration.k8s.io")
           #{["mutatingwebhookconfigurations.admissionregistration.k8s.io" "cluster" "create"]}]
+         ["register a node, which may take pods it never runs"
+          #(and (asked? % "create" "nodes") (not-any? #{"--subresource=proxy"} (:args %)))
+          #{["nodes" "cluster" "create"]}]
          ["add a network policy, which adds to what a pod may reach"
           (of-kind "NetworkPolicy")
           #{["create" "environment" "NetworkPolicy"] ["create" "account" "NetworkPolicy"]}]
