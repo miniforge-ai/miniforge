@@ -1,0 +1,51 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.llm.backend-gateway-test
+  "The `:gateway` declarations in backends.edn (N11-delta-2 §5.8.1)."
+  (:require
+   [ai.miniforge.llm.interface :as llm]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} claude-declares-its-gateway
+  (let [{:keys [credential-env token-env base-url-env upstream client-header
+                credential-header auth-headers routes stream-interrupted]}
+        (get-in llm/backends [:claude :gateway])]
+    (testing "the credential is one the backend reads, and the variables are its own"
+      (is (contains? (llm/backend-credential-env :claude) credential-env))
+      (is (= "ANTHROPIC_AUTH_TOKEN" token-env))
+      (is (some #{{:base-url-env base-url-env}}
+                (get-in llm/backends [:claude :probe-endpoint-routes]))))
+    (testing "the upstream is https"
+      (is (str/starts-with? upstream "https://")))
+    (testing "header names are lower case, as the gateway's server reports them"
+      (doseq [h (conj auth-headers (:name client-header) credential-header)]
+        (is (= h (str/lower-case h)) h))
+      (is (every? (set auth-headers) [(:name client-header) credential-header])))
+    (testing "routes are exact methods and paths"
+      (doseq [{:keys [method path]} routes]
+        (is (= method (str/upper-case method)))
+        (is (str/starts-with? path "/"))))
+    (testing "the interrupted-stream event takes the gateway's message"
+      (is (str/includes? stream-interrupted "{message}"))
+      (is (str/starts-with? stream-interrupted "\n\nevent: error\n")))))
+
+(deftest ^{:stratum 0} backends-without-a-gateway-declare-none
+  (is (nil? (get-in llm/backends [:codex :gateway]))))
