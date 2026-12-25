@@ -260,6 +260,13 @@
   :asymmetry?     true
   :asymmetry-note "Constructor name implies namespace 'container'; actual namespace is 'oci'"}
 
+ ;; ── Layer 1: Capsule egress events ───────────────────────────────────────
+
+ {:constructor "capsule-open-egress"
+  :event-type  :capsule/open-egress
+  :json-string "capsule/open-egress"
+  :browser?    false}
+
  ;; ── Layer 1: Tool supervision events ─────────────────────────────────────
 
  {:constructor    "tool-use-evaluated"

@@ -19,6 +19,7 @@
   "Event bus and event constructors for workflow observability."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.event-stream.boundary.critical :as critical]
    [ai.miniforge.event-stream.boundary.current-query :as current-query]
    [ai.miniforge.event-stream.messages :as messages]
    [ai.miniforge.event-stream.envelope-draft :as draft]
@@ -145,11 +146,19 @@
    a publish to any other stream keeps them."
   #{})
 
+;; The two delivery catches below stay plain `try`, a deliberate exception
+;; to rule 211's move to `try+`: they must take exactly what
+;; `(catch Exception e)` takes. A `try+` selector sees the ex-data of the
+;; first ex-info among the causes, so an Error caused by one would be
+;; caught, and `try+` walks the causes with no cycle check before any
+;; selector runs.
 (defn- ^{:stratum 0} deliver-to-sink!
   "Invoke `sink` with `event`, swallowing exceptions and logging them.
    A failing sink must not break others or the publish path. Returns the
    sink's outcome, {:sink/durable? :sink/persisted?}: a durable sink
-   persisted the event when it returned without throwing."
+   persisted the event when it returned without throwing. After the log
+   call, an InterruptedException among the failure's causes sets the
+   thread's interrupt (`critical/restore-interrupt!`)."
   [sink event logger]
   (let [durable? (durability/durable-sink? sink)]
     (try
@@ -161,11 +170,14 @@
                     {:message "Event sink failed"
                      :data    {:event-type (:event/type event)
                                :anomaly    (response/from-exception e)}}))
+        (critical/restore-interrupt! e)
         {:sink/durable? durable? :sink/persisted? false}))))
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
-   swallowing exceptions and logging them."
+   swallowing exceptions and logging them. After the log call, an
+   InterruptedException among the failure's causes sets the thread's
+   interrupt, as in `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
   (when (filter-fn event)
     (try
@@ -176,7 +188,8 @@
                      {:message "Event callback failed"
                       :data    {:subscriber-id sub-id
                                 :event-type    (:event/type event)
-                                :anomaly       (response/from-exception e)}}))))))
+                                :anomaly       (response/from-exception e)}}))
+        (critical/restore-interrupt! e)))))
 
 (defn- ^{:stratum 0} log-published!
   "Debug-log that `event` reached the subscribers."
@@ -863,6 +876,19 @@
       (assoc :oci/container-id container-id
              :oci/exit-code exit-code)
       (cond-> duration-ms (assoc :oci/duration-ms duration-ms))))
+
+;; Capsule egress events (N11-delta-2 §5.8.2)
+(defn ^{:stratum 2} capsule-open-egress
+  "Build a :capsule/open-egress event: governed capsule `capsule-id` may
+   reach any host (N11-delta-2 EG.41). `status` is :open when the capsule
+   reports open egress, :unconfirmed when it reports none, so its egress
+   could not be confirmed as restricted; the event carries it as
+   :egress/status."
+  [stream workflow-id capsule-id status]
+  (-> (create-envelope stream :capsule/open-egress workflow-id
+                       (messages/t (if (= :unconfirmed status) :capsule/egress-unconfirmed :capsule/open-egress)
+                                   {:capsule capsule-id}))
+      (assoc :capsule/id capsule-id :egress/status status)))
 
 ;; Tool supervision events (N6/N8)
 (defn ^{:stratum 2} tool-use-evaluated

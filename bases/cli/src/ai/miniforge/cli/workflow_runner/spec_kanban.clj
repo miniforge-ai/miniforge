@@ -26,7 +26,8 @@
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.workflow.interface :as workflow]))
+   [ai.miniforge.workflow.interface :as workflow]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,7 +49,39 @@
   (when-let [source (:source-file provenance)]
     (str/starts-with? (str source) "work/")))
 
+(defn- ^{:stratum 0} warn-unrecorded!
+  "Warn on stderr that the manifest could not be pointed at NEW-PATH, the
+   RECORDED anomaly saying why: a later resume would look for the spec at
+   its old place."
+  [new-path recorded]
+  (binding [*out* *err*]
+    (println (messages/t :workflow-runner/spec-path-not-recorded
+                         {:path (str new-path) :error (:anomaly/message recorded)}))))
+
+(defn- ^{:stratum 0} warn-not-filed!
+  "Warn on stderr that a thrown run's spec could not be filed, for ERROR."
+  [error]
+  (binding [*out* *err*]
+    (println (messages/t :workflow-runner/finish-spec-on-throw-failed {:error error}))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} try-filing!
+  "Call FILE!, which files the spec of a run that threw, without letting its
+   failure replace the run's exception: returns what FILE! returns, or nil
+   when it threw, after warning on stderr that the spec could not be filed.
+   An interrupt during it is kept on the thread."
+  [file!]
+  (try+
+    (file!)
+    (catch InterruptedException ie
+      (.interrupt (Thread/currentThread))
+      (warn-not-filed! (ex-message ie))
+      nil)
+    (catch Object _
+      (warn-not-filed! (or (:anomaly/message (:object &throw-context))
+                           (ex-message (:throwable &throw-context))))
+      nil)))
 
 (defn- ^{:stratum 1} move-spec!
   "Move a work spec file to the target kanban folder.
@@ -62,6 +95,21 @@
         (let [target (str target-dir "/" (fs/file-name source))]
           (fs/move source target {:replace-existing true})
           target)))))
+
+(defn- ^{:stratum 1} record-spec-move!
+  "Point run RUN-ID's checkpoint manifest, under CHECKPOINT-ROOT (nil: the
+   default root), at the spec's new place NEW-PATH, warning when it could
+   not be. Without a run id there is no manifest of this run's: nothing is
+   recorded. A run with no manifest is left as it is (`record-spec-path!`
+   returns nil)."
+  [run-id checkpoint-root new-path]
+  (let [recorded (when run-id
+                   (workflow/record-spec-path! (str run-id)
+                                               (str (fs/absolutize new-path))
+                                               (cond-> {} checkpoint-root
+                                                       (assoc :checkpoint/root checkpoint-root))))]
+    (when (anomaly/anomaly? recorded)
+      (warn-unrecorded! new-path recorded))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -114,15 +162,33 @@
    would look for the spec at its old place."
   [provenance result]
   (when-let [new-path (some->> (completion-folder result) (move-spec! provenance))]
-    (when-let [run-id (:execution/id result)]
-      ;; Under the root the run checkpointed to, which a per-execution
-      ;; :checkpoint/root moves away from the default.
-      (let [recorded (workflow/record-spec-path! (str run-id) (str (fs/absolutize new-path))
-                                                 (if-let [root (:execution/checkpoint-root result)]
-                                                   {:checkpoint/root root}
-                                                   {}))]
-        (when (anomaly/anomaly? recorded)
-          (binding [*out* *err*]
-            (println (messages/t :workflow-runner/spec-path-not-recorded
-                                 {:path (str new-path) :error (:anomaly/message recorded)}))))))
+    ;; Under the root the run checkpointed to, which a per-execution
+    ;; :checkpoint/root moves away from the default.
+    (record-spec-move! (:execution/id result) (:execution/checkpoint-root result) new-path)
     new-path))
+
+(defn ^{:stratum 2} finish-spec-on-throw!
+  "`finish-spec!` for a run that failed by throwing, so it has no result:
+   moves the spec to work/failed/ and points the run's checkpoint manifest
+   there. Returns nil and never throws, so the caller can rethrow the run's
+   own exception. Not for an interrupted run: that is a cancellation, whose
+   spec stays where it is, as `finish-spec!` leaves a cancelled run's.
+
+   - `provenance` — the run's spec provenance, as `start-spec!` returned it.
+   - `owner`      — `{:run-id :checkpoint-root}`: the id the pipeline held
+                    the owner lock for and the root it pinned, or nil when
+                    it held none. A manifest under the id it asked for is
+                    then another run's, so only the file moves.
+
+   Given an owner, call it while the run still holds its owner lock
+   (run-pipeline's `:on-run-thrown`): a retry that claimed the run would own
+   the spec and the manifest.
+
+   A spec not under work/ is not moved. A run with no manifest only moves the
+   file (`record-spec-path!` returns nil); a manifest that could not be
+   updated is warned about on stderr, as `finish-spec!` does. A failure to
+   move the spec is also warned about on stderr; an interrupt during it is
+   kept on the thread (`try-filing!`)."
+  [provenance {:keys [run-id checkpoint-root]}]
+  (try-filing! #(some->> (move-spec! provenance :failed) (record-spec-move! run-id checkpoint-root)))
+  nil)

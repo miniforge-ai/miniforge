@@ -36,6 +36,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
+   [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -153,12 +154,16 @@
    checkout. The fix loop runs it again on the fix commit's own files
    before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
-   errors; the secret gate names a file and line, never the match."
-  [worktree-path base git-env fix-artifact logger]
+   errors; the secret gate names a file and line, never the match.
+   BASE-TEXTS, when given, maps paths to their text at BASE as the fix
+   loop read and checked it (`fix-head/commit-files`): the gates measure
+   the artifact's files from it, not from what git shows at BASE."
+  [worktree-path base git-env fix-artifact base-texts logger]
   (let [fix-gates [:syntax :no-secrets]
-        gate-ctx  {:execution/worktree-path  worktree-path
+        base-ctx  {:execution/worktree-path  worktree-path
                    :execution/task-base-refs [base]
                    :execution/git-env        git-env}
+        gate-ctx  (cond-> base-ctx base-texts (assoc :execution/base-texts base-texts))
         {:keys [passed? failed-gates]}
         (gate/check-gates fix-gates (select-keys fix-artifact [:code/files]) gate-ctx)]
     (if passed?
@@ -173,7 +178,9 @@
         (dag/err :fix-rejected message {:gates gates})))))
 
 (defn ^{:stratum 0} unreadable-commit
-  "The gate result for a fix commit whose files git cannot read."
+  "The gate result for a fix commit whose files, or base's copies of
+   them, cannot be read or do not hash to their ids, or hold an entry the
+   check does not take (a changed gitlink, or a mode or name it refuses)."
   [sha]
   (dag/err :fix-rejected (messages/system-t :fix/commit-unreadable {:sha sha})))
 
@@ -361,20 +368,35 @@
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
    directory turned off: the remote gets that commit and the history its objects
-   name, whatever a local ref or a replace ref says by then
-   (`release/push-commit!`). It is a
-   plain push: git refuses it unless it fast-forwards the remote branch.
+   name, whatever a local ref, a replace ref, a graft, the commit-graph
+   file or a pack bitmap says by then (`release/push-commit!`). The fix
+   loop pushes only a commit whose one parent is base.
+   Git reads a store of its own (`fix-head/write-store!`) holding only
+   `objects` ([type id], `fix-head/commit-files`' :objects), each read
+   and checked again as it is copied there, with commit `base` listed as
+   shallow: nothing from the repository's own store and no parent of
+   base, so a forged object there cannot reach the push. A push that
+   needs an object the store lacks fails. The push carries a lease on
+   base, so origin takes it only while the branch is at base: one moved
+   or deleted meanwhile is refused. The store is deleted afterwards.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
-   or :interrupted?): it may have reached origin, and after an interrupt
-   git may still be running."
-  [worktree-path sha branch]
-  (let [push-result (release/push-commit! worktree-path sha branch nil
-                                          git-dir/hooks-disabled-args)]
-    (if (schema/succeeded? push-result)
-      (dag/ok {:commit-sha sha :branch branch})
-      (dag/err :push-failed (:error push-result)
-               {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))}))))
+   or :interrupted?): it may have reached origin. Either way git and its
+   descendants were killed before the store is deleted."
+  [worktree-path git-env sha base branch objects]
+  (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
+                  (catch Exception _ nil))]
+    (try+
+     (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env base objects))]
+       (let [push-result (release/push-commit! worktree-path sha branch nil
+                                               git-dir/hooks-disabled-args store base)]
+         (if (schema/succeeded? push-result)
+           (dag/ok {:commit-sha sha :branch branch})
+           (dag/err :push-failed (:error push-result)
+                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
+       (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
+     (finally (when dir
+                (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -468,9 +490,10 @@
    Each refusal leaves what it found in place for the operator. The
    gates, these checks and the push run git with
    `release/local-git-env`, and the commit (`fix-stage`) with the same
-   repository variables removed; the checks and the push read objects
-   without replace refs. The parent is read from the commit object
-   itself, which grafts do not change.
+   repository variables removed; the checks, staging, the commit and the
+   push read objects as `release/pinned-object-args` pins them, so no
+   replace ref, graft, commit-graph file or pack bitmap changes what an
+   id names or reaches. The parent is read from the commit object itself.
 
    Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
   [task pr-info failure-info generate-fn context
@@ -591,7 +614,7 @@
                               (dag/err :fix-apply-failed message)))
                   checked (volatile! nil)
                   apply-result (try (vreset! checked (if (dag/ok? applied)
-                                                       (check-fix worktree-path base git-env artifact logger)
+                                                       (check-fix worktree-path base git-env artifact nil logger)
                                                        applied))
                                     (finally (when-not (dag/ok? @checked)
                                                (take-back-fix! worktree-path prior-files))))]
@@ -604,18 +627,19 @@
                       commit-sha (:commit-sha (dag/unwrap-or commit-result nil))
                       found (when commit-sha
                               (fix-head/unpushable-commits worktree-path git-env base commit-sha))
-                      files (when (and commit-sha (nil? found))
-                              (fix-head/commit-files worktree-path git-env base commit-sha))
+                      changes (when (and commit-sha (nil? found))
+                                (fix-head/commit-files worktree-path git-env base commit-sha))
                       ;; Each step runs only when the ones before it
                       ;; passed, so nothing is pushed for an attempt the
                       ;; cond below refuses.
-                      commit-gates (when files
-                                     (check-fix worktree-path base git-env {:code/files files} logger))
+                      commit-gates (when changes
+                                     (check-fix worktree-path base git-env {:code/files (:files changes)}
+                                                (:base-texts changes) logger))
                       recheck (or commit-gates (unreadable-commit commit-sha))
                       found-commits (some->> found (str/join ", "))
                       recheck-error (fix-stage/failure-text recheck)
-                      push-result (when (and files (dag/ok? recheck))
-                                    (push-fix worktree-path commit-sha branch))
+                      push-result (when (and changes (dag/ok? recheck))
+                                    (push-fix worktree-path git-env commit-sha base branch (:objects changes)))
                       push-unknown? (get-in push-result [:error :data :outcome-unknown?] false)]
                   (cond
                     (not (dag/ok? commit-result))
