@@ -14,8 +14,8 @@ the timeout expires. On main, a governed run in the default OCI capsule
 (Podman, Docker or nerdctl) has no wall-clock bound. This PR adds one
 for a single run: the run started by `run-pipeline` and the capsule it
 acquires. Nested runs, a DAG task's sub-workflow among them, are bounded
-in the stacked PR PR_THREE, and the capsule that `mf run --sandbox`
-acquires before the run in PR_FOUR (see Known limits). This PR is
+in the stacked PR #3338, and the capsule that `mf run --sandbox`
+acquires before the run in #3339 (see Known limits). This PR is
 stacked on #3332, which makes the OCI capsule stop itself by a deadline
 it is given.
 
@@ -84,15 +84,14 @@ version of this PR. Fixed here:
 
 Fixed in the stacked PRs:
 
-1. PR_THREE: a DAG task's run did not inherit its parent's deadline, and
+1. #3338: a DAG task's run did not inherit its parent's deadline, and
    its LLM calls replaced the parent's cancel check with their own.
-2. PR_FOUR: `mf run --sandbox` acquired its capsule before any limit
+2. #3339: `mf run --sandbox` acquired its capsule before any limit
    existed, so that capsule ran `sleep infinity`.
 
 The first version also held the dag-executor change. It moved to #3332.
 The review fixes took the rest past the 600-line budget, so the nested
-fixes moved to PR_THREE and the CLI fix, in another component, to
-PR_FOUR.
+fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ## Changes in Detail
 
@@ -136,7 +135,7 @@ see the deadline, and the runner starts no phase after it.
 
 ### Known limits
 
-This PR alone bounds a single run. Read with it: PR_THREE and PR_FOUR.
+This PR alone bounds a single run. Read with it: #3338 and #3339.
 
 1. Nested runs are not bounded here. A DAG phase runs each task as its
    own sub-workflow: `dag-loop/execute-dag-loop` calls
@@ -147,7 +146,7 @@ This PR alone bounds a single run. Read with it: PR_THREE and PR_FOUR.
    deadline runs its tasks to the end. The task's LLM calls also lose
    the parent's check: `llm/call-with-cancel-signal` in the task's
    `runner-iteration/execute-single-iteration` binds its own check in
-   place of the one already bound. PR_THREE fixes both, and stops the DAG
+   place of the one already bound. #3338 fixes both, and stops the DAG
    from starting a new batch after the deadline.
 2. The Kubernetes capsule's own deadline still comes from its executor
    config, not from the run's deadline. The runner's deadline applies to
@@ -157,7 +156,7 @@ This PR alone bounds a single run. Read with it: PR_THREE and PR_FOUR.
    computes the run's limit. That capsule still runs `sleep infinity`
    and lives until the CLI releases it. The run itself is bounded:
    `acquire-environment` computes the limit on the pre-acquired path
-   too, and the runner checks it between phases. PR_FOUR gives that
+   too, and the runner checks it between phases. #3339 gives that
    capsule the run's deadline.
 
 Main has no limit at all today, so this PR alone is an improvement for
@@ -201,15 +200,15 @@ No test starts a real capsule.
 ## Deployment Plan
 
 None. The limit applies to governed runs started after this merges.
-Merge in order, back to back: #3332, this PR, PR_THREE, then PR_FOUR.
+Merge in order, back to back: #3332, this PR, #3338, then #3339.
 
 ## Related Issues/PRs
 
 1. #3332 (`fix/oci-capsule-time-limit`), this PR's base: the capsule
    stops itself by its deadline.
-2. PR_THREE (`fix/nested-run-deadline`), stacked on this PR: a DAG
+2. #3338 (`fix/nested-run-deadline`), stacked on this PR: a DAG
    task's run keeps its parent's deadline.
-3. PR_FOUR (`fix/cli-sandbox-deadline`), stacked on PR_THREE: the
+3. #3339 (`fix/cli-sandbox-deadline`), stacked on #3338: the
    `mf run --sandbox` capsule gets the run's deadline.
 4. PR #506, closed unmerged: the earlier attempt on
    `feat/n11-artifact-export-timeout`.
