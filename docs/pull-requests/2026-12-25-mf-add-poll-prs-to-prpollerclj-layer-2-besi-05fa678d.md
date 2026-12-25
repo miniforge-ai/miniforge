@@ -30,8 +30,9 @@ from it may still be open.
 1. `poll-prs` looks up each number with `gh pr view` and keeps the PRs whose state
    is `OPEN`.
 2. The first lookup that fails is the result of the whole poll. So is a reply that
-   is blank, not JSON, or missing a field, as an error that names the PR. A PR
-   nobody could look up is never taken for a closed one.
+   is blank, not JSON, missing a field, or gives a state other than `OPEN`, `CLOSED`
+   or `MERGED`, as an error that names the PR. A PR nobody could look up is never
+   taken for a closed one.
 3. The fields asked for are one constant, shared with `poll-open-prs`.
 4. The log message for new comments moves to `system.edn`.
 5. The PR also adds the spec it was built from, `work/observe-own-prs.spec.edn`.
@@ -47,10 +48,10 @@ single reduce, and made an incomplete reply return an error; it used to throw.
       `poll-open-prs` returns for it.
    2. No numbers give no PRs.
    3. A failed lookup gives gh's error, even when another PR was found.
-   4. A reply that is not JSON, is blank or lacks a field gives an error with the
-      PR's number.
-2. `pr-poller-test` passes under Babashka: 4 tests, 18 assertions.
-3. Six deliberate breakages of `poll-prs` each fail a test.
+   4. A reply that is not JSON, is blank, lacks a field or has no known state gives
+      an error with the PR's number.
+2. `pr-poller-test` passes under Babashka: 4 tests, 24 assertions.
+3. Eight deliberate breakages of `poll-prs` each fail a test.
 
 ## Deployment Plan
 
