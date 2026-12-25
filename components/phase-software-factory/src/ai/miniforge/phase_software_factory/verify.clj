@@ -182,14 +182,19 @@
    2026-05-28 dogfood's bottleneck: verify hit a 30-min timeout, the
    loop redirected to implement, implement wrote a recovery, verify
    timed out AGAIN, repeat. The FSM's `:verdict/terminal?` guard now
-   short-circuits the loop)."
-  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited?]}]
+   short-circuits the loop). `:verify/check-unfinished` comes before it for
+   the same reason: the tests passed and no gate found fault, but a check
+   never finished."
+  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited? check-unfinished?]}]
   (cond
     timeout?
     :verify/timeout
 
     rate-limited?
     :verify/rate-limited
+
+    check-unfinished?
+    :verify/check-unfinished
 
     (and phase-failed? on-fail-configured?)
     :repair-requested
@@ -263,6 +268,8 @@
         result (get-in ctx [:phase :result])
         agent-status (:status result)
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A parse-error or output-capture failure's message carries
         ;; test output, as does an uncounted run's list of compile errors,
         ;; which can hold any text: it is never read as a timeout or a
@@ -293,12 +300,14 @@
         iterations (get-in ctx [:phase :iterations] 1)
         on-fail (get-in ctx [:phase-config :on-fail])
         error-message (or (not-empty (get-in result [:error :message]))
+                          unfinished-reason
                           (when gate-failed? (messages/t :verify/gate-failed))
                           (messages/t :verify/failed))
         verdict (compute-verdict {:phase-failed?       (= :failed phase-status)
                                   :on-fail-configured? (some? on-fail)
                                   :timeout?            timeout?
-                                  :rate-limited?       rate-limited?})
+                                  :rate-limited?       rate-limited?
+                                  :check-unfinished?   (some? unfinished-reason)})
         termination (phase-terminal/derive-termination-reason
                       result {:stalled?      timeout?
                               :rate-limited? rate-limited?})
