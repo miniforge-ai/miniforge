@@ -14,6 +14,7 @@
 ;; distributed under the License is distributed on an "AS IS" BASIS,
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.gate.git-change-runner
   "Where one of `git-change`'s commands runs, under a deadline its caller
    gives: through the governed run's executor in the capsule, or on the
@@ -26,36 +27,59 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} in-capsule
-  "ARGV's {:exit :out} through CTX's :execution/execute-fn, in
-   :execution/capsule-workdir when present, under TIMEOUT-MS; nil when the
-   executor marks the result timed out, at the top or in :data."
-  [ctx argv timeout-ms]
-  (let [wd (get ctx :execution/capsule-workdir)
-        r  ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
-            (shell-quote/command-line argv)
-            (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))]
-    (when-not (or (get r :timed-out?) (get-in r [:data :timed-out?]))
-      {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
-       :out  (str (get-in r [:data :stdout] ""))})))
+(defn- ^{:stratum 0} capsule-opts
+  "The executor's opts: TIMEOUT-MS, and CTX's :execution/capsule-workdir
+   when present."
+  [ctx timeout-ms]
+  (let [wd (get ctx :execution/capsule-workdir)]
+    (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd))))
 
-(defn- ^{:stratum 0} on-host
-  "`subprocess/run-bounded`'s result for ARGV under TIMEOUT-MS, in CTX's
-   :execution/worktree-path when present and with :execution/git-env as
-   the whole environment when present. It has an :exit only when the
-   command exited."
-  [ctx argv timeout-ms]
+(defn- ^{:stratum 0} timed-out?
+  "True when the executor marks R timed out, at the top or in :data."
+  [r]
+  (boolean (or (get r :timed-out?) (get-in r [:data :timed-out?]))))
+
+(defn- ^{:stratum 0} capsule-exit
+  "R's exit code, or 0 or 1 from :ok? when the executor gives none."
+  [r]
+  (get-in r [:data :exit-code] (if (:ok? r) 0 1)))
+
+(defn- ^{:stratum 0} host-opts
+  "run-bounded's opts: TIMEOUT-MS, CTX's :execution/worktree-path as :dir
+   and its :execution/git-env as the whole environment, each when present."
+  [ctx timeout-ms]
   (let [dir (get ctx :execution/worktree-path)
         env (get ctx :execution/git-env)]
-    (subprocess/run-bounded argv (cond-> {:timeout-ms timeout-ms}
-                                   dir (assoc :dir (str dir))
-                                   env (assoc :env env)))))
+    (cond-> {:timeout-ms timeout-ms}
+      dir (assoc :dir (str dir))
+      env (assoc :env env))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} attempt
+(defn- ^{:stratum 1} in-capsule
+  "ARGV's {:exit :out} through CTX's :execution/execute-fn under
+   TIMEOUT-MS, or nil when the executor marks the result timed out."
+  [ctx argv timeout-ms]
+  (let [execute! (get ctx :execution/execute-fn)
+        r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
+                           (shell-quote/command-line argv) (capsule-opts ctx timeout-ms))]
+    (when-not (timed-out? r)
+      {:exit (capsule-exit r)
+       :out  (str (get-in r [:data :stdout] ""))})))
+
+(defn- ^{:stratum 1} on-host
+  "`subprocess/run-bounded`'s result for ARGV under `host-opts`. It has an
+   :exit only when the command exited."
+  [ctx argv timeout-ms]
+  (subprocess/run-bounded argv (host-opts ctx timeout-ms)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} attempt
   "ARGV's result where CTX's checkout is (`in-capsule` or `on-host`), or
-   nil when running it throws. An InterruptedException sets the thread's
+   nil when running it throws an Exception. slingshot's try+ matches an
+   ex-info by its data, not its class, so an ex-info is not caught here
+   (the host path throws none). An InterruptedException sets the thread's
    interrupt flag again."
   [ctx argv timeout-ms]
   (try+
