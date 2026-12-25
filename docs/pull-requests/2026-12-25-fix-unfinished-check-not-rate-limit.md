@@ -7,7 +7,7 @@
 # fix(workflow): an unfinished check's name is not read as a rate limit
 
 **Branch:** `fix/unfinished-check-not-rate-limit`
-**Base:** `fix/lint-gate-unfinished`
+**Base:** `main`
 
 ## Overview
 
@@ -51,12 +51,12 @@ they ignore it, because implement's own matcher misses wordings that theirs read
 
 ## Deployment Plan
 
-Merge after the pull request it is based on. There is nothing to migrate.
+Merge normally. There is nothing to migrate.
 
 ## Related Issues/PRs
 
 1. [miniforge-ai/miniforge#3356](https://github.com/miniforge-ai/miniforge/pull/3356),
-   which this is based on.
+   which this follows.
 
 ## Checklist
 
