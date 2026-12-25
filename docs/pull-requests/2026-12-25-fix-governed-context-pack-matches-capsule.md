@@ -85,7 +85,19 @@ in implement. A context pack built inside the capsule is the follow-up that rest
 
 ### Results
 
-To be filled in from the run before push.
+1. The two new namespaces: 7 tests, 26 assertions, no failure. The component tests take under 52 ms each, warm.
+   The integration tests take 155 ms and 217 ms, which is why they are in `projects/miniforge`.
+2. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
+   `implement_spend_test` and `implement_retry_integration_test`: 131 tests, 514 assertions, no failure. This run
+   was before the new tests took their `test-` names and gained the repository-with-no-commit case.
+3. Each mutant fails tests, out of the 7 new tests:
+   1. Always use the host pack: 16 failures.
+   2. Ignore a capsule's uncommitted changes: 1 failure.
+   3. Do not record the source in the output: 1 failure.
+   4. Ignore git's exit code on the host: 1 failure, the repository with no commit, where `git rev-parse HEAD`
+      prints `HEAD` and exits 128.
+4. stratum-lint check, then `--fix` on a copy: no finding in the source; the new test files take its stratum
+   labels. clj-kondo: no error or warning. The pre-commit hook passed on each commit.
 
 ## Deployment Plan
 
