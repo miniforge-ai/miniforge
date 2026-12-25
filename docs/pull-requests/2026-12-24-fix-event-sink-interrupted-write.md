@@ -110,14 +110,20 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
       `replay!` call on the same thread (such as the dashboard watcher's next event), now sees the interrupt, where on
       main the first one that blocked consumed it. After a failure `deliver-to-subscriber!` returns nil, where it
       returned the log call's result; its one caller, `deliver-to-subscribers!`, ignores it.
-   2. Keep main's plain `try` and `(catch Exception e)`, and a code comment says why. Rule 211's migration item 1
-      moves a catch site being edited to `try+` when the component uses slingshot, as event-stream does, but a `try+`
-      here would not catch what these catches must. Slingshot builds a `try+` context before any selector runs, with
-      `support/unwrap-all`: it hands the selector the ex-data of the first `ex-info` among the causes, so a selector
-      that takes anything but an `Error` swallows an `Error` caused by an `ex-info`, and `(catch Exception e)` lets an
-      `ex-info` escape. It also follows `getCause` with no cycle check, so an exception whose causes form a cycle
-      would never return. Two tests in `publish-helpers-test` pin the first two of these (Testing Plan 10); the
-      cycle has no test.
+   2. Keep main's plain `try` and `(catch Exception e)`, as a reasoned exception to rule 211, and a code comment says
+      why. These are existing catch sites that catch one Java class. Rule 211's migration posture, item 1, says: "If
+      you're already editing a callsite for unrelated reasons and the component already imports slingshot, switch
+      the form to `try+` — essentially free." Event-stream imports slingshot, but in slingshot 0.12.2 the switch is
+      not free here, because it changes what is caught. A `try+` builds its context before any selector runs, with
+      `support/unwrap-all`, which "Searches Throwable t and its cause chain" for an `ex-info`:
+      1. The selector sees the ex-data of the first `ex-info` among the causes, so `(catch Exception e)` under
+         `try+` lets an `ex-info` escape.
+      2. A selector that takes anything but an `Error` swallows an `Error` caused by an `ex-info`, where main lets
+         it propagate.
+      3. The walk follows `getCause` with no cycle check, so an exception whose causes form a cycle never returns.
+
+      Two tests in `publish-helpers-test` pin the first two (Testing Plan 10); the cycle has no test. Correcting the
+      rule's claim that the switch is free is a separate standards change.
    3. The causes do not say which thread was interrupted, so an `InterruptedException` from another thread sets the
       publishing thread's flag too (Known Limits 8).
 5. What runs with the flag cleared: the publication only, which is `publish-bytes!`'s channel writes and forces, the
