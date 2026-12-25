@@ -42,6 +42,13 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-bodies-are-matched-exactly-and-names-without-case
+  (let [lower (str/lower-case fake-value)]
+    (is (= (str "a " fake-token " b") (redact/redact r (str "a " fake-value " b"))))
+    (is (= (str "a " lower " b") (redact/redact r (str "a " lower " b"))) "the body pattern is exact")
+    (is (not (str/includes? (redact/redact-name r (str "x-" lower)) lower)))
+    (is (not (str/includes? (redact/redact-name r (str "x-" (str/upper-case fake-value))) (str/upper-case fake-value))))))
+
 (deftest ^{:stratum 2} test-every-form-is-replaced-by-the-token-form
   (doseq [[v t] (map vector
                      (redact/forms (.getBytes fake-value "UTF-8"))
