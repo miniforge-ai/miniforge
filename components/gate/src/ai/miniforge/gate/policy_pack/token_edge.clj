@@ -30,24 +30,26 @@
    `::`, a number, a run of dots such as `..`, or a name. A number is a
    digit after an optional sign, then letters, digits and punctuation up
    to a `'`, `#` or `%`, where the reader ends it, or a `:`, which no
-   number holds, so `1'foo` is `1` and then `'foo`. A name is an optional `.`, as in `.getName`, then the
-   letters, digits and punctuation of a symbol or keyword name, as `+` in
-   `try+`, `-` in `try-self-healing`, `?` in `valid?`, `'` in `x'` and `#`
-   in `x#`. A `.` is inside a number or name, and a `:` inside a name,
-   only before more of it, as in `1.5`, `clojure.string` and `a:b`, so
-   the full stop or colon that ends prose ends it. The colons are a token
-   of their own, so `p/x` is whole in `:p/x`, but `:u/k` starts inside
-   the `::` of `::u/k`. A `'` or `#` does not start a name: in `'foo` and
-   `#'foo` they are the reader's. Each repetition is possessive, so a long
-   run matches without the regex engine recursing once per character."
-  #"::?|[+-]?\d(?:[\p{L}\p{N}*+!?<>=/$&|_-]|\.(?=[\p{L}\p{N}*+!?<>=/$&|_-]))*+|\.?[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*+|\.+")
+   number holds, so `1'foo` is `1` and then `'foo`. A name is an optional
+   `.`, as in `.getName`, then the letters, digits and punctuation of a
+   symbol or keyword name, as `+` in `try+`, `-` in `try-self-healing`,
+   `?` in `valid?`, `'` in `x'` and `#` in `x#`. A combining mark, such as
+   a U+0301 accent after an `e`, is part of a number or name as a letter is.
+   A `.` is inside a number or name, and a `:` inside a name, only before
+   more of it, as in `1.5`, `clojure.string` and `a:b`, so the full stop
+   or colon that ends prose ends it. The colons are a token of their own,
+   so `p/x` is whole in `:p/x`, but `:u/k` starts inside the `::` of
+   `::u/k`. A `'` or `#` does not start a name: in `'foo` and `#'foo`
+   they are the reader's. Each repetition is possessive, so a long run
+   matches without the regex engine recursing once per character."
+  #"::?|[+-]?\d(?:[\p{L}\p{M}\p{N}*+!?<>=/$&|_-]|\.(?=[\p{L}\p{M}\p{N}*+!?<>=/$&|_-]))*+|\.?[\p{L}\p{M}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{M}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{M}\p{N}*+!?'<>=/$%&|_#-]))*+|\.+")
 
 (defn- ^{:stratum 0} run-char?
-  "True when character C can be part of a `token`: a letter, a digit, or
-   punctuation a token holds, `.` and `:` included. False for nil, the
-   character before a text's start or past its end."
+  "True when character C can be part of a `token`: a letter, a combining
+   mark, a digit, or punctuation a token holds, `.` and `:` included.
+   False for nil, the character before a text's start or past its end."
   [c]
-  (boolean (some->> c str (re-matches #"[\p{L}\p{N}*+!?'<>=/$%&|_#.:-]"))))
+  (boolean (some->> c str (re-matches #"[\p{L}\p{M}\p{N}*+!?'<>=/$%&|_#.:-]"))))
 
 (def ^:private ^{:stratum 0} joiners
   "The characters inside a name only before more of it, as `.` in
@@ -87,14 +89,18 @@
 
 (defn- ^{:stratum 1} inside-token?
   "True when offset P of TEXT falls inside a `token`, after its start and
-   before its end. A character before P that can start a name, a
-   `run-char?` neither among the `joiners` nor the `reader-marks`, is
-   always in a name or number, and either goes on past P through a
-   character neither among the `joiners` nor the `number-ends`, or
-   through a `.` before one. Otherwise only the run of characters around
-   P that a token can hold is read, since no token reaches past it."
+   before its end. A character that can start a name, a `run-char?`
+   neither among the `joiners` nor the `reader-marks`, is always in a
+   name or number, and that token goes on through a character neither
+   among the `joiners` nor the `number-ends`, or through a `.` before
+   one. So P is inside when such a character is just before P and its
+   token goes on past P, or is just before a `.` at P's left that its
+   token goes on through, as in `a.b` and `1.5`. Otherwise only the run
+   of characters around P that a token can hold is read, since no token
+   reaches past it."
   [text p]
   (let [name-char? #(and (run-char? %) (not (contains? joiners %)))
+        starts?    #(and (name-char? %) (not (contains? reader-marks %)))
         goes-on?   #(and (name-char? %) (not (contains? number-ends %)))
         prev       (get text (dec p))
         c          (get text p)]
@@ -102,9 +108,11 @@
       (not (and (run-char? prev) (run-char? c)))
       false
 
-      (and (name-char? prev)
-           (not (contains? reader-marks prev))
+      (and (starts? prev)
            (or (goes-on? c) (and (= \. c) (goes-on? (get text (inc p))))))
+      true
+
+      (and (= \. prev) (goes-on? c) (starts? (get text (- p 2))))
       true
 
       :else
