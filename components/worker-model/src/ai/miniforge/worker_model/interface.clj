@@ -34,6 +34,7 @@
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.placement-admission :as admission]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
+   [ai.miniforge.worker-model.readiness-settings :as readiness]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -115,7 +116,9 @@
    acceptance for a failed, settled, deleted source. :reserve-successor! retains
    the same-source successor intent and :successor-placement! resolves that link.
    :restore-successor! acknowledges exact material restoration before launch. :reconcile-placement-outcome!
-   confirms an interrupted matching outcome publication."
+   confirms an interrupted matching outcome publication.
+   :placement-ready? waits at most :readiness-wait-ms for the ledgers to take a
+   write, 1 to 60000. The default is in config/worker-model/readiness.edn."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
@@ -123,6 +126,7 @@
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
         authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
         placements (atom nil)
+        readiness-wait-ms (get options :readiness-wait-ms (:readiness/wait-ms @readiness/defaults))
         open-placement! #(placement-ledger/open owner authority-ledger)
         bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
                      :authority-store owner :current-grant! current! :authority-ledger authority-ledger
@@ -147,7 +151,8 @@
                                                          (fn [{:keys [authority-ledger]}]
                                                            (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
                                         lease))
-                                    root))))))
+                                    root)))))
+                          readiness-wait-ms)
        :lease-store-pin! (partial lease-authority/pin authority-ledger)
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)

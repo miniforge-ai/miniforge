@@ -19,15 +19,37 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.worker-model.placement-ledger :as placement]
-   [clojure.test :refer [deftest is]]))
+   [ai.miniforge.worker-model.readiness-settings :as readiness]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} test-readiness-shares-one-in-flight-probe
+(def ^{:stratum 0} ample-wait-ms
+  "Longer than any answer below takes, on a busy host too."
+  10000)
+
+(def ^{:stratum 0} short-wait-ms
+  "For a probe that never answers: each call takes this long."
+  5)
+
+(defn ^{:stratum 0} elapsed-ms
+  "How long `f` takes."
+  [f]
+  (let [start (System/nanoTime)]
+    (f)
+    (quot (- (System/nanoTime) start) 1000000)))
+
+(deftest ^{:stratum 0} the-shipped-readiness-settings-are-valid-test
+  (is (m/validate readiness/Settings @readiness/defaults)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-readiness-shares-one-in-flight-probe
   (let [entered (promise)
         release (promise)
         calls (atom 0)
-        probe (placement/bounded-probe #(do (swap! calls inc) (deliver entered true) @release))
+        probe (placement/bounded-probe #(do (swap! calls inc) (deliver entered true) @release) ample-wait-ms)
         first (future (probe))]
     (try
       (is (true? (deref entered 2000 false)))
@@ -37,13 +59,23 @@
       (is (= 1 @calls))
       (finally (deliver release true)))))
 
-(deftest ^{:stratum 0} test-readiness-wait-and-peer-contention-are-bounded
+(deftest ^{:stratum 1} a-call-waits-no-longer-than-its-wait-test
+  (testing "given a probe that never answers and a short wait → false, sooner than the default wait"
+    (let [release (promise)
+          probe   (placement/bounded-probe #(deref release) short-wait-ms)]
+      (try
+        ;; The best of three: a busy host can hold up one of them.
+        (is (some #(< % (:readiness/wait-ms @readiness/defaults))
+                  (repeatedly 3 (fn [] (elapsed-ms #(is (false? (probe))))))))
+        (finally (deliver release true))))))
+
+(deftest ^{:stratum 1} test-readiness-wait-and-peer-contention-are-bounded
   (let [release (promise)
         calls (atom 0)
-        probe (placement/bounded-probe #(do (swap! calls inc) @release))
+        probe (placement/bounded-probe #(do (swap! calls inc) @release) short-wait-ms)
         busy (anomaly/sub-anomaly :conflict :anomalies.execution-grant/admission-busy "fixture busy" {})
         attempts (atom 0)
-        retry (placement/bounded-probe #(if (= 1 (swap! attempts inc)) busy true))]
+        retry (placement/bounded-probe #(if (= 1 (swap! attempts inc)) busy true) ample-wait-ms)]
     (try
       (is (false? (probe)))
       (is (false? (probe)))

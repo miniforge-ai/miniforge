@@ -30,6 +30,7 @@
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-intent :as intent]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
+   [ai.miniforge.worker-model.readiness-settings :as readiness]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.worker-model.workload-credential :as credential]))
 
@@ -45,7 +46,8 @@
    [:current-grant! fn?]
    [:placement-admissible? fn?]
    [:clock fn?]
-   [:generate! fn?]])
+   [:generate! fn?]
+   [:readiness-wait-ms {:optional true} readiness/WaitMs]])
 
 (def ^{:stratum 0} ^:private scope-keys [:model/binding :model/profile :model/audience :model/input-sha256 :effect/id])
 
