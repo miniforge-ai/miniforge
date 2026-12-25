@@ -73,35 +73,27 @@
       (.build)))
 
 (defn ^{:stratum 0} timer
-  "What ends an answer that its time runs out on: one daemon thread, so a
-   gateway never stopped does not keep the JVM up, and an end that is
-   called off is dropped. It is a platform thread: on JDK 21 a virtual
+  "What interrupts a request that its time runs out on: one daemon thread,
+   so a gateway never stopped does not keep the JVM up, and an interrupt
+   that is called off is dropped. It is a platform thread: on JDK 21 a virtual
    thread blocked in the HTTP server's synchronized streams holds its
    carrier, and enough stuck clients would leave none."
   ^ScheduledThreadPoolExecutor []
   (doto (ScheduledThreadPoolExecutor. 1 (.factory (.daemon (Thread/ofPlatform) true))) (.setRemoveOnCancelPolicy true)))
 
-(defn ^{:stratum 0} within!
-  "Run `send!`. If it has not returned `ms` from now, `stop!` runs on a
-   daemon platform thread of its own, so a stop that blocks holds neither
-   the timer nor the thread that sends."
-  [^ScheduledExecutorService timer ms send! stop!]
-  (let [expire #(.start (.daemon (Thread/ofPlatform) true) ^Runnable stop!)
-        closing (.schedule timer ^Runnable expire (long ms) TimeUnit/MILLISECONDS)]
-    (try (send!) (finally (.cancel closing false)))))
-
-(defn ^{:stratum 0} abort!
-  "End `exchange` for a client that stopped taking its answer, or never
-   sent the body it declared. Closing the exchange closes the connection
-   while an answer of known length is unfinished. Where the server's own
-   close of it is reading the rest of the request, it returns at once;
-   closing the answer's body then tells the server the answer is done, and
-   the server closes a connection whose request was not read to its end.
-   A chunked answer's close waits on a stuck write, so the gateway does
-   not abort one."
-  [^HttpExchange exchange]
-  (.close exchange)
-  (try+ (.close (.getResponseBody exchange)) (catch IOException _ nil)))
+(defn ^{:stratum 0} interrupt-after!
+  "Interrupt the calling thread `ms` from now, unless the function this
+   returns is called first. An interrupt ends the thread's wait, and closes
+   the client's connection if it waits on that, or once it next uses it.
+   The lock keeps an interrupt off what the thread does once called off."
+  [^ScheduledExecutorService timer ms]
+  (let [due? (atom true)
+        worker (Thread/currentThread)
+        late! #(locking due? (when @due? (.interrupt worker)))
+        deadline (.schedule timer ^Runnable late! (long ms) TimeUnit/MILLISECONDS)]
+    (fn []
+      (locking due? (reset! due? false))
+      (.cancel deadline false))))
 
 (defn- ^{:stratum 0} sent!
   [^HttpExchange exchange status length ^InputStream body]
@@ -123,6 +115,12 @@
     (.build builder)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} within!
+  "Run `send!`, interrupted if it has not returned `ms` from now."
+  [timer ms send!]
+  (let [call-off! (interrupt-after! timer ms)]
+    (try (send!) (finally (call-off!)))))
 
 (defn ^{:stratum 1} links-on-gateway
   "A `Link` header's value with each address in it as `on-gateway` gives it,
@@ -149,11 +147,11 @@
 
 (defn ^{:stratum 2} relay!
   "Send the registry's `answer` to the client within the registry's answer
-   timeout, from its headers to the exchange's end. The JDK client's
-   timeout ends once headers arrive, so past it `timer` closes the
-   registry's body and aborts the exchange. One that breaks off throws, and
-   the server then closes the connection, so the client does not take the
-   part it got for the whole."
+   timeout, from its headers to the exchange's end, whether or not it
+   states its length. The JDK client's timeout ends once headers arrive, so
+   `timer` keeps this one. An answer that breaks off throws, and the server
+   then closes the connection, so the client does not take the part it got
+   for the whole."
   [timer {:registry/keys [answer-timeout-ms]} ^HttpExchange exchange ^HttpResponse answer]
   (let [from (.headers answer)
         to (.getResponseHeaders exchange)
@@ -168,9 +166,8 @@
     (when (and head? (nat-int? length))
       (.set to "Content-Length" (str length)))
     (with-open [^InputStream body (.body answer)]
-      (let [sent (if (or head? (zero? length) (contains? bodiless status)) -1 (max 0 length))
-            ended! (if (zero? sent) (constantly nil) (partial abort! exchange))]
-        (within! timer answer-timeout-ms (partial sent! exchange status sent body) (juxt #(.close body) ended!))))))
+      (let [sent (if (or head? (zero? length) (contains? bodiless status)) -1 (max 0 length))]
+        (within! timer answer-timeout-ms (partial sent! exchange status sent body))))))
 
 (defn ^{:stratum 2} pass-on!
   "Ask the registry for `target` on the client's behalf, and return its
@@ -178,11 +175,10 @@
    registry's headers come back, within the answer timeout. The JDK
    client's own timeout does not end a send whose body stalls: its worker
    reads the body before the send can fail, and returns only when a read
-   does. So just past the timeout `timer` closes the exchange. No answer
-   has begun, so that closes the connection unread, the read fails, and
-   the send with it. What the gateway sends after fails too."
+   does. So just past the timeout `timer` interrupts the send. That throws,
+   and the server then closes the connection, which ends the read."
   [timer client {:registry/keys [answer-timeout-ms] :as registry} ^HttpExchange exchange target]
   (let [headers (forwarded (.getRequestHeaders exchange))
         method (.getRequestMethod exchange)
         request (request-to registry method target (body-of exchange) headers)]
-    (within! timer (+ answer-timeout-ms cut-off-grace-ms) (partial ask! client request) #(.close exchange))))
+    (within! timer (+ answer-timeout-ms cut-off-grace-ms) (partial ask! client request))))
