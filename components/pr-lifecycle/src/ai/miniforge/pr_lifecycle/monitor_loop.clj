@@ -156,15 +156,12 @@
                                       (do
                                         ;; Inlined from run-pr-cycle! to stay
                                         ;; within the 3-layer SL003 budget.
+                                        ;; run-cycle returns anomaly/error values
+                                        ;; on failure; no try/catch here — that
+                                        ;; would be exception-as-control-flow in
+                                        ;; a non-boundary function.
                                         (when (:running? @monitor)
-                                          (try
-                                            (log-cycle-stop logger pr (run-cycle monitor pr))
-                                            (catch Exception e
-                                              (when logger
-                                                (log/error logger :pr-monitor :loop/cycle-error
-                                                           {:message "Error in monitor cycle"
-                                                            :data {:pr-number (:pr/number pr)
-                                                                   :error (.getMessage e)}})))))
+                                          (log-cycle-stop logger pr (run-cycle monitor pr)))
                                         (inc n))
                                       (reduced n)))
                                   0 prs)]

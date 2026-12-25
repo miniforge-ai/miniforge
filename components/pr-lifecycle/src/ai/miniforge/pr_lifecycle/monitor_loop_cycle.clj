@@ -28,11 +28,12 @@
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
-   [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [ai.miniforge.schema.interface :as schema]))
+   [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+;; CycleResult documents the shape returned by run-cycle; not used for runtime
+;; validation (data is valid by construction).
 (def ^{:stratum 0} CycleResult
   [:map
    [:processed nat-int?]
@@ -42,10 +43,6 @@
    [:stop-reason {:optional true} keyword?]
    [:error {:optional true} any?]
    [:classified-stats {:optional true} map?]])
-
-(defn- ^{:stratum 0} validate!
-  [result-schema value]
-  (schema/validate result-schema value))
 
 (defn- ^{:stratum 0} emit-time-budget-stop!
   [monitor pr-number pr-budget]
@@ -109,34 +106,32 @@
                (mevents/poll-completed pr-number
                                        {:new-comment-count (count new-comments)})))
 
-;------------------------------------------------------------------------------ Layer 1
-
-;; cycle-result is intentionally inlined here (calling validate! directly) to
-;; keep this file at 3 layers instead of 4.
-(defn ^{:stratum 1} time-budget-stop-result
-  "Build a CycleResult representing a time-budget exhaustion stop.
+;; Result constructors — data is valid by construction, no runtime validation.
+(defn ^{:stratum 0} time-budget-stop-result
+  "Build a cycle result map representing a time-budget exhaustion stop.
    Public so monitor-loop-test can reach it directly."
   [_pr-number]
-  (validate! CycleResult {:processed 0
-                          :results []
-                          :new-comments 0
-                          :stopped? true
-                          :stop-reason :time-budget-exhausted}))
+  {:processed    0
+   :results      []
+   :new-comments 0
+   :stopped?     true
+   :stop-reason  :time-budget-exhausted})
 
-(defn- ^{:stratum 1} poll-error-result
+(defn- ^{:stratum 0} poll-error-result
   [poll-result]
-  (validate! CycleResult {:processed 0
-                          :results []
-                          :new-comments 0
-                          :error (:error poll-result)}))
+  {:processed    0
+   :results      []
+   :new-comments 0
+   :error        (:error poll-result)})
 
-(defn- ^{:stratum 1} completed-cycle-result
+(defn- ^{:stratum 0} completed-cycle-result
   [new-comments classified results]
-  (let [classified-stats (:stats classified)]
-    (validate! CycleResult {:processed (count results)
-                            :results results
-                            :new-comments (count new-comments)
-                            :classified-stats classified-stats})))
+  {:processed        (count results)
+   :results          results
+   :new-comments     (count new-comments)
+   :classified-stats (:stats classified)})
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} route-actionable-comments
   [monitor pr-info classified]

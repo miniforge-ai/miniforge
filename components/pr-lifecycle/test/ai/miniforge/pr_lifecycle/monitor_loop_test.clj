@@ -90,7 +90,7 @@
                   :questions-answered []}})))
 
 ;; Stubs for the poll-open-prs (author) path.
-;; All return inline maps — no call to an internal `ok` helper —
+;; All return inline maps — no call to an internal helper —
 ;; keeping computed stratum at 0.
 (defn- ^{:stratum 0} no-prs
   "poll-open-prs stub that always returns an empty PR list."
@@ -127,16 +127,6 @@
   [n-iters]
   (let [call-count (atom 0)]
     (fn [_worktree-path _author]
-      (if (< @call-count n-iters)
-        (do (swap! call-count inc)
-            {:ok? true :data {:prs [fake-pr]}})
-        {:ok? true :data {:prs []}}))))
-
-(defn- ^{:stratum 1} poll-prs-one-then-empty
-  "Returns a poll-prs stub that yields [fake-pr] for n-iters calls, then empty."
-  [n-iters]
-  (let [call-count (atom 0)]
-    (fn [_worktree-path _pr-numbers]
       (if (< @call-count n-iters)
         (do (swap! call-count inc)
             {:ok? true :data {:prs [fake-pr]}})
