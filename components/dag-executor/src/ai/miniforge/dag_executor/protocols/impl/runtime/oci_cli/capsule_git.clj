@@ -171,7 +171,9 @@
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"]))
                      (chain-container-command
-                      #(capsule-merge/merge-parents! descriptor container-name workdir env-config)))]
+                      ;; The branch the clone checked out, its default included.
+                      #(capsule-merge/merge-parents! descriptor container-name workdir
+                                                     (assoc env-config :branch branch))))]
       (if (result/err? result)
         result
         (let [sha-r (exec! ["git" "-C" workdir "rev-parse" "HEAD"])]

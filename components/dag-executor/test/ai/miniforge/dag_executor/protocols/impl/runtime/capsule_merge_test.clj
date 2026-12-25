@@ -142,7 +142,8 @@
             a map, or a first parent that is not the checked-out branch →
             each is refused before any command runs"
     (doseq [parents (concat [[p1] [p2 p1] [p1 "task/p2"]]
-                            (for [bad ["main~1" "task/p2^" "a:b" "-x" "a..b" "@{-1}" "a b" "/a" "a/" "a.lock" "" nil :task]]
+                            (for [bad ["main~1" "task/p2^" "a:b" "-x" "a..b" "@{-1}" "a b" "/a" "a/" "a.lock" "" nil :task
+                                       "HEAD" "@" ".hidden" "task/.hidden" "task.lock/child"]]
                               [p1 (assoc p2 :branch bad)])
                             (for [bad [nil "" "abc123" (str/upper-case (sha "b")) (subs (sha "b") 1) (str (sha "b") "\n")]]
                               [p1 (assoc p2 :commit-sha bad)]))]
@@ -222,6 +223,19 @@
                  (index #(= "user.email" (nth % 4 nil)))
                  (index #(= "user.name" (nth % 4 nil)))
                  (index #(some #{"merge"} %)))))))))
+
+(deftest ^{:stratum 2} test-bootstrap-merges-into-its-default-branch
+  (testing "given no :branch and a first parent on main, the clone's default
+            → the merge takes main as the checked-out branch"
+    (let [main {:branch "main" :commit-sha (sha "a")}]
+      (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container   (bootstrap-fake (atom []) (fake-git) (sha "f"))]
+        (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                                 {:repo-url "https://github.com/o/r.git"
+                                                  :workspace/merge-parents [main p2]})]
+          (is (= [main p2] (get-in r [:data :merged-parents])))
+          (is (= "main" (get-in r [:data :base-branch]))))))))
 
 (deftest ^{:stratum 2} test-bootstrap-returns-the-merge-s-error
   (testing "given a merge that conflicts → the bootstrap's error is the

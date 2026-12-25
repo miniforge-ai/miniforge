@@ -44,13 +44,16 @@
 (defn ^{:stratum 0} valid-parent?
   "True for `{:branch b :commit-sha s}` where b is a plain branch name, one
    git's ref-name rules accept with no revision syntax (`~`, `^`, `@{`,
-   `:`), so `parent-ref` names a ref; and s is a full commit id."
+   `:`), so `parent-ref` names a ref; and s is a full commit id. No
+   component starts with `.` or ends in `.lock`, and b is not `HEAD` or
+   `@`, which name the remote's default branch, not a branch of that name."
   [{:keys [branch commit-sha] :as parent}]
   (and (map? parent)
        (string? branch)
        (not (str/blank? branch))
        (not (str/starts-with? branch "-"))
-       (not (re-find #"\.\.|@\{|//|^/|/$|\.$|\.lock$|[\x00-\x20\x7f~^:?*\[\\]" branch))
+       (not (#{"HEAD" "@"} branch))
+       (not (re-find #"\.\.|@\{|//|^/|/$|\.$|(^|/)\.|\.lock(/|$)|[\x00-\x20\x7f~^:?*\[\\]" branch))
        (string? commit-sha)
        (some? (re-matches #"[0-9a-f]{40}|[0-9a-f]{64}" commit-sha))))
 

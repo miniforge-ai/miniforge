@@ -41,8 +41,9 @@ git's built-in drivers. The merge also turns hooks off.
 1. New `oci_cli/capsule_merge.clj`, `merge-parents!`, in this order:
    1. Refuse, before any command runs, a list it cannot use: fewer than two parents, a branch that is not a
       plain name (git's ref-name rules: no `~`, `^`, `:`, `@{`, `..`, leading `-` or `/`, trailing `/`, `.` or
-      `.lock`, space or control character), a commit that is not a full id, or a first parent that is not the
-      checked-out `:branch`. The error is `:merge-parent-invalid`.
+      `.lock`, space or control character, and no component that starts with `.` or ends in `.lock`; not `HEAD`
+      or `@`, which would name the remote's default branch), a commit that is not a full id, or a first parent
+      that is not the checked-out `:branch`. The error is `:merge-parent-invalid`.
    2. Check each parent's commit: the first against the workspace's HEAD, the rest against
       `refs/remotes/origin/<branch>`. The clone fetched every branch: it has `--branch` but no `--depth` or
       `--single-branch`, so no fetch and no credential are needed. A parent with no ref is
@@ -62,7 +63,8 @@ git's built-in drivers. The merge also turns hooks off.
       3. "refusing to merge unrelated histories": `:merge-unrelated-histories`.
       4. Anything else: `:merge-failed`, with git's exit code and output.
 2. `capsule_git.clj`, `bootstrap-workspace!`: runs `merge-parents!` after the clone and the `--local` `user.email`
-   and `user.name` config, so the merge commit's author and committer are the workspace's own identity. It then
+   and `user.name` config, so the merge commit's author and committer are the workspace's own identity. It passes
+   the branch the clone checked out, `main` when `:branch` is not given, as the merge's first parent. It then
    reads `:base-sha`, which is the merge commit, and returns `:merged-parents`. Parents with no `repo-url` to
    clone are `:merge-parents-without-repo`, not the no-op a workspace with nothing to clone gets. On any error,
    acquisition removes the container, as it does for every bootstrap failure (`removing-unless-ok`).
@@ -80,7 +82,7 @@ git's built-in drivers. The merge also turns hooks off.
    2. Three parents: octopus, with both other commits.
    3. No parents: nothing runs.
    4. Each list it cannot use is refused with no command run: one parent, a first parent that is not `:branch`,
-      a parent that is not a map, 13 bad branch names and 6 bad commit ids.
+      a parent that is not a map, 18 bad branch names and 6 bad commit ids.
    5. A parent with no ref is unresolvable. The error names it, and nothing is merged.
    6. A parent at another commit, and a checked-out first parent at another commit: each is stale. The error
       names the branch and both commits, and nothing is merged.
@@ -88,7 +90,8 @@ git's built-in drivers. The merge also turns hooks off.
       and octopus's failure text under a single-parent merge, which stays `:merge-failed`.
    8. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
       the clone and both identity commands. `:base-sha` is the merge commit. A conflict comes back as the
-      bootstrap's error. Parents with no `repo-url` are an error and run nothing.
+      bootstrap's error. Parents with no `repo-url` are an error and run nothing. With no `:branch`, the merge
+      takes the clone's default, `main`, as its first parent.
 2. `kubernetes_job_creation_test`: a task with parents to merge is refused before any provider call.
 3. The existing namespaces that drive bootstrap and acquisition: `oci_cli_test`, `oci_cli_security_gate_test`
    (which covers removing the container when bootstrap fails), `oci_cli_fake_runtime_test` and
@@ -99,8 +102,8 @@ git's built-in drivers. The merge also turns hooks off.
 ### Results
 
 1. `capsule_merge_test`, `kubernetes_job_creation_test`, `oci_cli_test`, `oci_cli_security_gate_test`,
-   `oci_cli_fake_runtime_test` and `oci_cli_container_test`: 133 tests, 661 assertions, no failure. The slowest
-   test in these namespaces is an existing Kubernetes one at 24.4 ms, warm; each new test is under 15 ms.
+   `oci_cli_fake_runtime_test` and `oci_cli_container_test`: 134 tests, 673 assertions, no failure. The slowest
+   test in these namespaces is an existing Kubernetes one at 24.4 ms, warm; each new test is under 20 ms.
 2. Mutants, each run against `capsule_merge_test` and `kubernetes_job_creation_test` (20 tests), and each fails
    tests:
    1. The stale check removed: 6 failures and 2 errors.
@@ -108,6 +111,9 @@ git's built-in drivers. The merge also turns hooks off.
    3. The merge run before the identity commands: 1 failure.
    4. The Kubernetes refusal removed: 1 error.
    5. A `--single-branch` clone: 1 failure.
+   6. `HEAD` and `@` accepted as branches: 4 failures, out of 21 tests after the review fixes.
+   7. The component rules (a leading `.`, a `.lock` component) dropped: 8 failures.
+   8. Bootstrap passing the original env-config, not the cloned branch, to the merge: 2 failures.
 3. stratum-lint and clj-kondo: as in item 4 above. The pre-commit hook passed on each of the three commits.
 
 ## Deployment Plan
