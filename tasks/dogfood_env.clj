@@ -1,0 +1,120 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns dogfood-env
+  "What `bb dogfood` reads from the environment before a run: GitHub
+   auth, whether the tracked tree is clean, the configured LLM backend
+   and the command it needs, and the per-run stream-dump path."
+  (:require
+   [babashka.fs :as fs]
+   [babashka.process :as p]
+   [clojure.edn :as edn]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} command-available? [cmd]
+  (zero? (:exit (p/sh {:continue true :out :discard :err :discard} "which" cmd))))
+
+(defn ^{:stratum 0} git-clean? []
+  (and (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
+                           "git" "diff" "--quiet")))
+       (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
+                           "git" "diff" "--cached" "--quiet")))))
+
+(def ^{:stratum 0} backends-edn-path
+  "Backend metadata, read as a file since the bb task classpath does not
+   include the CLI resources dir."
+  "bases/cli/resources/config/cli/backends.edn")
+
+(def ^{:stratum 0} ^:private user-config-path
+  (str (or (System/getenv "MINIFORGE_HOME")
+           (str (fs/home) "/.miniforge"))
+       "/config.edn"))
+
+(defn- ^{:stratum 0} miniforge-home []
+  (or (System/getenv "MINIFORGE_HOME")
+      (str (fs/home) "/.miniforge")))
+
+(defn ^{:stratum 0} read-edn-file [path]
+  (when (fs/exists? path)
+    (try
+      (edn/read-string (slurp (str path)))
+      (catch Exception _ nil))))
+
+(defn ^{:stratum 0} backend-command
+  "CLI command a backend needs on PATH, or nil if the backend is unknown."
+  [backend-config backend]
+  (get-in backend-config [:backend/specs backend :command]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} gh-authenticated? []
+  (and (command-available? "gh")
+       (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
+                           "gh" "auth" "status")))))
+
+(defn ^{:stratum 1} stream-dump-path
+  "Per-run timestamped path the LLM client tees every stream line to.
+
+   The 2026-06-06 review-redirect-convergence dogfood (`adhoc-
+   2073513324`) hit reviewer-LLM stream-idles whose root cause was
+   ambiguous between (a) the provider going genuinely silent on the
+   wire and (b) the Claude CLI stream parser dropping tokens during
+   long output. Capturing every line the LLM client sees on stdin lets
+   the next post-mortem distinguish the two — if the dump grows during
+   the silent gap it's parser drift; if it doesn't it's provider
+   silence.
+
+   Single append-mode file per run; all phase agents share it (the
+   reviewer's section is the one of interest after a stream-idle).
+   Path printed before the run so the operator can tail it live."
+  []
+  (let [ts (.format (java.time.format.DateTimeFormatter/ofPattern
+                     "yyyyMMdd-HHmmss-SSS")
+                    (java.time.LocalDateTime/now))]
+    (str (miniforge-home) "/stream-dumps/dogfood-" ts ".log")))
+
+(defn ^{:stratum 1} configured-backend
+  "Resolve the active LLM backend the way a real run does: MINIFORGE_LLM_BACKEND
+   overrides everything (matches cli.config/load-merged-config, which applies
+   the env var as an override over the file), then the user config file, then
+   the shipped default in backends.edn (OpenCode)."
+  [backend-config]
+  (or (some-> (System/getenv "MINIFORGE_LLM_BACKEND") keyword)
+      (get-in (read-edn-file user-config-path) [:llm :backend])
+      (get-in backend-config [:backend/defaults :current])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} resolve-github-auth []
+  (let [env-token (System/getenv "GITHUB_TOKEN")]
+    (cond
+      (some? env-token)
+      {:source :env
+       :token env-token}
+
+      (gh-authenticated?)
+      (let [{:keys [exit out]} (p/sh {:continue true :out :string :err :discard}
+                                     "gh" "auth" "token")
+            token (some-> out str/trim not-empty)]
+        (when (and (zero? exit) token)
+          {:source :gh-auth
+           :token token}))
+
+      :else
+      nil)))
