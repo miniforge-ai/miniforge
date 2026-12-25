@@ -445,7 +445,7 @@ gateway program and the executor contain no backend-specific code.
 | `:credential-header` | `"x-api-key"` | The header in which the gateway sends the value |
 | `:auth-headers` | `["authorization" "x-api-key"]` | Every request header the upstream reads a credential from (§5.2) |
 | `:routes` | see below | The requests the gateway accepts |
-| `:stream-interrupted` | an SSE `event: error` template | The event that ends a stream the upstream cut (§5.8.7) |
+| `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry gives a status the gateway
 answers itself, without contacting the upstream:
@@ -475,9 +475,20 @@ value. `CLAUDE_CODE_OAUTH_TOKEN` and the Codex CLI can be added later by their o
 
 #### 5.8.2 Topology
 
-This topology is interim. It isolates the gateway, but it does not restrict the capsule's egress: the capsule
-keeps the unrestricted egress it has today (Annex A), and the open-egress warning stays. §2.1's internal
-network and egress proxy replace it when they are built (below).
+The gateway's networks follow the launch's network profile (§1). A governed launch that gives no profile runs
+under `:standard` (§1 item 1).
+
+| Profile | Capsule attaches to | Sidecar attaches to |
+|---------|---------------------|---------------------|
+| `:standard` | the isolated network | the isolated network |
+| `:restricted` | the internal network | the internal network and its own outbound network |
+| `:none` | refused before anything exists | none |
+| `:full` | refused in governed mode (§1 item 2) | none |
+
+**`:standard`.** This topology is interim. It isolates the gateway, but it does not restrict the capsule's
+egress: the capsule keeps the unrestricted egress it has today (Annex A), and the open-egress warning stays.
+§2.1's internal network and egress proxy replace it when they are built, and `:standard` then takes the
+`:restricted` shape below with the baseline list added.
 
 1. At acquisition the executor creates one network for the capsule. It is a routed network that no container
    outside it can reach, created by the registry's `:network-modes/isolated` vector (§8.2). For Podman that is
@@ -489,20 +500,43 @@ network and egress proxy replace it when they are built (below).
    meets §2.2 item 4.
 4. The capsule names the gateway by the sidecar's container name, which the network's resolver serves.
 
-Measured on Podman 5.8 with netavark, rootful on macOS, these alternatives fail:
+**`:restricted`.** The gateway composes with §2.1:
 
-1. The capsule on the default network and on a DNS-enabled `--internal` network gets only the internal
+1. The executor creates the capsule's internal network (`:network-modes/internal`, §2.1 item 1) and a second
+   network for the sidecar's upstream calls (`:network-modes/isolated`). Both carry the ownership label.
+2. The capsule attaches to the internal network only. The sidecar attaches to both (`:network-attach`). When
+   §2.1's egress proxy is built, it joins the same internal network, so the capsule reaches the proxy for its
+   allowlist and the gateway for its model, and nothing else.
+3. The gateway binds its listener to its address on the internal network only, so it accepts no connection on
+   its outbound network (§2.2 item 4). The executor reads that address after `run` and delivers it with the
+   secret (§5.8.4).
+4. The capsule resolves the sidecar's name through the internal network's resolver and resolves no outside name
+   (§2.1 item 4). The gateway's upstream host is not added to the capsule's allowlist: only the sidecar needs
+   it.
+5. The OCI executor has no egress proxy yet; today it runs `:restricted` as `--network=none`. Until the proxy is
+   built, a `:restricted` capsule with a gateway reaches only the gateway. A workspace bootstrap that clones
+   over the network then fails (N11 §4.2), as it does under `--network=none` today.
+
+**`:none`.** An agent CLI needs its gateway, and `:none` allows no network. A launch under `:none` that asks
+for a gateway fails with `:egress/gateway-needs-network` before any network or container exists. The message
+says that the backend's CLI needs the model gateway and that `:none` allows no network. It never runs the
+capsule with a network instead.
+
+Measured on Podman 5.8 with netavark, rootful on macOS:
+
+1. A capsule on the default network and on a DNS-enabled `--internal` network gets only the internal
    network's resolver. That resolver does not forward, so the capsule cannot resolve outside names.
 2. With `--disable-dns` on the internal network the capsule resolves outside names but cannot resolve the
    sidecar's name.
 3. `--opt isolate=true` still lets a container on the default network reach the sidecar.
-
-With `isolate=strict`, the capsule resolves the sidecar and outside names and reaches outside hosts over HTTPS.
-A container on the default network, and one on another isolated network, cannot reach the sidecar.
-
-When §2.1's proxy is built, the per-capsule network becomes internal and the gateway also joins a network with
-outbound access, as the proxy does. The gateway's upstream host is not then added to the capsule's allowlist:
-only the sidecar needs it.
+4. With `isolate=strict`, the capsule resolves the sidecar and outside names and reaches outside hosts over
+   HTTPS. A container on the default network, and one on another isolated network, cannot reach the sidecar.
+5. With a capsule on an `--internal` network only and a sidecar on that network and an `isolate=strict`
+   network, the capsule reaches the sidecar by name, resolves no outside name, and connects to no outside
+   address, while the sidecar reaches outside hosts over HTTPS. A container on the default network cannot reach
+   the sidecar's outbound address.
+6. Podman refuses `--network <name>` together with `--network=none` with exit 125, so `:none` is refused by the
+   executor before `run`, never left to the runtime.
 
 #### 5.8.3 Token
 
@@ -528,13 +562,32 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    `0700`.
 2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
    and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
-   and the value.
+   and the value, and under `:restricted` the address the gateway binds (§5.8.2).
 3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port) reaches it as a read-only mounted EDN file.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
+
+The sidecar holds the real value, so its launch passes a gate before the executor creates its network or any
+container. The gate checks the `run` argv the executor will execute, not a description of it. It applies the
+capsule's security gate (`plan-security`, N11-delta §6), with the program directory as the only allowlisted
+host path, and these rules:
+
+1. No privileged mode, and no `--cap-add`, `--device` or `--security-opt` that weakens §5.8.4 item 6.
+2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges` and a numeric non-root user.
+3. One host mount: the program directory, read-only. No runtime socket, no other bind mount or volume. The
+   only tmpfs is the secret path of item 1.
+4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
+5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
+6. The image as the local image id (`sha256:<64 hex>`) with `--pull=never` (§8.3).
+7. No `-e`, `--env`, `--env-file` or `--env-host`, and the registry's flag that stops the runtime adding the
+   host's proxy variables, so the sidecar's env is the image's `ENV` only (item 4).
+8. No part of the value or the token anywhere in the argv: both arrive on stdin (item 2).
+
+Any finding, `:review` included, refuses the launch: the acquisition fails with `:security-policy-violation`
+naming each rule that failed, and nothing has been created.
 
 #### 5.8.5 Requests
 
@@ -598,8 +651,11 @@ events and reads every other response to its end before sending any of it.
    coding. Each chunk is written as soon as redaction releases it, holding back at most §5.4's length: the
    longest form of the value, minus one byte. Server-sent events are therefore not buffered. When the upstream
    connection fails before the body ends, the gateway drops any held-back text, sends the backend's
-   `:stream-interrupted` event, and closes the response. The event uses the backend's own streaming error form,
-   and its message, from the gateway's catalog, says that the gateway lost the upstream. The request's
+   `:stream-interrupted` event, and closes the response. The event uses the backend's own streaming error form.
+   The gateway puts its catalog message, which says that the gateway lost the upstream, at
+   `[:data :error :message]`, serializes `:data` as one line of JSON, and writes
+   `"\n\nevent: " event "\ndata: " json "\n\n"`. The leading blank line ends any event the cut left open.
+   JSON escapes every quote, backslash and newline, so no message can break the frame. The request's
    evidence line records `upstream-interrupted`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
@@ -624,17 +680,18 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
 
 `acquire-environment!` performs these steps in order when the launch carries a gateway credential:
 
-1. Check `:network-modes/isolated`, resolve and check the declaration and the value (§5.8.1), and draw the
-   token. Nothing exists yet, so a failure here removes nothing.
-2. Create the network, labeled with the ownership id.
-3. Create and start the sidecar on it, labeled with the ownership id. Deliver the value (§5.8.4). Wait until the
-   gateway reports ready on stdout.
-4. Create the capsule on the network, with §5.8.3's env and the ownership label.
+1. Resolve the profile (§5.8.2) and refuse `:none` and `:full`. Check the capabilities the profile needs
+   (§8.1), resolve and check the declaration and the value (§5.8.1), and draw the token. Gate the sidecar's
+   `run` argv (§5.8.4). Nothing exists yet, so a failure here removes nothing.
+2. Create the profile's networks, each labeled with the ownership id.
+3. Create and start the sidecar on them, labeled with the ownership id. Deliver the value (§5.8.4). Wait until
+   the gateway reports ready on stdout.
+4. Create the capsule on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
 The ownership id is the acquisition's attempt UUID, which the executor already sets on the capsule as label
-`ai.miniforge.launch-attempt`. Removal follows §2.3: the capsule, then the sidecar, then the network, each only
-when its label holds this id, the network without detaching or removing a container. A network still in use
+`ai.miniforge.launch-attempt`. Removal follows §2.3: the capsule, then the sidecar, then the networks, each only
+when its label holds this id, a network without detaching or removing a container. A network still in use
 fails release with `:egress/network-in-use`.
 
 Release learns the ownership id from the executor's record of the acquisition, and otherwise from the capsule's
@@ -1142,7 +1199,10 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
 | N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
-| N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to a per-capsule isolated network labeled with the ownership id; listen on one port; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
+| N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the per-capsule networks §5.8.2 gives the launch's profile, each labeled with the ownership id; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
+| N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
+| N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
+| N11D2.EG.40 | MUST | Write the `:stream-interrupted` event from data, with the message JSON-serialized, so that it is one event whatever the message holds (§5.8.7). |
 
 ### Test Obligations
 
@@ -1309,6 +1369,20 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 36. Claude Code in the capsule, given only the gateway's URL and token, sends a request with a visibly fake value
     behind the gateway and reports the upstream's authentication error, which shows the request reached the
     upstream with the fake value. A run with a real value is an operator step.
+37. A sidecar argv that breaks each rule of §5.8.4's gate in turn (privileged, a missing `--cap-drop=ALL`, a
+    writable root, a second host mount, a runtime socket, another network, a published port, an image tag or a
+    missing `--pull=never`, an `-e` or `--env-file`, a fragment of the value or the token) fails the acquisition
+    with `:security-policy-violation` naming that rule, and no network or container exists afterwards.
+38. A gateway launch with no network profile gets `:standard`'s topology. One under `:none` fails with
+    `:egress/gateway-needs-network` and its catalog text, and one under `:full` with `:egress/profile-forbidden`,
+    each before any network or container exists and without the runtime being asked to run a container.
+39. On each runtime that advertises `:network-modes/internal`, `:network-attach` and `:network-modes/isolated`,
+    a `:restricted` gateway capsule reaches the gateway by name, resolves no outside name and connects to no
+    outside address, while the gateway reaches its upstream. A container on the default network cannot reach the
+    gateway's outbound address, and the gateway's only listener is on its internal address.
+40. A `:stream-interrupted` event written with a message holding a quote, a backslash and a newline is one event:
+    the frame has one `event:` line and one `data:` line, and the data parses back to the declared map with that
+    message at `[:error :message]`.
 
 ---
 
