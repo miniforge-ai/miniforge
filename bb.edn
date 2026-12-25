@@ -139,6 +139,11 @@
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
 
+  ci:storage-jdk
+  {:doc "Select the preinstalled Linux ARM64 JDK for subsequent storage checks"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/select-jdk! (first *command-line-args*) (System/getenv))}
+
   test:storage-guard
   {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
    :requires ([storage-guard-check])
@@ -643,17 +648,17 @@
    :task (apply bench/verify *command-line-args*)}
 
   dogfood:check
-  {:doc "Check dogfooding prerequisites"
+  {:doc "Check dogfooding prerequisites (usage: bb dogfood:check [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/check *command-line-args*)}
 
   dogfood:dry-run
-  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path])"
+  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/dry-run *command-line-args*)}
 
   dogfood
-  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path])"
+  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path [run-flags...]]; flags go to bb miniforge run)"
    :requires ([dogfood])
    :task (apply dogfood/run *command-line-args*)}
 

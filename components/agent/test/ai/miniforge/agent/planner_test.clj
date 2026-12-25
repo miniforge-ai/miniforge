@@ -447,12 +447,70 @@
                   ["Feature is implemented" "Tests pass"])]
       (is (:valid? result))))
 
+  (testing "given a criterion written as a map → a function it names is required too"
+    (is (not (:valid? (planner-plan/validate-already-satisfied
+                       {:plan/status :already-satisfied
+                        :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
+                       [{:criterion "`missing-fn` exists"}])))))
+
+  (testing "given a criterion that names a function → only that whole name in
+            the evidence counts, with or without a namespace"
+    (doseq [[criterion proof valid?]
+            [["`wanted-fn` exists"      "unwanted-fn"               false]
+             ["`wanted-fn` exists"      "wanted-fn-test"            false]
+             ["`wanted-fn` exists"      "wanted-fn!"                false]
+             ["`wanted-fn` exists"      "wanted-fn.clj"             false]
+             ["`wanted-fn` exists"      "wanted-fn/other-fn"        false]
+             ["`wanted-fn` exists"      "src/wanted-fn/core.clj"    false]
+             ["`wanted-fn` exists"      "all of src/wanted-fn/"     false]
+             ["`wanted-fn` exists"      "(defn wanted-fn [x])"      true]
+             ["`wanted-fn` exists"      "a.b/other-fn my.ns/wanted-fn" true]
+             ["`wanted-fn` exists"      "Calls `sut/wanted-fn`."    true]
+             ["`wanted-fn` exists"      "wanted-fn's finally block" true]
+             ["`my.ns/register!` runs"  "yes"                       false]
+             ["`my.ns/register!` runs"  "register! in my/ns.clj"    true]
+             ["`ready?` is public"      "ready"                     false]
+             ["`ready?` is public"      "ns/ready? at line 3"       true]
+             ["`spec->text` is public"  "spec and text"             false]
+             ["It writes `plan.edn`"    "write-plan!"               true]]]
+      (is (= valid? (:valid? (planner-plan/validate-already-satisfied
+                              {:plan/status :already-satisfied
+                               :plan/evidence [{:satisfied-by "a.clj:12" :proof proof}]}
+                              [criterion])))
+          (str criterion " / " proof))))
+
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                   nil)]
       (is (:valid? result)))))
+
+(deftest ^{:stratum 0} the-planner-is-shown-and-held-to-the-acceptance-criteria-test
+  (testing "given a task with criteria → the prompt has them, and a claim that
+            the work is done is refused when its evidence does not name the
+            function a criterion names; a criterion written as a map is
+            shown as the string a plan's criteria must be"
+    (let [prompt (atom nil)
+          claim {:plan/status :already-satisfied
+                 :plan/evidence [{:requirement "r" :satisfied-by "a.clj" :proof "other-fn"}]}]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                    planner-session/invoke-planner-session
+                    (fn [_session _client user-prompt & _]
+                      (reset! prompt user-prompt)
+                      {:success true :content (pr-str claim)})
+                    artifact-session/with-session
+                    (fn [_context body-fn]
+                      {:llm-result (body-fn {}) :artifact claim :worktree-artifacts {}})]
+        (let [result (core/invoke (planner/create-planner {})
+                                  {:llm-backend {:type :fake}}
+                                  {:task/type :plan
+                                   :task/description "d"
+                                   :task/acceptance-criteria ["`wanted-fn` exists"
+                                                              {:criterion "It runs"}]})]
+          (is (str/includes? @prompt (pr-str ["`wanted-fn` exists"
+                                              (pr-str {:criterion "It runs"})])))
+          (is (str/includes? (str (:error result)) "claim rejected")))))))
 
 (deftest ^{:stratum 0} task-dependency-order-test
   (testing "returns tasks in dependency order"

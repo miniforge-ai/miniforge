@@ -49,6 +49,8 @@
 ;; Lifecycle event lines
 (def ^{:stratum 0} format-event-line event-line/format-event-line)
 
+(def ^{:stratum 0} format-warning-line event-line/format-warning-line)
+
 (def ^{:stratum 0} format-demo-line demo-line/format-demo-line)
 
 (def ^{:stratum 0} start-progress! progress/start-progress!)
