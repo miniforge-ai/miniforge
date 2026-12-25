@@ -286,14 +286,6 @@
    "certificatesigningrequests/approval"
    [["get" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"]]})
 
-(defn- ^{:stratum 0} questions
-  "Each of `asked` in `namespace`, or of the cluster when it is nil, of the
-   object `name` when there is one, as `kubectl auth can-i` takes it, keyed
-   by `key` and the verb."
-  [asked namespace name key]
-  (into {} (for [[verb resource & options] asked]
-             [(conj key verb) (-> [verb (cond-> resource name (str "/" name))] (into options) (into (target/in-scope namespace)))])))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-ordinary
@@ -418,20 +410,10 @@
    for the signer. The other has the cluster approve it: the patch that
    makes it answers with it, so it reads it back too."
   [name]
-  (let [made (for [one requesting-by-name] (questions [one] nil name ["request" name]))
+  (let [made (for [one requesting-by-name] (target/questions [one] nil name ["request" name]))
         kind "certificatesigningrequests/approval"
-        approval (into (questions approving nil nil [kind "cluster"]) (questions approving nil name [kind "cluster" name]))]
+        approval (into (target/questions approving nil nil [kind "cluster"]) (target/questions approving nil name [kind "cluster" name]))]
     [(concat made [signing approval]) (concat made [self-approved])]))
-
-(defn- ^{:stratum 1} asked-in
-  "The questions of each of `asked` in `place`'s `namespace`, of any object
-   and, but for the `grants/nameless?`, of each that `grants` name for one
-   of them, keyed by `kind`, the place and the name."
-  [asked grants kind place namespace]
-  (let [by-name (remove grants/nameless? asked)]
-    (into (questions asked namespace nil [kind place])
-          (map #(questions by-name namespace % [kind place %]))
-          (grants/named grants by-name))))
 
 (defn- ^{:stratum 1} impersonated
   "The answer to each of `questions`, which are by mode and then by key:
@@ -592,35 +574,35 @@
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
         every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))
         guarded (concat (for [[place namespace] (places placed) [resource asked] (protected/questions protected/in-its-namespaces)]
-                          (asked-in asked (:grants (get listed place)) resource place namespace))
+                          (target/asked-in asked (:grants (get listed place)) resource place namespace))
                         (for [[resource asked] (protected/questions protected/on-the-cluster)]
-                          (asked-in asked every-grant resource "cluster" nil)))
+                          (target/asked-in asked every-grant resource "cluster" nil)))
         acting-as (concat (for [[resource namespaced?] impersonating
                                 [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
-                            (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
+                            (target/asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
                           (for [[place namespace] (places placed)]
-                            (asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
+                            (target/asked-in minting (:grants (get listed place)) "serviceaccounts/token" place namespace)))
         constrained (merge-with merge
                                 {"serviceaccount" accounts-impersonated}
                                 (into {} (for [[mode kinds] impersonating-constrained]
                                            [mode (into {} (for [[kind namespaced?] kinds
                                                                 [place namespace] (if namespaced? (places placed) {"cluster" nil})]
-                                                            (asked-in [[(str "impersonate:" mode) kind]]
+                                                            (target/asked-in [[(str "impersonate:" mode) kind]]
                                                                       (if namespaced? (:grants (get listed place)) every-grant)
                                                                       kind place namespace)))])))
-        certifying (concat [[requesting signing (asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
-                            [requesting self-approved (into {} (map (fn [[kind asked]] (asked-in asked every-grant kind "cluster" nil))) reading-back)]]
+        certifying (concat [[requesting signing (target/asked-in approving every-grant "certificatesigningrequests/approval" "cluster" nil)]
+                            [requesting self-approved (into {} (map (fn [[kind asked]] (target/asked-in asked every-grant kind "cluster" nil))) reading-back)]]
                            (mapcat routes-by-name (grants/named-objects every-grant requesting-by-name)))
         rewriting (conj (vec (for [[place namespace] (places placed)]
-                               (asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
-                        (asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
+                               (target/asked-in (rewrites "roles.rbac.authorization.k8s.io") (:grants (get listed place)) "roles" place namespace)))
+                        (target/asked-in (rewrites "clusterroles.rbac.authorization.k8s.io") every-grant "clusterroles" "cluster" nil))]
     (into {}
           cat
           [(mapcat #(apply created %) (merge-with merge objects without-labels))
            (mapcat (fn [[place namespace]] (commands t namespace (target/no-pod) ["command" place])) (places placed))
            (mapcat (fn [[place made]] (by-name t place made (:grants (get listed place)))) objects)
            (target/permitted t as-the-accounts)
-           (target/permitted t (asked-in proxied every-grant "nodes/proxy" "cluster" nil))
+           (target/permitted t (target/asked-in proxied every-grant "nodes/proxy" "cluster" nil))
            {["certificate" "cluster"] (any-of (map (partial along t) certifying))}
            (self-bound t listed)
            (rebound t listed)
@@ -630,8 +612,8 @@
            (target/permitted t (into {} acting-as))
            (impersonated t every-grant constrained)
            (rewritten (target/permitted t (into {} cat rewriting)))
-           (target/permitted t (into (asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
-                                     (map (fn [[place namespace]] (asked-in debugging (:grants (get listed place)) "debug" place namespace)))
+           (target/permitted t (into (target/asked-in reading-secrets (:grants (get listed "account")) "read" "account" refusals/account-namespace)
+                                     (map (fn [[place namespace]] (target/asked-in debugging (:grants (get listed place)) "debug" place namespace)))
                                      (places placed)))
            (mapcat #(changed t %)
                    (into [["Namespace" environment] ["RoleBinding" (get-in binding [:metadata :name]) environment]]
