@@ -19,6 +19,7 @@
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
+   [clojure.string :as str]
    [dogfood-command :as dogfood-command]
    [dogfood-env :as dogfood-env]
    [task-messages :as msg]))
@@ -26,11 +27,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} prerequisite-status [args]
-  (let [spec-path (dogfood-command/resolve-spec-path args)
+  (let [{:keys [spec-path run-flags]} (dogfood-command/split-args args)
         github-auth (dogfood-env/resolve-github-auth)
         backend-config (dogfood-env/read-edn-file dogfood-env/backends-edn-path)
         registry (dogfood-env/read-edn-file dogfood-env/runtime-backends-path)
-        backend (dogfood-env/run-backend backend-config spec-path)
+        flag-backend (dogfood-command/flag-backend spec-path run-flags)
+        backend (dogfood-env/run-backend backend-config spec-path flag-backend)
         known? (dogfood-env/known-backend? registry backend)
         command (dogfood-env/backend-command registry backend)
         backend-ok? (and known?
@@ -40,6 +42,7 @@
                 :llm-backend backend-ok?
                 :git-clean (dogfood-env/git-clean?)}]
     {:spec-path spec-path
+     :run-flags run-flags
      :github-auth github-auth
      :checks checks
      :backend backend
@@ -50,7 +53,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} check
-  "Validate dogfooding prerequisites. Usage: bb dogfood:check [spec-path]"
+  "Validate dogfooding prerequisites. Usage: bb dogfood:check [spec-path [run-flags...]]
+   A `--backend` run flag is the backend the check checks, as it is the
+   one the run would use."
   [& args]
   (println "🔍 Checking dogfooding prerequisites...")
   (let [{:keys [spec-path github-auth checks backend backend-known? backend-command backend-ok?]}
@@ -79,9 +84,9 @@
 
 (defn ^{:stratum 1} dry-run
   "Show the exact command that dogfood would execute.
-   Usage: bb dogfood:dry-run [spec-path]"
+   Usage: bb dogfood:dry-run [spec-path [run-flags...]]"
   [& args]
-  (let [{:keys [spec-path github-auth checks backend]}
+  (let [{:keys [spec-path run-flags github-auth checks backend]}
         (prerequisite-status args)
         dump-path (dogfood-env/stream-dump-path)
         ;; The LLM client opens the dump path in append mode but does
@@ -99,10 +104,10 @@
                      (str "MF_STREAM_DUMP="
                           (dogfood-command/shell-single-quote dump-path)
                           " "))
-        command (str mkdir-prefix
-                     env-prefix
-                     "bb miniforge run "
-                     (dogfood-command/shell-single-quote spec-path))]
+        run-words (dogfood-command/run-command dogfood-command/shell-single-quote
+                                               spec-path
+                                               run-flags)
+        command (str mkdir-prefix env-prefix (str/join " " run-words))]
     (println "🤖 Dogfood dry run")
     (println "  spec:" spec-path)
     (println "  backend:" (dogfood-env/backend-label backend))
@@ -125,14 +130,17 @@
 
 (defn ^{:stratum 2} run
   "Run dogfooding via the development CLI.
-   Usage: bb dogfood [spec-path]
+   Usage: bb dogfood [spec-path [run-flags...]]
+
+   Flags after the spec path go to `bb miniforge run` unchanged, e.g.
+     bb dogfood work/x.spec.edn --no-pr
 
    If a previous run checkpointed, resume it with:
      bb miniforge resume <workflow-id>
 
    Do not restart the same spec unless there is no useful checkpoint."
   [& args]
-  (let [{:keys [spec-path github-auth checks]}
+  (let [{:keys [spec-path run-flags github-auth checks]}
         (prerequisite-status args)]
     (if (every? val checks)
       (let [dump-path (dogfood-env/stream-dump-path)
@@ -143,12 +151,14 @@
             extra-env (cond-> {"MF_STREAM_DUMP" dump-path}
                         (:token github-auth)
                         (assoc "GITHUB_TOKEN" (:token github-auth)))
-            proc (p/process {:out :inherit
-                             :err :inherit
-                             :extra-env extra-env}
-                            "bb" "miniforge" "run" spec-path)
+            run-words (dogfood-command/run-command identity spec-path run-flags)
+            proc (apply p/process
+                        {:out :inherit
+                         :err :inherit
+                         :extra-env extra-env}
+                        run-words)
             {:keys [exit]} @proc]
         (System/exit exit))
       (do
-        (check spec-path)
+        (apply check args)
         (System/exit 1)))))

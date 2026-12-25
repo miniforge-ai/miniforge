@@ -117,12 +117,13 @@ Docs only. markdownlint passes. Each claim was checked against the code:
    6. Open-egress warning: `open-egress?`, `warn-open-egress!`, `warn-acquired-egress!`,
       `warn-pre-acquired-egress!` and `format-warning-line`, and #3340's doc.
    7. Model gateway: no source creates a gateway, network or token; no source reads a backend's `:gateway`.
-      #3311 and #3318 update this bullet for their own declarations. Unchanged here.
+      #3311, merged, declares `:claude`'s `:gateway` map, which has no `:drain-ms` yet, and #3318 updates this
+      bullet for its image. This PR adds that main has none of the drain.
    8. Forge credentials: `gh-exec-opts` and its callers, `git-network-command?`, `bootstrap-workspace!`'s clone
       URL, and `exec-in-pod`'s argv, which holds no env.
    9. Proxy variables: `untrusted-env-blanks` and `create-container`'s `-e` for an untrusted plan. Unchanged.
-   10. Backend data: `backends.edn` on main declares no credential hosts or auth headers. #3311 updates this
-       bullet. Unchanged here.
+   10. Backend data: `backends.edn` on main declares no credential hosts, and only `:claude`'s `:gateway` map,
+       from #3311, declares auth header names and an upstream. Unchanged here.
    11. Registry: `registry.edn`'s capability sets, and `descriptor/capable?`, used only for `:rootless` in
        `plan_security.clj`.
    12. Naming and release: `container-name-for`, `attempt-label`, `remove-attempt-containers`,
@@ -157,7 +158,7 @@ that main implements none of the drain yet. The drain is pending in open PRs:
 4. #3329, the relay, which bounds server-sent events.
 5. #3340, the open-egress warning, merged.
 6. #2866, #3133, #3192 and #3253: the Kubernetes and label changes Annex A now records, merged.
-7. #3311 and #3318, which update the model gateway and backend data bullets for their own declarations.
+7. #3311, merged, and #3318, which update the model gateway and backend data bullets for their own declarations.
 8. #3376, the executor's half of the drain, stacked on #3348.
 
 ## Checklist

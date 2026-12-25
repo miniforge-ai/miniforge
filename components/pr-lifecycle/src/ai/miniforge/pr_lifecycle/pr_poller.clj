@@ -36,7 +36,8 @@
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +49,10 @@
 (def ^{:stratum 0} ^:private watermarks-file-name
   "watermarks.edn")
 
+(def ^{:stratum 0} ^:private pr-json-fields
+  "The fields `normalize-pr` reads, as gh's --json option takes them."
+  "number,url,title,headRefName,headRefOid,updatedAt")
+
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
   [repo-slug]
@@ -58,6 +63,11 @@
   (anomaly/anomaly :invalid-input
                    (msg/system-t :monitor-state/invalid-watermarks {:path (str file)})
                    {:monitor-state/path (str file)}))
+
+(defn- ^{:stratum 0} unreadable-pr
+  "The error for a lookup of PR `pr-number` whose reply cannot be used."
+  [pr-number message]
+  (dag/err :gh-output-unparseable message {:pr-number pr-number}))
 
 ;; GitHub CLI helpers
 (defn- ^{:stratum 0} run-gh
@@ -242,7 +252,7 @@
                 ["gh" "pr" "list"
                  "--author" author
                  "--state" "open"
-                 "--json" "number,url,title,headRefName,headRefOid,updatedAt"
+                 "--json" pr-json-fields
                  "--limit" "50"]
                 worktree-path)]
     (if (dag/ok? result)
@@ -255,6 +265,37 @@
         (catch Exception e
           (dag/err :json-parse-error (.getMessage e))))
       result)))
+
+(defn ^{:stratum 2} poll-prs
+  "Poll GitHub for the PRs numbered `pr-numbers`, one lookup each, so a PR
+   is found however many others are open.
+
+   Returns DAG result with :prs, the ones still open, in the shape
+   `poll-open-prs` returns. The first lookup that fails, or whose reply
+   cannot be read, is the result of the whole poll: a PR nobody could look
+   up is not a closed one."
+  [worktree-path pr-numbers]
+  (reduce
+   (fn [polled pr-number]
+     (let [result (run-gh ["gh" "pr" "view" (str pr-number)
+                           "--json" (str pr-json-fields ",state")]
+                          worktree-path)]
+       (if (dag/err? result)
+         (reduced result)
+         (try+
+           (let [reply (json/parse-string (:output (:data result)) true)
+                 pr    (normalize-pr reply)
+                 state (:state reply)]
+             (case state
+               "OPEN"              (update-in polled [:data :prs] conj pr)
+               ("CLOSED" "MERGED") polled
+               (reduced (unreadable-pr pr-number
+                                       (msg/system-t :poller/unknown-pr-state
+                                                     {:pr-number pr-number :state (pr-str state)})))))
+           (catch Object _
+             (reduced (unreadable-pr pr-number (ex-message (:throwable &throw-context)))))))))
+   (dag/ok {:prs []})
+   pr-numbers))
 
 ;; Orchestrated polling
 (defn ^{:stratum 2} poll-pr-for-new-comments
@@ -285,7 +326,9 @@
                          watermarks)]
         (when (and logger (seq new-comments))
           (log/info logger :pr-monitor :poller/new-comments
-                    {:message (str (count new-comments) " new comment(s) on PR #" pr-number)
+                    {:message (msg/system-t :poller/new-comments
+                                            {:count (count new-comments)
+                                             :pr-number pr-number})
                      :data {:pr-number pr-number
                             :count (count new-comments)}}))
         (dag/ok {:new-comments new-comments
@@ -308,6 +351,9 @@
   ;; Poll open PRs
   (poll-open-prs "/path/to/repo" "miniforge[bot]")
   ;; => {:success true :data {:prs [{:pr/number 123 ...}]}}
+
+  ;; Poll the PRs with these numbers that are still open
+  (poll-prs "/path/to/repo" #{101 102})
 
   ;; Fetch comments for a PR
   (fetch-pr-comments "/path/to/repo" 123)

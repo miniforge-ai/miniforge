@@ -161,12 +161,14 @@
       (is (= :lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
-  (testing "given a command that cannot start → denied"
-    (let [dir  (git-fixture/temp-git-repo
-                {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
-          base (git-fixture/head-of dir)]
-      (write! dir {"src/wide.clj" wide-src})
-      (is (false? (:passed? (check dir base)))))))
+  (testing "given a command that cannot start → denied as a check that never finished"
+    (let [dir    (git-fixture/temp-git-repo
+                  {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
+          base   (git-fixture/head-of dir)
+          _      (write! dir {"src/wide.clj" wide-src})
+          result (check dir base)]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :check/unfinished) "could not start")))))
 
 (deftest ^{:stratum 1} test-an-empty-config-declares-nothing
   (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" ""})

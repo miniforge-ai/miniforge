@@ -87,7 +87,10 @@
      {:exit-code int
       :stdout string            ; If capture-output?
       :stderr string            ; If capture-output?
-      :duration-ms long}")
+      :duration-ms long}
+     A command stopped at its deadline also has `:timed-out? true` on the
+     result itself, beside :data: its :exit-code alone could be the
+     command's own.")
 
   (exec-argv [this environment-id command opts]
     "The host argv that runs `command` in the environment the way `execute!`

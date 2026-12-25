@@ -78,6 +78,19 @@
                (= (:event/sequence-number event) (:event/sequence-number receipt)))) receipt
       :else (decision-failure :unconfirmed (select-keys event [:event/id :envelope/id])))))
 
+(defn- ^{:stratum 1} unless-interrupted
+  "The acknowledgment, or an :interrupted refusal when it acknowledges and the
+   thread is now interrupted. The file sink holds off an interrupt that is
+   pending when it starts and sets it again, and one that arrives after its
+   last channel call does not fail the write, so such an interrupt is seen
+   only here. A refusal passes through with its own reason. Reads the flag
+   and leaves it set."
+  [acknowledgment]
+  (if (and (not (anomaly/any-anomaly? acknowledgment))
+           (.isInterrupted (Thread/currentThread)))
+    (decision-failure :interrupted {})
+    acknowledgment))
+
 (defn ^{:stratum 1} emit-dag-considered!
   "Emit a :workflow/dag-considered event describing whether DAG fired and why.
    Swallows errors — observability must not break execution."
@@ -131,22 +144,26 @@
 (defn ^{:stratum 2} emit-phase-decision!
   "Publish the :gate/decision event for a gated transition. Returns the
    acknowledged receipt, or an anomaly when there is no envelope or no event
-   stream, when construction or publication returns an anomaly, when the
-   decision was not persisted, when the receipt is rejected or does not match
-   the decision, or when publication throws. Errors propagate; an interrupt is restored on the thread. Stream
-   and workflow id come from the same resolvers as phase telemetry."
+   stream, when the thread is interrupted before publication (nothing is built
+   or published) or after an acknowledged one, when construction or publication
+   returns an anomaly, when the decision was not persisted, when the receipt is
+   rejected or does not match the decision, or when publication throws. The
+   interrupt checks read the flag and leave it set. Errors propagate; an
+   interrupt is restored on the thread. Stream and workflow id come from the
+   same resolvers as phase telemetry."
   [ctx phase-result envelope]
   (let [stream (resolve-event-stream ctx)]
     (cond
       (nil? envelope) (decision-failure :missing-envelope {})
       (nil? stream) (decision-failure :missing-stream {})
+      (.isInterrupted (Thread/currentThread)) (decision-failure :interrupted {})
       :else
       (try+
         (let [event (events/phase-decision stream (resolve-workflow-id ctx)
                                            (resolve-phase ctx phase-result) envelope)]
           (if (anomaly/any-anomaly? event)
             event
-            (acknowledged-decision event (events/publish-persisted! stream event))))
+            (unless-interrupted (acknowledged-decision event (events/publish-persisted! stream event)))))
         (catch anomaly/any-anomaly? failure failure)
         #_{:clj-kondo/ignore [:unresolved-symbol]}
         (catch nonfatal? _

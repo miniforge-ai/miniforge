@@ -1678,9 +1678,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
 - **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
-  declares no `:gateway` map, and `images.edn` has no gateway image. No code implements the drain of §5.8.9 and
-  §5.8.10 either: no gateway program handles the stop signal or writes the drained line, and no release stops a
-  sidecar before it reads the sidecar's output or checks the drained line and its count.
+  declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads it yet.
+  The map has no `:drain-ms` field yet. `images.edn` has no gateway image. No code implements the drain of §5.8.9
+  and §5.8.10 either: no gateway program handles the stop signal or writes the drained line, and no release stops
+  a sidecar before it reads the sidecar's output or checks the drained line and its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
@@ -1695,8 +1696,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `create-container` passes an untrusted plan's proxy variables with `-e`. §2.1's routing replaces them.
 - **Backend data.** In `components/llm/resources/llm/backends.edn`, the CLI backends declare `:credential-env`
   and the HTTP backends `:api-key-env`. `:claude` and `:codex` also declare `:probe-endpoint-routes`, whose
-  `:base-url-env` names the base-URL override. No backend declares credential hosts or auth header names,
-  which §5.2 adds.
+  `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
+  backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
   `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. None of §8.1's three capabilities
   is declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
