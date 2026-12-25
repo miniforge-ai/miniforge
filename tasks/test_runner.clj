@@ -227,7 +227,8 @@
   (let [clojure-cmd (proc/clojure-command)
         env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
         cp (resolved-classpath! clojure-cmd env)
-        full-cp (str cp java.io.File/pathSeparator "tests")
+        full-cp (str/join java.io.File/pathSeparator
+                          [cp "tests" "components/model-gateway/test"])
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
     (when-not (zero? exit)
