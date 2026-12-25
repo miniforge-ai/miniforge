@@ -44,6 +44,9 @@ base-URL handling is checked.
    the `:provider-env` list is exactly the seven variables with none a credential or capsule variable, every
    backend's `HEAD` routes are `:local` and its `:local` responses `204`, and `:codex` declares none. Test names
    follow `testing/standards.mdc`: `test-<behavior>`.
+3. N11-delta-2 Annex A, now that the spec is on main (#3315): the model gateway bullet records the `:claude`
+   backend's `:gateway` map, and the backend data bullet says that map declares auth header names and an
+   upstream, while no backend declares §5.2's credential hosts.
 
 ## Testing Plan
 
