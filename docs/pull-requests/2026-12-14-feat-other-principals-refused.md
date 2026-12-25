@@ -54,10 +54,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       escalating a role of any name counts for it. A role made by name is made by a patch
       or an update, which are asked of that name.
    4. Running a command there, and in the account's namespace. Adding a container to a pod
-      in both, as `kubectl debug` does. Patching or updating a workload in both, as
-      `kubectl set image` does, and the scale of each controller that has one, as `kubectl
-      scale` does. Deleting a workload or all of them in both, and evicting a pod, which
-      deletes it with no right to delete: each stops pods, as a scale to none does.
+      in both, as `kubectl debug` does. Creating a network policy, a quota and a default
+      limit in the environment's namespace, and a volume of a node's disk. Each thing that
+      `protected.clj` lists, of any name and of each name its grants give.
       Reaching a node's kubelet through its proxy, of any node and of each node its grants
       name: the kubelet runs a command in any pod on its node for that alone, and asks
       nothing of `pods/exec`.
@@ -105,20 +104,29 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       named workload is applied on the server, and a command and an added container are
       tried in each named pod. A named Secret is not applied, since the answer to a patch
       holds the Secret. It is asked about with the Secret reads.
-2. `subjects.clj`: the ways a binding may name a principal: as a User, as its
+2. `protected.clj`: a table of verbs and resources that are asked about by permission.
+   1. In both namespaces: patching, updating and deleting a workload, a network policy, a
+      quota or a limit, or all of them. Changing a pod's resources or status, a
+      quota's status and a controller's scale, or making an autoscaler for one. Evicting a
+      pod, and binding one to a node. Attaching, forwarding a port, and sending a request
+      through the proxy.
+   2. Of the cluster: making, changing or deleting an admission policy or webhook.
+      Changing or deleting a node, a RuntimeClass or an API service. Making or changing a
+      PriorityClass.
+3. `subjects.clj`: the ways a binding may name a principal: as a User, as its
    ServiceAccount when it is one, and as each group that holds it.
-3. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
+4. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
    object, or of all of a kind with one name. A forced apply takes the fields it sets from
    their owners. An access review asks about impersonation and signers in their own
    groups, and about an account's constrained impersonation in its namespace. A binding
    to a Role that does not exist counts as refused whichever resource the answer names:
    the API server names the binding's from Kubernetes 1.32, and the Role's before. #2991's
    check knew only the second, so it failed on a current cluster.
-4. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
+5. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
-5. The contract's item 6 names changing and ending workloads, commands and the account
-   itself, and warns of Kubernetes' own `edit` role.
-6. The cluster qualification command expects the new check, and passes on the principals
+6. The contract's item 6 names changing and ending workloads, reaching into them, the
+   account itself and what confines its pods. It warns of Kubernetes' own `edit` role.
+7. The cluster qualification command expects the new check, and passes on the principals
    that the target file names in `:cluster/other-principals`.
 
 ### Decisions
@@ -148,10 +156,25 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    answer for a change across the cluster that it does not allow. A Namespace is the
    exception: Kubernetes makes a request about one in that namespace, so it is asked
    there, where a RoleBinding may grant a change to it.
+7. **The table came from the API itself.** Reviews had found one missing permission at a
+   time. So the 118 resources and subresources that a Kubernetes 1.37 cluster can write
+   or connect to were compared with what the check asked. Left out, as item 6 does not
+   name them:
+   1. Reading logs, and reading objects other than Secrets.
+   2. Services, endpoints and ingresses. They send traffic to a pod, which its network
+      policy still judges.
+   3. The status of a controller, which reports on its pods.
+   4. What the provider's pods do not use or depend on, such as claims, storage and device
+      classes, events, disruption budgets, custom resource definitions and flow control.
+   5. Kinds that an extension adds, as a network plugin's own policies. The cluster's
+      list of built-in kinds does not hold them.
+
+   An owner who refuses one of the table's writes in admission alone sees this check fail,
+   as with the token.
 
 ## Testing Plan
 
-1. Seventeen unit tests run the check against scripted API servers. A principal that may do
+1. The unit tests run the check against scripted API servers. A principal that may do
    everything is admitted to each thing asked for, and stores nothing.
    1. Grants that name the provider's pod, a Deployment, a Secret and a role to bind are
       tried by those names.
@@ -164,7 +187,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       granted nothing passes. The cluster administrator is admitted to everything a probe
       asks for, so no request is refused for its form. It gets six unknown answers, for
       bindings no probe names.
-   2. An account with the built-in `edit` role, granted cluster-wide, fails with 164
+   2. An account with the built-in `edit` role, granted cluster-wide, fails with 206
       wrong answers at one isolation level, each admitted. It may take the provider
       account's token and run commands in its pods.
    3. Two accounts pass: one that may create and escalate one named role, and one that
@@ -173,9 +196,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       that patch alone.
    4. By hand, in dry runs, an account granted only `pods/eviction` was let evict a pod
       and refused a delete of it. So was one granted that by the pod's name.
-   5. An account that may get one Secret and delete all of it by name fails for the get
+   5. By hand, accounts granted one more write each. Dry runs let them bind a pending pod,
+      by either request, and change a pod's labels through its status. They also let them
+      register a webhook, add a network policy, taint a node, raise a quota through its
+      status, and send a built-in API group to another server. A default PriorityClass one
+      of them made for real gave its priority to a pod that another account tried.
+   6. An account that may get one Secret and delete all of it by name fails for the get
       alone. Kubernetes refused it the delete, narrowed to that name too.
-3. 76 deliberate changes to the code, one at a time, were each caught by the unit tests.
+3. 102 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
    rewrites, role makes, or the names a grant gives them, counting the escalation of one
@@ -201,13 +229,15 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    node, and taking one mode's grant to act for another's. So was taking a provider that
    cannot be named for one that differs from the principal. So were knowing only one of
    the two answers for a Role that does not exist, and taking any object not found for
-   one.
+   one. So were 26 changes to `protected.clj`'s table and its use: dropping an entry, the
+   names a grant gives, or a subresource, asking of the cluster in a namespace, and making
+   the network policy, the quota or the volume a harmless one.
 4. Every cluster test, `bb test:kind`'s set of 39, was run on two such clusters, with
    main and #3310 merged in. They ran under Babashka. All pass.
    1. `room-key-test` needs a Linux `kubectl`, and was given one.
    2. `worker-egress-test` does nothing on kind. It needs a native cluster.
    3. The rule for requests that carry no name came after that run, and so did the pods
-      nothing owns, the deletes and the eviction. The provider confinement tests, which
+      nothing owns, the deletes and `protected.clj`. The provider confinement tests, which
       run these checks, passed again with each.
    4. Without #3310, `room-key-test` and two tests of `http-checks-test` fail. The cause
       is an admission policy on main, which this PR does not touch.
@@ -218,8 +248,8 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1594 of 600 reportable lines. The lines past 600 are a fix
-the cluster run asked for, in how a missing Role is read, and the last twenty-eight review
+MINIFORGE_PR_BUDGET_OVERRIDE: 1706 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last thirty-one review
 fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
 scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
@@ -227,7 +257,8 @@ role rewrites and makes, workloads without the provider's labels, each account's
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
 changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
 constrained impersonation, a provider that cannot be named, requests that carry no name,
-pods that nothing owns, and deleting and evicting pods.
+pods that nothing owns, deleting, evicting, binding and resizing pods, and admission
+webhooks.
 Each probes one more way past contract item 6. Split off, the check would ship passing
 principals that it knows can get past it.
 

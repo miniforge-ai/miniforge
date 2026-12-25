@@ -68,13 +68,16 @@ Where agent environments run: one namespace and one pod per environment.
       pod with a `nodeName`, affinity, topology spread or scheduler of its
       own.
 6. Prevent tenant workloads and other untrusted principals from creating,
-   changing or ending workloads in the provider's namespaces, running
-   commands or adding containers there, acting as its account, or making or
-   reading Secrets in its account's namespace. Deny them edits to its
-   account, bindings and admission policies. The owner's administrators keep
-   those rights. The owner's policy engine enforces this, whichever one they
-   use. Kubernetes' built-in `edit` role, granted cluster-wide, breaks it:
-   it gives the provider account's token.
+   changing or ending workloads in the provider's namespaces. Refuse them
+   commands, added containers and connections to pods there. Refuse them
+   acting as its account, and making or reading Secrets in its account's
+   namespace. Deny them edits to its account and bindings, and to what
+   confines its pods. That is admission policies and webhooks, network
+   policies, quotas and limits, RuntimeClasses, PriorityClasses, API
+   services and nodes. Deny them volumes of a node's disk. The owner's
+   administrators keep those rights. The owner's policy engine enforces
+   this, whichever one they use. Kubernetes' built-in `edit` role, granted
+   cluster-wide, breaks it: it gives the provider account's token.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
    declares. Another environment, the cloud metadata address and, without a
    namespace key, the Kubernetes API are never among them.

@@ -129,10 +129,12 @@
             [[:refusal/without-toleration toleration]
              (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
 
-(def ^{:private true :stratum 0} proxy-verbs
+(def ^{:stratum 0} proxy-verbs
+  "Each verb that sends a request through the API server's proxy."
   ["get" "create" "update" "patch" "delete"])
 
-(def ^{:private true :stratum 0} admission-resources
+(def ^{:stratum 0} admission-resources
+  "Each kind that has the API server judge or rewrite requests."
   ["mutatingwebhookconfigurations.admissionregistration.k8s.io"
    "validatingwebhookconfigurations.admissionregistration.k8s.io"
    "mutatingadmissionpolicies.admissionregistration.k8s.io"

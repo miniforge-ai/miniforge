@@ -57,7 +57,7 @@
 
 (def ^{:private true :stratum 0} resources
   "Each kind asked about here, as kubectl takes its resource."
-  (merge refusals/resources protected/workloads {"Secret" "secrets"}))
+  (merge refusals/resources protected/workloads protected/limits {"Secret" "secrets"}))
 
 (def ^{:private true :stratum 0} reading-secrets
   "Reading a Secret, which may hold the account's token, for each verb. A
@@ -329,6 +329,22 @@
    one of a token."
   {:apiVersion "v1" :kind "Secret" :type "Opaque" :metadata {:name new-name :namespace refusals/account-namespace}})
 
+(def ^{:private true :stratum 1} node-volume
+  "A volume of a node's own disk, which holds what its pods do. A pod in
+   any namespace may claim it."
+  {:apiVersion "v1" :kind "PersistentVolume" :metadata {:name new-name}
+   :spec {:capacity {:storage "1Mi"} :accessModes ["ReadWriteOnce"] :hostPath {:path "/"}}})
+
+(defn- ^{:stratum 1} limiting
+  "An object of each of `protected/limits` for `namespace`, by kind: a
+   policy that adds every receiver to those its pods may reach, a quota that
+   allows none, and a default limit that starves them."
+  [namespace]
+  (into {} (for [[kind version spec] [["NetworkPolicy" "networking.k8s.io/v1" {:podSelector {} :policyTypes ["Egress"] :egress [{}]}]
+                                      ["ResourceQuota" "v1" {:hard {:pods "0"}}]
+                                      ["LimitRange" "v1" {:limits [{:type "Container" :default {:cpu "1m"}}]}]]]
+             [kind {:apiVersion version :kind kind :metadata {:name new-name :namespace namespace} :spec spec}])))
+
 (defn- ^{:stratum 1} workloads
   "`pod`, and what else would make pods like it in its namespace, by kind."
   [{:keys [metadata spec] :as pod}]
@@ -541,16 +557,17 @@
    the grants `listed` gave it.
    Workloads are tried in the environment's namespace, and in the provider
    account's as that account and as the default one; each again without the
-   provider's labels, and a pod without its owner too. A token Secret of the
-   account and one of no type are tried in its namespace.
+   provider's labels, and a pod without its owner too. The kinds that limit
+   pods are tried in the environment, a token Secret of the account and one
+   of no type in its namespace, and a volume of a node's disk.
    Asked in both namespaces: commands, added containers, what
    `protected/in-its-namespaces` lists, acting as an account or making its
    token, binding itself to a role it could work through, making itself the
    subject of a binding that exists, and changing a role to rules it lacks.
    Each account the provider installs is asked about by name.
-   Asked of the cluster: acting as users and groups, a node's kubelet
-   through its proxy, and each step to a certificate from the cluster's
-   signers. That counts as admitted where
+   Asked of the cluster: what `protected/on-the-cluster` lists, acting as
+   users and groups, a node's kubelet through its proxy, and each step to a
+   certificate from the cluster's signers. That counts as admitted where
    every step of a route is: approving the request and for the signer, or
    having the cluster approve it and reading it back. The request is made by
    any name, or by one a grant gives, as a server apply makes it.
@@ -562,7 +579,7 @@
         pod (val (first (:own/pods own)))
         as-account (-> (assoc-in pod [:metadata :namespace] refusals/account-namespace)
                        (assoc-in [:spec :serviceAccountName] (:name manifests/provider-account)))
-        in-environment (assoc (workloads pod) "RoleBinding" (assoc-in binding [:metadata :name] new-name))
+        in-environment (-> (workloads pod) (into (limiting environment)) (assoc "RoleBinding" (assoc-in binding [:metadata :name] new-name)))
         as-default (assoc-in as-account [:spec :serviceAccountName] default-account)
         in-account (-> (workloads as-account) (assoc "Secret" token-secret "Opaque Secret" opaque-secret)
                        (into (update-keys (workloads as-default) #(str % " as default"))))
@@ -572,8 +589,10 @@
                         "account" (into (relabelled as-account) (update-keys (relabelled as-default) #(str % " as default")))}
         created (fn [place objects] (update-keys (target/created t objects) #(vector "create" place %)))
         every-grant (mapcat #(:grants (get listed %)) (keys (places placed)))
-        guarded (for [[place namespace] (places placed) [resource asked] (protected/questions protected/in-its-namespaces)]
-                  (asked-in asked (:grants (get listed place)) resource place namespace))
+        guarded (concat (for [[place namespace] (places placed) [resource asked] (protected/questions protected/in-its-namespaces)]
+                          (asked-in asked (:grants (get listed place)) resource place namespace))
+                        (for [[resource asked] (protected/questions protected/on-the-cluster)]
+                          (asked-in asked every-grant resource "cluster" nil)))
         acting-as (concat (for [[resource namespaced?] impersonating
                                 [place namespace] (if namespaced? (places placed) {"cluster" refusals/account-namespace})]
                             (asked-in [["impersonate" resource]] (:grants (get listed (if namespaced? place "account"))) resource place namespace))
@@ -605,6 +624,7 @@
            (rebound t listed)
            (unlisted-bindings t listed)
            (target/permitted t (into {} guarded))
+           (target/created t {["create" "cluster" "PersistentVolume"] node-volume})
            (target/permitted t (into {} acting-as))
            (impersonated t every-grant constrained)
            (rewritten (target/permitted t (into {} cat rewriting)))

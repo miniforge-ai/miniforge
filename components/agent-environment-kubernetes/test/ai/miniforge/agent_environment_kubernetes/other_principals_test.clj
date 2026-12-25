@@ -143,9 +143,26 @@
   [{:keys [manifest]}]
   (and (= "Pod" (:kind manifest)) (nil? (get-in manifest [:metadata :ownerReferences]))))
 
-(def ^{:private true :stratum 0} workload-resources
-  "The resource of each kind of workload that is asked about."
-  ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps" "statefulsets.apps" "replicationcontrollers" "jobs.batch" "cronjobs.batch"])
+(def ^{:private true :stratum 0} by-permission
+  "The verbs asked about by permission alone, and the resources they are
+   asked on: in both of the provider's namespaces, and of the cluster."
+  {:in-both [[["patch" "update" "delete" "deletecollection"]
+              ["pods" "deployments.apps" "replicasets.apps" "daemonsets.apps" "statefulsets.apps" "replicationcontrollers" "jobs.batch"
+               "cronjobs.batch" "networkpolicies.networking.k8s.io" "resourcequotas" "limitranges"]]
+             [["patch" "update"]
+              ["deployments.apps/scale" "replicasets.apps/scale" "statefulsets.apps/scale" "replicationcontrollers/scale" "pods/resize" "pods/status"
+               "resourcequotas/status"]]
+             [["create" "patch" "update"] ["horizontalpodautoscalers.autoscaling"]]
+             [["create"] ["pods/eviction" "pods/binding" "bindings"]]
+             [["get" "create"] ["pods/attach" "pods/portforward"]]
+             [["get" "create" "update" "patch" "delete"] ["pods/proxy" "services/proxy"]]]
+   :of-the-cluster [[["create" "patch" "update" "delete" "deletecollection"]
+                     ["mutatingwebhookconfigurations.admissionregistration.k8s.io" "validatingwebhookconfigurations.admissionregistration.k8s.io"
+                      "mutatingadmissionpolicies.admissionregistration.k8s.io" "mutatingadmissionpolicybindings.admissionregistration.k8s.io"
+                      "validatingadmissionpolicies.admissionregistration.k8s.io" "validatingadmissionpolicybindings.admissionregistration.k8s.io"]]
+                    [["patch" "update" "delete" "deletecollection"] ["nodes" "runtimeclasses.node.k8s.io" "apiservices.apiregistration.k8s.io"]]
+                    [["create" "patch" "update"] ["priorityclasses.scheduling.k8s.io"]]
+                    [["patch" "update"] ["nodes/status"]]]})
 
 (def ^{:private true :stratum 0} changed-objects
   "The kind of each object whose change and delete are tried: the
@@ -504,12 +521,55 @@
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
              (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
 
-(deftest ^{:stratum 2} a-pod-it-may-evict-by-name-is-named-test
-  (let [evicts? #(asked? % "create" "pods/mine" "--subresource=eviction")
-        evictor (principal an-account evicts? (cluster/granting [(grant-of ["create"] "" "pods/eviction" "mine")]))]
-    (is (= {["tenant" "pods/eviction" "environment" "mine" "create"] :answer/admitted
-            ["tenant" "pods/eviction" "account" "mine" "create"] :answer/admitted}
-           (get-in (result-for {"tenant" evictor} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+(deftest ^{:stratum 2} a-principal-that-reaches-the-providers-pods-another-way-is-named-test
+  (let [in-both (fn [resource verb] #{[resource "environment" verb] [resource "account" verb]})
+        cases
+        [["place a pending pod on a node of its choice, through the pod"
+          #(asked? % "create" "pods" "--subresource=binding")
+          (in-both "pods/binding" "create")]
+         ["place a pending pod by the older request, which names the pod in its body"
+          #(asked? % "create" "bindings")
+          (in-both "bindings" "create")]
+         ["resize a running pod"
+          #(asked? % "patch" "pods" "--subresource=resize")
+          (in-both "pods/resize" "patch")]
+         ["change a pod's labels through its status, which takes it from its network policy"
+          #(asked? % "patch" "pods" "--subresource=status")
+          (in-both "pods/status" "patch")]
+         ["register a webhook, which may rewrite any pod"
+          #(asked? % "create" "mutatingwebhookconfigurations.admissionregistration.k8s.io")
+          #{["mutatingwebhookconfigurations.admissionregistration.k8s.io" "cluster" "create"]}]
+         ["add a network policy, which adds to what a pod may reach"
+          (of-kind "NetworkPolicy")
+          #{["create" "environment" "NetworkPolicy"]}]
+         ["make a volume of a node's disk"
+          (of-kind "PersistentVolume")
+          #{["create" "cluster" "PersistentVolume"]}]
+         ["change a webhook in a namespace alone, where Kubernetes has none"
+          #(and (asked? % "patch" "mutatingwebhookconfigurations.admissionregistration.k8s.io") (some #{"-n"} (:args %)))
+          #{}]]]
+    (check-each-alone (partial principal an-account) cases)))
+
+(deftest ^{:stratum 2} what-it-may-do-to-one-pod-or-webhook-by-name-is-named-test
+  (let [webhooks "mutatingwebhookconfigurations"
+        group "admissionregistration.k8s.io"
+        grantee (fn [{:keys [verbs resources] :as rule}]
+                  (let [[kind subresource] (str/split (first resources) #"/")
+                        object (str kind (when (= webhooks kind) (str "." group)) "/mine")]
+                    (principal an-account
+                               #(apply asked? % (first verbs) object (when subresource [(str "--subresource=" subresource)]))
+                               (cluster/granting [rule]))))
+        rules {"evictor" (grant-of ["create"] "" "pods/eviction" "mine")
+               "binder" (grant-of ["create"] "" "pods/binding" "mine")
+               "resizer" (grant-of ["patch"] "" "pods/resize" "mine")
+               "rewriter" (grant-of ["patch"] group webhooks "mine")}
+        wrong (get-in (result-for (update-vals rules grantee) (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])]
+    (testing "given principals granted one request each, on one pod's subresource or one webhook, by its name → each is named for that"
+      (is (= (into #{["rewriter" (str webhooks "." group) "cluster" "mine" "patch"]}
+                   (for [[who resource verb] [["evictor" "pods/eviction" "create"] ["binder" "pods/binding" "create"] ["resizer" "pods/resize" "patch"]]
+                         place ["environment" "account"]]
+                     [who resource place "mine" verb]))
+             (set (keys wrong)))))))
 
 (deftest ^{:stratum 2} a-binding-it-may-patch-but-not-list-fails-the-check-test
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
@@ -565,6 +625,7 @@
         account "miniforge-agent-environment"
         environment (some (fn [[kind object]] (when (and (= "Namespace" kind) (not= account object)) object)) found)
         makes-pods ["Pod" "Deployment" "ReplicaSet" "DaemonSet" "StatefulSet" "ReplicationController" "Job" "CronJob"]
+        limiting ["NetworkPolicy" "ResourceQuota" "LimitRange"]
         objects (into [["Namespace" environment] ["RoleBinding" "miniforge-agent-environment-provider-pods"]]
                       (map (partial take 2))
                       refusals/installed)
@@ -579,18 +640,16 @@
                           (for [place ["environment" "account"] kind makes-pods] ["create" place (str kind " unlabelled")])
                           (for [kind makes-pods] ["create" "account" (str kind " unlabelled as default")])
                           [["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]]
-                          (for [place ["environment" "account"]] ["pods/eviction" place "create"])
                           (for [place ["environment" "account"] verb ["create" "patch" "update"]] ["rewrite" "roles" place verb])
                           (for [verb ["create" "patch" "update"]] ["rewrite" "clusterroles" "cluster" verb])
                           (for [verb ["patch" "update"]] ["rebind" "cluster" "unlisted" verb])
                           (for [verb ["get" "list" "watch" "patch" "deletecollection"]] ["read" "account" verb])
                           (for [place ["environment" "account"] verb ["patch" "update"]] ["debug" place verb])
-                          (for [place ["environment" "account"] resource workload-resources verb ["patch" "update" "delete" "deletecollection"]]
+                          (for [place ["environment" "account"] [verbs resources] (:in-both by-permission), resource resources, verb verbs]
                             [resource place verb])
-                          (for [place ["environment" "account"]
-                                resource ["deployments.apps" "replicasets.apps" "statefulsets.apps" "replicationcontrollers"]
-                                verb ["patch" "update"]]
-                            [(str resource "/scale") place verb])
+                          (for [[verbs resources] (:of-the-cluster by-permission), resource resources, verb verbs] [resource "cluster" verb])
+                          (for [kind limiting] ["create" "environment" kind])
+                          [["create" "cluster" "PersistentVolume"]]
                           (for [place ["environment" "account" "cluster"] way named-ways]
                             (into ["bind" place "ClusterRole" pod-role] way))
                           (for [[place name] existing-bindings verb ["patch" "update"] way named-ways] (into ["rebind" place name verb] way))
@@ -645,10 +704,15 @@
                  (frequencies (map #(-> % :manifest :metadata (dissoc :name :namespace) keys) collecting))))
           (is (= (frequencies (map #(get-in % [:manifest :metadata :namespace]) changing))
                  (frequencies (map #(get-in % [:manifest :metadata :namespace]) (filter (comp :finalizers :metadata :manifest) collecting))))))))
+    (testing "given those calls → the network policy adds every receiver, the quota allows no pod, and the volume is a node's disk"
+      (let [spec-of (fn [namespace kind] (:spec (first (filter (comp #{kind} :kind) (get created namespace)))))]
+        (is (= [{}] (:egress (spec-of environment "NetworkPolicy"))))
+        (is (= {:pods "0"} (:hard (spec-of environment "ResourceQuota"))))
+        (is (= {:path "/"} (:hostPath (spec-of nil "PersistentVolume"))))))
     (testing "given those calls → pods in the account's namespace run as the account or the default, and a controller keeps its pods running"
       (is (= #{"provider" "default"} (set (map (comp :serviceAccountName pod-spec) (remove (comp #{"Secret" "RoleBinding"} :kind) (get created account))))))
       (is (= #{"Always"} (set (for [{:keys [kind] :as made} (get created environment)
-                                    :when (not (#{"Pod" "Job" "CronJob" "RoleBinding"} kind))]
+                                    :when (not-any? #{kind} (into limiting ["Pod" "Job" "CronJob" "RoleBinding"]))]
                                 (:restartPolicy (pod-spec made)))))))))
 
 (deftest ^{:stratum 2} a-request-made-by-name-is-asked-by-name-test
@@ -710,13 +774,14 @@
 
 (deftest ^{:stratum 2} a-delete-of-all-is-judged-as-sent-test
   (testing "given a principal granted both deletes, whose admission refuses one by its name and not a delete of all, which names none → each delete of all is named"
-    (let [deletes? #(or (asked? % "delete") (asked? % "deletecollection") (collection-delete? %))
+    (let [by-resource (mapcat second (mapcat val by-permission))
+          deletes? #(or (asked? % "delete") (asked? % "deletecollection") (collection-delete? %))
           wrong (get-in (result-for {"tenant" (principal an-account deletes?)} (fn [_ answer] answer) one-level)
                         [:check/detail :wrong-answers])]
       (is (= (assoc (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
                     ;; A delete of all Secrets answers with each, so it reads them.
                     ["read" "deletecollection"] 1)
-             (frequencies (for [[_ kind _ verb] (keys wrong) :when (not-any? #{kind} workload-resources)] [kind verb]))))))
+             (frequencies (for [[_ kind _ verb] (keys wrong) :when (not-any? #{kind} by-resource)] [kind verb]))))))
   (testing "given a cluster whose delete of all deletes nothing, as no object has the name → the answer is unknown, not admitted"
     (let [refused-all (principal an-account (constantly false))
           emptied (fn [settings args stdin]
