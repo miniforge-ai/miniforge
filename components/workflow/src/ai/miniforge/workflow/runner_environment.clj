@@ -541,7 +541,8 @@
    the remote: it was skipped, failed or threw, or committed and held the
    commit back (`:pushed? false`). Only a persist that pushes clears them,
    since its push carries every earlier commit. One that finds nothing to
-   commit leaves them: a held persist finds nothing either."
+   commit or push leaves them; a held persist of a clean worktree whose
+   HEAD the remote lacks reports the hold, so its phase is added."
   [context result phase-ctx]
   (let [{:keys [pushed? no-changes?]} (when (and (some? result) (dag/ok? result))
                                         (dag/unwrap result))]

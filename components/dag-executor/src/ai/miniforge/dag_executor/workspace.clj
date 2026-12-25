@@ -137,7 +137,9 @@
      :push? false commits without pushing (default true). A later call
      with :push? true pushes whenever the remote's `refs/heads/<branch>`
      is not HEAD -- a held commit, or a branch never created there --
-     even when the worktree is clean.
+     even when the worktree is clean. With :push? false and a clean
+     worktree it still asks the remote: HEAD not there is reported as a
+     held commit ({:persisted? true :pushed? false}), not as no changes.
 
    Returns result monad with {:persisted? bool :pushed? bool :commit-sha
    string :branch string}.
@@ -154,10 +156,13 @@
             ;; Before any push, ask the remote where the destination branch is
             ;; (empty when it does not exist). A clean worktree still owes a
             ;; push when that is not HEAD: a commit an earlier :push? false call
-            ;; held back, or a branch never created. The remote, not the
-            ;; remote-tracking refs: HEAD reachable from another branch (the
-            ;; base, a parent task) says nothing about this one.
-            remote-r (when (and push? (not (failed-step status-r "")))
+            ;; held back, one the agent made itself, or a branch never created.
+            ;; The remote, not the remote-tracking refs: HEAD reachable from
+            ;; another branch (the base, a parent task) says nothing about this
+            ;; one. A held, clean persist asks too, so it reports HEAD held
+            ;; back rather than nothing to do; a held one with changes commits
+            ;; them and reports the hold without asking.
+            remote-r (when (and (or push? (not has-changes?)) (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
             ;; ls-remote-sha performs an exact ref-column match so a decoy ref
             ;; that merely ends with refs/heads/<branch> is ignored.

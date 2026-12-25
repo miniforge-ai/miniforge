@@ -693,19 +693,21 @@
                  (get env (str "GIT_CONFIG_VALUE_" (dec n)))))
           (is (not (contains? env "PATH"))))))))
 
-(deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
-  (testing "a persist that reaches no remote (:push? false, nothing to
-            commit) never resolves the credential, so a slow token lookup
-            (gh auth token) cannot hold it up. With :push? true the
-            ls-remote that checks for a held commit needs the credential."
-    (let [lookups (atom 0)]
-      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts _started]
-                                                {:data {:exit-code 0 :stdout ""}})]
-        (is (true? (get-in (proto/persist-workspace! (recorded-remote-executor) "c1"
-                                                     {:branch "task/x" :push? false})
-                           [:data :no-changes?])))
-        (is (zero? @lookups))))))
+(deftest ^{:stratum 0} test-a-held-persist-resolves-the-token-only-to-ask-the-remote
+  (testing "given :push? false and changes to commit → no credential is
+            resolved, so a slow token lookup (gh auth token) cannot hold it
+            up; given :push? false and a clean worktree → it is, for the
+            ls-remote that checks whether HEAD is on the remote"
+    (let [executor (recorded-remote-executor)]
+      (doseq [[status lookups-expected] [[" M src/a.clj" 0] ["" 1]]]
+        (let [lookups (atom 0)]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
+                        oci-ctr/container-git-count (fn [_ _ _] 0)
+                        oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                                    {:data {:exit-code 0
+                                                            :stdout (if (clojure.string/includes? (str cmd) "status --porcelain") status "")}})]
+            (is (result/ok? (proto/persist-workspace! executor "c1" {:branch "task/x" :push? false})))
+            (is (= lookups-expected @lookups) (pr-str status))))))))
 
 (deftest ^{:stratum 0} git-credential-env-is-read-by-git-test
   (testing "git takes the credential config from the env over the

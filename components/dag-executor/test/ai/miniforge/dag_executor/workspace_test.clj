@@ -400,7 +400,7 @@
       (is (= {:persisted? true :pushed? false :commit-sha head-sha :branch "task/x"}
              (result/unwrap r)))
       (is (some #(cmd-has? % "commit") @calls))
-      (is (not-any? #(cmd-has? % "push") @calls))))
+      (is (not-any? #(cmd-has? % "push") @calls) "no push, and no ls-remote: a held commit with changes asks nothing")))
   (testing "the default still pushes"
     (let [[exec-fn calls] (recording-exec-fn
                            {"git status"    (shell-result " M src/a.clj")
@@ -429,6 +429,26 @@
                                               "git rev-parse" (shell-result head-sha)})]
       (is (true? (:no-changes? (result/unwrap (sut/git-persist! exec-fn {:branch "task/x"})))))
       (is (not-any? #(cmd-has? % "push") @calls)))))
+
+(deftest ^{:stratum 2} test-a-held-clean-persist-asks-the-remote-but-never-pushes
+  (let [held (fn [ls-remote]
+               (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")
+                                                         "git ls-remote" ls-remote
+                                                         "git rev-parse" (shell-result head-sha)})]
+                 [(sut/git-persist! exec-fn {:branch "task/x" :push? false}) @calls]))]
+    (testing "given HEAD not on the remote, a commit the agent made or a branch never published → HEAD reported
+              held back, with no commit and no push"
+      (doseq [ls-remote [(shell-result "abc\trefs/heads/task/x\n") (shell-result "")]]
+        (let [[r calls] (held ls-remote)]
+          (is (= {:persisted? true :pushed? false :commit-sha head-sha :branch "task/x"} (result/unwrap r)))
+          (is (some #(cmd-has? % "git ls-remote") calls))
+          (is (not-any? #(or (cmd-has? % "push") (cmd-has? % "commit")) calls)))))
+    (testing "given a remote already at HEAD → nothing to do"
+      (is (true? (:no-changes? (result/unwrap (first (held (shell-result (str head-sha "\trefs/heads/task/x\n")))))))))
+    (testing "given an ls-remote that fails → an error, not nothing to do"
+      (let [[r calls] (held {:data {:exit-code 128 :stderr "bad"}})]
+        (is (= :persist-pending-failed (get-in r [:error :code])))
+        (is (not-any? #(cmd-has? % "push") calls))))))
 
 (deftest ^{:stratum 2} git-persist!-pending-check-failure-is-an-error-test
   (testing "a failed ls-remote on a clean worktree is an error, not :no-changes?"
