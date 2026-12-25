@@ -153,7 +153,9 @@
           _      (check-test/write! dir {"src/wide.clj" check-test/wide-src})
           result (check-test/check dir base)]
       (is (false? (:passed? result)))
-      (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms"))))))
+      (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms")))
+      (is (str/includes? (-> result :errors first :check/unfinished) (str short-timeout-ms " ms"))
+          "marked as a check that never finished, not a fault in the code"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
