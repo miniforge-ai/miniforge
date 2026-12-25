@@ -18,81 +18,152 @@
 (ns catalog-isolation-test
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [catalog-container :as container]
+            [catalog-host :as host]
             [catalog-isolation :as isolation]
+            [catalog-policy :as policy]
+            [clojure.edn :as edn]
+            [oss-operations :as operations]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} resolve-system-ancestors-and-nonroot-worker
-  (is (= ["root:!:0:0:root:/root:/usr/sbin/nologin"
-          "worker:x:1001:1001:factory:/job/home:/bin/sh"]
-         (str/split-lines (isolation/accounts "1001"))))
-  (is (thrown? Exception (isolation/accounts "0"))))
+(def ^{:stratum 0} fixture
+  "Pin the entire mount allowlist independently of the command builder."
+  (delay (edn/read-string (slurp "development/test/fixtures/catalog/isolation.edn"))))
 
-(deftest ^{:stratum 0} only-worker-gets-model-and-read-token
-  (let [config {:job "/scratch/job" :bridge "/scratch/bridge" :uid "1001"
-                :cli "/tmp/usr/local/opt/ClojureTools" :jdk "/opt/hostedtoolcache/Java_Temurin/21"}
-        args #(vec (isolation/container config % []))
-        env-names #(set (for [[flag value] (partition 2 1 %) :when (and (= "-e" flag) (not (str/includes? value "=")))]
-                          value))]
-    (with-redefs [fs/which #(str "/bin/" %) fs/canonicalize identity]
-      (doseq [task ["catalog:setup-factory" "test:stratum-lint-files" "poly:check" "catalog:worker" "catalog:verify-worker"]
-              :let [cmd (args task)
-                    mounts (filter #(str/starts-with? % "type=bind") cmd)]]
-        (is (every? (set cmd) ["--cap-drop=ALL" "--security-opt=no-new-privileges" "1001:1001"]))
-        (is (= ["type=bind,src=/scratch/job,dst=/job"] (remove #(str/ends-with? % ",readonly") mounts)))
-        (is (= 9 (count mounts)))
-        (is (some #{"JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"} cmd))
-        (is (some #{(str "type=bind,src=" (:jdk config) "/lib/security/cacerts,dst=/trust/cacerts,readonly")} mounts))
-        (is (not-any? #(re-find #"docker\.sock|/lint|\.gitlibs|/home/runner" %) mounts))
-        (is (= (if (= task "catalog:worker")
-                 #{"GH_TOKEN" "OPENROUTER_API_KEY" "MINIFORGE_LLM_MODEL" "OSS_RETRY_ID" "OSS_RETRY_PROPOSAL"}
-                 #{}) (env-names cmd)))))))
+(defn- ^{:stratum 0} options [flag command]
+  (for [[option value] (partition 2 1 command) :when (= option flag)] value))
 
-(deftest ^{:stratum 0} parser-has-only-the-tool-and-an-empty-socket-directory
-  (with-redefs [fs/which #(str "/bin/" %) fs/canonicalize identity]
-    (let [cmd (isolation/inspector {:bridge "/bridge" :uid "1001"} "/lint/src")]
-      (is (every? (set cmd) ["--network=none" "--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges"
-                             "--pids-limit=96" "--memory=768m" "--cpus=1" "1001:1001"]))
-      (is (= ["HOME=/tmp"] (for [[flag value] (partition 2 1 (take-while #(not= isolation/image %) cmd))
-                                 :when (#{"-e" "--env" "--env-file"} flag)] value)))
-      (is (= ["type=bind,src=/bin/bb,dst=/usr/local/bin/bb,readonly"
-              "type=bind,src=/bridge/catalog_lint.clj,dst=/client/catalog_lint.clj,readonly"
-              "type=bind,src=/lint/src,dst=/tool,readonly"
-              "type=bind,src=/bridge/ipc,dst=/ipc"]
-             (filter #(str/starts-with? % "type=bind") cmd)))
-      (is (thrown? Exception (isolation/inspector {:uid "0"} "/lint/src"))))))
+(defn- ^{:stratum 0} stub-binary [tool] (str "/bin/" tool))
 
-(deftest ^{:stratum 0} inspector-removed-on-startup-and-worker-failure
-  (fs/with-temp-dir [bridge {:prefix "sidecar-"}]
+(defn- ^{:stratum 0} fail-worker! [& _] (throw (ex-info (str :worker) {})))
+
+(defn- ^{:stratum 0} fail-startup! [& _] (throw (ex-info (str :startup) {})))
+
+(defn- ^{:stratum 0} runner [expected]
+  (assoc (:runner expected) :policy (policy/load-policy policy/resource)))
+
+(defn- ^{:stratum 0} load-settings! [path settings]
+  (spit path (pr-str settings))
+  (policy/load-policy path))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1 :integration true} test-closed-digest-pinned-policy
+  (fs/with-temp-dir [root {}]
+    (let [path (str (fs/path root "policy.edn"))
+          {:keys [policy] :as settings} (runner @fixture)
+          description-field 4
+          digest-width 64
+          alternate (str "docker.io/library/node@sha256:" (apply str (repeat digest-width "a")))
+          changed (load-settings! path (assoc policy :catalog/image alternate))]
+      (doseq [bad [(dissoc policy :catalog/image) (assoc policy :catalog/image "docker.io/library/node:latest")
+                   (assoc policy :catalog/socket "/root.sock") (assoc-in policy [:catalog/root-account description-field] "root\n")
+                   (assoc policy :catalog/extra true) (assoc policy :catalog/startup-attempts 0)
+                   (assoc-in policy [:catalog/inspector :cpus] -1) (assoc policy :catalog/job "/x,src=/")]]
+        (is (thrown? Exception (load-settings! path bad))))
+      (with-redefs [fs/which stub-binary fs/canonicalize identity]
+        (let [updated (assoc settings :policy changed)]
+          (is (some #{alternate} (container/inspector updated)))
+          (is (some #{alternate} (container/worker updated (:catalog/worker changed) []))))))))
+
+(deftest ^{:stratum 1 :integration true} test-inspector-can-write-only-the-socket-directory
+  (with-redefs [fs/which stub-binary fs/canonicalize identity]
+    (let [expected @fixture
+          command (container/inspector (runner expected))]
+      (is (every? (set command) (concat (:isolation expected) (:offline expected))))
+      (is (= ["HOME=/tmp"] (options "--env" command)))
+      (is (= (:inspector expected) (options "--mount" command)))
+      (is (= (:listener expected) (take-last (count (:listener expected)) command)))
+      (let [{:keys [pids memory-mib cpus]} (:catalog/inspector (:policy (runner expected)))]
+        (is (= [(str pids)] (options "--pids-limit" command)))
+        (is (= [(str memory-mib "m")] (options "--memory" command)))
+        (is (= [(str cpus)] (options "--cpus" command)))))))
+
+(deftest ^{:stratum 1 :integration true} test-worker-only-inherits-secrets-during-execution
+  (with-redefs [fs/which stub-binary fs/canonicalize identity]
+    (let [expected @fixture
+          {:keys [policy uid] :as settings} (runner expected)
+          phases (concat (:catalog/prepare policy) [(:catalog/worker policy) (:catalog/verify policy)])]
+      (is (= (:accounts expected) (str/split-lines (container/accounts policy uid))))
+      (doseq [task phases
+              :let [execute? (= task (:catalog/worker policy))
+                    verify? (= task (:catalog/verify policy))
+                    options-map (cond-> (assoc settings :execute? execute?) verify? (dissoc :ipc))
+                    command (container/worker options-map task [])
+                    mounted (cond-> (:worker expected) verify? pop)
+                    inherited (remove #(str/includes? % "=") (options "--env" command))]]
+        (is (every? (set command) (:isolation expected)))
+        (is (= mounted (options "--mount" command)))
+        (is (some #(str/starts-with? % (str "PATH=" (:catalog/binaries policy) ":")) command))
+        (is (some #{(:tls expected)} command))
+        (is (= (not verify?) (contains? (set command) (:socket expected))))
+        (is (= (if execute? (:model-env expected) #{}) (set inherited)))))))
+
+(deftest ^{:stratum 1 :integration true} test-phase-selects-credentials-and-verification-has-no-socket
+  (let [{:keys [policy] :as settings} (dissoc (runner @fixture) :ipc)
+        observed (atom [])]
+    (letfn [(worker! [options task & _]
+              (swap! observed conj [task (:execute? options) (contains? options :ipc)]))]
+      (with-redefs [host/worker! worker! host/export! (constantly nil) fs/copy (constantly nil)]
+        (host/prepare! (assoc settings :ipc :active))
+        (host/execute! (assoc settings :ipc :active))
+        (host/verify! settings)))
+    (is (= (concat (map #(vector % nil true) (:catalog/prepare policy))
+                   [[(:catalog/worker policy) true true] [(:catalog/verify policy) nil false]])
+           @observed))))
+
+(deftest ^{:stratum 1 :integration true} test-factory-uses-the-issued-signing-socket
+  (let [issued "fixture.sock"
+        settings (runner @fixture)
+        calls (atom [])]
+    (letfn [(configure! [args] (swap! calls conj args) issued)
+            (launch! [opts & args] (swap! calls conj [(:extra-env opts) args]))]
+      (with-redefs [operations/configure! configure! p/shell launch!]
+        (isolation/execute-worker! (:job settings))))
+    (let [[setup [env args]] @calls]
+      (is (= (:setup @fixture) setup))
+      (is (= {"SSH_AUTH_SOCK" issued} env))
+      (is (= (:execution @fixture) args)))))
+
+(deftest ^{:stratum 1 :integration true} test-inspector-removed-on-startup-and-worker-failure
+  (fs/with-temp-dir [root {}]
     (doseq [failure [:startup :worker]]
       (let [calls (atom [])
-            id (apply str (repeat 64 "d"))]
-        (with-redefs [fs/which (constantly "/bin/bb") fs/canonicalize identity fs/regular-file? (constantly true)
-                      isolation/paths (constantly {:bridge bridge :uid "1001"})
-                      isolation/initialize! (constantly nil)
-                      isolation/wait-for-socket! (fn [_] (when (= failure :startup)
-                                                           (throw (ex-info "startup" {}))))
-                      isolation/container (fn [& _] (throw (ex-info "worker" {})))
-                      p/shell (fn [& args] (swap! calls conj args) {:out (str id "\n")})]
-          (is (thrown-with-msg? Exception (re-pattern (name failure)) (isolation/isolated! ["prepare"]))))
+            id-width 64
+            id (apply str (repeat id-width "d"))
+            settings (assoc (runner @fixture) :job (fs/path root "job"))
+            wait! (if (= failure :startup) fail-startup! (constantly nil))]
+        (letfn [(record! [& args] (swap! calls conj args) {:out id})]
+          (with-redefs [fs/which stub-binary fs/canonicalize identity fs/regular-file? (constantly true)
+                        host/wait-for-socket! wait! p/shell record!]
+            (is (thrown-with-msg? Exception (re-pattern (name failure))
+                                  (host/with-inspector! settings fail-worker!)))))
         (is (= 2 (count @calls)))
         (is (= ["docker" "rm" "--force" id] (last @calls)))
-        (is (not (fs/exists? (fs/path bridge "ipc"))))))))
+        (is (not (fs/exists? (fs/path root "ipc"))))))))
 
-(deftest ^{:stratum 0} artifact-export-rejects-worker-links
+(deftest ^{:stratum 1 :integration true} test-export-rejects-worker-links-and-oversize-files
   (fs/with-temp-dir [root {}]
     (let [job (fs/create-dir (fs/path root "job"))
-          private (fs/path root "hidden")
-          result (fs/path job "result.json")]
-      (spit (str private) "never export")
-      (fs/create-sym-link result private)
-      (is (thrown? Exception (isolation/export! job (fs/path root "bad"))))
-      (is (not (fs/exists? (fs/path root "bad/result.json"))))
+          settings (assoc (runner @fixture) :job job)
+          hidden (fs/path root "hidden")
+          result (fs/path job container/result-name)
+          export! #(host/export! settings (fs/path root %))]
+      (spit (str hidden) "never export")
+      (fs/create-sym-link result hidden)
+      (is (thrown? Exception (export! "bad")))
+      (is (not (fs/exists? (fs/path root "bad" container/result-name))))
       (fs/delete result)
       (spit (str result) "{}")
-      (fs/create-sym-link (fs/path job "change.bundle") private)
-      (is (thrown? Exception (isolation/export! job (fs/path root "also-bad"))))
-      (is (not (fs/exists? (fs/path root "also-bad/change.bundle"))))
-      (is (= "{}" (slurp (str (fs/path root "also-bad/result.json"))))))))
+      (let [limited (assoc-in settings [:policy :catalog/artifact-limit-bytes] 1)]
+        (is (thrown? Exception (host/export! limited (fs/path root "oversize")))))
+      (fs/create-sym-link (fs/path job host/bundle) hidden)
+      (is (thrown? Exception (export! "also-bad")))
+      (is (not (fs/exists? (fs/path root "also-bad" host/bundle)))))))
+
+(deftest ^{:stratum 1 :integration true} test-root-never-launches-a-container
+  (with-redefs [p/shell (constantly {:out "0"}) fs/which stub-binary fs/canonicalize identity]
+    (is (thrown-with-msg? Exception #"nonroot" (isolation/isolated! ["prepare"])))))
