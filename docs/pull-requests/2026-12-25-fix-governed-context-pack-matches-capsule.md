@@ -37,7 +37,11 @@ the tree's `.gitattributes` filters on content the capsule made.
       Nil when `git status --porcelain` shows any change, or when either command fails or throws. A capsule with
       uncommitted changes holds more than its commit.
    2. `host-head` (layer 0): `git rev-parse HEAD` in the host worktree, or nil when git fails there.
-   3. `context-source` (layer 1): `:worktree` for a run with no `:execution/execute-fn` (a local run, whose worktree
+   3. Both catch every throwable with slingshot's `try+`, and give nil only for an ordinary failure. An Error, or an
+      InterruptedException anywhere in the cause chain (an exec's own exception can wrap one), propagates through
+      `resource-cleanup/fatal-cause` and `propagate!`, which sets the thread's interrupt flag again. This is the
+      pattern the event-stream boundaries use. `deps.edn` gains `resource-cleanup`.
+   4. `context-source` (layer 1): `:worktree` for a run with no `:execution/execute-fn` (a local run, whose worktree
       is its workspace), without running git. In governed mode, `:worktree` when both heads are known and equal,
       else `:capsule`. A commit either side cannot read counts as not equal.
 2. `implement.clj`:
@@ -64,7 +68,10 @@ in implement. A context pack built inside the capsule is the follow-up that rest
       built, and the file shown is the capsule's, read with `cat`.
    4. Not equal: a host worktree git cannot read, as a placeholder with no base commit; a capsule whose rev-parse
       fails; a capsule with an uncommitted change; a capsule exec that throws.
-   5. `enter-implement`: the context carries `:execution/context-source :capsule`, the output carries
+   5. An interrupt, as the cause of an ex-info from the capsule exec or from the host's `shell/sh`, propagates with
+      the thread's flag set. A `StackOverflowError` from either propagates. An ordinary exception from the host's
+      git gives nil.
+   6. `enter-implement`: the context carries `:execution/context-source :capsule`, the output carries
       `:code/context-source :capsule`, and the warning is logged once with catalog text. A later attempt with the
       source recorded logs nothing.
 2. JVM, `projects/miniforge`, new `implement_context_source_integration_test`, with a real host git repository
@@ -79,23 +86,27 @@ in implement. A context pack built inside the capsule is the follow-up that rest
    2. Ignore a capsule's uncommitted changes.
    3. Do not record the source in the output.
    4. Ignore git's exit code on the host.
+   5. The first version's catch (rethrow a bare InterruptedException, nil for anything else), in `capsule-head`.
+   6. The same, in `host-head`.
 4. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test` and `implement_retry_integration_test`.
 5. stratum-lint check, then `--fix` on a copy. clj-kondo.
 
 ### Results
 
-1. The two new namespaces: 7 tests, 26 assertions, no failure. The component tests take under 52 ms each, warm.
-   The integration tests take 155 ms and 217 ms, which is why they are in `projects/miniforge`.
+1. The two new namespaces: 8 tests, 31 assertions, no failure. The component tests take under 52 ms each, warm;
+   the propagation test takes 0.3 ms. The integration tests take 155 ms and 217 ms, which is why they are in
+   `projects/miniforge`.
 2. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
-   `implement_spend_test` and `implement_retry_integration_test`: 131 tests, 514 assertions, no failure. This run
-   was before the new tests took their `test-` names and gained the repository-with-no-commit case.
-3. Each mutant fails tests, out of the 7 new tests:
+   `implement_spend_test` and `implement_retry_integration_test`: 132 tests, 520 assertions, no failure.
+3. Each mutant fails tests, out of the new tests:
    1. Always use the host pack: 16 failures.
    2. Ignore a capsule's uncommitted changes: 1 failure.
    3. Do not record the source in the output: 1 failure.
    4. Ignore git's exit code on the host: 1 failure, the repository with no commit, where `git rev-parse HEAD`
       prints `HEAD` and exits 128.
+   5. The first version's catch in `capsule-head`: 2 failures, the wrapped interrupt and the `StackOverflowError`.
+   6. The same in `host-head`: 2 failures, the same two.
 4. stratum-lint check, then `--fix` on a copy: no finding in the source; the new test files take its stratum
    labels. clj-kondo: no error or warning. The pre-commit hook passed on each commit.
 

@@ -12,6 +12,7 @@
         ai.miniforge/knowledge {:local/root "../knowledge"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/repo-index {:local/root "../repo-index"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/context-pack {:local/root "../context-pack"}
         ai.miniforge/response {:local/root "../response"}
         ai.miniforge/subprocess {:local/root "../subprocess"}

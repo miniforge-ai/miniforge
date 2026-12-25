@@ -24,6 +24,7 @@
    worktree's commit a stub of `host-head`; the integration test in
    projects/miniforge reads a real host repository."
   (:require
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.agent.interface :as agent]
@@ -32,7 +33,8 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.response.interface :as response]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -161,6 +163,27 @@
     (is (= :capsule (source host-sha (capsule (atom []) host-sha " M src/a.clj\n")))))
   (testing "given a capsule exec that throws → the capsule"
     (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {}))))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-or-an-error-from-git-propagates
+  (let [interrupt  #(throw (ex-info "exec stopped" {} (InterruptedException. "run cancelled")))
+        outcome    (fn [f] (let [o (try+ (f) :returned
+                                         (catch InterruptedException _ :interrupted))]
+                             ;; Read before any `is`, which clears the flag.
+                             [o (Thread/interrupted)]))]
+    (testing "given a capsule exec that throws an ex-info caused by an interrupt →
+              the interrupt propagates, with the thread's flag set"
+      (is (= [:interrupted true] (outcome #(source host-sha (fn [& _] (interrupt)))))))
+    (testing "given a host git that throws an ex-info caused by an interrupt → the same"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [shell/sh (fn [& _] (interrupt))]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a capsule exec or a host git that throws an Error → it propagates"
+      (is (thrown? StackOverflowError (source host-sha (fn [& _] (throw (StackOverflowError.))))))
+      (is (thrown? StackOverflowError (with-redefs [shell/sh (fn [& _] (throw (StackOverflowError.)))]
+                                        (impl-context/host-head "/host/worktree")))))
+    (testing "given a host git that throws an ordinary exception → none"
+      (is (nil? (with-redefs [shell/sh (fn [& _] (throw (ex-info "no git" {})))]
+                  (impl-context/host-head "/host/worktree")))))))
 
 (use-fixtures :each
   (fn [f]

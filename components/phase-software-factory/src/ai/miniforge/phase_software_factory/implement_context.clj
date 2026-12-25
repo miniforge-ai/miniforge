@@ -34,6 +34,7 @@
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.repo-index.interface :as repo-index]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -215,9 +216,12 @@
           status (run "git status --porcelain")]
       (when (and (ok? head) (ok? status) (str/blank? (get-in status [:data :stdout])))
         (not-empty (str/trim (get-in head [:data :stdout] "")))))
-    ;; A cancelled run's interrupt is not a commit git cannot read.
-    (catch InterruptedException e (throw e))
-    (catch Object _ nil)))
+    ;; An Error, or a cancelled run's interrupt, even as the cause of the
+    ;; exec's own exception, is not a commit git cannot read.
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
 
 (defn ^{:stratum 0} host-head
   "The commit the host worktree at `worktree-path` is checked out at, or
@@ -226,8 +230,10 @@
   (try+
     (let [{:keys [exit out]} (shell/sh "git" "-C" (str worktree-path) "rev-parse" "HEAD")]
       (when (zero? exit) (not-empty (str/trim out))))
-    (catch InterruptedException e (throw e))
-    (catch Object _ nil)))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
