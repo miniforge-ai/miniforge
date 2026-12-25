@@ -308,14 +308,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} warn-acquired-egress!
-  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
-   When the warning throws, as its publication does on an interrupt,
-   ENVIRONMENT and its host worktree are released before the cause
-   propagates: the runner installs its own cleanup only after acquisition
-   returns."
-  [event-stream run-id environment]
-  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+(defn- ^{:stratum 1} warn-acquired!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`),
+   and about a worktree of either mode not made at its base
+   (`notifications/warn-workspace-fallback!`). When a warning throws, as
+   its publication does on an interrupt, ENVIRONMENT and its host worktree
+   are released before the cause propagates: the runner installs its own
+   cleanup only after acquisition returns."
+  [event-stream run-id mode environment]
+  (try+ (when (= :governed mode)
+          (notifications/warn-open-egress! env-logger event-stream run-id environment))
+        (notifications/warn-workspace-fallback! env-logger event-stream run-id environment)
     (catch Object _
       (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
@@ -555,9 +558,11 @@
 
    A governed capsule whose egress is open is warned about once it is
    acquired (`notifications/warn-open-egress!`): on the environment log,
-   and as an event for run `run-id` on `event-stream`. A warning that
-   throws releases the capsule and its host worktree first
-   (`warn-acquired-egress!`).
+   and as an event for run `run-id` on `event-stream`. So is a worktree,
+   of either mode, that its executor made other than at its base
+   (`notifications/warn-workspace-fallback!`). A warning that throws
+   releases the environment and its host worktree first
+   (`warn-acquired!`).
 
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
@@ -572,7 +577,9 @@
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)
-                env-config (cond-> {}
+                ;; :execution-mode tells the worktree executor whether its
+                ;; worktree is a governed run's placeholder.
+                env-config (cond-> {:execution-mode mode}
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
                              repo-path (assoc :repo-path repo-path))]
@@ -613,8 +620,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
-    (when (= :governed mode)
-      (warn-acquired-egress! event-stream run-id acquired))
+    (when acquired
+      (warn-acquired! event-stream run-id mode acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)

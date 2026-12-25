@@ -43,6 +43,10 @@
   (try+ (events/publish! stream (events/capsule-open-egress stream workflow-id capsule-id status))
     (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
 
+(defn ^{:stratum 1} publish-workspace-fallback! [stream workflow-id environment-id fallback]
+  (try+ (events/publish! stream (events/workspace-fallback stream workflow-id environment-id fallback))
+    (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
+
 (defn ^{:stratum 1} git
   "Run git in REPO with ARGS. Returns `{:exit :out :err}` as
    `clojure.java.shell/sh` does; a failure to run git is `git-not-run-exit`
