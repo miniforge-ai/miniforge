@@ -157,6 +157,8 @@
   ;; Not under :test: Polylith runs :test paths as project tests, so
   ;; `poly test :all` would run them a second time inside `bb test:all`.
   :integration {:extra-paths ["test" "integration"
+                              ;; spec-run-harness, for CLI runs through run-workflow-from-spec!.
+                              "../../bases/cli/test"
                               "../../components/control-plane/test"
                               "../../components/execution-grant/test"
                               "../../components/file-durability/test"
