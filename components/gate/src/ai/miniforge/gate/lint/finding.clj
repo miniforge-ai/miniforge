@@ -48,8 +48,8 @@
 
 (def ^{:stratum 0} ^:private unfinished-outcomes
   "The endings that say nothing about the code: the linter was stopped at
-   its deadline or by an interrupt, or never started. An overflowed one
-   printed findings until it was stopped."
+   its deadline or by an interrupt, never started, or lost the capsule it
+   ran in. An overflowed one printed findings until it was stopped."
   #{:timed-out :interrupted :not-started})
 
 (defn ^{:stratum 0} passed?

@@ -19,7 +19,8 @@
   "How often a declared linter runs, through a stand-in executor: again
    while it is stopped at its deadline, and once when it ends any other
    way."
-  (:require [ai.miniforge.gate.lint.command :as sut]
+  (:require [ai.miniforge.gate.lint.capsule :as capsule]
+            [ai.miniforge.gate.lint.command :as sut]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,9 +34,9 @@
   {:ok? false :error {:message "no such container"}})
 
 (defn ^{:stratum 0} exited
-  "An executor's result for a command that exited with CODE."
+  "An executor's result for a linter that exited with CODE."
   [code]
-  {:ok? true :data {:exit-code code :stdout "" :stderr ""}})
+  {:ok? true :data {:exit-code code :stdout "" :stderr capsule/ended-mark}})
 
 (defn ^{:stratum 0} run-against
   "[outcome runs] of a linter declared with EXTRA, whose runs end as RESULTS
