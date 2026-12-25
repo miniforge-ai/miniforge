@@ -121,8 +121,8 @@
       (is (not (str/includes? err "workflow runner"))))))
 
 (deftest ^{:stratum 1} json-throw-prints-one-error-document-test
-  (testing "a run that throws: stdout is one N5 §8.4.4 error document, and
-            the throw propagates"
+  (testing "given a run that throws → stdout is one N5 §8.4.4 error document,
+            and the throw propagates"
     (let [{:keys [out thrown]}
           (run-capturing {:output :json}
                          #(response/throw-anomaly! :anomalies/not-found

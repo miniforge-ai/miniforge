@@ -411,7 +411,7 @@
 
 ;; print-result (output format dispatch)
 (deftest ^{:stratum 1} print-result-json-test
-  (testing "print-result with :json prints the result's document, not the
+  (testing "given :json → print-result prints the result's document, not the
             context's other keys"
     (let [result {:execution/status :completed :data "hello"}
           out (capture-stdout #(display/print-result result {:output :json}))
@@ -442,9 +442,9 @@
       (is (str/includes? out ":large-payload"))
       (is (str/includes? out ":nested")))))
 
-(deftest ^{:stratum 1} print-result-json-leaves-out-a-run-context-s-handles-test
-  (testing "a run's context holds an atom, a fn and an Instant; :json prints
-            its status and time and none of its handles"
+(deftest ^{:stratum 1} test-print-result-json-leaves-out-a-run-context-s-handles
+  (testing "given a run's context holding an atom, a fn and an Instant → :json
+            prints its status and time and none of its handles"
     (let [out (capture-stdout
                #(display/print-result {:execution/status :completed
                                        :execution/started-at (java.time.Instant/parse "2026-10-28T00:00:00Z")

@@ -56,9 +56,9 @@
    :execution/logger           inc
    :execution/worktree-path    "/private/tmp/host-worktree"})
 
-(deftest ^{:stratum 0} error-document-of-an-anomaly-test
-  (testing "an anomaly's category is the code, its message the message, and
-            its other data the details, as plain values"
+(deftest ^{:stratum 0} test-an-anomaly-s-error-document
+  (testing "given an anomaly → its category the code, its message the message,
+            and its other data the details, as plain values"
     (let [thrown (try (response/throw-anomaly! :anomalies.llm/timeout "LLM call timed out"
                                                {:anomaly.llm/model :sonnet :attempts [1 2]})
                       (catch Exception e e))
@@ -74,9 +74,9 @@
       (is (not (contains? (get error "details") "anomaly/category")))
       (is (not (contains? (get error "details") "anomaly/message"))))))
 
-(deftest ^{:stratum 0} error-document-of-a-canonical-anomaly-test
-  (testing "a canonical anomaly thrown with throw+, as the runner throws
-            one: its subtype is the code, else its type"
+(deftest ^{:stratum 0} test-a-canonical-anomaly-s-error-document
+  (testing "given a canonical anomaly thrown with throw+, as the runner throws
+            one → its subtype the code, else its type"
     (let [thrown (fn [a] (try+ (throw+ a) (catch Object _ (:throwable &throw-context))))
           plain  (sut/error-document (thrown (anomaly/anomaly :unavailable "Checkpoint root is not writable"
                                                               {:path "/x"})))
@@ -89,9 +89,9 @@
       (is (= "anomalies.gate/validation-failed" (get-in sub [:error :code])))
       (is (not-any? #(contains? (get-in sub [:error :details]) %) ["anomaly/type" "anomaly/subtype"])))))
 
-(deftest ^{:stratum 0} error-document-of-another-throw-test
-  (testing "a throw that is not an anomaly is unclassified, with its message
-            and its ex-data, or no details"
+(deftest ^{:stratum 0} test-another-throw-s-error-document
+  (testing "given a throw that is not an anomaly → unclassified, with its
+            message and its ex-data, or no details"
     (is (= {:error {:code "unclassified" :message "disk full" :details {"path" "/x"}}}
            (sut/error-document (ex-info "disk full" {:path "/x"}))))
     (is (= {:error {:code "unclassified" :message "boom" :details {}}}
@@ -99,9 +99,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} result-document-carries-what-a-caller-reads-test
-  (testing "identity, status, times, phases, failed tasks, PR URLs, metrics
-            and errors, as plain JSON values"
+(deftest ^{:stratum 1} test-the-result-document-carries-what-a-caller-reads
+  (testing "given a finished run → its identity, status, times, phases, failed
+            tasks, PR URLs, metrics and errors, as plain JSON values"
     (let [doc (json/parse-string (json/generate-string (sut/result-document run-result)))]
       (is (= document-keys (set (keys doc))))
       (is (= "standard-sdlc" (get doc "workflow/id")))
@@ -122,16 +122,17 @@
               {"code" "unclassified" "message" "a bare message"}]
              (get doc "execution/errors"))))))
 
-(deftest ^{:stratum 1} result-document-leaves-out-handles-and-paths-test
-  (testing "no atom, fn or host path from the context reaches the document"
+(deftest ^{:stratum 1} test-the-result-document-leaves-out-handles-and-paths
+  (testing "given a context holding an atom, a fn and a host path → none of
+            them reaches the document"
     (let [text (json/generate-string (sut/result-document run-result))]
       (is (not (str/includes? text "clojure.lang")))
       (is (not (str/includes? text "/private/tmp")))
       (is (not (str/includes? text "opts"))))))
 
-(deftest ^{:stratum 1} an-empty-result-still-has-every-key-test
-  (testing "a value the run did not record is null or an empty list, so the
-            keys are the same for every run"
+(deftest ^{:stratum 1} test-an-empty-result-still-has-every-key
+  (testing "given a value the run did not record → null or an empty list, so
+            the keys are the same for every run"
     (let [doc (json/parse-string (json/generate-string (sut/result-document {})))]
       (is (= document-keys (set (keys doc))))
       (is (nil? (get doc "execution/status")))

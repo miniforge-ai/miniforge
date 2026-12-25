@@ -67,8 +67,8 @@
           output (sut/usage-text entry)]
       (is (not (str/includes? output "--help"))))))
 
-(deftest ^{:stratum 0} workflow-run-usage-says-which-output-is-stable-test
-  (testing "workflow run's help ends with its notes: --json is stable, -o edn is not"
+(deftest ^{:stratum 0} test-workflow-run-usage-says-which-output-is-stable
+  (testing "given workflow run's help → it ends with its notes: --json is stable, -o edn is not"
     (let [output (sut/usage-text (registry/entry-for :workflow-run))]
       (is (str/includes? output "--json, the same as -o json"))
       (is (str/ends-with? output "its form is not stable.")))))
