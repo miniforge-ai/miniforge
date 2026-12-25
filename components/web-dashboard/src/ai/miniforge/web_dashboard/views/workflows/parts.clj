@@ -79,21 +79,21 @@
   "Return the best human-readable message string for an event, or nil.
 
   The event schema uses different fields depending on event type:
-  - :agent/chunk events carry streaming text in :chunk/delta (not :event/message).
+  - :agent/chunk events carry streaming text in :chunk/delta (not :message).
     We trim whitespace and return nil for blank deltas so the UI skips empty chunks.
-  - All other events use :event/message (canonical field) or the legacy :message
-    key that predates the namespaced schema — both are checked to handle old events
-    already persisted to disk.
-  - :workflow/failed events additionally carry a :workflow/failure-reason that has
-    no corresponding :event/message entry; we surface it with a translated prefix."
+  - All other events carry their text under :message, the key event-stream's
+    create-envelope sets. No producer sets :event/message; it is read only after
+    :message.
+  - :workflow/failed events additionally carry a :workflow/failure-reason; when
+    there is no text we surface it with a translated prefix."
   [evt]
   (if (= :agent/chunk (:event/type evt))
-    ;; Streaming chunks: text lives in :chunk/delta, not :event/message
+    ;; Streaming chunks: text lives in :chunk/delta, not :message
     (some-> (:chunk/delta evt) str/trim not-empty)
-    (or (:message evt)                          ; legacy un-namespaced key (older persisted events)
-        (:event/message evt)                    ; canonical namespaced key
+    (or (:message evt)                          ; the envelope's text (create-envelope)
+        (:event/message evt)                    ; no producer sets this key
         (when-let [reason (:workflow/failure-reason evt)]
-          ;; failure events don't set :event/message — surface reason with i18n prefix
+          ;; no text on the event — surface the reason with i18n prefix
           (str (msg/t :metric/failure-prefix) reason)))))
 
 (defn- ^{:stratum 0} coalesce-metric
