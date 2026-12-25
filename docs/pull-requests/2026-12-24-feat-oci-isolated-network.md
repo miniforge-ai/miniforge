@@ -102,8 +102,14 @@ registry entry cannot tell a rootless or older Podman from the one measured.
    4. `network_in_use_integration_test` in `projects/miniforge/test` checks the executor against a real Podman.
       It creates a network and two alpine:3.19 containers of its own. Release fails with `:egress/network-in-use`,
       naming both, while one runs and one is only created, and again while only a stopped one remains; the network
-      stays each time. With both removed, release removes the network. It runs only where Podman answers and the
-      image is local, and removes only what it created.
+      stays each time. With both removed, release removes the network. Each Podman call that sets up a step must
+      exit `0`, and the stopped step first checks that the container's state reads `exited`. It removes only what
+      it created.
+   5. The test runs only where `podman` is on `PATH` and `docker.io/library/alpine:3.19` is already present. It
+      never pulls. Otherwise its body is skipped and it reports no assertions. CI's Test job runs it under
+      `bb test:integration` on `ubuntu-latest`, an Ubuntu 26.04 image with Podman 5.7.0 on `PATH`. That image
+      caches no container images, and no CI step pulls alpine:3.19, so CI skips the test. It was run locally
+      against the setup in item 2.
 
 ## Deployment Plan
 

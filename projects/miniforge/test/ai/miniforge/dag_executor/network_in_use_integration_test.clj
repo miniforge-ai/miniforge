@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,12 +64,13 @@
         (testing "given a running and a created container on the network → in use naming both; the network stays"
           (is (= [:egress/network-in-use #{running created} true] (in-use))))
         (testing "given only a stopped container on the network → still in use; the network stays"
-          (runtime "rm" "-f" "-t" "0" running)
-          (runtime "start" created)
-          (runtime "stop" "-t" "0" created)
+          (is (zero? (:exit (runtime "rm" "-f" "-t" "0" running))))
+          (is (zero? (:exit (runtime "start" created))))
+          (is (zero? (:exit (runtime "stop" "-t" "0" created))))
+          (is (= "exited" (str/trim (get (runtime "inspect" "--format" "{{.State.Status}}" created) :out ""))))
           (is (= [:egress/network-in-use #{created} true] (in-use))))
         (testing "given no container on the network → release removes it by its id"
-          (runtime "rm" "-f" "-t" "0" created)
+          (is (zero? (:exit (runtime "rm" "-f" "-t" "0" created))))
           (let [r (network/remove-network! podman net attempt)]
             (is (string? (get-in r [:data :removed])))
             (is (not (zero? (:exit (runtime "network" "exists" net)))))))
