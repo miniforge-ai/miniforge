@@ -52,3 +52,49 @@
       (is (= [2]
              (mapv :comment/id
                    (sut/comments-since comments "2026-04-01T12:00:00Z")))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^:private open-pr-json
+  "{\"number\":1,\"url\":\"https://github.com/test/repo/pull/1\",\"title\":\"Feature\",\"headRefName\":\"feat\",\"headRefOid\":\"abc123\",\"updatedAt\":\"2026-12-01T00:00:00Z\",\"state\":\"OPEN\"}")
+
+(def ^:private closed-pr-json
+  "{\"number\":2,\"url\":\"https://github.com/test/repo/pull/2\",\"title\":\"Merged\",\"headRefName\":\"old-feat\",\"headRefOid\":\"def456\",\"updatedAt\":\"2026-11-01T00:00:00Z\",\"state\":\"CLOSED\"}")
+
+(def ^:private merged-pr-json
+  "{\"number\":5,\"url\":\"https://github.com/test/repo/pull/5\",\"title\":\"Old work\",\"headRefName\":\"old-work\",\"headRefOid\":\"aaa000\",\"updatedAt\":\"2026-10-01T00:00:00Z\",\"state\":\"MERGED\"}")
+
+(deftest ^{:stratum 2} poll-prs-open-and-closed-test
+  (testing "returns only the open PR when given a mix of open and closed"
+    (let [responses {"1" open-pr-json "2" closed-pr-json}]
+      (with-redefs [sut/run-gh (fn [args _wt]
+                                 ;; args shape: ["gh" "pr" "view" "<number>" "--json" fields]
+                                 (dag/ok {:output (get responses (nth args 3))}))]
+        (let [result (sut/poll-prs "/tmp/repo" #{1 2})]
+          (is (dag/ok? result))
+          (is (= 1 (count (:prs (:data result)))))
+          (is (= 1 (:pr/number (first (:prs (:data result)))))))))))
+
+(deftest ^{:stratum 2} poll-prs-all-closed-test
+  (testing "returns empty :prs vector when all PRs are closed or merged"
+    (with-redefs [sut/run-gh (fn [_args _wt] (dag/ok {:output merged-pr-json}))]
+      (let [result (sut/poll-prs "/tmp/repo" #{5})]
+        (is (dag/ok? result))
+        (is (= [] (:prs (:data result))))))))
+
+(deftest ^{:stratum 2} poll-prs-gh-failure-test
+  (testing "returns the gh error unchanged when any single gh call fails"
+    (let [gh-err (dag/err :gh-command-failed "PR not found" {:exit-code 1})]
+      (with-redefs [sut/run-gh (fn [_args _wt] gh-err)]
+        (let [result (sut/poll-prs "/tmp/repo" #{42})]
+          (is (dag/err? result))
+          (is (= gh-err result)))))))
+
+(deftest ^{:stratum 2} poll-prs-empty-set-test
+  (testing "returns empty :prs vector without calling gh for an empty set"
+    (let [calls (atom 0)]
+      (with-redefs [sut/run-gh (fn [_args _wt] (swap! calls inc) (dag/ok {:output ""}))]
+        (let [result (sut/poll-prs "/tmp/repo" #{})]
+          (is (dag/ok? result))
+          (is (= [] (:prs (:data result))))
+          (is (zero? @calls) "run-gh must not be called for an empty pr-numbers set"))))))

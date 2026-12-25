@@ -71,6 +71,16 @@
 (def ^{:stratum 0} ^:private watermarks-file-name
   "watermarks.edn")
 
+;; JSON field lists for gh CLI queries — extracted as named constants (rule 007)
+;; so the shared structured string does not drift between poll-open-prs and poll-prs.
+(def ^{:stratum 0} ^:private pr-common-json-fields
+  "JSON fields requested for any PR fetch: identity + head ref."
+  "number,url,title,headRefName,headRefOid,updatedAt")
+
+(def ^{:stratum 0} ^:private pr-view-json-fields
+  "JSON fields for `gh pr view` — pr-common-json-fields plus state for open filtering."
+  (str pr-common-json-fields ",state"))
+
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
   [repo-slug]
@@ -282,7 +292,7 @@
                 ["gh" "pr" "list"
                  "--author" author
                  "--state" "open"
-                 "--json" "number,url,title,headRefName,headRefOid,updatedAt"
+                 "--json" pr-common-json-fields
                  "--limit" "50"]
                 worktree-path)]
     (if (dag/ok? result)
@@ -295,6 +305,43 @@
         (catch Exception e
           (dag/err :json-parse-error (.getMessage e))))
       result)))
+
+(defn ^{:stratum 2} poll-prs
+  "Poll GitHub for a specific set of PRs by number.
+
+   Each PR is fetched individually via `gh pr view`. Open PRs are returned
+   normalized; closed/merged PRs are dropped. A single gh failure short-
+   circuits the whole poll — the caller receives that error unchanged.
+
+   Arguments:
+   - worktree-path: Path to git repo (provides gh auth context)
+   - pr-numbers:    Set of int PR numbers to fetch
+
+   Returns DAG result with :prs vector of open PRs:
+   [{:pr/number int :pr/url string :pr/title string
+     :pr/branch string :pr/sha string :pr/updated-at string}]"
+  [worktree-path pr-numbers]
+  (if (empty? pr-numbers)
+    (dag/ok {:prs []})
+    (loop [remaining (seq pr-numbers)
+           open-prs  []]
+      (if-not remaining
+        (dag/ok {:prs open-prs})
+        (let [pr-number (first remaining)
+              result    (run-gh ["gh" "pr" "view" (str pr-number)
+                                 "--json" pr-view-json-fields]
+                                worktree-path)]
+          (if (dag/ok? result)
+            (try
+              (let [raw (:output (:data result))
+                    pr  (json/parse-string raw true)]
+                (recur (next remaining)
+                       (if (= "OPEN" (:state pr))
+                         (conj open-prs (normalize-pr pr))
+                         open-prs)))
+              (catch Exception e
+                (dag/err :json-parse-error (.getMessage e))))
+            result))))))
 
 (defn- ^{:stratum 2} parse-gh-comments
   "Parse JSON output from gh api into normalized comment maps."
@@ -408,6 +455,10 @@
   ;; Poll open PRs
   (poll-open-prs "/path/to/repo" "miniforge[bot]")
   ;; => {:success true :data {:prs [{:pr/number 123 ...}]}}
+
+  ;; Poll a known set of PR numbers (e.g. from a DAG plan)
+  (poll-prs "/path/to/repo" #{101 102 103})
+  ;; => {:success true :data {:prs [{:pr/number 101 ...}]}}   ; only open ones
 
   ;; Fetch comments for a PR
   (fetch-pr-comments "/path/to/repo" 123)
