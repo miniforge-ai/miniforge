@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.workflow.dag-combined-output-test
+(ns ai.miniforge.workflow.dag-combined-output-integration-test
   "Which tasks are a DAG's leaves, how their branches merge, and how the
    merge lands in the run's checkout. Each test runs real git in a temp
    repo that is both the host repo and the run's checkout."
@@ -24,6 +24,7 @@
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
@@ -266,39 +267,86 @@
       (is (true? (:execution/completed-with-warnings? result)))
       (is (some #(= :dag-combined-output-unavailable (:type %)) (:execution/errors result))))))
 
-(deftest ^{:stratum 2} one-task-same-tree-sets-one-task-mark-test
-  (testing "one leaf, HEAD is the merge base — the task was verified against the same tree"
-    (task-branch! "task-one" "main" {"src/one.txt" "one\n"})
-    ;; HEAD stays on main at the commit task-one branched from, so
-    ;; merge-base(HEAD, task-one) == HEAD.
-    (let [output (combined/combine! (run-context {:a "task-one"}) {:a {:task/id :a}} #{:a})
-          landed (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (= [:a] (:combined/leaves output)))
-      (is (true? (:combined/one-task? landed)))
-      (is (= ["src/one.txt"] (:combined/files landed))))))
+(deftest ^{:stratum 2} one-task-work-is-marked-test
+  (testing "given one task branched off the checkout's commit → the run's context says one task holds the work"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (true? (:execution/dag-one-task? (succeed-dag {:combined-output output})))))))
 
-(deftest ^{:stratum 2} two-leaves-do-not-set-one-task-mark-test
-  (testing "two leaves — the combined result spans more than one task"
-    (task-branch! "task-p" "main" {"src/p.txt" "p\n"})
-    (task-branch! "task-q" "main" {"src/q.txt" "q\n"})
-    (let [output (combined/combine! (run-context {:p "task-p" :q "task-q"})
-                                    {:p {:task/id :p} :q {:task/id :q}} #{:p :q})
-          landed (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (= 2 (count (:combined/leaves output))))
-      (is (not (contains? landed :combined/one-task?))))))
+(deftest ^{:stratum 2} a-chain-of-tasks-is-marked-test
+  (testing "given tasks that build on one another → the last one's branch holds all of the work"
+    (task-branch! "task-a" "main" {"src/a.txt" "a\n"})
+    (task-branch! "task-b" "task-a" {"src/b.txt" "b\n"})
+    (let [output (combined/combine! (run-context {:a "task-a" :b "task-b"})
+                                    (select-keys tasks [:a :b]) #{:a :b})]
+      (is (= {:combined/files ["src/a.txt" "src/b.txt"] :combined/one-task? true}
+             (combined/land! *repo* output))))))
 
-(deftest ^{:stratum 2} one-task-head-advanced-does-not-set-one-task-mark-test
-  (testing "one leaf but HEAD has commits the task's branch lacks — not the same tree"
-    (task-branch! "task-old" "main" {"src/old.txt" "old\n"})
-    ;; Advance main past the point where task-old branched. Now
-    ;; merge-base(HEAD, task-old) is the old HEAD, not the new HEAD.
+(deftest ^{:stratum 2} a-task-that-changed-nothing-is-marked-test
+  (testing "given a task branch with no commit of its own → it is still the checkout's tree"
+    (run-git! *repo* "branch" "task-c" "main")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files [] :combined/one-task? true} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} two-leaves-are-not-marked-test
+  (testing "given two leaves → no task verified them together, and the run's context has no mark"
+    (task-branch! "task-b" "main" {"src/b.txt" "b\n"})
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})
+          result (succeed-dag {:combined-output output})]
+      (is (= "b\n" (repo-file "src/b.txt")))
+      (is (not (contains? result :execution/dag-one-task?))))))
+
+(deftest ^{:stratum 2} a-checkout-ahead-of-the-task-is-not-marked-test
+  (testing "given a checkout with a commit the task's branch lacks → the task verified another tree"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
     (commit-file! *repo* "src/newer.txt" "newer\n" "advance main")
-    (let [output (combined/combine! (run-context {:a "task-old"}) {:a {:task/id :a}} #{:a})
-          landed (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (not (contains? landed :combined/one-task?))))))
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-new-file-is-not-marked-test
+  (testing "given an untracked file, which git's config hides → the work lands beside it, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (run-git! *repo* "config" "status.showUntrackedFiles" "no")
+    (spit (fs/file *repo* "notes.txt") "mine\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+      (is (= "mine\n" (repo-file "notes.txt"))))))
+
+(deftest ^{:stratum 2} an-edited-checkout-is-not-marked-test
+  (testing "given an edit to a file no task changed → the task verified another tree"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (spit (fs/file *repo* "README.md") "local edit\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+      (is (= "local edit\n" (repo-file "README.md"))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-moved-submodule-is-not-marked-test
+  (testing "given a submodule at another commit, which git's config hides → the work lands, unmarked"
+    (let [submodule (str (fs/create-dirs (fs/path *repo* "vendor/lib")))
+          commit!   #(run-git! submodule "-c" "user.name=t" "-c" "user.email=t@example.test"
+                               "-c" "commit.gpgsign=false" "commit" "-q" "--allow-empty" "-m" %)]
+      (run-git! submodule "init" "-q")
+      (commit! "recorded")
+      (run-git! *repo* "add" "vendor/lib")
+      (run-git! *repo* "commit" "-q" "-m" "add a submodule")
+      (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+      (commit! "moved")
+      (run-git! *repo* "config" "diff.ignoreSubmodules" "all")
+      (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+        (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))))))
+
+(deftest ^{:stratum 2} a-failing-status-lands-without-the-mark-test
+  (testing "given a git that cannot report the checkout's status → the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output  (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          run-git merge-git/run-git]
+      (with-redefs [merge-git/run-git (fn [dir & args]
+                                        (cond-> (apply run-git dir args)
+                                          (= "status" (first args)) (assoc :exit 128)))]
+        (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))
+      (is (= "c\n" (repo-file "src/c.txt"))))))
 
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support
