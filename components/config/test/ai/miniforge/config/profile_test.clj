@@ -19,6 +19,7 @@
   "Tests for user profile loading and token resolution."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.profile :as profile]))
@@ -110,6 +111,32 @@
           (is (= "Chris" (get-in p [:identity :name]))))
         (finally
           (.delete tmp))))))
+
+(def ^{:stratum 0} ^:private short-read-ms
+  "A read bound short enough for a test to wait it out."
+  50)
+
+(def ^{:stratum 0} ^:private fifo-read-ms
+  "The read bound for the FIFO case: long enough that the refusal, not
+   the bound, answers it, and short enough that a read of the FIFO ends."
+  1000)
+
+(def ^{:stratum 0} ^:private profile-name "profile.edn")
+
+(defn- ^{:stratum 0} blocked-read
+  "A stand-in for the profile read that does not return until its thread
+   is interrupted."
+  [_path]
+  @(promise))
+
+(defn- ^{:stratum 0} bound-to
+  "load-profile's settings with a read bound of MS."
+  [ms]
+  (delay {:read-timeout-ms ms}))
+
+(deftest ^{:stratum 0} test-the-shipped-profile-read-bound-is-positive
+  (testing "given config/config/profile.edn → a positive :read-timeout-ms"
+    (is (pos-int? (:read-timeout-ms @@#'profile/settings)))))
 
 ;; resolve-token tests
 (deftest ^{:stratum 0} resolve-token-from-profile-test
@@ -220,3 +247,45 @@
 (deftest ^{:stratum 0} gh-cli-token-reads-the-token-test
   (testing "a gh that answers in time yields its trimmed output"
     (is (= "tok-from-gh" (#'profile/gh-cli-token ["echo" " tok-from-gh "] 5000)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-profile-path-that-is-not-a-regular-file-is-refused
+  (testing "given a directory or a FIFO at the profile path → an :invalid-input
+            anomaly naming the path, and no read of it"
+    (fs/with-temp-dir [dir {}]
+      (let [directory (str (fs/create-dir (fs/path dir profile-name)))
+            fifo      (str (fs/path dir "profile-fifo.edn"))]
+        (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" fifo])))
+        (with-redefs [profile/settings (bound-to fifo-read-ms)]
+          (doseq [path [directory fifo]]
+            (let [r (profile/load-profile path)]
+              (is (= :invalid-input (:anomaly/type r)) path)
+              (is (= path (get-in r [:anomaly/data :profile/path])) path)
+              (is (str/includes? (:anomaly/message r) path) path))))))))
+
+(deftest ^{:stratum 1} test-a-profile-read-that-outlasts-its-bound-gives-a-timeout
+  (testing "given a read that does not return → a :timeout anomaly naming the
+            path and the bound, returned near the bound"
+    (with-redefs [profile/read-profile-file blocked-read
+                  profile/settings          (bound-to short-read-ms)]
+      (let [path    (str "/stalled/" profile-name)
+            started (System/nanoTime)
+            r       (profile/load-profile path)
+            elapsed (quot (- (System/nanoTime) started) 1000000)]
+        (is (= :timeout (:anomaly/type r)))
+        (is (= {:profile/path path :timeout-ms short-read-ms} (:anomaly/data r)))
+        (is (str/includes? (:anomaly/message r) path))
+        (is (< elapsed (* 20 short-read-ms)) (str elapsed " ms"))))))
+
+(deftest ^{:stratum 1} test-an-interrupted-profile-read-gives-an-anomaly-and-keeps-the-flag
+  (testing "given an interrupted caller → an :unavailable anomaly naming the
+            path, and the thread's interrupt flag set again"
+    (with-redefs [profile/read-profile-file blocked-read]
+      (let [path (str "/stalled/" profile-name)
+            r    (do (.interrupt (Thread/currentThread))
+                     (profile/load-profile path))
+            flag (Thread/interrupted)]
+        (is (true? flag))
+        (is (= :unavailable (:anomaly/type r)))
+        (is (= {:profile/path path} (:anomaly/data r)))))))

@@ -35,6 +35,7 @@
    [aero.core :as aero]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.messages :as messages]
+   [ai.miniforge.config.resource :as resource]
    [ai.miniforge.config.user :as user]
    [clojure.java.io :as io]
    [clojure.string :as str]))
@@ -74,6 +75,26 @@
                  (conj (messages/t :profile/identity-field-not-a-string {:key :name})))]
     {:valid? (empty? errors)
      :errors errors}))
+
+(def ^{:stratum 0} ^:private settings
+  "load-profile's settings (config/config/profile.edn): :read-timeout-ms
+   bounds the profile read."
+  (delay (resource/load-config-resource "config/config/profile.edn" [:read-timeout-ms])))
+
+(defn- ^{:stratum 0} read-profile-file
+  "Read the profile at PATH: ::absent when nothing is there, ::not-a-file
+   when it is not a regular file (a directory, a FIFO, a device), which
+   load-profile refuses before reading, else Aero's result, or nil when
+   Aero cannot read it."
+  [path]
+  (let [f (io/file path)]
+    (cond
+      (not (.exists f)) ::absent
+      (not (.isFile f)) ::not-a-file
+      :else (try
+              (aero/read-config f)
+              (catch Exception _
+                nil)))))
 
 (defn ^{:stratum 0} invalid-profile
   "The :invalid-input anomaly for the profile at PATH (nil: one passed in)
@@ -151,19 +172,36 @@
 ;; Load and validate
 (defn ^{:stratum 1} load-profile
   "Load user profile from ~/.miniforge/profile.edn using Aero.
-   Returns the profile map, nil if the file does not exist or Aero cannot
-   read it, or the :invalid-input anomaly (`invalid-profile`) when it
-   fails `validate-profile`."
+   Returns the profile map; nil if the file does not exist or Aero cannot
+   read it; the :invalid-input anomaly (`invalid-profile`) when it fails
+   `validate-profile`; an :invalid-input anomaly when the path is not a
+   regular file; a :timeout anomaly when the read takes longer than
+   :read-timeout-ms (`settings`); or an :unavailable anomaly when the
+   calling thread is interrupted, with its interrupt flag set again.
+
+   The read runs on another thread, so a read stalled in the filesystem
+   holds that thread, not the caller, until the filesystem returns."
   ([] (load-profile profile-path))
   ([path]
-   (let [f (io/file path)]
-     (when (.exists f)
-       (when-let [profile (try
-                            (aero/read-config f)
-                            (catch Exception _
-                              nil))]
-         (let [{:keys [valid? errors]} (validate-profile profile)]
-           (if valid? profile (invalid-profile path errors))))))))
+   (let [timeout-ms (:read-timeout-ms @settings)
+         read       (future (read-profile-file path))
+         profile    (try
+                      (deref read timeout-ms ::timeout)
+                      (catch InterruptedException _
+                        (.interrupt (Thread/currentThread))
+                        ::interrupted))
+         data       {:profile/path path}]
+     (when (#{::timeout ::interrupted} profile) (future-cancel read))
+     (cond
+       (= ::absent profile)      nil
+       (nil? profile)            nil
+       (= ::not-a-file profile)  (anomaly/anomaly :invalid-input (messages/t :profile/not-a-file {:path path}) data)
+       (= ::timeout profile)     (anomaly/anomaly :timeout
+                                                  (messages/t :profile/read-timeout {:path path :timeout-ms timeout-ms})
+                                                  (assoc data :timeout-ms timeout-ms))
+       (= ::interrupted profile) (anomaly/anomaly :unavailable (messages/t :profile/read-interrupted {:path path}) data)
+       :else (let [{:keys [valid? errors]} (validate-profile profile)]
+               (if valid? profile (invalid-profile path errors)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -184,10 +222,12 @@
    A blank environment variable counts as unset, so the chain goes on
    past it (`token-env`); a blank profile token fails `validate-profile`.
 
-   Returns a token string, nil, or the profile's :invalid-input anomaly
-   (`invalid-profile`): a profile that fails `validate-profile` stops the
-   chain at step 2, so its token is never replaced by a fallback's. The
-   profile is read only when MINIFORGE_GIT_TOKEN is unset."
+   Returns a token string, nil, or the anomaly `load-profile` returned
+   (or `invalid-profile`'s, for a passed-in profile): a profile that
+   fails `validate-profile`, is not a regular file, or is not read in
+   time stops the chain at step 2, so its token is never replaced by a
+   fallback's. The profile is read only when MINIFORGE_GIT_TOKEN is
+   unset."
   [host-kind & [{:keys [profile]}]]
   (or (token-env "MINIFORGE_GIT_TOKEN")
       (let [profile (if profile

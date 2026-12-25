@@ -31,6 +31,14 @@ Now:
    as unset, so the chain goes on past it, as gh treats an empty
    `GH_TOKEN` (`token-env`). A blank profile token is the typed error
    of item 1.
+5. `load-profile` reads the profile on another thread and waits at most
+   `:read-timeout-ms`, 5000 ms, from the new `config/config/profile.edn`.
+   A path that is not a regular file, such as a directory or a FIFO,
+   gives an `:invalid-input` anomaly without a read. A read that does
+   not finish in time gives a `:timeout` anomaly whose data has the
+   bound. An interrupted caller gets an `:unavailable` anomaly, with its
+   interrupt flag set again. Each names the path, from a catalog text,
+   and `resolve-token` returns it as it does an invalid profile's.
 
 ## Motivation
 
@@ -39,18 +47,21 @@ anomaly or another non-string as a token: the capsule's git credential
 (PR #3379, `fix/git-token-string-only`) and the release's PR token
 (PR #3368).
 This PR is the source fix: an invalid profile is reported where it is
-read. PR #3368 already checks `MINIFORGE_GIT_TOKEN` before the profile
+read. The read had no bound: a FIFO at the profile path, or a file
+system that does not answer, held every token lookup behind it.
+PR #3368 already checks `MINIFORGE_GIT_TOKEN` before the profile
 is read, so a set override still wins first.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `config/profile.clj` | `validate-profile` checks each token; its errors come from the catalog. New `invalid-profile` builds the anomaly. `load-profile` and `resolve-token` return it. New `token-env` passes over a blank variable. |
+| `config/profile.clj` | `validate-profile` checks each token; its errors come from the catalog. New `invalid-profile` builds the anomaly. `load-profile` and `resolve-token` return it. New `token-env` passes over a blank variable. New `read-profile-file` refuses a path that is not a regular file; `load-profile` runs it on a future and waits at most `:read-timeout-ms` (`settings`). |
+| `config/config/profile.edn` (new) | `{:read-timeout-ms 5000}`. |
 | `config/messages.clj` (new) | The component's system-locale translator, `t`. A separate namespace so `profile.clj` stays within three layers. |
-| `config/config/messages/system.edn` | Six `:profile/...` texts. |
+| `config/config/messages/system.edn` | Nine `:profile/...` texts. |
 | `config/interface.clj` | The `load-profile` and `resolve-token` docstrings state the anomaly. |
-| `profile_test.clj` | Three new tests. |
+| `profile_test.clj` | Seven new tests. |
 
 ### Behaviour changes
 
@@ -62,6 +73,13 @@ is read, so a set override still wins first.
 2. A blank token variable no longer stops the chain: before, a blank
    `MINIFORGE_GIT_TOKEN` was returned as the token.
 3. A profile Aero cannot read still loads as nil, as on main.
+4. A profile path that is not a regular file fails the lookup. Before,
+   Aero tried it: a directory loaded as nil, and a FIFO blocked until a
+   writer opened it.
+5. A profile read still stalled at the bound fails the lookup. The read
+   goes on holding its thread until the file system returns, since a
+   blocked file read does not end on interrupt; the caller does not
+   wait for it.
 
 ## Testing Plan
 
@@ -90,6 +108,22 @@ variables, so the host's environment does not change them.
    invalid profile.
 6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
+7. `test-the-shipped-profile-read-bound-is-positive` (new): the shipped
+   `:read-timeout-ms` is a positive integer.
+8. `test-a-profile-path-that-is-not-a-regular-file-is-refused` (new): a
+   directory and a FIFO (from `mkfifo`) each give `:invalid-input`
+   naming the path, with no read of the FIFO.
+9. `test-a-profile-read-that-outlasts-its-bound-gives-a-timeout` (new):
+   with the read stubbed to block and a 50 ms bound, the load gives
+   `:timeout` with the path and bound in its data, in under 20 times
+   the bound.
+10. `test-an-interrupted-profile-read-gives-an-anomaly-and-keeps-the-flag`
+    (new): a caller interrupted before the load gets `:unavailable`, and
+    its interrupt flag is set afterwards.
+11. Mutants, each must be caught: no regular-file check; the timeout
+    typed `:unavailable`; the wait 100 times the bound; the
+    `InterruptedException` catch replaced; the interrupt flag not set
+    again.
 
 Results: `profile-test` and `release-publish-test` ran 25 tests with 95
 assertions, 0 failures and 0 errors. The three new tests take 1 ms or
@@ -98,6 +132,16 @@ assertions; the load skipping validation, 5; the value in an error, 5
 and 1 error; a blank variable kept, 2. The source mutant gave 1 error,
 the stubbed `gh` failing the test. clj-kondo: 0 errors, 0 warnings.
 `bb lint:stratum-files`: clean.
+
+After the read bound: `profile-test` and `release-publish-test` ran 29
+tests with 109 assertions, 0 failures and 0 errors. Of the four new
+tests, the bound test takes 53 ms and the file test 13 ms; the others
+take under 1 ms. The five mutants were caught: no file check, 3 failed
+assertions and 1 error; the timeout's type, 1; the longer wait, 1, the
+elapsed-time assertion; the catch replaced, 1 error; the flag not set
+again, 1. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+passes; its autofix moved the three tests that use the stubs into a
+new layer 1, a label and position change only.
 
 ## Deployment Plan
 
@@ -119,11 +163,14 @@ the profile's anomaly. Fixing the profile, or setting
    is merged in here with a test that an invalid profile gives
    `:git-token-invalid` on the capsule path.
 2. PR #3368: the release's PR token, by the same rule. It merges first.
+   Its review found the unbounded profile read; this PR bounds it.
 
 ## Checklist
 
 1. [x] Apache header on the new Clojure file.
 2. [x] User-facing text in the message catalog.
-3. [x] The invalid profile is an anomaly, returned, not thrown.
-4. [x] No error text includes a token's value.
-5. [ ] Results recorded above.
+3. [x] The invalid profile, a path that is not a file, a read past its
+   bound and an interrupted read are anomalies, returned, not thrown.
+4. [x] The read bound is config data, not a literal in code.
+5. [x] No error text includes a token's value.
+6. [x] Results recorded above.

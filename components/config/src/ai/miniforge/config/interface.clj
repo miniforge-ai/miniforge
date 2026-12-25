@@ -143,7 +143,9 @@
 
 (defn ^{:stratum 0} load-profile
   "Load user profile from ~/.miniforge/profile.edn: the map, nil, or an
-   :invalid-input anomaly when it fails `validate-profile`."
+   anomaly: :invalid-input when it fails `validate-profile` or is not a
+   regular file, :timeout when it is not read in time, :unavailable when
+   the read is interrupted. See `profile/load-profile`."
   ([] (profile/load-profile))
   ([path] (profile/load-profile path)))
 

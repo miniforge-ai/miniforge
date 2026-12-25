@@ -50,6 +50,15 @@
   :profile/passed-in
   "passed in"
 
+  :profile/not-a-file
+  "Profile {path} is not a regular file, so it is not read"
+
+  :profile/read-timeout
+  "Profile {path} was not read within {timeout-ms} ms"
+
+  :profile/read-interrupted
+  "The read of profile {path} was interrupted"
+
   :config-file/locked
   "Config file {path} is being written by another miniforge process; try again."
 
