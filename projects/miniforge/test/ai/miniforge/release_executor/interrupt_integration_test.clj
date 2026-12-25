@@ -86,6 +86,7 @@
             (let [r     (git/remote-branch-sha! worktree "fix/x" nil)
                   flag? (Thread/interrupted)]
               (is (not (:success? r)) step)
+              (is (true? (:interrupted? r)) step)
               (is (str/includes? (str (:error r)) "fake interrupt") step)
               (is flag? step))))
         (finally

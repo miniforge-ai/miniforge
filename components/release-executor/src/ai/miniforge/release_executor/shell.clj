@@ -126,6 +126,14 @@
   (let [pid (.pid handle)]
     (and (> pid 1) (not= pid (.pid (java.lang.ProcessHandle/current))))))
 
+(defn ^{:stratum 0} stop-data
+  "The :timed-out? or :interrupted? flag and the anomaly of a
+   `run-bounded` or `shell-unless-interrupted` result, to carry into a
+   failure; {} when the call was neither stopped at its deadline nor
+   interrupted."
+  [run-result]
+  (select-keys run-result [:timed-out? :interrupted? :anomaly]))
+
 (defn- ^{:stratum 0} command-label
   "The program and its next two argv words (\"git push -u\", \"gh pr
    create\"), for messages. For git the two words follow its global
@@ -208,7 +216,8 @@
   "`run-bounded`'s result for a call an interrupt ended (`message-key`
    :shell/interrupted) or kept from starting
    (:shell/interrupted-before-start). It sets the thread's interrupt flag,
-   so it comes last: with the flag set, the kill's waits would end at once."
+   so it comes last: with the flag set, `release-readers!`'s wait would end
+   at once."
   [message-key label]
   (let [message (msg/t message-key {:command label})
         anomaly (anomaly/sub-anomaly :unavailable :anomalies.release-executor/interrupted message {:command label})]
@@ -244,7 +253,9 @@
    interrupted: then nothing starts, and the result is `run-bounded`'s
    interrupt data for a call kept from starting, the flag still set.
    `process/shell` on such a thread starts the process and then stops
-   waiting for it."
+   waiting for it. An interrupt during the wait still throws
+   InterruptedException, as `process/shell` does, and leaves the process
+   running."
   [opts & args]
   (if (.isInterrupted (Thread/currentThread))
     (interrupted-result :shell/interrupted-before-start (command-label args))
