@@ -41,6 +41,18 @@
 
 (def ^{:stratum 1} bearer {"authorization" (str "Bearer " token)})
 
+(deftest ^{:stratum 1} test-a-local-route-needs-no-credential-and-only-a-local-route
+  (testing "the connectivity probe arrives with no auth header"
+    (is (= {:route {:method "HEAD" :path "/api/hello" :local {:status 204}}}
+           (request/check declaration token (req :head "/api/hello" {})))))
+  (testing "an upstream route with no auth header is refused"
+    (is (= {:refusal :credential-not-issued}
+           (request/check declaration token (req :post "/v1/messages" {})))))
+  (testing "the exemption follows :local, not the path"
+    (let [plain (update declaration :routes #(mapv (fn [r] (dissoc r :local)) %))]
+      (is (= {:refusal :credential-not-issued}
+             (request/check plain token (req :head "/api/hello" {})))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-exact-token-is-accepted
@@ -73,6 +85,13 @@
                  [:route :local])))
   (is (= {:refusal :upgrade-refused}
          (request/check declaration token (req (assoc bearer "upgrade" "websocket"))))))
+
+(deftest ^{:stratum 2} test-evidence-names-only-declared-routes
+  (let [routes (:routes declaration)]
+    (is (= "POST /v1/messages" (request/route-label routes (req bearer))))
+    (is (= "unmatched-route" (request/route-label routes (req :post (str "/" token) bearer))))
+    (is (= "unmatched-method" (request/route-label routes (req :get "/v1/messages" bearer))))
+    (is (= "unmatched-method" (request/route-label routes (req (keyword token) "/v1/messages" bearer))))))
 
 (deftest ^{:stratum 2} test-upstream-headers-carry-the-value-and-nothing-the-capsule-chose-for-auth
   (let [sent (request/upstream-headers

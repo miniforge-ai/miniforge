@@ -68,6 +68,17 @@
          (same-bytes? (str scheme " " token) (get headers header))
          (every? #(str/blank? (get headers %)) (remove #{header} auth-headers)))))
 
+(defn ^{:stratum 1} route-label
+  "The evidence name of `request`'s route (§5.8.10): the matched declared
+   route's method and path, `unmatched-route` for a declared method on an
+   undeclared path, else `unmatched-method`. Never the client's own method
+   or path, which a capsule could fill with the token."
+  [routes {:keys [request-method uri]}]
+  (let [method (str/upper-case (name request-method))]
+    (if-let [{m :method p :path} (route-for routes method uri)]
+      (str m " " p)
+      (if (some #(= method (:method %)) routes) "unmatched-route" "unmatched-method"))))
+
 (defn ^{:stratum 1} upstream-headers
   "The request's headers less `removed-headers`, the names its `Connection`
    header lists, and every auth header, plus the credential header."
@@ -82,12 +93,15 @@
 
 (defn ^{:stratum 2} check
   "`{:route r}` when the gateway accepts `request`, else
-   `{:refusal reason}`, checked in §5.8.5's order: credential, route,
+   `{:refusal reason}`. A route that declares `:local` is accepted with no
+   credential: the gateway answers it itself and sends nothing upstream.
+   Every other request is checked in §5.8.5's order: credential, route,
    upgrade."
   [declaration token {:keys [request-method uri headers]}]
   (let [method (str/upper-case (name request-method))
         route  (route-for (:routes declaration) method uri)]
     (cond
+      (:local route)                                   {:route route}
       (not (credential-ok? declaration token headers)) {:refusal :credential-not-issued}
       (nil? route)                                     {:refusal :path-not-allowed}
       (contains? headers "upgrade")                    {:refusal :upgrade-refused}
