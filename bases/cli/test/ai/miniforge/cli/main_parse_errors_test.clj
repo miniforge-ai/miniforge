@@ -28,6 +28,7 @@
    [ai.miniforge.cli.main.commands.plan-executor :as plan-executor]
    [ai.miniforge.cli.main.commands.resume :as cmd-resume]
    [ai.miniforge.cli.main.commands.shared :as shared]
+   [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -125,6 +126,18 @@
           (is (= "wf-1" (first @seen)))
           (is (= {:run-id run-id :correlation-id correlation-id :from-phase :plan :quiet true}
                  (select-keys (second @seen) [:run-id :correlation-id :from-phase :quiet]))))))))
+
+(deftest ^{:stratum 1} workflow-run-json-is-output-json-test
+  (testing "`--json` reaches the runner as `:output :json` (N5.CLI.3); `-o`
+            and the default are as before"
+    (doseq [[args output] [[["--json"] :json] [["-o" "edn"] :edn] [[] :pretty]]]
+      (let [seen (atom nil)]
+        (with-redefs [workflow-runner/run-workflow! (fn [_id opts]
+                                                      (reset! seen opts)
+                                                      {:execution/status :completed})]
+          (let [{:keys [exit]} (apply run-main "workflow" "run" "wf" args)]
+            (is (nil? exit) (pr-str args))
+            (is (= output (:output @seen)) (pr-str args))))))))
 
 (deftest ^{:stratum 1} command-groups-list-their-own-subcommands-test
   (testing "a group with no handler of its own"

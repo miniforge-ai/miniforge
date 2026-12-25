@@ -67,6 +67,12 @@
           output (sut/usage-text entry)]
       (is (not (str/includes? output "--help"))))))
 
+(deftest ^{:stratum 0} workflow-run-usage-says-which-output-is-stable-test
+  (testing "workflow run's help ends with its notes: --json is stable, -o edn is not"
+    (let [output (sut/usage-text (registry/entry-for :workflow-run))]
+      (is (str/includes? output "--json, the same as -o json"))
+      (is (str/ends-with? output "its form is not stable.")))))
+
 (deftest ^{:stratum 0} group-usage-text-lists-every-child-subcommand-test
   (testing "workflow group usage lists every workflow subcommand by leaf name"
     (let [output (sut/group-usage-text registry/workflow-group-help)]

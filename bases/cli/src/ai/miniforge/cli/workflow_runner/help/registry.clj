@@ -55,6 +55,7 @@
    Each value is the input shape consumed by the help renderer."
   {:workflow-run     {:subcommand  "workflow run"
                       :summary-key :workflow-runner.help/workflow-run-summary
+                      :notes-key   :workflow-runner.help/workflow-run-notes
                       :spec        flag-specs/workflow-run-flag-spec
                       :positional  [:workflow-id]}
    :workflow-list    {:subcommand  "workflow list"

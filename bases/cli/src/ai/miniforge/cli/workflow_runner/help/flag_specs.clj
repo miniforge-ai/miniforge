@@ -37,6 +37,7 @@
      :input         {:alias :i}
      :input-json    {}
      :output        {:coerce :keyword :alias :o :default :pretty}
+     :json          {:coerce :boolean}
      :quiet         {:coerce :boolean :alias :q}
      :dashboard-url {:coerce :string  :alias :d}}))
 

@@ -21,6 +21,16 @@ releases were not consistently maintained in this file.
 
 ### Changed
 
+#### `mf workflow run --output json`
+
+1. stdout is one document with fixed keys: `workflow/id`, `workflow/version`, `execution/id`, `execution/status`,
+   `execution/started-at`, `execution/ended-at`, `execution/phases`, `execution/failed-task-ids`,
+   `execution/pr-urls`, `execution/metrics` and `execution/errors`. It used to be the whole run context. A script
+   that read other keys must change; `-o edn` still prints the whole context, for debugging.
+2. A run that throws prints `{"error": {"code": …, "message": …, "details": …}}` (N5 §8.4.4) in place of
+   `{"status": "error", "error": …, "data": …}`.
+3. `--json` is the same as `-o json`.
+
 #### Durable run-fence upgrades
 
 This applies only to installations that publish durable run-fence records. Older writers do not verify the

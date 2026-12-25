@@ -72,8 +72,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} usage-text
-  "Render the full localized usage block for a registry entry."
-  [{:keys [subcommand summary-key spec positional]}]
+  "Render the full localized usage block for a registry entry: its
+   summary, usage line and flag table, then its notes (`:notes-key`) when
+   it has them."
+  [{:keys [subcommand summary-key notes-key spec positional]}]
   (let [usage   (messages/t :workflow-runner.help/usage-prefix
                             {:line (usage-line subcommand positional)})
         summary (messages/t summary-key)
@@ -85,6 +87,8 @@
           usage
           (when table
             (messages/t :workflow-runner.help/options-heading))
-          table]
+          table
+          (when notes-key "")
+          (some-> notes-key messages/t)]
          (remove nil?)
          (str/join "\n"))))
