@@ -110,30 +110,42 @@
 (defn ^{:stratum 1} build!
   "Builds `dockerfile` (its bytes) with `descriptor`'s runtime, from a new
    directory holding only that file as the context, and returns the id the
-   runtime wrote to its `--iidfile`, or a failure. It removes the directory
-   through `cleanup/finish!`, so a failure to remove it does not hide an
-   exception the build threw."
+   runtime wrote to its `--iidfile`, or a failure. Then it removes the
+   directory. A throw before that removes it through
+   `cleanup/after-failure!` and propagates. A removal that fails after the
+   build returned keeps the build's result, with the removal's message
+   under `:cleanup`; an Error or interrupt from it propagates."
   [descriptor dockerfile]
-  (let [dir (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
-        ctx (io/file dir "context")
-        iid (io/file dir "iid")
-        out (volatile! nil)]
-    (cleanup/finish!
-     (fn []
-       (.mkdir ctx)
-       (io/copy dockerfile (io/file ctx "Dockerfile"))
-       (let [r  (run-runtime-timed build-timeout-ms descriptor "build"
-                                   "--iidfile" (str iid)
-                                   "-t" (images/image :gateway)
-                                   "-f" (str (io/file ctx "Dockerfile"))
-                                   (str ctx))
-             id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
-         (vreset! out (cond
-                        (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
-                        (nil? id)               (failed (messages/t :gateway/image-no-id))
-                        :else                   (result/ok {:image id})))))
-     (partial session-files/delete-tree! dir))
-    @out))
+  (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
+        ctx     (io/file dir "context")
+        iid     (io/file dir "iid")
+        built   (try+
+                  (.mkdir ctx)
+                  (io/copy dockerfile (io/file ctx "Dockerfile"))
+                  (let [r  (run-runtime-timed build-timeout-ms descriptor "build"
+                                              "--iidfile" (str iid)
+                                              "-t" (images/image :gateway)
+                                              "-f" (str (io/file ctx "Dockerfile"))
+                                              (str ctx))
+                        id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
+                    (cond
+                      (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
+                      (nil? id)               (failed (messages/t :gateway/image-no-id))
+                      :else                   (result/ok {:image id})))
+                  (catch Object _
+                    (cleanup/after-failure! (:throwable &throw-context) (partial session-files/delete-tree! dir))))
+        removal (try+
+                  (session-files/delete-tree! dir)
+                  nil
+                  (catch Object _
+                    (let [t (:throwable &throw-context)]
+                      (if (cleanup/fatal-cause t)
+                        (cleanup/propagate! t)
+                        (or (ex-message t) (.getName (class t)))))))]
+    (cond
+      (nil? removal)       built
+      (result/ok? built)   (assoc-in built [:data :cleanup] removal)
+      :else                (assoc-in built [:error :data :cleanup] removal))))
 
 (defn ^{:stratum 1} claim!
   "The future of key `k`'s build: the one running, or a new one of `build`
@@ -141,8 +153,9 @@
    `kept`, the entry the caller found missing from the store, which is
    dropped. `::changed` when another build stored an entry after the
    caller's lookup, so the caller checks that one instead. All under one
-   lock, so a key has one build at a time. Only a successful build is
-   kept. A build that throws is `:egress/gateway-image-failed`; an Error or
+   lock, so a key has one build at a time; the build stores its entry and
+   leaves `builds` under that lock too, so neither can come between a
+   claim's check and its start. Only a successful build is kept. A build that throws is `:egress/gateway-image-failed`; an Error or
    an interrupt in the cause chain (`cleanup/fatal-cause`) propagates, out
    of the deref that waits on it."
   [k kept build]
@@ -151,20 +164,23 @@
       (get @builds k)                            (get @builds k)
       (not (identical? kept (get @built-ids k))) ::changed
       :else
-      (let [f (future
-                (try+
-                  (let [r (build)]
-                    (when (result/ok? r) (swap! built-ids assoc k {:image (get-in r [:data :image])}))
-                    r)
-                  (catch Object _
-                    (let [t (:throwable &throw-context)]
-                      (if (cleanup/fatal-cause t)
-                        (cleanup/propagate! t)
-                        (failed (or (ex-message t) (.getName (class t)))))))
-                  (finally (locking builds (swap! builds dissoc k)))))]
+      (do
         (swap! built-ids dissoc k)
-        (swap! builds assoc k f)
-        f))))
+        (let [f (future
+                  (let [r (volatile! nil)]
+                    (try+
+                      (vreset! r (build))
+                      (catch Object _
+                        (let [t (:throwable &throw-context)]
+                          (if (cleanup/fatal-cause t)
+                            (cleanup/propagate! t)
+                            (vreset! r (failed (or (ex-message t) (.getName (class t))))))))
+                      (finally
+                        (locking builds
+                          (when (result/ok? @r) (swap! built-ids assoc k {:image (get-in @r [:data :image])}))
+                          (swap! builds dissoc k))))))]
+          (swap! builds assoc k f)
+          f)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

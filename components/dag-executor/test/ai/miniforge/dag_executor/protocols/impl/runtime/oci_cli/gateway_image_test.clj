@@ -25,6 +25,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
@@ -194,6 +195,35 @@
         (is (instance? AssertionError (some-> e .getCause)))
         (is (= ["FAKE cannot delete"] (map ex-message (some-> e .getCause .getSuppressed)))))))
   (is (empty? @gateway-image/builds)))
+
+(deftest ^{:stratum 1} test-a-failed-cleanup-keeps-a-returned-build-failure
+  (let [delete session-files/delete-tree!]
+    (with-redefs [process/run-runtime-timed  (fake-build (atom []) 1 nil)
+                  session-files/delete-tree! (fn [dir]
+                                               (delete dir)
+                                               (throw (java.io.IOException. "FAKE cannot delete")))]
+      (let [r (ensure! podman)]
+        (is (= :egress/gateway-image-failed (get-in r [:error :code])))
+        (is (str/includes? (get-in r [:error :message]) "FAKE build error") "the build's reason")
+        (is (= "FAKE cannot delete" (get-in r [:error :data :cleanup])))))))
+
+(deftest ^{:stratum 1} test-a-build-stores-its-id-under-the-claim-lock
+  (let [started (promise)
+        proceed (promise)
+        k       [:podman "podman" "fake-sha"]
+        running (gateway-image/claim! k nil (fn []
+                                             (deliver started true)
+                                             @proceed
+                                             (result/ok {:image id})))]
+    (deref started 1000 nil)
+    (locking gateway-image/builds
+      (deliver proceed true)
+      (Thread/sleep 50)
+      (is (nil? (get @gateway-image/built-ids k)) "the id waits for the lock")
+      (is (contains? @gateway-image/builds k)))
+    (is (= id (get-in (deref running 1000 nil) [:data :image])))
+    (is (= {:image id} (get @gateway-image/built-ids k)))
+    (is (empty? @gateway-image/builds))))
 
 (deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
   (is (= (instructions :clojure "FROM") (instructions :gateway "FROM")))

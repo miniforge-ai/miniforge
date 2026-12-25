@@ -36,19 +36,22 @@ from the id its own build wrote, as §8.3 requires.
       the runtime can reach another store, such as rootless and rootful Podman or another connection, which the
       descriptor does not name. A miss drops the id and builds again. A failed build is not kept, so the next
       acquisition builds again.
-   2. `claim!` starts or joins the build under one lock, so one build runs per key at a time, on its own
-      thread. It starts one only when the key's entry is still the one the caller found missing; when another
-      build stored an entry after the caller's lookup, the caller checks that entry instead. Each build stores a
-      new map, so this holds when a rebuild writes the same id. The build's thread turns an exception the
-      build throws into `:egress/gateway-image-failed`. An Error or an interrupt in the cause chain (`resource-cleanup`'s
-      `fatal-cause`) propagates instead, out of the caller's deref. A call that finds one running waits on it, at most
-      `wait-ms`. Past that it fails with `:egress/gateway-image-building`, and the build goes on and keeps its
+   2. `claim!` starts or joins the build under one lock, so one build runs per key at a time, on its own thread. It
+      starts one only when the key's entry is still the one the caller found missing; when another build stored an
+      entry after the caller's lookup, the caller checks that entry instead. Each build stores a new map, so this
+      holds when a rebuild writes the same id. The build stores its entry and leaves `builds` under the same lock,
+      so neither can come between a claim's check and its start. The build's thread turns an exception the build
+      throws into `:egress/gateway-image-failed`. An Error or an interrupt in the cause chain (`resource-cleanup`'s
+      `fatal-cause`) propagates instead, out of the caller's deref. A call that finds one running waits on it, at
+      most `wait-ms`. Past that it fails with `:egress/gateway-image-building`, and the build goes on and keeps its
       id for a later acquisition in the process. The message says so, says that the layers fetched so far stay
       cached, and says to retry the run.
    3. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
       `build --iidfile <file> -t <name> -f <Dockerfile> <context>`, for at most 15 minutes. It reads the id from
-      the iidfile and removes the directory through `resource-cleanup`'s `finish!`, so a failure to remove it
-      does not replace the build's own failure.
+      the iidfile and removes the directory. A throw before that removes it through `resource-cleanup`'s
+      `after-failure!` and propagates, the removal's own failure suppressed on it. A removal that fails after the
+      build returned keeps the build's result, success or failure, with the removal's message under `:cleanup`;
+      an Error or interrupt from the removal propagates.
    4. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
       id is prefixed.
    5. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
@@ -77,8 +80,11 @@ from the id its own build wrote, as §8.3 requires.
       when removing the directory also fails, with that failure suppressed on it.
    6. A caller paused after its lookup, while another caller's build runs to its end, uses that build's id
       and starts no second build. A caller holding an entry another build has replaced with the same id gets
-      `::changed` from `claim!`, which leaves the new entry and starts nothing.
-   7. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
+      `::changed` from `claim!`, which leaves the new entry and starts nothing. A build that ends while the test
+      holds the claim lock stores nothing until the lock is free.
+   7. A build that returns a failure, followed by a removal that throws, is refused with the build's reason and
+      the removal's message under `:cleanup`.
+   8. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
 2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.
    `images-test`: `:gateway` is fully qualified and is not a task runner.
@@ -92,8 +98,8 @@ from the id its own build wrote, as §8.3 requires.
    `:egress/gateway-image-building` refusal covers that case.
 6. Each of these mutants failed the tests: reusing a kept id without `image inspect`, starting a second build
    beside a running one, keying without the executable, letting a throwing build's exception escape, starting
-   a build without checking for a newer entry, comparing entries by value, and removing the directory outside
-   `finish!`.
+   a build without checking for a newer entry, comparing entries by value, storing the entry outside the lock,
+   letting a failed removal replace the build's result, and dropping the removal's message.
 
 ## Deployment Plan
 
