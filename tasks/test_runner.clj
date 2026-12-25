@@ -86,6 +86,12 @@
    `development` is their only runner."
   "development/test")
 
+(def ^{:stratum 0} graalvm-test-paths
+  "Paths `graalvm` adds to the resolved classpath: the compatibility
+   suite, and the model gateway's tests, which must pass under babashka
+   since its sidecar runs the gateway with it."
+  ["tests" "components/model-gateway/test"])
+
 (def ^{:stratum 0} ^:private external-tests-env
   "Environment variable that, set to \"true\", makes `development` also
    run the tests tagged ^:external. Those call a real external backend
@@ -227,8 +233,7 @@
   (let [clojure-cmd (proc/clojure-command)
         env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
         cp (resolved-classpath! clojure-cmd env)
-        full-cp (str/join java.io.File/pathSeparator
-                          [cp "tests" "components/model-gateway/test"])
+        full-cp (str/join java.io.File/pathSeparator (cons cp graalvm-test-paths))
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
     (when-not (zero? exit)
