@@ -27,6 +27,7 @@
             [ai.miniforge.gate.lint.finding :as finding]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.shell-quote :as shell-quote]
+            [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -119,10 +120,11 @@
   (= :lint-base-findings (get entry :type)))
 
 (defn ^{:stratum 0} remove!
-  "Delete the export `export!` returned, where CTX's checkout is."
+  "Delete the export `export!` returned, where CTX's checkout is, with a
+   pending interrupt held off so that the delete still runs after one."
   [ctx {:keys [dir]}]
   (when dir
-    (git-change/run ctx ["rm" "-rf" "--" dir])))
+    (resource-cleanup/holding-interrupt (partial git-change/run ctx ["rm" "-rf" "--" dir]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
