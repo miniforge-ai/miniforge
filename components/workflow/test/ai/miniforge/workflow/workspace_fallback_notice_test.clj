@@ -73,8 +73,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} an-interrupted-fallback-report-releases-the-environment-test
-  (testing "the runner installs its own cleanup only after acquisition returns"
+(deftest ^{:stratum 2} test-an-interrupted-fallback-report-releases-the-environment
+  (testing "given a fallback report that is interrupted → the environment, and a
+            governed run's host worktree, are released before the interrupt
+            propagates, since the runner installs its own cleanup only after
+            acquisition returns"
     (doseq [[mode released] [[:governed #{[:capsule "capsule"] [:worktree "worktree"]}]
                              [:local #{[:worktree "worktree"]}]]]
       (let [failure (InterruptedException. "fixture fallback report interruption")
@@ -83,30 +86,35 @@
         (is (identical? failure (:acquired result)) (str mode))
         (is (= released (:released result)) (str mode))))))
 
-(deftest ^{:stratum 2} a-governed-run-reports-its-host-worktree-s-fallback-test
-  (let [{:keys [acquired warnings events run-id]} (acquisition :governed fallback nil)]
-    (is (= fallback (:worktree-fallback acquired)) "the capsule record carries it")
-    (is (= [[:warn (messages/t :env/workspace-fallback {:environment "worktree" :base-ref "develop"
-                                                        :reason (:reason fallback)})]]
-           (mapv (juxt :log/level :log/message) warnings)))
-    (is (= [[run-id "worktree" fallback]]
-           (mapv (juxt :workflow/id :workspace/environment-id :workspace/fallback) events)))))
+(deftest ^{:stratum 2} test-a-governed-run-reports-its-host-worktree-s-fallback
+  (testing "given a governed run whose host worktree fell back → the capsule
+            record carries the fallback, with one warning and one event"
+    (let [{:keys [acquired warnings events run-id]} (acquisition :governed fallback nil)]
+      (is (= fallback (:worktree-fallback acquired)))
+      (is (= [[:warn (messages/t :env/workspace-fallback {:environment "worktree" :base-ref "develop"
+                                                          :reason (:reason fallback)})]]
+             (mapv (juxt :log/level :log/message) warnings)))
+      (is (= [[run-id "worktree" fallback]]
+             (mapv (juxt :workflow/id :workspace/environment-id :workspace/fallback) events))))))
 
-(deftest ^{:stratum 2} a-local-run-reports-its-worktree-s-fallback-test
-  (let [{:keys [acquired warnings events]} (acquisition :local fallback nil)]
-    (is (= "worktree" (:environment-id acquired)))
-    (is (= 1 (count warnings)))
-    (is (= [["worktree" fallback]] (mapv (juxt :workspace/environment-id :workspace/fallback) events)))))
+(deftest ^{:stratum 2} test-a-local-run-reports-its-worktree-s-fallback
+  (testing "given a local run whose worktree fell back → one warning and one event"
+    (let [{:keys [acquired warnings events]} (acquisition :local fallback nil)]
+      (is (= "worktree" (:environment-id acquired)))
+      (is (= 1 (count warnings)))
+      (is (= [["worktree" fallback]] (mapv (juxt :workspace/environment-id :workspace/fallback) events))))))
 
-(deftest ^{:stratum 2} a-worktree-made-at-its-base-reports-nothing-test
-  (doseq [mode [:governed :local]]
-    (let [{:keys [acquired warnings events]} (acquisition mode nil nil)]
-      (is (not (contains? acquired :worktree-fallback)) (str mode))
-      (is (= [] warnings) (str mode))
-      (is (= [] events) (str mode)))))
+(deftest ^{:stratum 2} test-a-worktree-made-at-its-base-reports-nothing
+  (testing "given a worktree made at its base, in either mode → no fallback, warning or event"
+    (doseq [mode [:governed :local]]
+      (let [{:keys [acquired warnings events]} (acquisition mode nil nil)]
+        (is (not (contains? acquired :worktree-fallback)) (str mode))
+        (is (= [] warnings) (str mode))
+        (is (= [] events) (str mode))))))
 
-(deftest ^{:stratum 2} the-worktree-executor-is-told-the-run-s-mode-test
-  (testing "so it can tell a governed run's placeholder worktree from a local run's"
+(deftest ^{:stratum 2} test-the-worktree-executor-is-told-the-run-s-mode
+  (testing "given either mode → the worktree executor's env-config carries it, so
+            it can tell a governed run's placeholder worktree from a local run's"
     (doseq [mode [:governed :local]]
       (is (= mode (get-in (acquisition mode nil nil) [:configs :worktree :execution-mode]))
           (str mode)))))

@@ -11,7 +11,9 @@
 1. A run that names no branch started from a fixed "main"
    (`runner-preparation/acquire-environment`). It now starts from the
    repository's default branch, and the run's opts record the source as
-   `:branch-source`.
+   `:branch-source`. A resume starts from its workspace's branch
+   (`:resume`), which acquisition uses before any other, and a named
+   branch is `:named`.
    1. A local run cuts its worktree from a ref in the host repository,
       so its default is read there (`default-branch/resolve-default`):
       the branch `refs/remotes/origin/HEAD` names (`:origin-head`), else
@@ -115,20 +117,22 @@ Found with `git grep '"main"'` over `components/*/src` and
 | File | Change |
 |------|--------|
 | `default_branch.clj` (new) | `resolve-default`: `origin/HEAD`'s branch, else the current branch, with its source; nil outside a repository. |
-| `runner_preparation.clj` | `acquire-environment`, when no branch is named: a local run resolves the host's default; a governed run acquires with none and takes the capsule's `:base-branch`. It returns `:branch-source` in the opts. |
-| `runner_environment.clj` | The env-config carries `:execution-mode`. `warn-acquired-egress!` becomes `warn-acquired!`: egress for governed runs, as before, and a fallback for either mode, releasing the environment if a warning throws. |
+| `runner_preparation.clj` | `acquire-environment`: a resume's workspace branch first, then a named one; else a local run resolves the host's default, and a governed run acquires with none and takes the capsule's `:base-branch`. It returns `:branch-source` in the opts. A host-default lookup that throws after acquisition releases the environment and its host worktree first. |
+| `runner_environment.clj` | The env-config carries `:execution-mode`. `warn-acquired-egress!` becomes `warn-acquired!`: egress for governed runs, as before, and a fallback for either mode, releasing the environment if a warning throws. `release-acquired!` is public, for that lookup. |
 | `governed_environment.clj` | `attach-capsule` copies the host worktree's `:fallback` to the capsule record as `:worktree-fallback`. |
 | `environment_notifications.clj` | `warn-workspace-fallback!`. |
-| `boundary/environment.clj` | `publish-workspace-fallback!`, which keeps fatal causes as `publish-open-egress!` does. |
+| `boundary/environment.clj` | `publish-workspace-fallback!`, which keeps fatal causes as `publish-open-egress!` does. `repository-git` runs git from `parent-env` without the variables that bind it to one repository, as `git rev-parse --local-env-vars` lists them. |
 | `messages/en-US.edn` | `:env/workspace-fallback`. |
-| `runner_test.clj` | `run-pipeline-threads-acquired-default-branch-test` stubs the default and expects it, with its source, in place of "main". |
-| `runner_preparation_test.clj` | Three tests of the branch choice, one of them for a governed run. |
+| `runner_test.clj` | `test-run-pipeline-threads-the-acquired-default-branch` stubs the default and expects it, with its source, in place of "main". |
+| `runner_preparation_test.clj` | Five tests of the branch choice, for named, resumed, local and governed runs and a lookup that throws. |
 | `default_branch_test.clj`, `workspace_fallback_notice_test.clj` (new) | Component tests, git and the executor stubbed. |
 | `projects/miniforge/test/.../default_branch_integration_test.clj` (new) | The default read from real git repositories. |
 
 The default is read with at most two local git reads (`symbolic-ref`,
-then `rev-parse`) through `boundary/git`, with no time bound, as
-`boundary/head-sha` reads a worktree's HEAD.
+then `rev-parse`) through `boundary/repository-git`, with no time bound,
+as `boundary/head-sha` reads a worktree's HEAD. A GIT_DIR or
+GIT_WORK_TREE a git hook exported would otherwise make git read that
+repository, not the run's.
 
 A governed run's host placeholder worktree is now acquired with no
 branch too, so the worktree executor's own "main" default applies to
@@ -176,7 +180,10 @@ Run with a temporary `MINIFORGE_HOME`:
    a detached checkout; nil outside a repository or when git prints
    nothing.
 2. `runner-preparation-test`: a branch named in the opts or the input is
-   used and nothing is resolved, in either mode. With none, a local run
+   used and nothing is resolved, in either mode. A resume's workspace
+   branch is used over a named one, with `:resume`, local or governed.
+   A governed host-default lookup that throws after acquisition releases
+   the capsule and its host worktree, and the throw propagates. With none, a local run
    uses the default of the given repository, or of `.`, and records its
    source; with no default, no branch is passed. A governed run with
    none acquires with no branch, reads no host default, and records the
@@ -193,7 +200,9 @@ Run with a temporary `MINIFORGE_HOME`:
    deleted, a local run's default is `origin/develop`, a worktree cut
    from it is on its task branch, and a governed run's default is still
    `develop`; a repository without `origin/HEAD` gives its branch, or
-   `HEAD` when detached; a directory that is not a repository gives nil.
+   `HEAD` when detached; a directory that is not a repository gives nil;
+   with GIT_DIR and GIT_WORK_TREE naming another repository, the one
+   asked about is read.
 5. The workflow component's test namespaces, including
    `environment-notifications-test` and `runner-test`.
 6. Mutants: `resolve-default` ignoring `origin/HEAD`; `resolve-default`
@@ -225,6 +234,35 @@ tests and 174 assertions, 0 failures and 0 errors. The new
 `runner-preparation-test` case takes under 1 ms. The seven mutants were
 caught again (8, 2, 15, 7, 5, 8 and 6), and the two source mutants
 failed 2 and 1 assertions.
+
+After the review fixes: `default-branch-test`, `runner-preparation-test`,
+`workspace-fallback-notice-test`, `runner-test` and
+`default-branch-integration-test` ran 58 tests and 168 assertions, 0
+failures and 0 errors. The new component tests take under 1 ms and the
+new integration test 203 ms. Three new mutants were caught: git run
+with the repository variables kept, 1 failed assertion; the resume
+branch ignored, 2; the lookup unguarded, 1. The tests this PR adds or
+changes now use `test-<behavior>` names and "given … → …" strings.
+
+### Review fixes
+
+Copilot's review of 665539320:
+
+1. Thread 5056061877: a resume took the host default's source, though
+   acquisition starts it from its workspace's branch. `acquire-environment`
+   now uses that branch first, with `:branch-source :resume`.
+2. Thread 5056061927: the default was read with `boundary/git`, which
+   passes on an inherited GIT_DIR or GIT_WORK_TREE. It now uses
+   `boundary/repository-git`, which drops what
+   `git rev-parse --local-env-vars` lists. The workflow cannot call
+   release-executor's copy of that list, which depends on workflow.
+   `boundary/git`'s other callers and `head-sha` still inherit them;
+   that is outside this PR.
+3. Thread 5056061948: a governed host-default lookup runs after
+   acquisition and before the runner's cleanup, so one that threw, as on
+   an interrupt, left the capsule and its host worktree. It now releases
+   both first (`env/release-acquired!`, through `cleanup/after-failure!`),
+   as `warn-acquired!` does.
 
 ## Deployment Plan
 

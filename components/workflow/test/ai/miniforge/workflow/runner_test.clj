@@ -568,9 +568,9 @@
       (is (= env-id (:execution/environment-id result)))
       (is (= "/tmp/worktree" (:execution/worktree-path result))))))
 
-(deftest ^{:stratum 1} run-pipeline-threads-acquired-default-branch-test
-  (testing "the branch used to acquire a worktree, the repository's default
-            when none is named, is kept in execution opts with its source"
+(deftest ^{:stratum 1} test-run-pipeline-threads-the-acquired-default-branch
+  (testing "given no branch named and a repository default of develop → develop
+            is acquired and kept in execution opts with its source"
     (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)
           default-var (resolve 'ai.miniforge.workflow.default-branch/resolve-default)]
       (with-redefs-fn
