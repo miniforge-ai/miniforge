@@ -20,6 +20,12 @@
   "Rethrow the original Throwable, restoring the thread flag for interruption."
   critical/propagate!)
 
+(def ^{:stratum 0} holding-interrupt
+  "Call f with the thread's pending interrupt cleared, and set the flag again
+   when f returns or throws if it was set on entry. An interrupt that arrives
+   while f runs is left set. Returns what f returns. Args: [f]."
+  operations/holding-interrupt)
+
 (def ^{:stratum 0} after-failure!
   "Attempt cleanup after a captured Throwable, then propagate with fatal priority.
    Preserve structured wrappers and retain independent failures as suppressed.

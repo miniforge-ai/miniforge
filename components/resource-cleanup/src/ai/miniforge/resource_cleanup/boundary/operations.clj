@@ -20,13 +20,16 @@
   (when (and other (not (graph/reaches? other failure)))
     (.addSuppressed ^Throwable failure other)))
 
+(defn ^{:stratum 0} holding-interrupt [f]
+  (let [interrupted? (Thread/interrupted)]
+    (try+ (f)
+      (finally
+        (when interrupted? (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} capture-cleanup [cleanup]
-  (let [interrupted? (Thread/interrupted)]
-    (try+ (capture cleanup)
-      (finally
-        (when interrupted? (.interrupt (Thread/currentThread)))))))
+  (holding-interrupt (partial capture cleanup)))
 
 (defn- ^{:stratum 1} propagate! [primary cleanup]
   (when-let [failure (preferred primary cleanup)]
