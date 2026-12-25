@@ -70,7 +70,13 @@ two inline English bail messages move to the agent catalog.
 4. Prompt text that changes: the planner's shed manifest header was
    "_Bodies omitted ..."; it is now the reviewer's "_File bodies omitted
    ...", the one header both roles use.
-5. Not changed: `emit-prompt-size!` moved with its
+5. Behavior change: the window settings are now checked when
+   `planner.prompt` and `reviewer.prompts` load. Before, each invoke read
+   them with `get` and a default, and `assemble-within-budget` treated a
+   bad value as 0 for the reserve or 1.0 for the inline cap. A bad
+   setting, such as a negative reserve, a fraction above 1 or a string,
+   now stops startup with malli's error.
+6. Not changed: `emit-prompt-size!` moved with its
    `(catch Exception _ nil)`, which keeps a failed publish from failing
    the turn. Rule 005 discourages catching to a value outside a
    boundary. A follow-up removes the catch if `es/publish!` returns data
