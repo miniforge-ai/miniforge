@@ -58,7 +58,7 @@ jobs:
         run: gh api --method DELETE installation/token
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 3fa4371e7a604ad103eb07260189652e27f46382
+          ref: 6c14d320c40d7e3238ec53f069a5727526636857
           path: source
           fetch-depth: 0
           submodules: true

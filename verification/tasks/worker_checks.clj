@@ -16,16 +16,24 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns worker-checks
-  "Replay the two affected suites in the credential-free Linux worker."
-  (:require [ai.miniforge.mcp-context-server.context-confinement-test]
+  "Replay the worker regressions in the credential-free Linux worker."
+  (:require [ai.miniforge.cli.catalog.execution-test]
+            [ai.miniforge.pr-lifecycle.fix-loop-head-test]
+            [ai.miniforge.pr-lifecycle.fix-loop-test]
+            [ai.miniforge.release-executor.git-env-test]
+            [ai.miniforge.mcp-context-server.context-confinement-test]
             [ai.miniforge.policy-pack.glob-test]
             [clojure.test :as test]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} suites
-  "Exercise the real filesystem matcher and the context server's external search."
-  '[ai.miniforge.policy-pack.glob-test
+  "Check interruption, real Git operations, Unicode paths and search."
+  '[ai.miniforge.cli.catalog.execution-test
+    ai.miniforge.pr-lifecycle.fix-loop-head-test
+    ai.miniforge.pr-lifecycle.fix-loop-test
+    ai.miniforge.release-executor.git-env-test
+    ai.miniforge.policy-pack.glob-test
     ai.miniforge.mcp-context-server.context-confinement-test])
 
 (let [summary (apply test/run-tests suites)]
