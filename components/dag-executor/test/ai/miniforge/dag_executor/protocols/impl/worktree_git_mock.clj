@@ -31,6 +31,12 @@
       (recur (drop 2 tail))
       tail)))
 
+(defn ^{:stratum 0} base-lookup
+  "The `run-git` subcommand args that resolve BRANCH as a base, locally
+   (`worktree/resolve-branch-sha`)."
+  [branch]
+  ["rev-parse" "--verify" "--quiet" "--end-of-options" (str branch "^{commit}")])
+
 (def ^{:stratum 0} base-sha
   "The commit a mock from `with-base` gives every base it is asked for."
   "0123456789012345678901234567890123456789")

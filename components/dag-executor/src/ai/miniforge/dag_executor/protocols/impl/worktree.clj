@@ -71,6 +71,12 @@
         (into hook-free-options)
         (into args))))
 
+(defn ^{:stratum 0} object-id?
+  "True for VALUE, a string that is a full object id: SHA-1 (40 hex) or
+   SHA-256 (64), as `rev-parse --verify` prints one."
+  [value]
+  (boolean (and (string? value) (re-matches #"[0-9a-f]{40}([0-9a-f]{24})?" value))))
+
 (defn- ^{:stratum 0} command-output
   "Return command stdout when it is a string; otherwise return empty text."
   [result]
@@ -98,22 +104,29 @@
    parent worktree is the one running miniforge — which is the common case
    for `bb dogfood`. Passing the resolved sha sidesteps the refusal.
 
-   Returns the sha string on success, nil on failure or empty output (caller
-   falls back to the branch name and accepts any failure that follows).
-   Guards the empty-string case explicitly: `(or \"\" branch)` treats the
-   empty string as truthy in Clojure and would pass an empty base-ref to
-   `git worktree add`, producing a confusing git error.
+   BRANCH is read only as a revision that names a commit:
+   `rev-parse --verify --quiet --end-of-options <branch>^{commit}`, as
+   governance-provenance's `resolve-revision` does. Plain `rev-parse`
+   passes a path in the working tree through, exiting 0, and reads a name
+   such as `--show-toplevel` as an option, so either one used to resolve
+   to text that is not a commit. An annotated tag peels to its commit.
+   `--end-of-options` needs git 2.24. Host git already needs 2.31 for
+   the `GIT_CONFIG_COUNT` variables release-executor's push auth sets.
+
+   Returns the sha, a full object id (`object-id?`), or nil for a failed
+   lookup or any other output; the caller then looks for the base on
+   origin, and refuses it when it is not there either.
 
    TIMEOUT-MS, when given, bounds the rev-parse; one that times out
    resolves nothing."
   [repo-path branch timeout-ms]
-  (let [args ["-C" repo-path "rev-parse" branch]
+  (let [args ["-C" repo-path "rev-parse" "--verify" "--quiet" "--end-of-options" (str branch "^{commit}")]
         r    (if timeout-ms
                (apply run-git {:timeout-ms timeout-ms} args)
                (apply run-git args))]
     (when (zero? (:exit r))
       (let [sha (str/trim (command-output r))]
-        (when (seq sha) sha)))))
+        (when (object-id? sha) sha)))))
 
 (defn ^{:stratum 1} remove-worktree
   "Remove a git worktree."

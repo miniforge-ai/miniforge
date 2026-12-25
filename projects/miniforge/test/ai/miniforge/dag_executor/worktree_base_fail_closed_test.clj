@@ -21,7 +21,8 @@
    cannot be made on its branch at its base fails in a local run, naming
    the base, the remotes when none is origin, or the task branch's locked
    ref; a governed run's placeholder falls back to a detached HEAD and
-   records it. Here, not in the dag-executor component, because it runs
+   records it. A base whose name is a path in the repo or reads as an
+   option resolves only as a commit. Here, not in the dag-executor component, because it runs
    real git and takes over 100 ms."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.worktree.provision :as provision]
@@ -47,18 +48,19 @@
      :path      (str (fs/path base "task-demo"))}))
 
 (defn- ^{:stratum 0} clone-with-remote-only!
-  "A clone, at ROOT/clone, of ROOT/upstream, whose develop branch is one
-   commit past its first branch. The clone's remote for the upstream is
-   named REMOTE-NAME, and develop is only on that remote. Returns
-   {:clone :develop-sha}."
-  [root remote-name]
-  (let [upstream (fixtures/repo! (fs/path root "upstream") {"a.txt" "a"})
-        _        (git! upstream "checkout" "-q" "-b" "develop")
-        sha      (fixtures/commit-text! upstream "develop only")
-        _        (git! upstream "checkout" "-q" "-")
-        clone    (str (fs/path root "clone"))]
-    (git! root "clone" "-q" "-o" remote-name upstream clone)
-    {:clone clone :develop-sha sha}))
+  "A clone, at ROOT/clone, of ROOT/upstream, which holds FILES and whose
+   BRANCH (develop when not given) is one commit past its first branch.
+   The clone's remote for the upstream is named REMOTE-NAME, and BRANCH is
+   only on that remote. Returns {:clone :develop-sha}, the sha BRANCH's."
+  ([root remote-name] (clone-with-remote-only! root remote-name "develop" {"a.txt" "a"}))
+  ([root remote-name branch files]
+   (let [upstream (fixtures/repo! (fs/path root "upstream") files)
+         _        (git! upstream "checkout" "-q" "-b" branch)
+         sha      (fixtures/commit-text! upstream (str branch " only"))
+         _        (git! upstream "checkout" "-q" "-")
+         clone    (str (fs/path root "clone"))]
+     (git! root "clone" "-q" "-o" remote-name upstream clone)
+     {:clone clone :develop-sha sha})))
 
 (defn- ^{:stratum 0} lock-task-ref!
   "Leave the lock a git killed while creating task-demo's branch would."
@@ -112,6 +114,24 @@
           (is (= task (git! path "branch" "--show-current")))
           (is (= develop-sha (git! path "rev-parse" "HEAD")))))
       (is (= "" (git! clone "branch" "--list" "develop")) "no local branch of the base's name"))))
+
+(deftest ^{:stratum 1} test-a-base-named-like-a-path-or-an-option-is-read-only-as-a-commit
+  (fs/with-temp-dir [root {}]
+    (let [{:keys [clone develop-sha]} (clone-with-remote-only! root "origin" "docs"
+                                                               {"a.txt" "a" "docs/readme.md" "r"})]
+      (testing "given a base named docs, a directory in the repo and a branch only
+                origin has → the task branch at origin/docs"
+        (let [result (provision/create-worktree (str (fs/path root "worktrees")) clone "task-docs" "docs" {})]
+          (is (fs/directory? (fs/path clone "docs")))
+          (is (:ok? result) (pr-str (:error result)))
+          (is (= {:base-sha develop-sha :base-source :remote-tracking}
+                 (select-keys (:data result) [:base-sha :base-source])))
+          (is (= develop-sha (git! (str (fs/path root "worktrees" "task-docs")) "rev-parse" "HEAD")))))
+      (testing "given a base named --show-toplevel, which plain rev-parse reads as
+                an option → the base is refused, and no worktree is made"
+        (let [result (provision/create-worktree (str (fs/path root "worktrees")) clone "task-opt" "--show-toplevel" {})]
+          (is (= :worktree-base-missing (get-in result [:error :code])))
+          (is (not (fs/exists? (fs/path root "worktrees" "task-opt")))))))))
 
 (deftest ^{:stratum 1} test-a-repo-with-no-origin-fails-closed-naming-its-remotes
   (fs/with-temp-dir [root {}]

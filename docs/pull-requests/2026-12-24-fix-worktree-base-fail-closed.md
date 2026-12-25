@@ -14,7 +14,9 @@ returned ok. This PR makes a local run fail closed instead, with a typed
 error naming the base. A governed run's placeholder worktree may still
 fall back, and its result now says so.
 
-1. The base is resolved as given (`git rev-parse <base>`), else as
+1. The base is resolved as given, only as a commit
+   (`git rev-parse --verify --quiet --end-of-options <base>^{commit}`),
+   else as
    origin's remote-tracking ref (`refs/remotes/origin/<base>`), and the
    result records which as `:base-source` (`:local` or
    `:remote-tracking`). A branch never checked out on the host, such as
@@ -109,6 +111,44 @@ default.
    `:worktree/base-missing`, `:worktree/base-missing-no-origin`,
    `:worktree/branch-locked` and `:worktree/branch-create-failed`.
 
+### The base lookup reads the name only as a commit
+
+A security review found that `worktree/resolve-branch-sha` ran
+`git rev-parse <branch>` without `--verify`. Plain rev-parse passes an
+argument that is a path in the working tree through, exiting 0, and
+reads a name such as `--show-toplevel` as an option. A base named
+`docs`, a directory in the repository and a branch only on origin, so
+resolved locally to the text `docs`, with `:base-source :local`, and
+the origin lookup and the fail-closed error never ran. Checked with git
+2.54: `git rev-parse docs` prints `docs` and exits 0, and
+`git rev-parse --show-toplevel` prints the repository's path.
+
+1. `resolve-branch-sha` runs
+   `rev-parse --verify --quiet --end-of-options <branch>^{commit}`, as
+   governance-provenance's `resolve-revision` does, and returns the
+   output only when it is a full object id (new `worktree/object-id?`,
+   SHA-1 or SHA-256), else nil. The origin lookup in `resolve-base`
+   applies the same check.
+2. Its one caller is `base/resolve-base`, which `create-empty-worktree`
+   calls for every task worktree (through `create-worktree` and the
+   worktree executor's `acquire-environment!`).
+3. Behaviour changes: a path or an option-like name no longer resolves
+   locally, so it is looked up on origin and refused when it is not
+   there. An annotated tag now resolves to its commit, not the tag
+   object. `git worktree add` already peeled the tag, so the worktree
+   starts at the same commit (checked with git 2.54), but the recorded
+   `:base-sha` is now the commit, as the executor's metadata contract
+   (`:base-sha`, "Base commit SHA") says. A tree or blob id no longer
+   resolves, and fails as a missing base instead of a failed add.
+4. Git floor: `--end-of-options` needs git 2.24. No minimum is enforced
+   anywhere: `mf doctor` checks only that `git --version` runs. Host git
+   already needs 2.31 for the `GIT_CONFIG_COUNT` variables that
+   release-executor's push auth sets, and governance-provenance already
+   passes `--end-of-options`.
+
+`worktree/archive.clj` runs its own `rev-parse <branch>` for the archive
+check. It is not a caller of `resolve-branch-sha`, and this PR leaves it.
+
 PR #3352's head a830d754f is merged in. Its `interrupted?` step sits in
 the attempt loop between a made worktree and a retry: an interrupted
 add is removed and thrown, and any other failed add is retried, so the
@@ -136,6 +176,10 @@ Run with a temporary `MINIFORGE_HOME`:
       no origin, no other remote is read and the error names them.
    6. The executor passes `:detached-fallback?` only for a governed run.
    7. The deadline tests from PR #3352 still pass.
+   8. A lookup that exits 0 with no output, a path or an abbreviated sha
+      resolves nothing. A local lookup that prints a path falls to
+      origin's sha, and runs the `--verify ... ^{commit}` command; an
+      origin lookup that prints no object id refuses the base.
 2. `worktree-base-fail-closed-test` (new, under `projects/miniforge/test`,
    because it runs real git and takes over 100 ms):
    1. A local run with a missing base fails and makes no worktree and
@@ -148,6 +192,10 @@ Run with a temporary `MINIFORGE_HOME`:
       `:fallback`, and no local branch of the base's name.
    4. A clone whose only remote is `upstream`: `:worktree-base-missing`
       naming it, no worktree, and no branch made.
+   5. A base named `docs`, a directory in the repository and a branch
+      only on origin: the task branch at origin's sha, recorded as
+      `:remote-tracking`. A base named `--show-toplevel`:
+      `:worktree-base-missing`, and no worktree.
 3. Mutants, each must be caught:
    1. `add-attempts` passing the base's name to `-b` when it does not
       resolve, as main does.
@@ -160,6 +208,9 @@ Run with a temporary `MINIFORGE_HOME`:
       other failed-add tests must fail.
    7. `interrupted?` always false: PR #3352's interrupted-add test must
       fail.
+   8. Source mutants of `resolve-branch-sha`: the code before the fix
+      (plain `rev-parse <branch>`, any non-blank output); the object id
+      check removed; `--verify` removed.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -167,7 +218,9 @@ The tests this PR adds, or whose assertions or `testing` text it
 changes, follow the testing standard: `test-<behavior>` names and
 "given … → …" strings. About 15 tests in `worktree-test` change only by
 wrapping their git mock in `git-mock/with-base`, which answers the new
-base lookup; they keep their names.
+base lookup; they keep their names. So do the tests whose only change
+for the `--verify` lookup is the stubbed command they match
+(`git-mock/base-lookup`) or a full sha in place of an abbreviated one.
 
 Results, after the merge of PR #3352's head:
 
@@ -190,6 +243,21 @@ Results, after the merge of PR #3352's head:
 6. After the test renames, `worktree-test` and
    `worktree-base-fail-closed-test` ran 52 tests and 192 assertions,
    0 failures and 0 errors.
+7. After the `--verify` lookup: the ten dag-executor namespaces that
+   reach provisioning (`exec-argv-test`, `interface-test`,
+   `host-guarded-test`, `worktree-detached-persist-test`,
+   `worktree-lifecycle-test`, `worktree-test`, `session-mount-test`,
+   `executor-test`, `worktree-base-fail-closed-test` and
+   `worktree-locked-entry-test`) ran 151 tests and 601 assertions, with
+   0 failures and 0 errors. The three source mutants of item 3.8, over
+   `worktree-test` and `worktree-base-fail-closed-test` (54 tests), were
+   caught: the code before the fix, 22 failures and 1 error, among them
+   both cases of the new real-git test; the object id check removed, 4
+   failures in the two new component tests; `--verify` removed, 17
+   failures and 1 error. Without `--verify`, rev-parse also prints the
+   `--end-of-options` flag, so the real-git test of a locked task ref
+   fails too. The new component tests take 1 ms or less, and the new
+   project test 1346 ms.
 
 ## Deployment Plan
 

@@ -41,7 +41,8 @@
       {:base-sha sha :base-source :local}
       (let [tracking (deadline/git-by deadline-ms "-C" repo-path "rev-parse" "--verify" "--quiet"
                                       (str "refs/remotes/origin/" branch "^{commit}"))
-            sha      (when (zero? (:exit tracking)) (not-empty (str/trim (:out tracking))))
+            sha      (when (zero? (:exit tracking))
+                       (let [out (str/trim (str (:out tracking)))] (when (worktree/object-id? out) out)))
             listed   (when-not sha (deadline/git-by deadline-ms "-C" repo-path "remote"))
             remotes  (when (some-> listed :exit zero?)
                        (vec (remove str/blank? (map str/trim (str/split-lines (:out listed))))))]

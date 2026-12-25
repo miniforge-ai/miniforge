@@ -64,9 +64,10 @@
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy
 ;; ============================================================================
-(deftest ^{:stratum 0} resolve-branch-sha-rejects-unusable-output-test
-  (testing "successful rev-parse with absent, blank, or malformed stdout remains unresolved"
-    (doseq [output [nil false :not-a-sha 42 " \n"]]
+(deftest ^{:stratum 0} test-a-base-lookup-resolves-only-a-full-object-id
+  (testing "given a lookup that exits 0 with no output, blank output, a path
+            or an abbreviated sha → nothing resolves"
+    (doseq [output [nil false :not-a-sha 42 " \n" "docs\n" "/tmp/repo\n" "abc1234\n"]]
       (with-redefs [worktree/run-git (fn [& _] {:exit 0 :out output :err ""})]
         (is (nil? (#'worktree/resolve-branch-sha "/tmp/repo" "main" nil))
             (str "ignored " (pr-str output)))))))
@@ -125,8 +126,8 @@
                     (fn [& args]
                       (let [tail (git-mock/subcommand args)]
                         (cond
-                          (= ["rev-parse" "main"] tail)
-                          {:exit 0 :out "abc1234deadbeef\n" :err ""}
+                          (= (git-mock/base-lookup "main") tail)
+                          {:exit 0 :out (str git-mock/base-sha "\n") :err ""}
 
                           ;; Tight match on `worktree add` specifically —
                           ;; `(some #{"worktree" "add"} args)` would also
@@ -145,7 +146,7 @@
         ;; not the literal branch name. Without this, `git worktree add -b
         ;; new path main` fails when main is already checked out in another
         ;; worktree (the common case for `bb dogfood` from a feature branch).
-        (is (= "abc1234deadbeef" (last @add-args))
+        (is (= git-mock/base-sha (last @add-args))
             "create-worktree must pass the resolved sha to `worktree add`, not the branch name")))))
 
 (deftest ^{:stratum 0} create-worktree-retries-after-cleanup-on-first-failure-test
@@ -332,9 +333,9 @@
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
                                                           {:deadline-ms (+ (System/currentTimeMillis) 60000)})))
-      (let [timeout-of (fn [sub] (some #(when (= sub (take 2 (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
+      (let [timeout-of (fn [sub] (some #(when (= sub (take (count sub) (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
                                        @calls))]
-        (is (<= 1 (timeout-of ["rev-parse" "main"]) 60000) "resolving the base ends by the deadline")
+        (is (<= 1 (timeout-of (git-mock/base-lookup "main")) 60000) "resolving the base ends by the deadline")
         (is (<= 1 (timeout-of ["worktree" "add"]) 60000) "the add ends by the deadline")
         (is (<= 1 (timeout-of ["submodule" "update"]) 60000)
             "the submodules get the time left, not the configured 120 s")))))
@@ -350,11 +351,12 @@
         expired? (atom false)
         lock-by! deadline/lock-by!
         record   (fn [& args]
-                   (let [sub (vec (take 2 (git-mock/subcommand args)))]
+                   (let [whole (vec (git-mock/subcommand args))
+                         sub   (if (= "rev-parse" (first whole)) whole (vec (take 2 whole)))]
                      (swap! calls conj (if (= "rm" (first args)) ["rm"] sub))
                      (when (when? sub) (reset! expired? true))
                      {:exit (get exits sub 0)
-                      :out  (if (= ["rev-parse" "main"] sub) "0123456789012345678901234567890123456789\n" "")
+                      :out  (if (= (git-mock/base-lookup "main") sub) (str git-mock/base-sha "\n") "")
                       :err  "git error"}))]
     (with-redefs [deadline/past? (fn [deadline-ms] (and (some? deadline-ms) @expired?))
                   deadline/lock-by! (fn [lock deadline-ms]
@@ -977,10 +979,10 @@
       (is (deadline-error? r))
       (is (empty? calls))))
   (testing "during the base's rev-parse: no add starts and nothing is removed"
-    (let [[r calls] (expiring-at #{["rev-parse" "main"]} {["rev-parse" "main"] 124} {})]
+    (let [[r calls] (expiring-at #{(git-mock/base-lookup "main")} {(git-mock/base-lookup "main") 124} {})]
       (is (deadline-error? r))
       (is (nil? (get-in r [:error :data :cause])) "no add failed, so there is no cause")
-      (is (= [["rev-parse" "main"]] calls))))
+      (is (= [(git-mock/base-lookup "main")] calls))))
   (testing "during the retry after a failed add: what the retry left is
             removed, and no detached add starts"
     (let [adds      (atom 0)
@@ -990,7 +992,7 @@
       (is (= {:code :worktree-create-failed :message "git error"}
              (select-keys (get-in r [:error :data :cause]) [:code :message]))
           "the failed add is the timeout's cause")
-      (is (= (concat [["rev-parse" "main"] ["worktree" "add"]] removal [["worktree" "add"]] removal)
+      (is (= (concat [(git-mock/base-lookup "main") ["worktree" "add"]] removal [["worktree" "add"]] removal)
              calls))))
   (testing "given a deadline during a governed placeholder's detached add → what it left is removed"
     (let [adds      (atom 0)
@@ -1065,7 +1067,7 @@
 
 (deftest ^{:stratum 1} test-a-base-only-origin-has-is-made-at-origins-sha
   (testing "given a base that resolves as given → its sha, recorded as :local"
-    (let [[r calls] (resolving {"develop" a-sha} ["origin"])]
+    (let [[r calls] (resolving {"develop^{commit}" a-sha} ["origin"])]
       (is (= {:base-sha a-sha :base-source :local} (select-keys (:data r) [:base-sha :base-source])))
       (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
   (testing "given a name only origin has → its remote-tracking ref's sha,
@@ -1082,6 +1084,22 @@
       (is (= (messages/t :worktree/base-missing-no-origin
                          {:branch "develop" :repo "/tmp/repo" :remotes "upstream, fork"})
              (get-in r [:error :message])))
+      (is (not-any? #(some #{"add"} %) calls)))))
+
+(deftest ^{:stratum 1} test-a-base-lookup-that-prints-no-object-id-falls-to-origin
+  (testing "given a local lookup that exits 0 printing a path, as plain
+            rev-parse does for a directory → the base is origin's sha,
+            recorded as :remote-tracking"
+    (let [[r calls] (resolving {"develop^{commit}" "develop"
+                                "refs/remotes/origin/develop^{commit}" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :remote-tracking}
+             (select-keys (:data r) [:base-sha :base-source])))
+      (is (some #{(into ["-C" "/tmp/repo"] (git-mock/base-lookup "develop"))} calls)
+          "the local lookup reads the name only as a commit")))
+  (testing "given an origin lookup that prints no object id → the base is
+            refused, and no worktree is added"
+    (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" "develop"} ["origin"])]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
       (is (not-any? #(some #{"add"} %) calls)))))
 
 (deftest ^{:stratum 1} an-interrupted-add-is-removed-and-thrown-without-another-add-test
