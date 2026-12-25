@@ -89,12 +89,16 @@
         before (capture "git" "rev-parse" "HEAD")
         bundle (container/path job host/bundle)
         receipt (container/path job container/result-name)
-        {:keys [edit file message]} @fixture]
+        {:keys [edit file message checks verification]} @fixture]
     (assert-private!)
     (assert (fs/regular-file? (ops/signing-key job)))
     (let [socket (ops/configure! ["--source" source "--worker"])]
       (assert-private!)
       (assert (not (fs/exists? (ops/signing-key job))))
+      ;; Verify the tool survived the container change after the key file is gone.
+      (p/shell "locale" "charmap")
+      (p/shell "rg" "--version")
+      (apply p/shell (conj verification (container/path job harness checks)))
       (doseq [tool ["gh" "opencode"]] (p/shell tool "--version"))
       (p/shell "clojure" "-Sdescribe")
       (spit file edit :append true)
