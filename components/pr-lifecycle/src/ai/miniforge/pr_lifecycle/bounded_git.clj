@@ -25,20 +25,9 @@
    the same way, and the thread's interrupt flag stays set."
   (:require
    [ai.miniforge.pr-lifecycle.bounded-git-config :as git-config]
-   [ai.miniforge.release-executor.interface :as release]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn ^{:stratum 0} uninterrupted
-  "Call `f` with the thread's interrupt flag clear, so that its calls here
-   start git, and set the flag again afterwards if it was set: for work
-   that must still finish after an interrupt, such as taking a refused fix
-   back."
-  [f]
-  (let [interrupted? (Thread/interrupted)]
-    (try+ (f)
-          (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 (defn ^{:stratum 0} run
   "Run `git <args>` in `dir`, starting from environment `env` (it gets

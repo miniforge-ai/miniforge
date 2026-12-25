@@ -23,7 +23,6 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
-   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
@@ -36,6 +35,7 @@
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.schema.interface :as schema]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -222,10 +222,10 @@
    directory back. Each path resolves again, as in `fix-file-bytes`; one
    that cannot be put back is left as the fix wrote it, uncommitted. The
    checks run even when an interrupt stopped the fix
-   (`bounded-git/uninterrupted`)."
+   (`resource-cleanup/holding-interrupt`)."
   [worktree-path before]
   (doseq [[path [content perms]] (sort-by (comp some? first val) before)
-          :let [full (bounded-git/uninterrupted
+          :let [full (resource-cleanup/holding-interrupt
                       #(or (policy-fs/safe-worktree-path worktree-path path)
                            (policy-fs/safe-worktree-entry-path worktree-path path)))]
           :when full
