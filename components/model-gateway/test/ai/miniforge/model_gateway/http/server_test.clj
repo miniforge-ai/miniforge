@@ -125,7 +125,26 @@
   (testing "a request still in flight at the deadline: no drained line"
     (let [logged (atom [])]
       (is (false? (server/drain! (atom {:started 1 :written 0}) #(swap! logged conj %) 20)))
+      (is (empty? @logged))))
+  (testing "given a request that ends during the last wait, after the deadline → false, no drained line"
+    ;; The tally is unequal on its first read and equal after it; the
+    ;; second read comes after `drain!`'s own 10 ms wait, past a 1 ms deadline.
+    (let [logged (atom [])
+          reads  (atom 0)
+          tally  (reify clojure.lang.IDeref
+                   (deref [_] {:started 1 :written (if (= 1 (swap! reads inc)) 0 1)}))]
+      (is (false? (server/drain! tally #(swap! logged conj %) 1)))
       (is (empty? @logged)))))
+
+(deftest ^{:stratum 0} test-counted-counts-each-write-and-swallows-only-an-exception
+  (testing "given a write that throws an Exception → nil, and the line counted"
+    (let [tally (atom {:written 0})]
+      (is (nil? ((server/counted (fn [_] (throw (ex-info "FAKE write failure" {}))) tally) {})))
+      (is (= {:written 1} @tally))))
+  (testing "given a write that throws an Error → thrown, and the line counted"
+    (let [tally (atom {:written 0})]
+      (is (thrown? AssertionError ((server/counted (fn [_] (throw (AssertionError. "FAKE error"))) tally) {})))
+      (is (= {:written 1} @tally)))))
 
 (deftest ^{:stratum 0} test-start-counts-each-request-and-each-line-it-tried-to-write
   ;; A line whose write throws is counted, so the drained count exceeds
@@ -144,6 +163,26 @@
       @(http/request {:method :post :url (str url "/v1/messages")})
       (is (= {:started 2 :written 2} @tally))
       (is (= ["HEAD /api/hello"] (mapv :route @logged)))
+      (finally (stop)))))
+
+(deftest ^{:stratum 0} test-a-line-whose-write-throws-still-answers-the-capsule
+  (let [port  (with-open [s (ServerSocket. 0)] (.getLocalPort s))
+        url   (str "http://127.0.0.1:" port "/")
+        tally (atom {:started 0 :written 0})
+        stop  (server/start! {:declaration fixture/declaration :token fixture/token}
+                             (fn [_] (throw (ex-info "FAKE write failure" {})))
+                             tally {:port port :max-body 1024} "127.0.0.1")]
+    (try
+      (testing "given an evidence write that throws and a refused request → 403, the line counted"
+        (is (= 403 (:status @(http/request {:method :post :url (str url "v1/messages")}))))
+        (is (= {:started 1 :written 1} @tally)))
+      (testing "given an evidence write that throws and a local route → 204"
+        (is (= 204 (:status @(http/request {:method :head :url (str url "api/hello")})))))
+      (testing "given an evidence write that throws and a relay thread that cannot start → 502"
+        (with-redefs-fn {#'server/start-relay! (fn [_state _f] (throw (Error. "FAKE thread failure")))}
+          #(is (= 502 (:status @(http/request {:method :post :url (str url "v1/messages")
+                                               :headers fixture/bearer :body "{}"}))))))
+      (is (= {:started 3 :written 3} @tally))
       (finally (stop)))))
 
 (deftest ^{:stratum 0} test-a-request-in-flight-at-stop-writes-its-line-before-the-drained-line

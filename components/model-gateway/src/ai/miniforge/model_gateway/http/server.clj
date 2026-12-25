@@ -54,16 +54,33 @@
    its evidence line written, then writes the drained line with the count
    of request lines written (N11-delta-2 §5.8.10) and returns true. Writes
    nothing and returns false when a request is still in flight at the
-   deadline, so release finds no drained line."
+   deadline, so release finds no drained line. Each check reads the clock
+   before the tally, so a request that ends after the deadline, during
+   the last wait, still leaves no drained line."
   [tally log! drain-ms]
   (let [deadline (+ (System/nanoTime) (* drain-ms 1000000))]
     (loop []
-      (let [{:keys [started written]} @tally]
+      (let [expired?                  (>= (System/nanoTime) deadline)
+            {:keys [started written]} @tally]
         (cond
-          (= started written)            (do (log! {:model-gateway/drained true :model-gateway/requests written})
-                                             true)
-          (< (System/nanoTime) deadline) (do (Thread/sleep 10) (recur))
-          :else                          false)))))
+          expired?            false
+          (= started written) (do (log! {:model-gateway/drained true :model-gateway/requests written})
+                                  true)
+          :else               (do (Thread/sleep 10) (recur)))))))
+
+(defn ^{:stratum 0} counted
+  "`log!` that counts in `tally` each line it tries to write, for
+   `drain!`. A write that throws an `Exception` is counted and returns
+   nil, so every handler still answers the capsule and no exception
+   reaches http-kit, which would log the request's method and path
+   (§5.8.10). The drained count then exceeds the lines release reads,
+   which release reports as `:count-mismatch`. An `Error` is counted and
+   thrown. The catch is plain `try` for the reason `relay` gives."
+  [log! tally]
+  (fn [entry]
+    (try (log! entry)
+         (catch Exception _ nil)
+         (finally (swap! tally update :written inc)))))
 
 (defn ^{:stratum 0} upstream-http-request
   "The `HttpRequest` for transport request map `r`. Its timeout bounds the
@@ -200,13 +217,11 @@
   "Starts the gateway on `port` at address `bind`: every interface under
    `:standard`, whose sidecar has only the gateway network, and the
    internal address under `:restricted` (§5.8.2). Counts in `tally` each
-   request that starts and each evidence line written, a write that throws
-   included, for `drain!`. Returns a function that stops it."
+   request that starts and, through `counted`, each evidence line written,
+   a write that throws included, for `drain!`. Returns a function that
+   stops it."
   [ctx log! tally {:keys [port max-body]} bind]
-  (let [counted-log! (fn [entry]
-                       (try (log! entry)
-                            (finally (swap! tally update :written inc))))
-        h            (handler ctx counted-log!)]
+  (let [h (handler ctx (counted log! tally))]
     (hk/run-server (fn [req]
                      (swap! tally update :started inc)
                      (h req))
