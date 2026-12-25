@@ -46,7 +46,7 @@
    [:empty [:map {:closed true} [:kind [:= :empty]]]]
    [:static [:map {:closed true}
              [:kind [:= :static]] [:fixture qualified-keyword?]
-             [:schema-version Version] [:sha256 [:re #"^[0-9a-f]{64}$"]]]]
+             [:schema-version Version] [:sha256 [:re #"\A[0-9a-f]{64}\z"]]]]
    [:synthetic [:map {:closed true}
                 [:kind [:= :synthetic]] [:profile qualified-keyword?]
                 [:generator-version Version] [:schema-version Version]

@@ -26,6 +26,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:private true :stratum 0} depth-ceiling
+  "V1 needs four nested collections. Bound stack use even with a larger deployment limit."
+  16)
+
 (def ^{:private true :stratum 0} token
   ;; Match strings and comments as units so their contents cannot change depth.
   #"\G(?:[\s,]++|;[^\r\n]*+|\"(?:[^\"\\]++|\\[\s\S])*+\"|[\[\]{}]|:[^\s,;\"\[\]{}()@^'~\\#\x60:]++|-?(?:0|[1-9][0-9]{0,15})(?=$|[\s,;}\]]))")
@@ -50,7 +54,7 @@
   (let [matcher (re-matcher token text)]
     (loop [offset 0 level 0]
       (cond
-        (not (<= 0 level (min depth 16))) false
+        (not (<= 0 level (min depth depth-ceiling))) false
         (= offset (count text)) (zero? level)
         (.find matcher) (recur (.end matcher)
                                (case (.group matcher)

@@ -18,27 +18,14 @@
 (ns ai.miniforge.sandbox-definition.reader-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.sandbox-definition.fixtures :refer [golden limits sample]]
    [ai.miniforge.sandbox-definition.interface :as definition]
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} sample
-  (slurp (io/resource "config/sandbox-definition/orders.edn")))
-
-(def ^{:stratum 0} limits
-  "The example fits these bounds with room for a few optional fields."
-  {:bytes 2048 :depth 8 :lifetime-seconds 3600})
-
-(def ^{:stratum 0} golden
-  "Independently normalized with the runtime canonical encoder."
-  "bf4e89c3f3efda66b5870b3ff452e40ddcb9254e1119a2f381096cf2d26ad037")
-
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} closed-edn
+(deftest ^{:stratum 0} closed-edn
   (doseq [prefix ["#_1 " "#=42 " "#inst \"2000\" " "#uuid \"inert\" " "^:private "]]
     (is (anomaly/anomaly? (definition/read-definition limits (str prefix sample)))))
   (doseq [bad [(str sample " {}") (str sample sample)
@@ -56,10 +43,45 @@
   (doseq [bound [:depth :bytes :lifetime-seconds]]
     (is (anomaly/anomaly? (definition/read-definition (assoc limits bound 1) sample)))))
 
-(deftest ^{:stratum 1} normalized-definition
+(deftest ^{:stratum 0} normalized-definition
   (let [parsed (definition/read-definition limits sample)
         explicit (str/replace sample ":id" ":egress :none :preview :disabled :id")]
     (is (= golden (:digest parsed)))
     (is (= parsed (definition/read-definition limits explicit)))
     (is (= [] (get-in parsed [:definition :services 0 :ports])))
     (is (= [:db :api] (:order parsed)))))
+
+(deftest ^{:stratum 0} graph-and-endpoints
+  (doseq [[before after] [[":db :artifact" ":api :artifact"]
+                          [":db :artifact" ":db :depends-on [:api] :artifact"]
+                          ["[:db]" "[:missing]"]
+                          ["[:db]" "[:db :db]"]
+                          ["8080" "8080 8080"]
+                          [":service :api" ":service :missing"]
+                          ["60}" "1801}"]
+                          [":id" ":preview {:service :api :port 80} :id"]
+                          [":id" ":preview {:service :api :port 8080 :open 1} :id"]]]
+    (is (anomaly/anomaly? (definition/read-definition limits (str/replace sample before after)))))
+  (let [with-ties (str/replace sample ":services [" ":services [{:name :web :artifact :example/web :depends-on [:db]} ")]
+    (is (= [:db :web :api] (:order (definition/read-definition limits with-ties)))))
+  (let [enabled (str/replace sample ":id" ":egress :restricted :preview {:service :api :port 8080} :id")
+        result (definition/read-definition limits enabled)]
+    (is (= {:service :api :port 8080} (get-in result [:definition :preview])))
+    (is (not= golden (:digest result)))))
+
+(deftest ^{:stratum 0} reject-lossy-or-ambiguous-input
+  (doseq [bad [(str sample " :ai.miniforge.sandbox-definition.input/end")
+               (str/replace sample "4281" "9007199254740992")
+               (str/replace sample "4281" "-9007199254740992")
+               (str/replace sample "4281" "0x10")
+               (str/replace sample "4281" "1.0")
+               (str/replace sample "4281" "1e1")
+               (str/replace sample "00Z" "00.0Z")
+               (str/replace sample "00Z" "00+00:00")
+               (str/replace sample "1.0.0" "\\uD800")
+               (str/replace sample ":example/orders" ":orders")
+               (str/replace sample ":example/orders" ":example/orders :description #inst \"2026\"")
+               (str/replace sample ":seed 4281" "")]]
+    (is (anomaly/anomaly? (definition/read-definition limits bad))))
+  (let [quoted (str/replace sample ":id" ":description \"#_1 [[;]]\" :id")]
+    (is (= "#_1 [[;]]" (get-in (definition/read-definition limits quoted) [:definition :description])))))
