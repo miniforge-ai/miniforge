@@ -54,6 +54,21 @@
     (catch Exception e
       (dag/err :gh-exception (.getMessage e)))))
 
+(defn- ^{:stratum 0} review-list?
+  "True when `items`, gh's reviews as parsed, is a list of review objects."
+  [items]
+  (and (sequential? items) (every? map? items)))
+
+(defn- ^{:stratum 0} unreadable-reviews
+  "The error for the review pages `joined` into one list: a
+   :json-parse-error with the parser's position when reading threw `e`, an
+   IOException, else, `e` nil included, JSON that is not a list of review
+   objects. It describes `joined` without quoting it."
+  [joined e]
+  (if (instance? IOException e)
+    (gh-output/parse-failure joined e :json-parse-error)
+    (gh-output/unreadable joined (msg/system-t :review/unusable-review-list) {})))
+
 ;; Per-PR ephemeral worktree
 (defn- ^{:stratum 0} git-sh
   "Run a git subcommand from `repo` with no hook
@@ -92,34 +107,31 @@
 
    Uses `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`
    so the calling worktree's git remote provides the {owner}/{repo}
-   resolution. Output that is not JSON gives a :json-parse-error with its
-   size and the parser's position, and JSON that cannot be read as a
-   review list gives :gh-output-unparseable with its size. Neither quotes
-   the output."
+   resolution. Output that is not JSON gives a :json-parse-error with the
+   parser's position, and JSON that is not a list of review objects gives
+   :gh-output-unparseable. Both describe the pages joined into one list:
+   its size, and the position in it. Neither quotes the output."
   [worktree-path pr-number]
   (let [endpoint (str "repos/{owner}/{repo}/pulls/" pr-number "/reviews")
         result   (run-gh ["gh" "api" endpoint "--paginate"] worktree-path)]
     (if (dag/ok? result)
-      (try
-        (let [raw    (:output (:data result))
-              ;; --paginate may emit multiple JSON arrays back-to-back;
-              ;; concat by replacing "][" with ",".
-              joined (-> raw (str/replace #"\]\s*\[" ","))
-              items  (if (str/blank? joined) []
-                       (json/parse-string-strict joined true))
-              shas   (into #{}
-                           (comp
-                            (filter (fn [r]
-                                      (some-> (:body r)
-                                              (str/includes? github/review-marker))))
-                            (keep :commit_id))
-                           items)]
-          (dag/ok shas))
-        (catch Exception e
-          (if (instance? IOException e)
-            (gh-output/parse-failure (:output (:data result)) e :json-parse-error)
-            (gh-output/unreadable (:output (:data result))
-                                  (msg/system-t :review/unusable-review-list) {}))))
+      ;; --paginate may emit multiple JSON arrays back-to-back;
+      ;; concat by replacing "][" with ",".
+      (let [joined (str/replace (:output (:data result)) #"\]\s*\[" ",")]
+        (try
+          (let [items (if (str/blank? joined) []
+                        (json/parse-string-strict joined true))]
+            (if (review-list? items)
+              (dag/ok (into #{}
+                            (comp
+                             (filter (fn [r]
+                                       (some-> (:body r)
+                                               (str/includes? github/review-marker))))
+                             (keep :commit_id))
+                            items))
+              (unreadable-reviews joined nil)))
+          (catch Exception e
+            (unreadable-reviews joined e))))
       result)))
 
 (defn ^{:stratum 1} fetch-pr-head!

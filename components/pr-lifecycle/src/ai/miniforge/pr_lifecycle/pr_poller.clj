@@ -77,9 +77,10 @@
                         {:pr-number pr-number :found (gh-output/json-type state)}))
 
 (defn- ^{:stratum 0} unreadable-list
-  "The error for the PR list `output`, which reading threw `e` on: a
-   :json-parse-error with the parser's position when it is not JSON, else
-   a list that is not of PRs. It describes the list without quoting it."
+  "The error for the PR list `output`: a :json-parse-error with the
+   parser's position when reading threw `e`, an IOException, else, `e` nil
+   included, JSON that is not a list of PRs. It describes the list without
+   quoting it."
   [output e]
   (if (instance? IOException e)
     (gh-output/parse-failure output e :json-parse-error)
@@ -276,7 +277,9 @@
 
    Returns DAG result with :prs vector:
    [{:pr/number int :pr/url string :pr/title string
-     :pr/branch string :pr/sha string :pr/updated-at string}]"
+     :pr/branch string :pr/sha string :pr/updated-at string}]
+   Output that is not JSON gives a :json-parse-error, and JSON that is not
+   a list of PRs gives :gh-output-unparseable. Neither quotes the output."
   [worktree-path author]
   (let [result (run-gh
                 ["gh" "pr" "list"
@@ -291,7 +294,9 @@
               prs (if (str/blank? raw)
                     []
                     (json/parse-string-strict raw true))]
-          (dag/ok {:prs (into [] (map normalize-pr) prs)}))
+          (if (sequential? prs)
+            (dag/ok {:prs (into [] (map normalize-pr) prs)})
+            (unreadable-list raw nil)))
         (catch Exception e
           (unreadable-list (:output (:data result)) e)))
       result)))

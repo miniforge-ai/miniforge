@@ -68,8 +68,11 @@ error's code and message.
       which logs the error whole, and the stderr line of
       `mf pr review-monitor`, which prints the code and message. The same
       catch took a PR list that is JSON but whose items are not PRs, and
-      reported that as a parse failure. The list is now parsed whole, and
-      such a list carries `:poller/unusable-pr-list` and `{:bytes}`, coded
+      reported that as a parse failure. JSON that is not a list at all,
+      `{}` or `""`, iterated as nothing and read as no open PRs. The list
+      is now parsed whole, refused unless it is a list, and its items
+      still pass through `normalize-pr`. Either refusal carries
+      `:poller/unusable-pr-list` and `{:bytes}`, coded
       `:gh-output-unparseable`, as site 7 tells the two apart.
    7. `pr-poller/poll-prs`, from #3341 on main, merged into this branch: a
       PR lookup whose reply could not be read gave `:gh-output-unparseable`
@@ -104,9 +107,14 @@ error's code and message.
       JSON, a `:json-parse-error` with the parser's message (found in
       review). Its one caller, `mf pr review-monitor`, treats any error as
       no prior reviews and does not log it. It now carries the catalog
-      message and `{:bytes :line :column}`. JSON that cannot be read as a
-      review list (a number or a boolean) carries
-      `:review/unusable-review-list` and `{:bytes}`.
+      message and `{:bytes :line :column}`. JSON that is not a list of
+      review objects was iterated as whatever it parsed to: an object's
+      entries, a string's characters, a list's numbers. Each read as no
+      marked review, so the scheduler could review again. It is now
+      refused before any review is read, with
+      `:review/unusable-review-list` and `{:bytes}`. The pages are joined
+      into one list before parsing, and both errors describe that joined
+      text, its size and the position in it.
    10. Sites 6, 8 and 9 keep the `:json-parse-error` code and now carry the
       catalog message and `{:bytes :line :column}`.
    11. Left as they are: `merge/check-review-status` and
@@ -172,9 +180,13 @@ error's code and message.
       (`{:found "object"}`). A PR list whose one item holds the marker as
       a title gives `:poller/unusable-pr-list` with `{:bytes}`. A PR
       lookup whose state is the marker gives the catalog's unknown-state
-      message and `{:pr-number 7 :bytes :found "string"}`. Review output
-      `7` gives `:review/unusable-review-list` with `{:bytes 1}`. None of
-      the errors contains the marker.
+      message and `{:pr-number 7 :bytes :found "string"}`. A PR list of
+      `{}` or `""` gives `:poller/unusable-pr-list`, not an empty list.
+      Review output that is an object or a string holding the marker,
+      `[1,2]` or `7` gives `:review/unusable-review-list` with its size.
+      Two review pages whose second is not JSON give the size of the
+      joined pages and a position within it. None of the errors contains
+      the marker.
    3. A poll whose comments the parser refuses writes one
       `:poller/fetch-failed` warn holding only `{:code :message}`. No
       captured log entry contains the marker.
@@ -194,9 +206,9 @@ error's code and message.
    review-monitor, ci-monitor, ci-checks-gh, pr-poller,
    monitor-state-persistence, fetch-actionable-comments-result, responder,
    merge, and the CLI's pr-policy-respond), on this branch with main
-   merged. 183 tests, 613 assertions, 0 failures. The new
-   tests take under 3 ms each.
-4. Mutants, each written to disk, run, and restored. All 21 were killed:
+   merged. 183 tests, 637 assertions, 0 failures. The new
+   tests take under 10 ms each.
+4. Mutants, each written to disk, run, and restored. All 25 were killed:
    1. `:raw output` and the parser's message put back in pr-reviews'
       parse failure.
    2. The parser's message alone put back there.
@@ -220,6 +232,11 @@ error's code and message.
    20. The parser's message put back in `existing-review-shas`.
    21. A review list that is not a list described as one that is not
        JSON.
+   22. A PR list that is not a list read as no PRs.
+   23. Review output that is not a list of reviews read as no reviews.
+   24. Review output that is a list of non-reviews read as no reviews.
+   25. The errors for review pages describing the output before the
+       pages are joined.
 5. After the mutants were restored, the same run had 0 failures.
 6. The runner replaced `babashka.process` `sh`, `shell` and `process`
    with a stand-in that answers any `gh` call with exit 1 and records it.

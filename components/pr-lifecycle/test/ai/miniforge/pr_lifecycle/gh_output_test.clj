@@ -156,12 +156,33 @@
                  (get-in result [:error :message])))
           (is (= {:pr-number 7 :bytes (count reply) :found "string"} (get-in result [:error :data])))
           (is (not (mentions-marker? result)))))))
-  (testing "given review output that is JSON but not a list → an error naming its size"
-    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out "7" :err ""})]
-      (let [result (review-scheduler/existing-review-shas "/wt" 7)]
-        (is (= :gh-output-unparseable (get-in result [:error :code])))
-        (is (= (messages/system-t :review/unusable-review-list) (get-in result [:error :message])))
-        (is (= {:bytes 1} (get-in result [:error :data]))))))
+  (doseq [listed ["{}" "\"\""]]
+    (testing (str "given a PR list that is JSON but not a list, " listed " → an error, not an empty list")
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out listed :err ""})]
+        (let [result (poller/poll-open-prs "/wt" "me")]
+          (is (= :gh-output-unparseable (get-in result [:error :code])))
+          (is (= (messages/system-t :poller/unusable-pr-list) (get-in result [:error :message])))
+          (is (= {:bytes (count listed)} (get-in result [:error :data])))))))
+  (doseq [reviews [(str "{\"body\": \"" marker "\"}") (str "\"" marker "\"") "[1,2]" "7"]]
+    (testing (str "given review output that is JSON but not a list of reviews, " (count reviews)
+                  " bytes → an error naming its size, without the text")
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out reviews :err ""})]
+        (let [result (review-scheduler/existing-review-shas "/wt" 7)]
+          (is (= :gh-output-unparseable (get-in result [:error :code])))
+          (is (= (messages/system-t :review/unusable-review-list) (get-in result [:error :message])))
+          (is (= {:bytes (count reviews)} (get-in result [:error :data])))
+          (is (not (mentions-marker? result)))))))
+  (testing "given two review pages, the second not JSON → the size and position of the joined pages"
+    (let [pages (str "[{\"body\": \"a\"}]\n[" marker "]")
+          joined (str "[{\"body\": \"a\"}," marker "]")]
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out pages :err ""})]
+        (let [result (review-scheduler/existing-review-shas "/wt" 7)
+              {:keys [bytes line column]} (get-in result [:error :data])]
+          (is (= :json-parse-error (get-in result [:error :code])))
+          (is (= (count joined) bytes))
+          (is (= 1 line))
+          (is (<= column bytes))
+          (is (not (mentions-marker? result)))))))
   (testing "given checks output that is not an array → the type found"
     (let [result (ci-checks/parse-checks-json (str "{\"name\": \"" marker "\"}"))]
       (is (= {:found "object"} (dissoc (get-in result [:error :data]) :bytes)))
