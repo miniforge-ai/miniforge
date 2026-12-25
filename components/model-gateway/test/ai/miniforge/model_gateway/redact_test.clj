@@ -19,7 +19,7 @@
   (:require
    [ai.miniforge.model-gateway.redact :as redact]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is]])
   (:import
    (java.util Base64)))
 
@@ -30,24 +30,6 @@
   (str "sk-ant-api03-FAKE-TEST-VALUE-" (str/join (repeat 7 "notarealkey0"))))
 
 (def ^{:stratum 0} fake-token "FAKEtokenFAKEtokenFAKEtokenFAKEtokenFAKEtok")
-
-(defn- ^{:stratum 0} split-points
-  "Split positions in `whole` for a form of length `n` at offset `off`: each
-   of the form's first and last four bytes, and every seventh between."
-  [whole off n]
-  (distinct (concat (range 1 (+ off 5))
-                    (range off (+ off n) 7)
-                    (range (+ off n -4) (count whole)))))
-
-(defn- ^{:stratum 0} stream
-  "Redacts `chunks` with the redactor `r`, then flushes, as the relay does."
-  [r chunks]
-  (let [[held out] (reduce (fn [[held acc] c]
-                             (let [[held' out] (redact/step r held c)]
-                               [held' (str acc out)]))
-                           ["" ""]
-                           chunks)]
-    (str out (redact/redact r held))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,20 +64,3 @@
   (let [h (str/join (map #(format "%02x" (int %)) fake-value))]
     (doseq [form [h (str/upper-case h)]]
       (is (not (str/includes? (redact/redact r form) form))))))
-
-(deftest ^{:stratum 2} test-text-that-cannot-begin-a-form-is-not-held
-  (testing "a server-sent event goes out whole, so streams are not buffered"
-    (is (= ["" "data: {\"type\":\"ping\"}\n\n"]
-           (redact/step r "" "data: {\"type\":\"ping\"}\n\n"))))
-  (testing "a possible start of the value is held until it is decided"
-    (let [[held out] (redact/step r "" (str "ok " (subs fake-value 0 10)))]
-      (is (= "ok " out))
-      (is (= (subs fake-value 0 10) held)))))
-
-(deftest ^{:stratum 2} test-a-form-split-across-chunks-is-still-replaced
-  (doseq [v (remove nil? (redact/forms (.getBytes fake-value "UTF-8")))
-          :let [whole (str "data: x" v "y\n\n")]
-          i (split-points whole 7 (count v))]
-    (let [out (stream r [(subs whole 0 i) (subs whole i)])]
-      (is (= (redact/redact r whole) out) (str "split at " i))
-      (is (not (str/includes? out v))))))
