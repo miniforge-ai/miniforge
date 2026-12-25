@@ -687,7 +687,9 @@ larger body is refused with `413`.
    a destination; here the operator fixes the host at acquisition (§5.8.1) and the capsule chooses only a path
    and query among the declared routes.
 4. When the gateway cannot reach the upstream or verify its certificate, it answers `502` with
-   `upstream-unavailable` and its own text only (§7.1).
+   `upstream-unavailable` and its own text only (§7.1). So it does when the upstream sends no response headers
+   within the response timeout, ten minutes unless the gateway's configuration sets another: a response that is
+   not streamed sends its headers only when the completion is done.
 
 #### 5.8.7 Responses
 
@@ -784,7 +786,9 @@ duration. The route is the matched declared route's method and path, or a fixed 
 for a method no route declares, `unmatched-route` for a declared method on an undeclared path. The client's own
 method, path and header names never reach a log line, so a token or value a capsule puts in them is not
 recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it
-removes the sidecar and records them under `:evidence/model-gateway` (§9).
+removes the sidecar and records them under `:evidence/model-gateway` (§9). When the capsule closes the connection
+before the gateway does, the gateway stops waiting on the upstream, closes the upstream response, and records
+`client-closed`, one line for the request as always.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1494,7 +1498,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     gateway's text. A `302` arrives as `302` and is not followed. A failure inside the gateway after a streamed
     response's headers are out ends the stream with the parsed `:stream-interrupted` event and records
     `gateway-error`; one before the headers gives `502` with `gateway-error`. A `204`, and a `304` with `ETag` and
-    `Cache-Control`, arrive with no body and no `Content-Length`, the `304` keeping both headers.
+    `Cache-Control`, arrive with no body and no `Content-Length`, the `304` keeping both headers. An upstream that
+    sends no headers within a shortened response timeout gets `502` with `upstream-unavailable`. A capsule that
+    disconnects while the gateway waits on the upstream ends that wait, and its one evidence line records
+    `client-closed`.
 31. On each runtime that advertises `:network-modes/isolated`, for a `:standard` gateway capsule: a container on
     the default network and one on another isolated network each fail to connect to the gateway's port, while a
     control connection from the capsule succeeds. The capsule resolves the sidecar's name and an outside name,

@@ -61,7 +61,9 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       drops the partial event and ends with the backend's `:stream-interrupted` event, declared as data, which the
       gateway serializes as JSON with its message, so no message can break the frame. A failure inside the gateway
       ends an open stream the same way, and gets `502` before the headers. A `204`, a `304` and a response to
-      `HEAD` get no body and no `Content-Length`, and a `304` keeps its validators (RFC 9110 §8.6).
+      `HEAD` get no body and no `Content-Length`, and a `304` keeps its validators (RFC 9110 §8.6). The upstream
+      has a response timeout for its headers, and a capsule that disconnects ends the upstream wait and records
+      `client-closed`.
    6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id, taken
       only from the acquisition's record (with none, release removes nothing and names what it found); evidence
       lines that name only the matched route or a fixed placeholder, with requests the HTTP decoder refuses
