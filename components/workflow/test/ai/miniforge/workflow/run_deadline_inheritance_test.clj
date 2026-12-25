@@ -12,6 +12,7 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
+   [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.dag-sub-workflow :as sub-workflow]
    [ai.miniforge.workflow.runner-environment :as environment]
    [ai.miniforge.workflow.runner-preparation :as preparation]
@@ -43,6 +44,17 @@
 
 (defn- ^{:stratum 0} plan-task [id deps]
   {:task/id id :task/description (str id) :task/type :implement :task/dependencies deps})
+
+(defn- ^{:stratum 0} rate-limited
+  "TASK-DEF's result when a provider rate-limits it until RESET."
+  [task-def reset]
+  (dag/err :task-execution-failed (str "429 Too Many Requests: rate limit, resets in " reset)
+           {:task-id (:task/id task-def)
+            :metrics {:tokens 100 :cost-usd 0.5 :duration-ms 1}}))
+
+(defn- ^{:stratum 0} logged?
+  [entries event]
+  (boolean (some #(= event (:log/event %)) @entries)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -143,6 +155,59 @@
                                                 :execution/time-limit parent-limit}))]
     (is (empty? @launched))
     (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
+
+(deftest ^{:stratum 2} a-task-failing-at-the-deadline-gives-the-timeout-test
+  (testing "root fails as the deadline passes and takes left down with it,
+            so no task is ready; the DAG still returns the run's timeout"
+    (let [now (atom parent-start-ms)
+          [logger entries] (log/collecting-logger)
+          result (with-redefs [clock/now-ms (fn [] @now)
+                               dag-orch/execute-single-task
+                               (fn [task-def _]
+                                 (reset! now (:deadline-ms parent-limit))
+                                 (dag/err :task-execution-failed "tests failed"
+                                          {:task-id (:task/id task-def)}))]
+                   (dag-orch/execute-plan-as-dag chain-plan {:logger logger
+                                                             :execution/time-limit parent-limit}))]
+      (is (false? (:success? result)))
+      (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
+      (is (logged? entries :dag/deadline-passed)))))
+
+(deftest ^{:stratum 2} a-rate-limit-cooldown-ends-at-the-deadline-test
+  (testing "root is rate-limited for 10 minutes with 30 s left; the
+            cooldown is cut to the 30 s, and the run then times out"
+    (let [now (atom parent-start-ms)
+          slept (atom [])
+          [logger _] (log/collecting-logger)
+          result (binding [resilience/*sleep!* (fn [wait-ms] (swap! slept conj wait-ms) (swap! now + wait-ms))]
+                   (with-redefs [clock/now-ms (fn [] @now)
+                                 dag-orch/execute-single-task (fn [task-def _] (rate-limited task-def "10 minutes"))]
+                     (dag-orch/execute-plan-as-dag chain-plan {:logger logger
+                                                               :execution/time-limit parent-limit})))]
+      (is (= [30000] @slept))
+      (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
+      (is (= 100 (get-in result [:metrics :tokens])) "the rate-limited batch's spend is kept"))))
+
+(deftest ^{:stratum 2} a-rate-limit-at-the-deadline-does-not-pause-the-run-test
+  (testing "root is rate-limited for 3 hours, which would checkpoint and
+            pause the run, but the deadline passed while it ran: the run
+            times out, and no pause or resume hint is published"
+    (let [now (atom parent-start-ms)
+          stream (es/create-event-stream {:sinks []})
+          [logger _] (log/collecting-logger)
+          result (with-redefs [clock/now-ms (fn [] @now)
+                               dag-orch/execute-single-task
+                               (fn [task-def _]
+                                 (reset! now (:deadline-ms parent-limit))
+                                 (rate-limited task-def "3 hours"))]
+                   (dag-orch/execute-plan-as-dag chain-plan {:logger logger
+                                                             :event-stream stream
+                                                             :execution/time-limit parent-limit}))
+          published (set (map :event/type (es/get-events stream)))]
+      (is (not (:paused? result)))
+      (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
+      (is (not (contains? published :dag/paused)))
+      (is (not (contains? published :dag/resume-hint))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.run-deadline-inheritance-test))
