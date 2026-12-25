@@ -21,8 +21,10 @@
    [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.string :as str]
    [babashka.fs :as fs]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
-   [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]))
+   [ai.miniforge.cli.workflow-runner.spec-kanban :as kanban]
+   [ai.miniforge.workflow.interface :as workflow]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -80,6 +82,12 @@
     (let [result {:execution/status :timeout}
           msg (#'lifecycle/failure-message result)]
       (is (str/includes? msg "timeout")))))
+
+(deftest ^{:stratum 0} finish-spec-on-throw-non-work-spec-is-noop-test
+  (testing "finish-spec-on-throw! is a no-op for non-work-spec provenance, returns nil"
+    (let [provenance {:source-file "/tmp/not-a-work-spec.edn"}]
+      (is (nil? (kanban/finish-spec-on-throw! provenance {:run-id "exec-200" :checkpoint-root "/nonexistent-root"}))
+          "returns nil for non-work spec"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -140,5 +148,84 @@
           (kanban/move-spec-on-completion! updated {:execution/status :failed})
           (is (fs/exists? (str *test-dir* "/work/failed/broken.spec.edn")))
           (is (not (fs/exists? (:source-file updated)))))))))
+
+;; ============================================================================
+;; finish-spec-on-throw! tests
+;; ============================================================================
+(deftest ^{:stratum 2} finish-spec-on-throw-moves-to-failed-test
+  (testing "thrown run moves spec from in-progress to failed"
+    (let [spec-path (create-work-spec! "throw.spec.edn")
+          provenance {:source-file spec-path}]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          ;; No owner: only the file moves, and record-spec-path! is never reached.
+          (kanban/finish-spec-on-throw! updated nil)
+          (is (fs/exists? (str *test-dir* "/work/failed/throw.spec.edn"))
+              "spec file lands in work/failed/")
+          (is (not (fs/exists? (:source-file updated)))
+              "spec file is absent from work/in-progress/"))))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-repoints-manifest-test
+  (testing "thrown run calls record-spec-path! with the owned id, absolute path, and the pinned root"
+    (let [spec-path (create-work-spec! "manifest-throw.spec.edn")
+          provenance {:source-file spec-path}
+          recorded (atom nil)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          (with-redefs [workflow/record-spec-path! (fn [id path opts] (reset! recorded [id path opts]))]
+            (kanban/finish-spec-on-throw! updated {:run-id "exec-100" :checkpoint-root "/tmp/checkpoints"}))
+          (is (= "exec-100" (first @recorded))
+              "workflow-id passed to record-spec-path!")
+          (is (str/ends-with? (second @recorded) "work/failed/manifest-throw.spec.edn")
+              "absolute failed path passed to record-spec-path!")
+          (is (= {:checkpoint/root "/tmp/checkpoints"} (nth @recorded 2))
+              "the pinned root passed to record-spec-path!"))))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-no-manifest-moves-to-failed-test
+  (testing "thrown run still moves to failed when record-spec-path! returns nil (no manifest)"
+    (let [spec-path (create-work-spec! "no-manifest-throw.spec.edn")
+          provenance {:source-file spec-path}
+          err (java.io.StringWriter.)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          (with-redefs [workflow/record-spec-path! (fn [& _] nil)]
+            (binding [*err* err]
+              (kanban/finish-spec-on-throw! updated {:run-id "exec-no-manifest" :checkpoint-root "/tmp/checkpoints"})))
+          (is (fs/exists? (str *test-dir* "/work/failed/no-manifest-throw.spec.edn"))
+              "spec moves to failed even when no manifest exists")
+          (is (str/blank? (str err))
+              "no warning printed when record-spec-path! returns nil"))))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-repoint-failure-prints-stderr-test
+  (testing "thrown run warns on stderr when record-spec-path! returns an anomaly"
+    (let [spec-path (create-work-spec! "repoint-fail.spec.edn")
+          provenance {:source-file spec-path}
+          err (java.io.StringWriter.)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          (with-redefs [workflow/record-spec-path! (fn [& _]
+                                                     (anomaly/anomaly :fault "lock busy" {}))]
+            (binding [*err* err]
+              (is (nil? (kanban/finish-spec-on-throw! updated {:run-id "exec-repoint-fail" :checkpoint-root "/tmp/checkpoints"}))
+                  "returns nil when repoint returns an anomaly")))
+          (is (fs/exists? (str *test-dir* "/work/failed/repoint-fail.spec.edn"))
+              "spec file landed in work/failed/ despite repoint failure")
+          (is (str/includes? (str err) "lock busy")
+              "anomaly message appears in stderr warning"))))))
+
+(deftest ^{:stratum 2} finish-spec-on-throw-move-failure-prints-stderr-test
+  (testing "finish-spec-on-throw! prints to stderr and returns nil on move failure, does not rethrow"
+    (let [spec-path (create-work-spec! "move-fail.spec.edn")
+          provenance {:source-file spec-path}
+          err (java.io.StringWriter.)]
+      (with-test-kanban
+        (let [updated (kanban/move-spec-to-in-progress! provenance)]
+          ;; Force fs/move to throw, simulating a disk or permission failure.
+          (with-redefs [fs/move (fn [& _] (throw (java.io.IOException. "disk full")))]
+            (binding [*err* err]
+              (is (nil? (kanban/finish-spec-on-throw! updated nil))
+                  "returns nil on move failure"))))
+        (is (pos? (count (str err)))
+            "something was printed to stderr")))))
 
 (use-fixtures :each with-temp-work-dir)

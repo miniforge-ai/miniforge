@@ -785,6 +785,7 @@
   :workflow-runner/auto-selected-confidence "   Confidence: {confidence}"
   :workflow-runner/auto-selected-override "   Override with :spec/workflow-type in your spec\n"
   :workflow-runner/spec-path-not-recorded "Warning: the run's checkpoint still points at the spec's old place; a resume will not find it at {path}: {error}"
+  :workflow-runner/finish-spec-on-throw-failed "Warning: the run threw, and its spec could not be filed: {error}"
   :workflow-runner/stopped "Workflow stopped: {error}"
   :workflow-runner/cancelled "Workflow cancelled"
   :workflow-runner/process-terminated "Process terminated"
@@ -973,6 +974,8 @@
 
   ;; ---------- `mf pr respond` ----------
   :pr/respond-bad-url         "Could not parse PR number from URL"
+  :pr/respond-fork-refused    "Refused: PR #{number} comes from a fork. pr respond runs its fix in this checkout, unisolated, and the run uses the PR's own content: the lint commands its .miniforge/config.edn declares run on this host, its policy packs guide the agent, and the agent CLI reads its project settings. Nothing was checked out."
+  :pr/respond-fork-unknown    "Refused: gh could not tell whether PR #{number} comes from a fork, and pr respond does not run on a fork's PR. Nothing was checked out."
   :pr/respond-checkout        "Checking out PR #{number}..."
   :pr/respond-checkout-failed "Failed to checkout PR branch"
   :pr/respond-on-branch       "On branch: {branch}"

@@ -58,7 +58,9 @@
    [:file-count :int]
    [:total-lines :int]
    [:languages [:map-of :string :int]]
-   [:indexed-at inst?]])
+   [:indexed-at inst?]
+   [:files-skipped {:optional true}
+    [:vector [:map [:path :string] [:reason [:enum :symlink :outside-tree]]]]]])
 
 ;; RepoMapSlice
 (def ^{:stratum 1} RepoMapSlice

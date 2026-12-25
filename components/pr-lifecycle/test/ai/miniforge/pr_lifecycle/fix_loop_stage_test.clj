@@ -24,6 +24,8 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -43,6 +45,13 @@
                                             "GIT_COMMON_DIR"])}
                               "git" args)))))
 
+(def ^{:stratum 0} stand-in-signer
+  "A gpg.program for the signing test. git takes the program's stdout as
+   the signature once its status output, on stderr, says SIG_CREATED. It
+   reads no key and signs nothing."
+  (str "#!/bin/sh\necho >&2\necho '[GNUPG:] SIG_CREATED ' >&2\n"
+       "printf -- '-----BEGIN PGP SIGNATURE-----\\nstub\\n-----END PGP SIGNATURE-----\\n'\n"))
+
 (def ^{:stratum 0} fix-files
   "A fix that modifies, creates and deletes, plus a name with a glob
    character that would match every .txt file as a pathspec."
@@ -50,6 +59,15 @@
    {:path "b.txt" :content "b\n" :action :create}
    {:path "c.txt" :action :delete}
    {:path "*.txt" :content "star\n" :action :create}])
+
+(defn- ^{:stratum 0} before
+  "`f`, running `act` once, just before its first call."
+  [f act]
+  (let [done (atom false)]
+    (fn [& args]
+      (when (compare-and-set! done false true)
+        (act))
+      (apply f args))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -69,6 +87,12 @@
     (spit (str (fs/path dir "d.txt")) "edited by someone else\n")
     dir))
 
+(defn- ^{:stratum 1} empty-tree-commit!
+  "A commit on `head` in `dir` whose tree is empty, written to the
+   object store, so HEAD can name it."
+  [dir head]
+  (git! dir "commit-tree" (git! dir "hash-object" "-w" "-t" "tree" "/dev/null") "-p" head "-m" "other"))
+
 (deftest ^{:stratum 1} commit-fix-commits-a-fix-in-a-clean-repository-test
   (testing "a fresh repository with nothing staged commits the fix"
     (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-clean-"}))]
@@ -78,16 +102,17 @@
         (git! dir "config" "user.name" "t")
         (git! dir "config" "commit.gpgsign" "false")
         (spit (str (fs/path dir "a.txt")) "a\n")
-        (git! dir "add" "a.txt")
+        (spit (str (fs/path dir "b.txt")) "b\n")
+        (git! dir "add" "a.txt" "b.txt")
         (git! dir "commit" "-q" "-m" "init")
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (dag/ok? result))
-            (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-            (is (= "" (git! dir "status" "--short")))
-            (is (not (fs/exists? (fs/path dir ".git" "index.lock"))))))
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (= "" (git! dir "diff-files" "--name-only")) "the files the fix left alone keep their stat data")
+          (is (= "" (git! dir "status" "--short")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -100,7 +125,7 @@
                                                 :artifact {:code/files fix-files}
                                                 :metrics {}})
                     fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
-                    release/push-branch! (fn [& _] {:success? true})]
+                    release/push-commit! (fn [& _] {:success? true})]
         (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                        {:pr/id 1 :pr/branch "fix/x"}
                                        {:type :review-changes} (fn [& _]) {}
@@ -123,6 +148,182 @@
                                      [{:path "missing.txt" :action :modify}])]
           (is (dag/err? result))
           (is (= :stage-failed (get-in result [:error :code]))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-fix-refuses-a-fix-that-changes-nothing-test
+  (testing "a fix whose files match HEAD fails the commit step, and HEAD and the index stay as they were"
+    (let [dir (repo-with-unrelated-change)
+          head (git! dir "rev-parse" "HEAD")]
+      (try
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (= :commit-failed (get-in result [:error :code])))
+          (is (= head (git! dir "rev-parse" "HEAD")))
+          (is (= "M d.txt" (git! dir "status" "--short")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-fix-signs-when-commit-gpgsign-is-set-test
+  (testing "with commit.gpgSign set, the fix commit is signed, as git commit would sign it"
+    (let [dir (repo-with-unrelated-change)
+          tmp (fs/create-temp-dir {:prefix "fix-loop-sign-"})
+          program (fs/path tmp "sign")]
+      (try
+        (spit (str program) stand-in-signer)
+        (fs/set-posix-file-permissions program "rwx------")
+        (doseq [[k v] {"commit.gpgsign" "true" "gpg.format" "openpgp" "gpg.program" (str program)}]
+          (git! dir "config" k v))
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (str/includes? (git! dir "cat-file" "commit" "HEAD") "\ngpgsig -----BEGIN PGP SIGNATURE-----")))
+        (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
+
+(deftest ^{:stratum 2} the-commit-steps-name-git-s-own-error-test
+  (testing "HEAD no longer names the fix commit's parent: move-head! fails with git's error, and HEAD stays"
+    (let [dir (repo-with-unrelated-change)
+          head (git! dir "rev-parse" "HEAD")
+          other (git! dir "commit-tree" (str head "^{tree}") "-p" head "-m" "other")
+          ;; git's own message, untranslated
+          c-locale (assoc (into {} (System/getenv)) "LC_ALL" "C")]
+      (try
+        (let [moved (fix-stage/move-head! dir c-locale {:commit-sha other :parent other})]
+          (is (dag/err? moved))
+          (is (str/includes? (fix-stage/failure-text moved) "cannot lock ref")))
+        (is (= head (git! dir "rev-parse" "HEAD")))
+        (finally (fs/delete-tree dir)))))
+  (testing "an exception with no message, such as an interrupt, still gives an error text"
+    (is (seq (fix-stage/error-text (InterruptedException.)))))
+  (testing "commit-tree fails: the error holds git's own"
+    (let [failed (constantly (dag/err :git-failed "fake git error"))]
+      (is (str/includes? (fix-stage/failure-text (fix-stage/commit-object failed "t" "p" nil "m"))
+                         "fake git error"))))
+  (testing "the refresh fails: the commit step fails with git's error"
+    (let [dir (repo-with-unrelated-change)
+          run fix-stage/git-result
+          refusal "fake refresh error"
+          refusing (fn [worktree environment index & args]
+                     (if (= "update-index" (first args))
+                       (dag/err :git-failed refusal)
+                       (apply run worktree environment index args)))]
+      (try
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [staged (fix-stage/stage-files! dir [{:path "a.txt" :action :modify}])
+              built (with-redefs [fix-stage/git-result refusing]
+                      (fix-stage/commit-tree! dir (System/getenv) staged "fix: a"))]
+          (fix-stage/discard-index! staged)
+          (is (:lock staged))
+          (is (str/includes? (str (fix-stage/failure-text built)) refusal)))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-commit-step-that-throws-returns-an-error-test
+  (let [dir   (repo-with-unrelated-change)
+        head  (git! dir "rev-parse" "HEAD")
+        lock  (str (fs/path dir ".git" "index.lock"))
+        files [{:path "a.txt" :action :modify}]]
+    (try
+      (spit (str (fs/path dir "a.txt")) "a2\n")
+      (doseq [[kind thrown] {"an exception" (Exception. "fake thrown error")
+                             "an ex-info"   (ex-info "fake thrown error" {})}]
+        (testing (str kind " while staging: an error, and the lock released")
+          (with-redefs [fix-stage/stage-file! (fn [& _] (throw thrown))]
+            (is (str/includes? (str (:error (fix-stage/stage-files! dir files))) "fake thrown error")))
+          (is (not (fs/exists? lock))))
+        (testing (str kind " while building the commit or moving HEAD: :commit-failed, and HEAD stays")
+          (let [staged (fix-stage/stage-files! dir files)
+                other  (empty-tree-commit! dir head)
+                steps  (with-redefs [fix-stage/git-result (fn [& _] (throw thrown))]
+                         [(fix-stage/commit-tree! dir (System/getenv) staged "fix: a")
+                          (fix-stage/move-head! dir (System/getenv) {:commit-sha other :parent head})])]
+            (fix-stage/discard-index! staged)
+            (is (:lock staged))
+            (doseq [step steps]
+              (is (= :commit-failed (get-in step [:error :code])))
+              (is (str/includes? (str (fix-stage/failure-text step)) "fake thrown error")))
+            (is (= head (git! dir "rev-parse" "HEAD"))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} staging-builds-on-the-head-it-read-test
+  (testing "HEAD names an empty tree from the index check until staging ends: the fix commit holds the head's files and the fix's, on the head"
+    (let [dir (repo-with-unrelated-change)
+          head (git! dir "rev-parse" "HEAD")
+          other (empty-tree-commit! dir head)]
+      (try
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [staged (with-redefs [fix-stage/git-exit (before fix-stage/git-exit #(git! dir "update-ref" "HEAD" other))]
+                       (fix-stage/stage-files! dir [{:path "a.txt" :action :modify}]))]
+          (is (= other (git! dir "rev-parse" "HEAD")) "HEAD named the other commit through staging")
+          (git! dir "update-ref" "HEAD" head)
+          (let [built (fix-stage/commit-tree! dir (System/getenv) staged "fix: a")]
+            (fix-stage/discard-index! staged)
+            (is (dag/ok? built))
+            (is (= head (:parent (dag/unwrap-or built nil))))
+            (is (= "M\ta.txt" (git! dir "diff-tree" "-r" "--name-status" head
+                                    (str (:commit-sha (dag/unwrap-or built nil))))))))
+        (finally (fs/delete-tree dir)))))
+  (testing "HEAD names an empty tree while the commit is built: a fix that changes nothing is still refused"
+    (let [dir (repo-with-unrelated-change)
+          head (git! dir "rev-parse" "HEAD")
+          other (empty-tree-commit! dir head)]
+      (try
+        (let [staged (fix-stage/stage-files! dir [{:path "a.txt" :action :modify}])]
+          (git! dir "update-ref" "HEAD" other)
+          (is (= other (git! dir "rev-parse" "HEAD")))
+          (let [built (fix-stage/commit-tree! dir (System/getenv) staged "fix: a")]
+            (git! dir "update-ref" "HEAD" head)
+            (fix-stage/discard-index! staged)
+            (is (= (messages/system-t :fix/nothing-to-commit) (fix-stage/failure-text built)))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-tree-commits-a-file-rewritten-as-the-index-was-written-test
+  (testing "a fix file rewritten at the same size and mtime as the index's own is committed as it is on disk"
+    (let [dir (repo-with-unrelated-change)
+          a (fs/path dir "a.txt")
+          ;; the index, the entry and the file share one mtime: git checks such an entry by content
+          moment (java.nio.file.attribute.FileTime/fromMillis 1767225600000)]
+      (try
+        (git! dir "config" "core.trustctime" "false")
+        (fs/set-last-modified-time a moment)
+        (git! dir "add" "a.txt")
+        (spit (str a) "A.TXT\n")
+        (fs/set-last-modified-time a moment)
+        (fs/set-last-modified-time (fs/path dir ".git" "index") moment)
+        (let [staged (fix-stage/stage-files! dir [{:path "a.txt" :action :modify}])
+              built (fix-stage/commit-tree! dir (System/getenv) staged "fix: a")]
+          (fix-stage/discard-index! staged)
+          (is (dag/ok? built))
+          (is (= "A.TXT" (git! dir "show" (str (:commit-sha (dag/unwrap-or built nil)) ":a.txt")))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-tree-records-the-message-redacted-test
+  (testing "a credential in the message does not reach the fix commit"
+    (let [dir (repo-with-unrelated-change)]
+      (try
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [staged (fix-stage/stage-files! dir [{:path "a.txt" :action :modify}])
+              built (fix-stage/commit-tree! dir (System/getenv) staged "fix: a\n\n- GH_TOKEN=fake-credential")
+              message (git! dir "log" "-1" "--format=%B" (str (:commit-sha (dag/unwrap-or built nil))))]
+          (fix-stage/discard-index! staged)
+          (is (dag/ok? built))
+          (is (str/includes? message (redaction/marker)))
+          (is (not (str/includes? message "fake-credential"))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} commit-fix-refuses-an-unreadable-commit-gpgsign-test
+  (testing "commit.gpgSign set to a value git cannot read as a boolean: no commit, HEAD and the index stay, the lock is released"
+    (let [dir (repo-with-unrelated-change)
+          head (git! dir "rev-parse" "HEAD")]
+      (try
+        (git! dir "config" "commit.gpgsign" "maybe")
+        (spit (str (fs/path dir "a.txt")) "a2\n")
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (not (dag/ok? result)))
+          (is (str/includes? (str (:error result)) "commit.gpgSign"))
+          (is (= head (git! dir "rev-parse" "HEAD")))
+          (is (= "" (git! dir "diff" "--cached" "--name-only")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} commit-fix-leaves-the-index-untouched-when-staging-fails-test
@@ -160,7 +361,7 @@
                                                                              :action :modify}]}
                                                     :metrics {}})
                         fix-head/remote-tip (constantly {:sha head})
-                        release/push-branch! (fn [& _] {:success? true})]
+                        release/push-commit! (fn [& _] {:success? true})]
             (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                            {:pr/id 1 :pr/branch "fix/x"}
                                            {:type :review-changes} (fn [& _]) {}
@@ -199,13 +400,12 @@
         (fs/move entry (fs/path (fs/create-dirs dir) (fs/file-name entry))))
       (try
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))]
-          (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-            (let [result (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
-                                         [{:path "a.txt" :action :modify}])]
-              (is (dag/ok? result))
-              (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-              (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))))
+        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))
+              result   (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
+                                       [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} commit-fix-refuses-when-changes-are-already-staged-test

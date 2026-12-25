@@ -47,6 +47,7 @@
         exit      (atom nil)]
     (with-redefs [config-interface/user-config-requires-governed? (constantly required?)
                   pr/checkout-pr!    (fn [_] (swap! checkouts inc) nil)
+                  pr/gh-pr-cross-repository (constantly false)
                   shared/exit!       (fn [code] (reset! exit code) (throw (ex-info "exit" {::exit code})))]
       (try (with-out-str (pr/pr-respond-cmd (merge {:url "https://github.com/o/r/pull/7"} opts)))
            (catch clojure.lang.ExceptionInfo _ nil)))

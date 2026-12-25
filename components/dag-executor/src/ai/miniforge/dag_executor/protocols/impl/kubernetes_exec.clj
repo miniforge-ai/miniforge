@@ -44,8 +44,11 @@
    :interrupted :kubernetes/exec-interrupted})
 
 (defn ^{:stratum 0} exec-argv
+  "The `kubectl exec` argv for `command` in the pod's task container. It
+   names the container rather than rely on the pod's default-container
+   annotation, since the pod also runs the session writer."
   [kubectl namespace pod-name timeout-ms command]
-  (-> [kubectl "exec" pod-name "-n" namespace]
+  (-> [kubectl "exec" pod-name "-n" namespace "-c" "task"]
       (into (env-deadline/stdin-args timeout-ms))
       (conj "--")
       (into (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command)))))

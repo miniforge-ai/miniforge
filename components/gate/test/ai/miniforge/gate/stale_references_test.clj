@@ -46,6 +46,11 @@
    per occurrence, rather than per distinct candidate, shows in the count."
   50)
 
+(def ^{:stratum 0} family-importer
+  "A file that requires the monitor's `ai.m.llm` family and defs its own
+   `retry-cap`: it holds the monitor var's name without reading that var."
+  "components/agent/src/ai/m/agent/meta.clj")
+
 (deftest ^{:stratum 0} content-tokens-extracts-keywords-and-def-names
   (let [tokens (stale/content-tokens
                 "(defn read-ledger [x]\n  {:entries [] :skipped 0 :a 1})\n(def ^{:stratum 0} ledger-filename \"f\")")]
@@ -354,6 +359,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} check-removed-retry-cap
+  "Run the gate on a change that removes the monitor's `retry-cap`, def'd
+   by DEF-FORM, while `family-importer` defs a `retry-cap` of its own."
+  [def-form]
+  (let [producer "components/llm/src/ai/m/llm/monitor.clj"
+        before (str "(ns ai.m.llm.monitor)\n" def-form "\n(defn create [] retry-cap)")
+        after "(ns ai.m.llm.monitor)\n(defn create [] 3)"
+        importer (str "(ns ai.m.agent.meta (:require [ai.m.llm.monitor :as m]))\n"
+                      "(def retry-cap 3)\n(defn start [] (m/create))")
+        dir (temp-git-repo {producer before family-importer importer})]
+    (spit (str dir "/" producer) after)
+    (check/check-stale-references
+     {:code/files [{:path producer :content after :action :modify}]}
+     {:execution/worktree-path dir})))
+
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"
     (is (= [":skipped"]
@@ -394,3 +414,22 @@
       (stale/content-tokens content))
     (is (seq @scanned))
     (is (= (count (distinct @scanned)) (count @scanned)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check-passes-a-removed-private-def
+  (testing "given a removed private def and an importer of its family that
+            defs its own var of that name → nothing is listed"
+    (doseq [def-form ["(def ^:private retry-cap 3)"
+                      "(def ^{:stratum 0 :private true} retry-cap 3)"
+                      "(defn retry-cap {:private true} [] 3)"
+                      "(defn retry-cap ([] 3) {:private true})"]]
+      (is (= {:passed? true} (check-removed-retry-cap def-form)) def-form)))
+  (testing "given the same removal of a def Clojure makes public, or whose :private is an
+            expression Clojure evaluates → the importer is listed"
+    (doseq [def-form ["(def retry-cap 3)"
+                      "(defn ^:private retry-cap {:private false} [] 3)"
+                      "(def ^{:private (identity false)} retry-cap 3)"]]
+      (is (= [["retry-cap" [family-importer]]]
+             (mapv (juxt :token :files) (:errors (check-removed-retry-cap def-form))))
+          def-form))))
