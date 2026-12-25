@@ -124,15 +124,16 @@
           (with-redefs [shell/run-bounded failing]
             (is (str/includes? (str (:error (git/push-commit! worktree held branch nil nil (own-store worktree) (git! remote "rev-parse" branch))))
                                refusal)))))
-      (testing "an interrupt during the listing stops the push and sets the interrupt flag again"
+      (testing "an interrupt during the listing stops the push and leaves the interrupt flag set"
         (let [ran (atom [])]
           (with-redefs [shell/run-bounded (fn [args _]
                                             (swap! ran conj args)
-                                            (throw (InterruptedException.)))]
+                                            (.interrupt (Thread/currentThread))
+                                            {:exit shell/interrupted-exit-code :out "" :err "interrupted" :interrupted? true})]
             ;; Read the flag before any assertion: `is` clears a pending interrupt.
             (let [refused      (git/push-commit! worktree held branch nil nil (own-store worktree) (git! remote "rev-parse" branch))
                   interrupted? (Thread/interrupted)]
-              (is interrupted? "the flag was set again")
+              (is interrupted? "the flag is still set")
               (is (str/includes? (str (:error refused)) (msg/t :push/config-interrupted)))
               (is (not (:interrupted? refused)) "no push ran, so its outcome is known")
               (is (not-any? #(some #{"push"} %) @ran) "the push never started")))))

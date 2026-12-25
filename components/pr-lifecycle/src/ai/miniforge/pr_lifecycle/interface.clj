@@ -22,7 +22,6 @@
    - Branch/PR creation
    - CI status monitoring
    - Review monitoring
-   - Comment triage (actionable vs non-actionable)
    - Comment classification (change-request/question/bot/noise)
    - PR monitor loop (autonomous comment resolution)
    - Automated fix generation for CI failures and review feedback
@@ -171,38 +170,7 @@
    :task/id :pr/id :pr/sha :fix/type`. Pure constructor."
   events/fix-pushed)
 
-;; Comment triage
-(def ^{:stratum 0} classify-comment
-  "Classify a comment as actionable or non-actionable.
-
-   Arguments:
-   - comment: Comment string or map with :body :author :path :line
-
-   Options:
-   - :threshold - Actionable score threshold (default 1)
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable? bool :reason keyword :scores {...}}
-
-   Example:
-     (classify-comment \"Please fix the null pointer exception\")
-     ; => {:actionable? true :reason :actionable-indicators ...}"
-  triage/classify-comment)
-
-(def ^{:stratum 0} triage-comments
-  "Triage a collection of comments.
-
-   Options:
-   - :policy - :actionable-only (default) :all :none
-   - :threshold - Actionable score threshold
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable [...] :non-actionable [...] :stats {...}}
-
-   Example:
-     (triage-comments [\"LGTM\" \"Please add tests\"])"
-  triage/triage-comments)
-
+;; CI failure and requested-change triage
 (def ^{:stratum 0} parse-ci-failure
   "Parse CI failure logs into structured actionable items.
 
@@ -797,7 +765,8 @@
 
 (def ^{:stratum 0} fetch-pr-comments
   "Fetch all comments for a PR (review + issue comments).
-   Returns DAG result with :comments vector."
+   Returns an ok DAG result with a :comments vector when every page of both
+   lists is read, else an error result. See `pr-poller/fetch-pr-comments`."
   poller/fetch-pr-comments)
 
 (def ^{:stratum 0} post-pr-comment
@@ -1012,14 +981,6 @@
 
   ;; 3. Run lifecycle
   ;; (run-lifecycle! ctrl {:code/files [...]})
-
-  ;; Triage example
-  (triage-comments
-   ["LGTM!"
-    "Please add error handling for nil input"
-    "Nice work overall"
-    "This needs a security review - possible SQL injection"])
-  ; => {:actionable [{...} {...}] :non-actionable [{...} {...}] ...}
 
   ;; CI status computation
   (compute-ci-status
