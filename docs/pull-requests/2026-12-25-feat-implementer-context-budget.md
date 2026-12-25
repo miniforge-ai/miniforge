@@ -15,7 +15,9 @@ A prompt at or over the cap sheds the existing files' bodies to a
 manifest, and the files stay readable through `context_read`. A prompt
 still over the window after that is not sent: the implementer returns an
 error before any model call. Each invoke publishes `:agent/prompt-size`
-for the implementer.
+for the implementer. The codex pin stays inlined when the prompt sheds,
+as the planner keeps it. The session's context cache no longer holds
+truncated bodies, so `context_read` reads such a file whole.
 
 ## Motivation
 
@@ -30,6 +32,15 @@ for the implementer.
 3. A prompt over the window is a request the model rejects. Sending it
    costs a call and gives a provider error that the phase cannot tell
    apart from other failures.
+4. The implement phase adds the codex pin to the existing files with
+   `:keep-inline? true` (`codex-pin/pin-outcome`). The pin is the
+   landings the agent is meant to read in its prompt, so a shed must keep
+   it, as the planner's does.
+5. A file over 500 lines reaches the implementer cut, marked
+   `:truncated? true` by phase file_context. The cut body seeded the
+   context cache, so `context_read` returned it as the whole file. After
+   a shed the prompt no longer marked it as cut, and a model rewriting
+   the file would drop the rest of it.
 
 ## Changes in Detail
 
@@ -40,15 +51,25 @@ for the implementer.
    1. `implementer-window` holds those settings, checked against
       `context-budget/WindowConfig` when the namespace loads, as PR 1 did
       for the planner and reviewer.
-   2. `format-existing-files-shed` lists the files through
-      `context-budget/format-manifest` under the same section heading the
-      inlined bodies use.
+   2. `format-existing-files-shed` keeps `:keep-inline?` bodies (the codex
+      pin) inlined, as `format-existing-files` renders them, and lists the
+      other files through `context-budget/format-manifest` under the same
+      section heading. `format-existing-files-manifest` lists every file.
    3. `build-user-prompt` takes the files' formatter as an optional third
       argument. With two arguments it inlines the bodies, as before.
+   4. `task->text`'s whole-map fallback, for a task with no description,
+      plan or other section, now leaves `:task/existing-files` out.
+      `build-user-prompt` adds the files, so the full prompt loses only a
+      second copy of the bodies, and a shed prompt no longer carries them.
+      The submission retry prompt uses the same text, so on that path it
+      no longer carries the bodies either.
 3. New `implementer.budget`:
    1. `assemble-within-budget` calls `context-budget/assemble-within-budget`
-      with implementer.edn's reserve and cap, the full and shed prompts,
-      and the number of existing files as the units to shed.
+      with implementer.edn's reserve and cap and the full and shed
+      prompts. The first pass sheds every body but the pins. If that
+      prompt still overflows the window, a second pass lists every file,
+      the pin's too, as `planner.budget` does. `:file-count` is the number
+      of existing files.
    2. `overflow-error` is the error for a prompt that does not fit: the
       catalog's message, and as data `:context-overflow`, the estimate, the
       window and `:implementer/wrote-nothing? true`.
@@ -62,7 +83,13 @@ for the implementer.
       prompt is over the window after the shed.
    4. The `:implementer/prompt-sections` log's `:prompt-chars` is the size
       of the budgeted prompt: the shed one when the bodies were shed.
-5. The agent catalog gets the two bail messages,
+5. `implementer.session/invoke-implementer-session` no longer seeds the
+   session's context cache with truncated bodies. The context server's
+   `load-cache!` stamps a seeded entry with the file's current mtime, and
+   `read-through` serves it as the current file. A `context_read` of a
+   truncated file now reads it whole from disk, on both the shed and the
+   full path.
+6. The agent catalog gets the two bail messages,
    `:implementer/context-overflow-after-shed` and
    `:implementer/context-overflow-nothing-to-shed`. They avoid the words
    the implement phase reads as a rate limit.
@@ -146,8 +173,9 @@ at startup.
 
 1. Part 2 of the implementer context-budget series, stacked on part 1
    (refactor/context-budget-shared), which shares the manifest, the
-   emitter and the window schema. Part 3 budgets the submission retry and
-   repair prompts, and part 4 moves the file-loading limits to config.
+   emitter and the window schema. Part 3 budgets the submission retry
+   prompts, and part 4 the curator's, releaser's and tester's first
+   prompts.
 2. N12 §5 defines the budget ladder.
 
 ## Checklist

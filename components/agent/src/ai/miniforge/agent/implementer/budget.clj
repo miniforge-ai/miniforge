@@ -27,24 +27,20 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} assemble-within-budget
-  "Assemble the implementer's user prompt for `task-text` and `input`
-   within `model`'s context window, with implementer.edn's reserve and
-   inline cap. When the prompt reaches the cap or overflows the window,
-   the existing files' bodies shed to a manifest; the session's context
-   cache still serves them through `context_read`. Returns
-   `context-budget/assemble-within-budget`'s map; its :file-count is the
-   number of existing files."
-  [task-text input effective-system model]
+(defn- ^{:stratum 0} assemble-with-shed
+  "`context-budget/assemble-within-budget` for the implementer's prompt,
+   with implementer.edn's reserve and inline cap, where `format-shed`
+   renders the shed path's existing-files section and `shed-count` is the
+   number of bodies it leaves out."
+  [task-text input effective-system model format-shed shed-count]
   (context-budget/assemble-within-budget
    {:effective-system    effective-system
     :model               model
     :reserve             (:reserve impl-prompt/implementer-window)
     :max-inline-fraction (:max-inline-fraction impl-prompt/implementer-window)
     :build-full          #(impl-prompt/build-user-prompt task-text input)
-    :build-shed          #(impl-prompt/build-user-prompt
-                           task-text input impl-prompt/format-existing-files-shed)
-    :shed-count          (count (:task/existing-files input))}))
+    :build-shed          #(impl-prompt/build-user-prompt task-text input format-shed)
+    :shed-count          shed-count}))
 
 (defn ^{:stratum 0} overflow-error
   "The error for a prompt `budget` found over the window even after any
@@ -61,6 +57,27 @@
            :estimated-tokens (:est-final budget)
            :context-window (:window budget)
            :implementer/wrote-nothing? true}}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} assemble-within-budget
+  "Assemble the implementer's user prompt for `task-text` and `input`
+   within `model`'s context window. When the prompt reaches the inline cap
+   or overflows the window, the existing files' bodies shed to a manifest,
+   which the session's context cache serves through `context_read`.
+   `:keep-inline?` bodies (the codex pin) stay inlined unless the prompt
+   still overflows with them, as the planner's do. Returns
+   `context-budget/assemble-within-budget`'s map; its :file-count is the
+   number of existing files."
+  [task-text input effective-system model]
+  (let [files    (:task/existing-files input)
+        total    (count files)
+        kept     (count (filter :keep-inline? files))
+        assemble (partial assemble-with-shed task-text input effective-system model)
+        r        (assemble impl-prompt/format-existing-files-shed (- total kept))]
+    (if (and (pos? kept) (:over-after-shed? r))
+      (assemble impl-prompt/format-existing-files-manifest total)
+      (assoc r :file-count total))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

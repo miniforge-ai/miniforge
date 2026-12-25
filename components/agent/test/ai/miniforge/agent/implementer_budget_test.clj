@@ -18,8 +18,8 @@
 (ns ai.miniforge.agent.implementer-budget-test
   "The implementer's prompt is budgeted against the model's window (N12
    §5): implementer.edn's reserve and inline cap, the shed path's file
-   list, the error for a prompt that does not fit, and an invoke that
-   sheds or bails before any model call."
+   list with the codex pin kept, the error for a prompt that does not fit,
+   an invoke that sheds or bails before any model call."
   (:require
    [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.core :as core]
@@ -39,6 +39,10 @@
 (def ^{:stratum 0} ^:private body
   "An existing file's body, which only an inlined prompt carries."
   "(defn body-marker-6c1f [] :inlined)")
+
+(def ^{:stratum 0} ^:private pin-body
+  "The codex pin's body, which a shed prompt keeps inlined."
+  "pin-marker-9d2e: landings")
 
 (deftest ^{:stratum 0} test-implementer-edn-sets-the-reserve-and-a-half-window-cap
   (testing "given implementer.edn → a reserve of 50,000 and an inline cap of 0.5"
@@ -93,12 +97,28 @@
   {:task/description "Rename foo to bar"
    :task/existing-files [{:path "src/foo.clj" :content body}]})
 
+(def ^{:stratum 1} ^:private pinned-input
+  "`input` with the codex pin among its existing files."
+  {:task/description "Rename foo to bar"
+   :task/existing-files [{:path "src/foo.clj" :content body}
+                         {:path ".miniforge/codex-pin.md" :content pin-body :keep-inline? true}]})
+
 (defn- ^{:stratum 1} estimate
   "A size estimate of `full` tokens for a prompt with the file's body
    inlined and `shed` for one without it."
   [full shed]
   (fn [_system user]
     {:estimated-input-tokens (if (str/includes? user body) full shed)}))
+
+(defn- ^{:stratum 1} pin-estimate
+  "A size estimate of `full` tokens for a prompt with the file's body
+   inlined, `with-pin` for a shed one that keeps the pin, and `manifest`
+   for one with neither."
+  [full with-pin manifest]
+  (fn [_system user]
+    {:estimated-input-tokens (cond (str/includes? user body) full
+                                   (str/includes? user pin-body) with-pin
+                                   :else manifest)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -109,8 +129,27 @@
       (is (str/includes? section "src/foo.clj"))
       (is (str/includes? section context-budget/manifest-header))
       (is (not (str/includes? section body)))))
+  (testing "given the codex pin among the files → the pin's body inlined and the other files listed"
+    (let [section (impl-prompt/format-existing-files-shed (:task/existing-files pinned-input))]
+      (is (= 1 (count (re-seq #"\n## " section))))
+      (is (str/includes? section pin-body))
+      (is (str/includes? section "- src/foo.clj"))
+      (is (not (str/includes? section body)))))
+  (testing "given only the pin → the pin inlined and no file list"
+    (let [section (impl-prompt/format-existing-files-shed [(peek (:task/existing-files pinned-input))])]
+      (is (str/includes? section pin-body))
+      (is (not (str/includes? section context-budget/manifest-header)))))
   (testing "given no files → no section"
     (is (nil? (impl-prompt/format-existing-files-shed [])))))
+
+(deftest ^{:stratum 2} test-the-whole-map-fallback-leaves-file-bodies-out
+  (testing "given a task with only a title and criteria, over the cap → a shed prompt with the title and no body"
+    (let [task {:task/title "Rename foo" :task/acceptance-criteria ["bar exists"]
+                :task/existing-files (:task/existing-files input)}
+          r (budget task (estimate 80 30))]
+      (is (true? (:shed? r)))
+      (is (str/includes? (:user-prompt r) "Rename foo"))
+      (is (not (str/includes? (:user-prompt r) body))))))
 
 (deftest ^{:stratum 2} test-the-prompt-keeps-bodies-sheds-them-or-is-over
   (testing "given a prompt under the inline cap → the bodies stay inlined"
@@ -150,6 +189,27 @@
       (is (= (msg/t :implementer/context-overflow-after-shed) (get-in result [:error :message])))
       (is (true? (get-in result [:error :data :implementer/wrote-nothing?])))
       (is (= [:implementer] events)))))
+
+(deftest ^{:stratum 2} test-the-shed-keeps-the-codex-pin-unless-it-alone-overflows
+  (testing "given a prompt over the cap whose shed with the pin fits → the pin stays, the other body sheds"
+    (let [r (budget pinned-input (pin-estimate 80 40 30))]
+      (is (true? (:shed? r)))
+      (is (false? (:over-after-shed? r)))
+      (is (str/includes? (:user-prompt r) pin-body))
+      (is (not (str/includes? (:user-prompt r) body)))
+      (is (= 2 (:file-count r)))))
+  (testing "given a shed with the pin still over the window → every body sheds, the pin's too"
+    (let [r (budget pinned-input (pin-estimate 300 150 30))]
+      (is (true? (:shed? r)))
+      (is (false? (:over-after-shed? r)))
+      (is (not (str/includes? (:user-prompt r) pin-body)))
+      (is (str/includes? (:user-prompt r) ".miniforge/codex-pin.md"))
+      (is (= 2 (:file-count r)))))
+  (testing "given only the pin, over the cap but within the window → the full prompt, nothing shed"
+    (let [r (budget (update pinned-input :task/existing-files #(subvec % 1)) (pin-estimate 300 80 30))]
+      (is (false? (:shed? r)))
+      (is (false? (:over-after-shed? r)))
+      (is (str/includes? (:user-prompt r) pin-body)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
