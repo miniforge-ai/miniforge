@@ -652,9 +652,10 @@ the sidecar and records them under `:evidence/model-gateway` (§9).
 1. Any process in the capsule can read the token and make model calls through the gateway, limited only by
    `:routes`.
 2. There is no per-run spend or rate limit yet.
-3. Each capsule gets one more container. Measured on an arm64 Mac (Podman 5.8, rootful) with babashka 1.13.231
-   on the eclipse-temurin base (§8.3), a hardened bb HTTP server reports ready about 1.2 s after `run`, including
-   one verified TLS call, with about 30 MB resident and 7 threads.
+3. Each capsule gets one more container. Measured on an arm64 Mac (Podman 5.8, rootful) with the gateway
+   program under babashka 1.13.231 on the eclipse-temurin base (§8.3), hardened as §5.8.4 requires: the gateway
+   reports ready 1.2 to 1.5 s after `run`, secret delivery included, with about 93 MB resident and 5 threads
+   while idle, and about 108 MB and 9 threads after one verified upstream call.
 4. The capsule's egress stays open until §2.1's proxy exists (§5.8.2).
 5. Redaction covers §5.8.8's forms only. A reversed, re-encoded or encrypted echo is not caught, as under §5.4.
 6. The server library reads a request's whole body before the handler sees it, and queues streamed chunks without
@@ -808,6 +809,9 @@ locally, with the same build path and checks as the clojure task image:
    against the sha256 pinned in the Dockerfile (the values the release's `.sha256` files publish). The binaries
    are never committed.
 3. Nothing else: no Node, Clojure CLI or agent CLI.
+
+The executor builds the image when it is missing and runs the sidecar from the local image's id with
+`--pull=never`, so a registry image of the same name cannot replace the one it built.
 
 The gateway program is the `model-gateway` component. Its interface lists the classpath files that make up the
 program: its own namespaces and catalog, and the `messages` component it reads the catalog with. The executor
