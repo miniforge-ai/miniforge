@@ -100,22 +100,6 @@
    child process. Args: []."
   shell/local-git-env)
 
-(def ^{:stratum 0} run-bounded
-  "Run argv `args` with a deadline, prompts off and empty stdin by default
-   (`ai.miniforge.release-executor.shell/run-bounded`): {:exit :out :err},
-   or, once the deadline killed the process and its descendants, exit 124
-   with :timed-out? true. An interrupt kills them too, and a thread already
-   interrupted starts nothing: either way exit `interrupted-exit-code` with
-   :interrupted? true and an :anomaly, the thread's interrupt flag set. It
-   throws only when the process cannot start. Args: [args opts]; opts :dir
-   :env :extra-env :in :out :timeout-ms :no-trace?."
-  shell/run-bounded)
-
-(def ^{:stratum 0} interrupted-exit-code
-  "`run-bounded`'s :exit for a call an interrupt ended or kept from
-   starting."
-  shell/interrupted-exit-code)
-
 (def ^{:stratum 0} pinned-object-args
   "Global git options that pin what an object id names and what a walk
    from it reaches: replace refs, the commit-graph file and pack bitmaps
