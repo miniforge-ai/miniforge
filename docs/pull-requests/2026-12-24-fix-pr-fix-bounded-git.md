@@ -70,8 +70,8 @@ on main between merges.
       `reuse-existing-pr!`, `find-pr!` and `remote-branch-sha!`'s `ls-remote`. `with-https-token-fallback!` therefore
       does not retry an interrupted force push. `check-gh-auth!`'s error is the interrupt's message, as a timeout's is.
    4. `create-branch!`: an interrupted fetch fails the call with `:interrupted?`, the flag set, and no checkout starts.
-      A fetch that fails otherwise still degrades to a possibly stale base. Its checkout runs on `process/shell`,
-      which, on a thread with the flag set, would start git and then stop waiting for it.
+      A fetch that fails otherwise still degrades to a possibly stale base. Without this check, the guard (item 6) would
+      refuse the checkout and `reuse-branch!`'s calls, and the call would fail with no `:interrupted?`.
    5. `bounded-exec!` (new): `exec!` under a deadline, through `shell/run-bounded`, at stratum 1. `remote-branch-sha!`
       runs its two `git remote get-url` calls with it, under `config-list-timeout-ms` (30 seconds). The first that
       times out or is interrupted is the result, not the message that origin pushes somewhere other than its fetch URL
@@ -187,8 +187,11 @@ global or system git config, credentials or the remote.
    and `repository-coordinates`' `git config`) have none until PR 4h.
 2. The release path's other local git calls run on `process/shell` with no deadline, and a FIFO in the repository's
    config can hold them: `git/exec!`, `create-branch!`'s `symbolic-ref` and checkout, `reuse-branch!`, `stage-files!`,
-   `commit-changes!`, `diff-stats`, `count-test-defs`, `commits-ahead-of-base`, and the token fallback's config reads
-   in `with-https-token-fallback!`. The fix loop passes no token, so the fallback does not run on the fix path.
+   `commit-changes!`, `diff-stats`, `count-test-defs`, `commits-ahead-of-base`, `diff-stats-range`,
+   `count-test-defs-range`, and the token fallback's config reads in `with-https-token-fallback!`. The fix loop passes
+   no token, so the fallback does not run on the fix path. On an interrupted thread they start nothing (Changes 2.6),
+   but an interrupt that comes while one of them waits ends the wait and leaves its git running, as on main; every one
+   but `exec!` then fails (or returns nil) with the flag clear.
 3. A process that left the child's tree before it was first recorded (every 100 ms) is not killed on an interrupt, as
    at the deadline. One that was recorded and then left, such as a gpg-agent or credential-cache daemon started during
    the call, is killed with the tree.
