@@ -13,7 +13,7 @@
             [cheshire.core :as json]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -191,6 +191,18 @@
                              (constantly (fixtures/provider-reply 0 "not-json"))])]
         (with-redefs [command/run! reply]
           (is (result/err? (executor/acquire-environment! instance (random-uuid) {}))))))))
+
+(deftest ^{:stratum 1} test-a-job-whose-returned-template-draws-on-a-secret-is-never-adopted
+  (let [instance (kubernetes/create-kubernetes-executor
+                  (assoc (capsule-resources (:executor capsule-budgets)) :namespace "capsules"))]
+    (with-redefs [shell/sh reject-io! client/wait-for-pod-ready reject-io! kubernetes/delete-job reject-io!]
+      (doseq [[key items] pods/secret-placements]
+        (testing (str "given the returned template with " (pr-str items) " added to " key " → unconfirmed")
+          (with-redefs [command/run! (partial fixtures/response
+                                              #(update-in % [:spec :template :spec (keyword key)] (fnil into []) items))]
+            (let [acquired (executor/acquire-environment! instance (random-uuid) {})]
+              (is (= :job-creation-unconfirmed (get-in acquired [:error :code])))
+              (is (= :receipt-mismatch (get-in acquired [:error :data :reason]))))))))))
 
 (deftest ^{:stratum 1} test-executor-transport-budgets-reach-their-own-boundaries
   (let [settings transport-settings

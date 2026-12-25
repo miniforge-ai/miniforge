@@ -1101,8 +1101,11 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
    policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
    node's addresses or to a port served by a host-network pod.
-5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
-   sent out through an allowed host and used against a public API endpoint.
+5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret: no `secret`
+   volume, no projected volume with a `serviceAccountToken` or `secret` source, and no container, init container
+   or ephemeral container whose `env` uses `secretKeyRef` or whose `envFrom` uses `secretRef`. A service-account
+   token or other Secret value in the pod could be sent out through an allowed host and used against a public API
+   endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
 7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown deletes the
    task pod, then the proxy pod, and MUST delete a NetworkPolicy only when no pod that the policy selects remains.
