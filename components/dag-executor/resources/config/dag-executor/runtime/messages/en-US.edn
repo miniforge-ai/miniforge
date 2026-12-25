@@ -96,7 +96,11 @@
   :gateway/credential-too-short
   "{variable} is shorter than {min} bytes, so the {backend} model gateway will not serve it. Set the full credential."
   :gateway/upstream-invalid
-  "{variable} in miniforge's environment must be an https URL to be the {backend} model gateway's upstream."
+  "{variable} in miniforge's environment must be an https URL with a host to be the {backend} model gateway's upstream."
+  :gateway/image-env-unreadable
+  "Cannot read the ENV of image {image}, so a model gateway launch cannot blank a credential it sets. Nothing was created."
+  :gateway/provider-mode-unsupported
+  "{variable} is set for the capsule. It makes the agent CLI call another provider and bypass the model gateway, which a governed run requires. Unset it. Nothing was created."
   :gateway/needs-network
   "The {backend} CLI needs the model gateway, and the :none network profile allows no network. Use :standard or :restricted for a governed run."
   :gateway/profile-forbidden

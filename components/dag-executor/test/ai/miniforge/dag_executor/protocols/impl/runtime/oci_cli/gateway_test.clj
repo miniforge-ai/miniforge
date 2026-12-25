@@ -109,7 +109,55 @@
         ;; An untrusted capsule's proxy variables are blanked, so it keeps
         ;; nothing of the image's; a trusted one keeps the image's entry.
         (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
-        (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))))
+        (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))
+    (testing "what the runtime would pass from its own env is kept, except under an untrusted plan"
+      (doseq [level [:untrusted :trusted :privileged]
+              :let [runtime {"NO_PROXY" "localhost,.corp" "no_proxy" "localhost"}
+                    env     (:env (launch/build-launch-plan
+                                   "sha256:0"
+                                   (assoc launch :trust-level level :model-gateway/runtime-no-proxy runtime)
+                                   image))]]
+        (is (= (if (= :untrusted level) "sc" "localhost,.corp,sc") (get env "NO_PROXY")) (str level))
+        (is (= (if (= :untrusted level) "sc" "corp.example.test,localhost,sc") (get env "no_proxy"))
+            (str level))))))
+
+(deftest ^{:stratum 1} test-a-provider-selector-in-the-capsule-env-is-refused
+  (let [providers ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_GATEWAY"]
+        gate      (fn [level launch-env image-env]
+                    (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                                "docker.io/miniforge/task-runner:latest"
+                                                {:agent-backend :claude :trust-level level :env launch-env
+                                                 :env-passthrough ["CLAUDE_CODE_USE_GATEWAY"]
+                                                 :model-gateway/credential-names names
+                                                 :model-gateway/provider-env providers}
+                                                (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                                (constantly image-env)))]
+    (doseq [level [:untrusted :trusted :privileged]]
+      (testing (str level " from the image's ENV")
+        (let [r (gate level {} {"CLAUDE_CODE_USE_BEDROCK" "1"})]
+          (is (= :egress/provider-mode-unsupported (code r)))
+          (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"} (get-in r [:error :data])))
+          (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_USE_BEDROCK")))))
+    (testing "from a passed-through variable, even under an untrusted plan"
+      (is (= {:variable "CLAUDE_CODE_USE_GATEWAY"}
+             (get-in (gate :untrusted {"CLAUDE_CODE_USE_GATEWAY" "true"} {}) [:error :data]))))
+    (testing "from the launch env at a trusted level"
+      (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"}
+             (get-in (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" "1"} {}) [:error :data]))))
+    (testing "blank, or blanked by the launch over the image's value, the launch proceeds"
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" " "} {})))
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" ""} {"CLAUDE_CODE_USE_BEDROCK" "1"}))))))
+
+(deftest ^{:stratum 1} test-a-gateway-launch-with-an-unreadable-image-env-is-refused
+  (doseq [level [:trusted :privileged]]
+    (let [r (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                        "docker.io/miniforge/task-runner:latest"
+                                        {:agent-backend :claude :trust-level level
+                                         :model-gateway/credential-names names}
+                                        (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                        (constantly nil))]
+      (is (= :security-policy-violation (code r)) (str level))
+      (is (str/includes? (get-in r [:error :message]) "cannot blank a credential") (str level)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -144,9 +192,11 @@
       (is (= :egress/credential-too-short (code r)))
       (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_API_KEY"))
       (is (not (str/includes? (pr-str r) "sk-ant-short")))))
-  (testing "an upstream override that is not https"
-    (is (= :egress/gateway-upstream-invalid
-           (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "http://localhost:4000"})))))
+  (testing "an upstream override that is not an https URL with a host"
+    (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"]]
+      (is (= :egress/gateway-upstream-invalid
+             (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
+          url)))
   (doseq [r [(resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})
              (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+")})]]
     (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
@@ -155,7 +205,17 @@
   (is (= "https://gw.example.test/anthropic"
          (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value
                                 "ANTHROPIC_BASE_URL" "https://gw.example.test/anthropic/"})
-                 [:data :upstream]))))
+                 [:data :upstream])))
+  (is (= "HTTPS://gw.example.test"
+         (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "HTTPS://gw.example.test"})
+                 [:data :upstream]))
+      "the scheme is matched without case"))
+
+(deftest ^{:stratum 2} test-the-secret-is-readable-whatever-the-printer-bindings
+  (let [resolved (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
+        printed  (binding [*print-level* 0 *print-length* 1]
+                   (String. ^bytes (gateway/secret-bytes resolved "TOKEN") "UTF-8"))]
+    (is (= {:token "TOKEN" :value fake-value} (edn/read-string printed)))))
 
 (deftest ^{:stratum 2} test-the-capsule-gets-the-url-and-the-token-only
   (let [g   (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
