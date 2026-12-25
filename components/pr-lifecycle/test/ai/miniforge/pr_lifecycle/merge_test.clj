@@ -23,6 +23,7 @@
   (:require
    [clojure.test :refer [deftest testing is are]]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as conflict-resolution]
    [ai.miniforge.pr-lifecycle.merge :as merge]
    [ai.miniforge.pr-lifecycle.merge-readiness :as readiness]))
@@ -233,6 +234,24 @@
         (is (= "develop" (:pr/base (:data r))))
         (is (= "sha-head" (:pr/head-sha (:data r))))
         (is (= "sha-base" (:pr/base-sha (:data r))))))))
+
+(deftest ^{:stratum 0} fetch-pr-branch-reads-both-branches-test
+  (testing "given GitHub's answer with both names → the head branch and its base"
+    (with-redefs [merge/run-gh-command (constantly (dag/ok {:output "{\"headRefName\":\"feat/y\",\"baseRefName\":\"develop\"}"}))]
+      (is (= {:branch "feat/y" :base "develop"} (:data (merge/fetch-pr-branch "/tmp" 42))))))
+  (testing "given an answer with no base branch → an error, not a guess"
+    (with-redefs [merge/run-gh-command (constantly (dag/ok {:output "{\"headRefName\":\"feat/y\"}"}))]
+      (is (= :branch-not-found (get-in (merge/fetch-pr-branch "/tmp" 42) [:error :code]))))))
+
+(deftest ^{:stratum 0} attempt-merge-rebases-a-stale-branch-onto-its-own-base-test
+  (testing "given a PR behind a base that is not main → its branch is rebased onto that base"
+    (with-redefs [readiness/evaluate (constantly {:ready? false :blocking [:branch-not-up-to-date]
+                                                  :checks {:branch (dag/ok {:up-to-date? false :raw "MERGEABLE BEHIND"})}})
+                  merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))
+                  merge/fetch-pr-branch (constantly (dag/ok {:branch "feat/y" :base "develop"}))
+                  branch-rebase/rebase-pr! (fn [& args] (dag/ok {:rebased? true :new-sha (vec args)}))]
+      (is (= {:merged? false :rebased? true :new-sha ["/tmp" "feat/y" "develop"]}
+             (:data (merge/attempt-merge "/tmp" 42 merge/default-merge-policy {})))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
