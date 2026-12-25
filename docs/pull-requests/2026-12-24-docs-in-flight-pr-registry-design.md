@@ -99,6 +99,12 @@ the code it rested on has changed since May. The rewrite:
       so the trailer would be lost. The hash now goes in the provenance
       frontmatter, which both `step-create-pr` and `step-update-pr-body`
       apply through `with-provenance`.
+8. After the third review: `with-provenance` returns a body that
+   already opens with frontmatter unchanged, so the hash would be
+   missing from such a body (thread 5055017778). M2 now inserts the hash
+   into existing frontmatter, or replaces the one there, and keeps the
+   other fields. Acceptance criterion 3 covers both a body with its own
+   frontmatter and one `step-update-pr-body` replaced.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
@@ -151,7 +157,8 @@ Documentation only. Each code reference was checked on `github/main`:
     all --limit 20`.
 12. `step-update-pr-body` sends `with-provenance` of
     `render-pr-body-fallback`'s body, and `with-provenance` prepends the
-    provenance frontmatter unless the body already opens with one.
+    provenance frontmatter unless the body already opens with one, in
+    which case it returns the body unchanged.
 13. `markdownlint` passes on the design doc.
 
 ## Deployment Plan

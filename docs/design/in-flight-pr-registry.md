@@ -149,9 +149,12 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
    also publishes the task's intent hash on the PR, in the provenance frontmatter `with-provenance` prepends to its
    body. Both writers of the body apply `with-provenance`: `step-create-pr`, and `step-update-pr-body`, which replaces a
    degraded body with `render-pr-body-fallback`'s without reading the first. A trailer added only at creation would be
-   lost there. The intent read-through lists every result, by paging or by a search on the hash, not the first 30
-   PRs, so `lookup-by-intent` can read through for PRs opened from M2 on. A PR without the hash, including every PR
-   opened before M2, is matched by branch only. The DAG loop's L1 atom mirrors L2 for the run.
+   lost there. `with-provenance` returns a body that already opens with `---\n` unchanged, so M2 changes it to insert
+   the hash into that frontmatter, or replace the hash already there, and keep its other fields; otherwise a body with
+   its own frontmatter would carry no hash. The intent read-through lists every result, by paging or by a search on
+   the hash, not the first 30 PRs, so `lookup-by-intent` can read through for PRs opened from M2 on. A PR without the
+   hash, including every PR opened before M2, is matched by branch only. The DAG loop's L1 atom mirrors L2 for the
+   run.
 3. **M3, dedup consumers.** The planner, after `parse-plan-response`, replaces a task whose intent has a winning claim
    with a "wait for PR #N" marker, or drops it when the open PR covers it. Release, in `step-create-branch`, yields
    with a typed anomaly on a duplicate branch or intent, so the DAG can re-target the task. Resume
@@ -185,7 +188,9 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
    finds a claim in L2.
 2. M1: snowflake ids sort by time, decode to spec id, intent hash and counter, and stay unique across 10⁴ concurrent
    generations.
-3. M2: of two simultaneous claims on one intent, exactly one commits and the other yields.
+3. M2: of two simultaneous claims on one intent, exactly one commits and the other yields. A PR body with its own
+   frontmatter, and one `step-update-pr-body` replaced, both carry the intent hash, and the frontmatter keeps its other
+   fields.
 4. M2: a run killed after the host accepts a PR and before its outcome is recorded leaves a pending reservation that
    blocks conflicting claims. Reconciliation records the PR fact for it, and no second PR is created.
 5. M3: a duplicate-intent task becomes a marker naming the existing PR, visible in the plan artifact. Release yields on
