@@ -171,9 +171,8 @@
 
 (defn ^{:stratum 2} fetch-comments
   "Read PR `pr-number`'s inline and conversation comments, as an ok result
-   of {:comments [...]}. Unlike `pr-poller/fetch-pr-comments`, which returns
-   what it can from the first page of each, this is an error result unless
-   every page of both is read and parsed."
+   of {:comments [...]}: an error result unless every page of both is read
+   and parsed. `pr-poller/fetch-pr-comments` reads through this."
   [worktree-path pr-number]
   (let [results (mapv #(read-comments worktree-path pr-number %) comment-endpoints)]
     (or (first (filter dag/err? results))
