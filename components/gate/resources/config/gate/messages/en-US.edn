@@ -67,9 +67,9 @@
   :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
 
-  ;; Lint gate — the declared command could not start where the checkout is
+  ;; Lint gate — the declared command could not start where the checkout is, or its capsule was lost
   :lint/not-started
-  "The repository's {linter} check (`{command}`) could not start in this environment.\n{output}"
+  "The repository's {linter} check (`{command}`) could not start, or was cut off, in this environment.\n{output}"
 
   ;; Lint gate — output past the per-denial limit was dropped
   :lint/output-cut

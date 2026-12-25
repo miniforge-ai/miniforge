@@ -7,7 +7,7 @@
 # fix(events): a subscriber's broken filter fails only that subscriber
 
 **Branch:** `fix/event-filter-fails-only-its-subscriber`
-**Base:** `mf/modify-step-monitor-loop-in-monitorloopc-c6675e12` (#3355), then `main`
+**Base:** `main`
 
 ## Overview
 
@@ -58,7 +58,7 @@ and the filters given to the event stream only compare values.
 
 ## Deployment Plan
 
-Merge after #3355. There is nothing to migrate.
+There is nothing to migrate.
 
 ## Related Issues/PRs
 

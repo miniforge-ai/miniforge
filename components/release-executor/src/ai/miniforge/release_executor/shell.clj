@@ -41,16 +41,17 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [babashka.process :as process]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} default-timeout-ms
-  "Deadline for one remote-facing git or gh call. Five minutes covers a
-   large push over a slow link; a call still running after that is
+  "Deadline for one remote-facing git or gh call, from
+   config/release-executor/timeouts.edn. A call still running after it is
    treated as hung."
-  (* 5 60 1000))
+  (get timeouts-config/timeouts :release-executor/default-timeout-ms))
 
 (def ^{:stratum 0} timeout-exit-code
   "Exit code reported for a call killed at its deadline. Matches coreutils
