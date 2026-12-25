@@ -23,6 +23,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-definition.definition :as definition]
    [ai.miniforge.sandbox-definition.input :as input]
+   [ai.miniforge.sandbox-definition.plan :as plan]
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio.charset CharacterCodingException)
@@ -50,3 +51,21 @@
         (when-let [sha (digest (:definition result))]
           (assoc result :digest sha)))
       (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} resolve-plan
+  "Pin trusted catalog content and verified requirements for a definition string.
+   The caller supplies current policy and provider observations. Never accept
+   target or catalog data from the definition author. Supply the approved
+   digest for a mandatory match on replay. Live preflight is still required."
+  ([limits text catalog target]
+   (anomaly/let-ok [parsed (read-definition limits text)]
+     (or (when-let [resolved (plan/resolve-inputs parsed catalog target)]
+           (when-let [sha (digest resolved)] {:plan resolved :digest sha}))
+         (anomaly/anomaly :invalid-input (translate :unsupported) {}))))
+  ([limits text catalog target approved-digest]
+   (anomaly/let-ok [result (resolve-plan limits text catalog target)]
+     (if (= approved-digest (:digest result))
+       result
+       (anomaly/anomaly :invalid-input (translate :stale) {})))))

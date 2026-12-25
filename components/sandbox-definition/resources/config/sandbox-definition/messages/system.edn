@@ -3,4 +3,5 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:sandbox-definition/messages {:invalid "The Sandbox definition is invalid."
+                               :stale "Sandbox plan inputs changed."
                                :unsupported "The target cannot resolve this plan."}}

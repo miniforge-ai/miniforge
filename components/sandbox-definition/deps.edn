@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         metosin/malli {:mvn/version "0.16.4"}
