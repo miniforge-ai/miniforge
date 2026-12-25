@@ -8,18 +8,19 @@
 
 ## Overview
 
-PR 4i of 26 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has
-`release/run-bounded` kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's
-base is PR 4f's branch, so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and
-an interface export, and the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and
-`policy-eval.git-dir`) now run under a 60-second deadline through it (`bounded-git/run`). The push's config listing and
-`get-url` calls already have PR 4f's 30-second deadline, and the gates' git gets one in PR 4h (Known Limits 3). The
-agent session that writes the fix runs its own `git status` and `git diff` (`agent/file_artifacts`, through
-`clojure.java.shell`); those are outside this PR. A FIFO in place of the repository's config, a
-file it includes, the index or an object file then ends the step that reads it, instead of holding the fix loop with no
-end. An interrupt fails the step with the thread's flag left set, so the fix path's next git call starts no git; a fix
-that an interrupt stopped is still taken back. The next PR, 4h (`fix/pr-fix-bounded-gates`), bounds the gates' git and
-pr-lifecycle's gh calls.
+PR 4i of 26 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has `release/run-bounded`
+kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's base is PR 4f's branch,
+so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and an interface export, and
+the fix loop's own local git calls (in `fix-head`, `fix-objects`, `fix-stage` and `policy-eval.git-dir`) now run under
+a 60-second deadline through it (`bounded-git/run`). The push's config listing and `get-url` calls already have PR
+4f's 30-second deadline, and the gates' git gets one in PR 4h (Known Limits 3). The agent session that writes the fix
+runs its own `git status` and `git diff` (`agent/file_artifacts`, through `clojure.java.shell`); those are outside
+this PR. A FIFO in place of the repository's config, a file it includes, the index or an object file then ends the
+step that reads it, instead of holding the fix loop with no end. An interrupt fails the step with the thread's flag
+left set, so the fix path's next git call starts no git. When the interrupt stops the apply step, the loop tries to
+take the fix back; a path whose check fails is left as the fix wrote it. Once the commit step has started, nothing is
+taken back (Known Limits 7). The next PR, 4h (`fix/pr-fix-bounded-gates`), bounds the gates' git and pr-lifecycle's gh
+calls.
 
 ## Motivation
 
@@ -135,12 +136,19 @@ credentials or the remote.
    passphrase or a key touch now fails the commit.
 6. `git-dir/metadata` and `policy-eval.fs/safe-worktree-path` also run outside the fix loop (`workflow/release.clj`,
    `responder-fix`, and the CLI's `hook-eval`). Those callers get the deadline and the interrupt handling too.
-7. An interrupt during a step is reported as that step's failure: during the apply step's path checks as a path
-   refusal (`:fix-path-traversal`), after which the loop ends as `:fix-head-unreadable`, or as
-   `:max-attempts-exceeded` on its last attempt; during `fix-head/commit-files` as `:fix-commit-rejected`; and during
-   `fix-head/unpushable-commits` as `:fix-head-moved`, whose message (`:fix/commit-moved`) says the commit is not one
-   commit on the base, though the read was stopped. No result field says the loop was interrupted; the thread's flag
-   does. The files are put back in each case.
+7. An interrupt during a step is reported as that step's failure. No result field says the loop was interrupted; the
+   thread's flag does. `run-fix-loop` takes a fix back (`take-back-fix!`) only when the apply step or the first gates
+   refuse it, and the take-back is an attempt: a path whose check fails is left as the fix wrote it (item 9). Each
+   path, run under babashka on this branch with the session, the remote tip and the push stubbed:
+   1. During the apply step's path checks: a path refusal (`:fix-path-traversal`). The fix is taken back, and the
+      loop ends at the next attempt's head check as `:fix-head-unreadable`, or as `:max-attempts-exceeded` on its
+      last attempt.
+   2. During the commit step (`commit-fix`): a commit failure. Nothing is taken back. The files stay as the fix wrote
+      them, uncommitted, and the next attempt's head check ends the loop as `:fix-head-unreadable`.
+   3. During `fix-head/unpushable-commits`: `:fix-head-moved`, whose message (`:fix/commit-moved`) says the commit is
+      not one commit on the base, though the read was stopped. During `fix-head/commit-files`:
+      `:fix-commit-rejected`. In both, the commit and its files are left in place, and `:unpushed-commit` names the
+      commit.
 8. A FIFO at a path the fix writes holds `apply-fix-to-worktree`'s write (`spit`), which is the JVM's and has no
    deadline. So do the JVM's own reads: `fix-stage/stage-files!` copying the index into the lock (`io/copy`), with the
    lock held, when a FIFO replaces the index after `diff-index` read it; and `fix-file-bytes` reading a path that
