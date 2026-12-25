@@ -86,6 +86,25 @@
         (is (not (str/includes? (pr-str entry) (subs fixture/token 0 8))))
         (is (= query (:query-string @seen)))))))
 
+(deftest ^{:stratum 0} test-a-send-the-capsule-closed-first-is-a-disconnect
+  ;; http-kit rejects a send on a channel the client closed and runs the
+  ;; close callback after releasing its lock, so the callback can arrive
+  ;; after the gateway's own closing send.
+  (doseq [[label results reason] [["the closing send rejected" [false] "client-closed"]
+                                  ["a send after the gateway's own close" [true false] nil]]]
+    (let [logged    (promise)
+          callbacks (atom nil)
+          left      (atom results)]
+      (with-redefs [hk/as-channel (fn [_req cbs] (reset! callbacks cbs) ((:on-open cbs) ::channel) {:status 200})
+                    hk/send!      (fn [_ch _data _close?] (let [r (first @left)] (swap! left rest) r))
+                    relay/relay!  (fn [_ctx send! _req]
+                                    (doseq [_ results] (send! {:status 200 :body "x"} true))
+                                    ((:on-close @callbacks) ::channel :client-close)
+                                    {:status 200 :reason nil})]
+        ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %))
+         {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
+        (is (= reason (:reason (deref logged 1000 nil))) label)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-capsule-disconnect-interrupts-the-relay-and-is-logged-once

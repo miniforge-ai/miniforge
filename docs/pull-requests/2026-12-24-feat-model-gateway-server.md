@@ -41,6 +41,9 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
       looks complete (§7.1, §5.8.7). Every send, the failure's included, goes through one wrapper that marks the
       gateway's own close before http-kit's `:on-close` runs, so that close is not logged as `client-closed`.
+      A send http-kit rejects before the gateway has closed the response is logged as `client-closed`: http-kit
+      rejects a send on a channel the client closed, and runs `:on-close` after releasing its lock, so that
+      callback can come after the gateway's closing send.
    5. `start!`: http-kit on the gateway port at the bind address, with the request body bound and no `Server`
       header.
 2. `main`, new:
@@ -68,7 +71,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
    capsule disconnect, before or after the relay starts, interrupts the relay and gives one `client-closed`
    entry, and the gateway's own close is not taken for one, after a response or after a failure inside the
    gateway, with or without a response under way; the fake channel's closing send calls `:on-close`, as
-   http-kit's does.
+   http-kit's does. A closing send rejected with `:on-close` arriving after it gives `client-closed`, and a send
+   rejected after the gateway's own close does not.
 3. Entry point: the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context, and neither
    do sixteen spaces or a longer mix of whitespace; each reason

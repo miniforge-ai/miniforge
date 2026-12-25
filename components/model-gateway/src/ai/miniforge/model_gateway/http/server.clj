@@ -80,14 +80,20 @@
    `:stream-interrupted` event and close, so an open stream never looks
    complete. Every send goes through one wrapper, the failure's included,
    so `state` records each close the gateway itself makes (:done?) before
-   http-kit's `:on-close` runs. The catch is plain `try` for the reason
-   `relay` gives."
+   http-kit's `:on-close` runs. A send http-kit rejects before the gateway
+   has closed the response marks the request `:client-closed?`: http-kit
+   rejects a send on a channel the client closed, and runs `:on-close`
+   only after releasing its lock, so that callback can come after the
+   gateway's own close and find :done? set. The catch is plain `try` for
+   the reason `relay` gives."
   [ctx ch req state]
   (let [sent  (atom nil)
         send! (fn [data close?]
                 (swap! sent #(or % (:status data)))
-                (when close? (swap! state assoc :done? true))
-                (hk/send! ch data close?))]
+                (let [[before] (swap-vals! state #(cond-> % close? (assoc :done? true)))
+                      ok?      (hk/send! ch data close?)]
+                  (when-not (or ok? (:done? before)) (swap! state assoc :client-closed? true))
+                  ok?))]
     (try (relay/relay! ctx send! req)
          (catch Throwable _
            (let [status @sent]
