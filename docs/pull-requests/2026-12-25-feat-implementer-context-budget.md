@@ -1,0 +1,163 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(agent): budget the implementer's prompt against the model's window
+
+## Overview
+
+The implementer now fits its user prompt into the model's context window
+the way the planner and reviewer do (N12 §5). implementer.edn gets a
+reserve of 50,000 tokens and an inline cap of half the effective window.
+A prompt at or over the cap sheds the existing files' bodies to a
+manifest, and the files stay readable through `context_read`. A prompt
+still over the window after that is not sent: the implementer returns an
+error before any model call. Each invoke publishes `:agent/prompt-size`
+for the implementer.
+
+## Motivation
+
+1. The implementer inlined every existing file's body with no check
+   against the window. The planner and reviewer have had the budget since
+   N12 §5 landed; the implementer was the one role without it.
+2. A prompt that only just fits leaves the turn too little room to
+   finish. The planner hit this on 2026-07-21 at 99.2% of its effective
+   window, which is why its cap is 0.5. Implement turns write many files
+   and re-read context between writes (implementer.edn), so the
+   implementer gets the same cap.
+3. A prompt over the window is a request the model rejects. Sending it
+   costs a call and gives a provider error that the phase cannot tell
+   apart from other failures.
+
+## Changes in Detail
+
+1. `resources/prompts/implementer.edn` sets
+   `:prompt/context-window-reserve-tokens 50000` and
+   `:prompt/max-inline-window-fraction 0.5`, with comments on why.
+2. `implementer.prompt`:
+   1. `implementer-window` holds those settings, checked against
+      `context-budget/WindowConfig` when the namespace loads, as PR 1 did
+      for the planner and reviewer.
+   2. `format-existing-files-shed` lists the files through
+      `context-budget/format-manifest` under the same section heading the
+      inlined bodies use.
+   3. `build-user-prompt` takes the files' formatter as an optional third
+      argument. With two arguments it inlines the bodies, as before.
+3. New `implementer.budget`:
+   1. `assemble-within-budget` calls `context-budget/assemble-within-budget`
+      with implementer.edn's reserve and cap, the full and shed prompts,
+      and the number of existing files as the units to shed.
+   2. `overflow-error` is the error for a prompt that does not fit: the
+      catalog's message, and as data `:context-overflow`, the estimate, the
+      window and `:implementer/wrote-nothing? true`.
+4. `create-implementer`'s invoke:
+   1. Budgets against the model the client sends (`llm/client-model`).
+      With no client, or a model with no known window, nothing is shed and
+      the prompt is the one built before.
+   2. With a client, publishes `:agent/prompt-size` for `:implementer` and
+      logs `:implementer/context-shed` when the bodies were shed.
+   3. Returns `overflow-error` instead of calling the model when the
+      prompt is over the window after the shed.
+   4. The `:implementer/prompt-sections` log's `:prompt-chars` is the size
+      of the budgeted prompt: the shed one when the bodies were shed.
+5. The agent catalog gets the two bail messages,
+   `:implementer/context-overflow-after-shed` and
+   `:implementer/context-overflow-nothing-to-shed`. They avoid the words
+   the implement phase reads as a rate limit.
+
+What the implement phase does with the bail, unchanged here:
+
+1. `:implementer/wrote-nothing?` makes enter-implement skip the curator,
+   so the task's tree, which holds only earlier rounds' files, is not
+   promoted.
+2. leave-implement sees an `:error` result that is not a rate limit,
+   network drop, timeout or cut turn, so it retries within
+   `:budget :iterations` (3). Each retry bails again before any model
+   call: a retry's prompt is the same one plus a prior-attempt section
+   (`:task/prior-attempts`). After the third the phase fails with this
+   message, and with the `:exhausted` verdict when the phase config sets
+   no `:on-fail`.
+3. Making the overflow terminal at once, with its own verdict, needs
+   changes to the phase and the workflow's verdict sets. That is a
+   separate PR.
+
+## Testing Plan
+
+1. New `implementer_budget_test.clj`:
+   1. implementer.edn gives a reserve of 50,000 and a cap of 0.5.
+   2. The shed section starts with the existing-files heading, lists each
+      path under the manifest header, and leaves the bodies out. No files
+      give no section.
+   3. `overflow-error`, for each case, is an error with the catalog's
+      message and `{:context-overflow true :estimated-tokens
+      :context-window :implementer/wrote-nothing? true}`.
+   4. With a 200-token window (the reserve clamped to half, an inline cap
+      of 50): a prompt under the cap keeps the bodies; one over the cap
+      whose manifest fits sheds them; one still over the window after the
+      shed is over; one with no files and over the window is over with
+      nothing shed; a model with no known window gets the full prompt.
+   5. An invoke whose prompt sheds sends the shed prompt to the model, and
+      one still over the window makes no model call and returns the
+      overflow error. Both publish one prompt-size event for
+      `:implementer`. Only the client's model has a window in this test, so
+      budgeting against any other model would show.
+2. New `implementer_window_load_integration_test.clj` in
+   projects/miniforge, since reloading the namespace took over 100 ms: a
+   negative reserve in implementer.edn stops `implementer.prompt` loading,
+   a new cap is read at load, and a reload from the shipped file restores
+   50,000 and 0.5.
+3. Run through the shared JVM lock: the two new namespaces with the
+   implementer, implementer task-sections, session-check, extended,
+   gate-evidence, rejection-spend and cursor-refusal tests,
+   context-budget-roles, and phase-software-factory's implement and
+   implement-retry tests. 178 tests, 880 assertions,
+   0 failures. The new brick tests take under 2 ms each.
+4. Mutants, each written to disk, run, and restored. All 12 were killed:
+   1. `implementer-window` ignoring implementer.edn.
+   2. The budget given an inline cap of 1.0.
+   3. The budget given a reserve of 0.
+   4. The shed prompt keeping the bodies.
+   5. Nothing counted as sheddable.
+   6. The overflow error not marking the turn as having written nothing.
+   7. The two bail messages swapped.
+   8. The shed section without its heading.
+   9. The invoke calling the model on an overflow.
+   10. The prompt-size event naming the planner.
+   11. No prompt-size event.
+   12. The budget run against no model instead of the client's.
+5. After the mutants were restored, the same run had 0 failures. No test
+   ran `gh`.
+6. `bb test:graalvm` passes.
+7. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
+   stratum-lint passes on them.
+
+## Deployment Plan
+
+No migration. A prompt under half the effective window is sent as
+before. One between half and the full window now reaches the model with
+the files listed instead of inlined, and the agent reads them through
+`context_read`. One over the window ends the turn before the call. A
+deployment with a bad window value in its own implementer.edn now fails
+at startup.
+
+## Related Issues/PRs
+
+1. Part 2 of the implementer context-budget series, stacked on part 1
+   (refactor/context-budget-shared), which shares the manifest, the
+   emitter and the window schema. Part 3 budgets the submission retry and
+   repair prompts, and part 4 moves the file-loading limits to config.
+2. N12 §5 defines the budget ladder.
+
+## Checklist
+
+1. The implementer's window settings are in implementer.edn and checked
+   at load (rule 007).
+2. The bail messages are in the agent catalog; the manifest header stays
+   prompt text in code, as PR 1 placed it.
+3. No throw or catch added (rule 005).
+4. Each file stays within 3 layers (SL003); stratum-lint passes.
+5. Tests of 100 ms or more are in projects/miniforge/test (polylith rule).
+6. New Clojure files carry the Apache 2.0 header.
+7. `bb test:graalvm` passes.
