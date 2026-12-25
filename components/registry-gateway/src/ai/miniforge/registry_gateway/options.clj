@@ -54,6 +54,7 @@
    [:registry/connect-timeout-ms pos-int?]
    [:registry/answer-timeout-ms pos-int?]
    [:gateway/max-requests [:int {:min 1 :max Integer/MAX_VALUE}]]
+   [:gateway/head-timeout-ms pos-int?]
    [:gateway/address {:optional true} :string]
    [:gateway/port {:optional true} [:int {:min 0 :max 65535}]]
    [:gateway/host {:optional true} :string]])

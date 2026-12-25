@@ -10,7 +10,7 @@
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
    [java.net InetSocketAddress URI]
    [java.nio.charset StandardCharsets]
-   [java.util.concurrent ExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit]))
+   [java.util.concurrent Executor ExecutorService ScheduledExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -21,6 +21,11 @@
 (def ^{:private true :stratum 0} idle-seconds
   "How long a worker with no request waits for one before it ends."
   60)
+
+(def ^{:private true :dynamic true :stratum 0} *head-read!*
+  "Calls off the deadline on reading a request's head. The handler calls it
+   first, on the thread that read the head."
+  (constantly nil))
 
 (defn- ^{:stratum 0} stop-serving!
   [^HttpServer server ^ExecutorService executor]
@@ -46,6 +51,22 @@
       (.write (.getResponseBody exchange) bytes))
     (.close exchange)))
 
+(defn- ^{:stratum 0} reading-within!
+  "Run `serve!`, the server's work for one connection: it reads a request's
+   head, then calls the handler on the same thread. If the handler has not
+   called `*head-read!*` within `ms`, the thread is interrupted, which
+   closes the connection it reads. The lock keeps an interrupt off a
+   handler that has begun and off the thread's next connection."
+  [^ScheduledExecutorService timer ms ^Runnable serve!]
+  (let [reading? (atom true)
+        worker (Thread/currentThread)
+        read! #(locking reading? (reset! reading? false))
+        late! #(locking reading? (when @reading? (.interrupt worker)))
+        deadline (.schedule timer ^Runnable late! (long ms) TimeUnit/MILLISECONDS)]
+    (binding [*head-read!* read!]
+      (try (.run serve!)
+           (finally (read!) (.cancel deadline false))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} workers
@@ -63,6 +84,7 @@
    server's close reads the rest of a request's body, which a client may
    declare and never send."
   [{:keys [issued clock client registry timer]} ^HttpExchange exchange]
+  (*head-read!*)
   (.set (.getResponseHeaders exchange) "Connection" "close")
   (let [{:admission/keys [target answer]} (admission/admit issued (asked exchange) (clock))
         from-registry (when-not answer (forward/pass-on! timer client registry exchange target))]
@@ -81,13 +103,15 @@
    server's synchronized streams holds its carrier, so a few stuck clients
    would stall every other request. At most `max-requests` are served at
    once, so clients that hold requests open cannot use up the machine's
-   threads; a connection past that is closed unanswered."
-  [address port max-requests context]
+   threads; a connection past that is closed unanswered. So is one whose
+   request's head has not come within `head-timeout-ms`: the server reads
+   it on the request's thread, before any handler."
+  [address port {:gateway/keys [max-requests head-timeout-ms]} {:keys [timer] :as context}]
   (let [server (HttpServer/create (InetSocketAddress. ^String address (int port)) default-backlog)
-        executor (workers max-requests)]
+        pool (workers max-requests)]
     (doto server
       (.createContext "/" (reify HttpHandler (handle [_ exchange] (answer! context exchange))))
-      (.setExecutor executor)
+      (.setExecutor (reify Executor (execute [_ serve!] (.execute pool #(reading-within! timer head-timeout-ms serve!)))))
       (.start))
     {:server/port (.getPort (.getAddress server))
-     :server/stop! (partial stop-serving! server executor)}))
+     :server/stop! (partial stop-serving! server pool)}))

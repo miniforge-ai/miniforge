@@ -76,7 +76,7 @@
    time, an Instant."
   [options clock]
   (let [resolved (options/resolved options)
-        {:gateway/keys [address port host max-requests] :or {address "127.0.0.1" port 0}} resolved]
+        {:gateway/keys [address port host] :or {address "127.0.0.1" port 0}} resolved]
     (if (anomaly/anomaly? resolved)
       resolved
       (let [issued (atom {})
@@ -85,7 +85,7 @@
             registry (select-keys resolved [:registry/url :registry/authorization :registry/answer-timeout-ms])
             context {:issued issued :clock clock :client client :registry registry :timer timer}]
         (try
-          (let [{:server/keys [port stop!]} (server/listen! address port max-requests context)
+          (let [{:server/keys [port stop!]} (server/listen! address port resolved context)
                 ready? (partial registry-ready? client registry)]
             (->Gateway (or host (advertised address port)) clock issued (atom true) ready? (partial stop-all! stop! client timer)))
           (catch IOException _

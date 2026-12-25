@@ -2,8 +2,10 @@
 ;; Author: Christopher Lester (christopher@miniforge.ai)
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
-;; How long a gateway waits for its registry, and how many requests it takes at once.
+;; How long a gateway waits for its registry and for the head of a client's request, and
+;; how many requests it takes at once.
 ;; A gateway's options may give others.
 {:registry/connect-timeout-ms 5000
  :registry/answer-timeout-ms 900000
+ :gateway/head-timeout-ms 10000
  :gateway/max-requests 64}

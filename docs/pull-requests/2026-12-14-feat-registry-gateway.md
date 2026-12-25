@@ -33,6 +33,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    sent within the answer timeout too, as in item 2.5. At most `:gateway/max-requests`
    requests, 64 by default, are served at once. The server closes a connection past that
    unanswered, so clients that hold requests open cannot use up the machine's threads.
+   The JDK's server reads a request's head on that request's thread, before any handler.
+   So a head that has not come within `:gateway/head-timeout-ms`, 10 s by default, gets
+   its thread interrupted, and that closes the connection it reads.
 2. `forward.clj`: passes an admitted request on and the answer back.
    1. Bodies are streamed, so a layer of any size is never held in memory.
    2. Only named headers pass, in either direction. The run's credential never reaches the
@@ -63,8 +66,8 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    options that are not a map among them. A registry login must be a value a header
    can carry, with no line break. The
    registry's URL must be the HTTP(S) URL of its root: a host, any port a number in range,
-   and no path, query or login. A slash at its end is dropped. The connect
-   and answer timeouts and the request limit come from
+   and no path, query or login. A slash at its end is dropped. The connect,
+   head and answer timeouts and the request limit come from
    `config/registry-gateway/gateway.edn`, and the options may replace them.
 5. `hosting-target-contract.md`: need 2 names the adapter, and says why it is not a token
    service.
@@ -85,10 +88,10 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 1. `components/registry-gateway/test`, without serving: options that are not valid start
    nothing, among them options that are not a map, a host with a space, a port that is
    not a number or out of range, a path and a login, a registry login that ends in a
-   line break, and a request limit of 0 or past what a thread pool counts. A registry URL
-   ending in a slash is asked at `/v2/`. The shipped timeout and one the options give are
-   used. An IPv6 address is advertised in brackets, and a `Link` to the registry's own
-   address becomes the gateway's.
+   line break, no time for a head, and a request limit of 0 or past a thread pool's.
+   A registry URL ending in a slash is asked at `/v2/`. The shipped timeout and one the
+   options give are used. An IPv6 address is advertised in brackets, and a `Link` to the
+   registry's own address becomes the gateway's.
    A copy to a client that takes nothing more ends at its timeout, as the write is
    aborted; without the abort the test fails.
 2. `projects/agent-environments/test`, under `bb test:integration`: the gateway over HTTP
@@ -124,17 +127,20 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    9. Over real sockets, with a limit of 2, two clients hold their requests open. A third
       connection is closed unanswered while they are held. Without the limit it gets its
       401 and hangs.
+   10. Over real sockets, a request whose head never ends takes the one place a gateway
+       has. Its connection is closed unanswered at the head's timeout, and the next
+       request is answered. A request whose head has come may outlast that timeout.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 987 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for eighteen fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 1030 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for nineteen fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
 not a map, a timer and aborts that such clients can starve, logins no header carries,
 answers sent outside the timeout, request bodies that never come, uploads that stall,
-and no limit on requests served at once. The component is
+heads that never end, and no limit on requests served at once. The component is
 new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
@@ -157,7 +163,7 @@ Merge to main. Nothing starts a gateway by itself.
    the request first, so the abort waits on it. The registry must answer such a request
    without reading its body, and the client must have credentials.
 7. Clients that hold `:gateway/max-requests` requests open refuse every other client until
-   their answer timeout runs out.
+   their head or answer timeout runs out.
 
 ## Related Issues/PRs
 

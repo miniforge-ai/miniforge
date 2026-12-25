@@ -76,6 +76,10 @@
     (doto (.getOutputStream socket) (.write (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8")) (.flush))
     socket))
 
+(def ^{:private true :stratum 0} unsent-head
+  "A request whose head never ends."
+  "GET /v2/ HTTP/1.1\r\nHost: he")
+
 (def ^{:private true :stratum 0} unsent-body
   "A request with no credential that declares a body it never sends."
   "POST /v2/app/blobs/uploads/ HTTP/1.1\r\nHost: here\r\nContent-Length: 10\r\n\r\n")
@@ -105,6 +109,13 @@
           (ended)
           (catch SocketTimeoutException _ :hung)
           (catch IOException _ (ended)))))))
+
+(defn- ^{:stratum 0} status-or-refused
+  "The status of a request with no credential to the gateway at `host`, or
+   nil when its connection is closed, as while every place is taken."
+  [host]
+  (try+ (.statusCode (http/send! nil "GET" (str "http://" host "/v2/")))
+        (catch IOException _ (Thread/sleep 20) nil)))
 
 (defn- ^{:stratum 0} upload-request
   "A request with `credential` that begins an upload to `repository` and
@@ -177,7 +188,8 @@
 (deftest ^{:stratum 1} requests-whose-bodies-never-come-end-at-the-timeout-test
   (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the answer timeout, and a request in the meantime is answered first"
     (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000) #(Instant/now))]
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers))
+                               #(Instant/now))]
       (try
         (let [answered (vec (repeatedly (inc carriers) promise))
               clients (mapv (partial stalling! (:host gateway) unsent-body) answered)
@@ -215,10 +227,19 @@
           (is (not-any? realized? held)))
         (finally (core/stop! gateway) ((:stop! registry)))))))
 
-(deftest ^{:stratum 1} a-registry-that-sends-no-headers-is-reported-test
-  (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes"
+(deftest ^{:stratum 1} a-request-whose-head-never-ends-frees-its-place-test
+  (testing "given a gateway that serves one request at once, held by a request whose head never ends → its connection closed unanswered at the head's timeout, and the next request answered"
     (let [registry (stub/registry!)
-          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500) #(Instant/now))]
+          gateway (core/start! (assoc (options registry) :gateway/max-requests 1 :gateway/head-timeout-ms 500) #(Instant/now))]
+      (try
+        (is (= "" (:answer (deref (stalling! (:host gateway) unsent-head (promise)) 15000 :hung))))
+        (is (= 401 (first (drop-while nil? (repeatedly 100 #(status-or-refused (:host gateway)))))))
+        (finally (core/stop! gateway) ((:stop! registry)))))))
+
+(deftest ^{:stratum 1} a-registry-that-sends-no-headers-is-reported-test
+  (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes, though the head's has too"
+    (let [registry (stub/registry!)
+          gateway (core/start! (assoc (options registry) :registry/answer-timeout-ms 500 :gateway/head-timeout-ms 100) #(Instant/now))]
       (try
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
               uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/silent)]
