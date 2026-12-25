@@ -45,6 +45,11 @@ says nothing about it. The fix comes in three PRs, one stratum each:
 | `messages/en-US.edn` | `:workspace/fallback`. |
 | `workspace_fallback_test.clj` | New: two tests. |
 
+The catalog text `:workspace/fallback` describes the one fallback kind
+there is, `:detached-head`: a worktree made at the host's HEAD because
+its base could not be used. A later kind needs its own text, chosen by
+`:kind`; this text must not be reused for it.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:
