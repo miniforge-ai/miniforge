@@ -445,19 +445,25 @@
         (is (= "(ns a-v2)" (-> (cache/handle-context-read {"path" "a.clj"}) :content first :text))
             "an existing file is edited and the cache reflects it")))))
 
-(deftest ^{:stratum 1} handle-context-write-rejects-path-escapes-test
+(deftest ^{:stratum 1} test-context-write-refuses-paths-outside-the-worktree
+  ;; The worktree is a directory inside this test's own temp dir, so a write
+  ;; that escapes it lands in that temp dir, which the fixture deletes. Fixed
+  ;; host paths let one escaped write fail every later run on the host.
   (with-temp-dir
-    (fn [dir]
-      (cache/reset-state!)
-      (cache/set-workdir! dir)
-      (testing "`..` traversal escaping the worktree is refused"
-        (is (:isError (cache/handle-context-write
-                       {"path" "../escape.clj" "content" "x"})))
-        (is (not (.exists (io/file dir ".." "escape.clj")))))
-      (testing "absolute paths are refused"
-        (is (:isError (cache/handle-context-write
-                       {"path" "/tmp/abs-escape.clj" "content" "x"})))
-        (is (not (.exists (io/file "/tmp/abs-escape.clj"))))))))
+    (fn [parent]
+      (let [dir (io/file parent "worktree")]
+        (.mkdirs dir)
+        (cache/reset-state!)
+        (cache/set-workdir! (str dir))
+        (testing "given a `..` path out of the worktree → refused, nothing written beside it"
+          (is (:isError (cache/handle-context-write
+                         {"path" "../escape.clj" "content" "x"})))
+          (is (not (.exists (io/file parent "escape.clj")))))
+        (testing "given an absolute path outside the worktree → refused, nothing written there"
+          (let [outside (str (io/file parent "abs-escape.clj"))]
+            (is (:isError (cache/handle-context-write
+                           {"path" outside "content" "x"})))
+            (is (not (.exists (io/file outside))))))))))
 
 (deftest ^{:stratum 1} context-reads-are-recorded-hits-and-misses-test
   (cache/reset-state!)
