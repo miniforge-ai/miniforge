@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix: give 27 Clojure sources the project header
+# fix: give 31 Clojure and Babashka sources the project header
 
 ## Overview
 
@@ -21,6 +21,11 @@ header comment lines change.
 
 The other 44 wait, listed below.
 
+Outside those directories, 14 more `.clj` and `.bb` files lack the
+header. The four Babashka scripts get it here, after their shebang
+line. Four `.clj` files wait for the same reason as the 44. Six are
+vendored, under `.clj-kondo/`, and are left as they are.
+
 ## Motivation
 
 810's globs cover Markdown only today, so nothing reports these files.
@@ -32,9 +37,21 @@ The header names the owner and the license on every source.
    17-line header. Its license lines are the header's last 12, so each
    diff replaces one line with five.
 2. 12 files: the header is added before line 1.
-3. Every changed line starts with `;;`. No file had generated, vendored
-   or third-party code: all 71 are `ai.miniforge` namespaces added by
-   commits in this repository.
+3. Four `.bb` scripts: the header is added after the `#!/usr/bin/env bb`
+   line, with a blank line before the script's own opening comment. The
+   hook's stratum and clj-kondo steps read `.clj`, `.cljc`, `.cljs` and
+   `.edn` files only.
+4. Every changed line starts with `;;`, apart from those four blank
+   lines. No file had generated, vendored or third-party code: all 71
+   are `ai.miniforge` namespaces added by commits in this repository,
+   and the four scripts are this repository's own.
+
+The four scripts:
+
+1. `scripts/generate-test-workflow-for-phases.bb`
+2. `scripts/refresh-cost-table-test.bb`
+3. `scripts/test-changed-bricks.bb`
+4. `tools/strata_audit.bb`
 
 ### The 44 files that wait
 
@@ -94,6 +111,28 @@ Autofix would add `:stratum` labels or Layer headings, 27 files:
 26. `components/policy-calibration/src/ai/miniforge/policy_calibration/interface.clj`
 27. `components/policy-calibration/src/ai/miniforge/policy_calibration/runner.clj`
 
+Outside `components/`, `bases/` and `projects/`, autofix would also
+change these 4 files:
+
+1. `dev/test.clj`
+2. `eval/policy-fidelity/cost_model.clj`
+3. `eval/policy-fidelity/run.clj`
+4. `examples/demo-polyglot-repo/src/core.clj`
+
+### Excluded: vendored
+
+These 6 files under `.clj-kondo/` come from other projects: clj-kondo's
+exported library configs, and the slingshot hook, which its header says
+is copied from the clj-kondo/configs repository. They keep their own
+text.
+
+1. `.clj-kondo/hooks/slingshot/try_plus.clj`
+2. `.clj-kondo/imports/babashka/sci/sci/core.clj`
+3. `.clj-kondo/imports/hiccup/hiccup/hiccup/hooks.clj`
+4. `.clj-kondo/imports/http-kit/http-kit/httpkit/with_channel.clj`
+5. `.clj-kondo/imports/potemkin/potemkin/potemkin/namespaces.clj`
+6. `.clj-kondo/imports/taoensso/encore/taoensso/encore.clj`
+
 ## Testing Plan
 
 1. `git grep -L 'Christopher Lester'` over the `.clj` and `.cljc` files
@@ -108,6 +147,13 @@ Autofix would add `:stratum` labels or Layer headings, 27 files:
 3. `bb lint:stratum-files` over the 27 files exits 0 and changes none
    of them.
 4. clj-kondo reports nothing on the 27 files.
+5. `git grep -L 'Christopher Lester'` over every `.clj`, `.cljc` and
+   `.bb` file: 58 on the first commit, 54 with the scripts, the 44, the
+   4 waiting files outside them, and the 6 vendored ones.
+6. The four scripts read with edamame, before and after: the same
+   number of top-level forms and the same printed forms in each.
+7. `bb lint:stratum-files` on the four waiting `.clj` files with the
+   header added changed all four, so they were restored.
 
 ## Deployment Plan
 
@@ -121,4 +167,4 @@ Comments only.
 
 1. [x] Only header comment lines change.
 2. [x] stratum-lint passes on the changed files without warn mode.
-3. [x] No generated or third-party file gets the header.
+3. [x] No generated, vendored or third-party file gets the header.
