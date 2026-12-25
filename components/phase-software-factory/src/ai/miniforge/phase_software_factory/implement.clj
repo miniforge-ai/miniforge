@@ -178,6 +178,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; The agent's work is in and no gate found fault with it; a check
+        ;; never finished. Another agent turn cannot change that.
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A turn cut before the agent finished (--max-turns, the
         ;; :max-total ceiling, or an exception). enter-implement did not
         ;; curate it, so nothing was promoted; the turn is retried like a
@@ -289,6 +293,9 @@
                   invalid-already-implemented?
                   :implement/already-implemented-invalid
 
+                  unfinished-reason
+                  :implement/check-unfinished
+
                   (some? on-fail)
                   :repair-requested
 
@@ -344,7 +351,8 @@
             (assoc-in [:phase :error]
                       (if invalid-already-implemented?
                         (implement-result/build-unverified-already-implemented-error ctx result iterations)
-                        (implement-result/build-phase-error result agent-status rate-limited? iterations)))
+                        (cond-> (implement-result/build-phase-error result agent-status rate-limited? iterations)
+                          unfinished-reason (assoc :message unfinished-reason))))
 
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
