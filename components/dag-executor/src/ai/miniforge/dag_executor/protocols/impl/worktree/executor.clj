@@ -122,8 +122,12 @@
           branch        (get env-config :branch "main")
           workflow-id   (get env-config :workflow-id)
           ;; A governed run's deadline (N11 §2.2): provisioning ends by it.
-          create-result (provision/create-worktree base-path repo-path worktree-name branch
-                                                   (get env-config :deadline-ms))]
+          ;; Only a governed run's worktree, a placeholder its capsule does
+          ;; not use, may fall back to a detached HEAD.
+          create-result (provision/create-worktree
+                         base-path repo-path worktree-name branch
+                         {:deadline-ms        (get env-config :deadline-ms)
+                          :detached-fallback? (= :governed (get env-config :execution-mode))})]
       (if (result/ok? create-result)
         (let [data          (:data create-result)
               worktree-path (:worktree-path data)]
@@ -140,7 +144,13 @@
                                         ;; Stored so persist-workspace! can bundle
                                         ;; the right base..HEAD range without
                                         ;; guessing the parent branch.
-                                        :base-branch   branch}))))
+                                        :base-branch   branch
+                                        ;; Where the base was found: :local
+                                        ;; or :remote-tracking (origin's).
+                                        :base-source   (:base-source data)
+                                        ;; Set when a governed placeholder fell
+                                        ;; back to a detached HEAD.
+                                        :fallback      (:fallback data)}))))
         create-result)))
 
   (execute! [_this environment-id command opts]

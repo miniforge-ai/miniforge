@@ -79,12 +79,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} add-git
-  "`worktree/run-git` for a `git worktree add`, which ends by DEADLINE-MS
-   when given; past it the command does not run and exits 124, as a
-   timed-out one does. The timeout is at least 1 ms: the process runner
-   reads 0 as no bound. Cleanup commands are not bounded: they run even
-   past the deadline."
+(defn ^{:stratum 2} git-by
+  "`worktree/run-git`, ending by DEADLINE-MS when given; past it the
+   command does not run and exits 124, as a timed-out one does. The
+   timeout is at least 1 ms: the process runner reads 0 as no bound.
+   Cleanup commands do not use it: they run even past the deadline."
   [deadline-ms & args]
   (cond
     (nil? deadline-ms)  (apply worktree/run-git args)
