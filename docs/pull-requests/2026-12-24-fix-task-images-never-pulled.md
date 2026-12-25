@@ -29,8 +29,9 @@ Task images are built locally and must never be pulled. Before this change two p
 
 1. `oci_cli/image.clj`:
    1. `pullable-reference?` (layer 1), the only way to a pull: true for a plain, fully qualified
-      `host[:port]/path@sha256:<64 hex>`. The host has a dot or a port, or is `localhost`, and each path component
-      is lower-case. A transport prefix (`docker://`, `containers-storage:`), a short name, a tag beside the digest
+      `host[:port]/path@sha256:<64 hex>`. The host has a dot or a port, or is `localhost`. A port has no leading
+      zero, since a client reads `0443` as `443`, so each port has one spelling. Each path component is
+      lower-case. A transport prefix (`docker://`, `containers-storage:`), a short name, a tag beside the digest
       or anything after it does not match, so it is never pulled. This is an allowlist: a pull happens only for
       the one form it names, rather than for everything a list of known cases fails to catch.
       `qualified-tag-reference?` (layer 1) is the same name with an optional tag and no digest. Both build their
@@ -79,7 +80,8 @@ Task images are built locally and must never be pulled. Before this change two p
       operator should pull it first or give it by digest.
    5. Any other reference, such as one with a transport prefix, a short name or a tag beside a digest:
       `:oci/image-ref-not-plain`. It is never pulled, so the operator should give it in one of the two plain forms
-      or make that exact reference local.
+      or pull it by hand, which makes that exact reference local. This covers forms the allowlist leaves out on
+      purpose, such as a bracketed IPv6 registry host.
 7. `runtime/images.edn`: `:default`, the image a launch that names no `:image` uses, is
    `docker.io/library/alpine@sha256:deacde40…`, the multi-arch index of Alpine 3.25, the newest stable branch, in
    support until 2028-11-01. The index has `linux/amd64` and `linux/arm64` entries, read with `podman manifest
@@ -94,8 +96,9 @@ Task images are built locally and must never be pulled. Before this change two p
          host, including under a Turkish default locale.
       2. Of missing references, only a plain, fully qualified digest outside the task repositories is pulled
          (`ghcr.io/...@sha256`, `localhost:5000/...@sha256`). A transport prefix, a short name, a tag beside the
-         digest, anything after it, or an upper-case path is not. A missing tag reference is not pulled, and a
-         local image is not pulled again.
+         digest, anything after it, an upper-case path, or a port with a leading zero (`docker.io:0443`,
+         `registry-1.docker.io:00443` against each task repository, `ghcr.io:0443`) is not. A missing tag
+         reference is not pulled, and a local image is not pulled again.
       3. `pullable-reference?`, `qualified-tag-reference?`, `image-repository` and `task-repository-image` on
          those forms.
       4. Every images.edn entry with a `:dockerfile` is given by tag. `ensure-task-image!` and `ensure-image!`
@@ -109,11 +112,13 @@ Task images are built locally and must never be pulled. Before this change two p
    3. `oci_cli_security_gate_test`: the nil-digest refusal carries each of the five messages for its case: a
       qualified tag reference, a qualified digest reference, a task image's catalog reference, another tag or
       digest in a task repository (naming the catalog reference), and a reference with a transport prefix, a short
-      name or a tag beside a digest. Only the first says to pull.
+      name or a tag beside a digest. Only the first and the last say the operator may pull it by hand.
    4. `registry_test`: every runtime declares `:no-pull` in its own `:flags`, not by fallback to Docker's. The
       fallback test's comment no longer says `:nerdctl` has empty `:flags`.
 9. `projects/miniforge/test/.../executor_test.clj`: the Docker lifecycle tests that acquire a capsule used
-   `alpine:latest`. They now acquire from the digest-pinned Alpine above, which is still pulled. `docker-available?`
+   `alpine:latest`. `docker-executor-lifecycle-test` now acquires from images.edn's `:default`, so CI fails if that
+   digest can no longer be pulled. The rest acquire from a fixed copy of the same digest, `test-image`, so a change
+   to `:default` does not change what they check. `docker-available?`
    used to acquire and release a capsule, so a failed acquisition on a host with Docker read as "Docker not
    available" and skipped. It now checks only that the daemon answers, and an acquisition failure fails the test.
    The env-vars, workdir, resource-limits, invalid-command and copy-nonexistent tests asserted only inside their
@@ -134,8 +139,8 @@ staging it makes the pre-commit stratum autofix relabel the whole file.
 
 ## Testing Plan
 
-1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 627
-   tests, 3150 assertions, no failure. Each new test takes under 4 ms.
+1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 628
+   tests, 3169 assertions, no failure. Each new test takes under 4 ms.
 2. The project's `executor-test` under `:integration`, as CI's integration job runs it: 20 tests, 22 assertions, no
    failure. Its Docker tests skip on a host with no Docker daemon, so CI is where they run. CI's Test job runs on
    `ubuntu-latest`, which has Docker: in main's last green run this namespace printed only "SKIPPED: Kubernetes not
@@ -156,8 +161,8 @@ No configuration change by operators. They should know of these behavior changes
    not pulled now, and the acquire is refused with a message that names the image and says to pull it first or give
    it by digest (`<repo>@sha256:<digest>`). An image given as a plain, fully qualified digest reference is still
    pulled when missing. When that pull fails, the refusal says to check the digest and registry access. Any other
-   form, such as a short name, a transport prefix or a tag beside a digest, is never pulled, and the refusal says
-   to give it in a plain form.
+   form, such as a short name, a transport prefix, a tag beside a digest or a bracketed IPv6 registry host, is never
+   pulled, and the refusal says to give it in a plain form or pull it by hand.
 2. Task images are built from their bundled Dockerfiles when missing, as before. A failed build now ends the acquire
    with `:image-not-built` instead of falling back to a pull. No reference to a task image's repository is pulled,
    by tag or by digest. An images.edn entry with a Dockerfile must name its image by tag; one given by digest is

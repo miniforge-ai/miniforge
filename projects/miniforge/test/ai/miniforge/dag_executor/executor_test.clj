@@ -31,9 +31,10 @@
 ;; Test helpers
 ;; ============================================================================
 (def ^{:stratum 0} test-image
-  "The image the Docker tests acquire capsules from: Alpine 3.25's multi-arch
-   index, pinned by digest so it is pulled when missing, and the same image
-   images.edn's :default names."
+  "A fixed image for the Docker tests that check what runs in a capsule, so a
+   change to images.edn's :default does not change them: Alpine 3.25's
+   multi-arch index, pinned by digest so it is pulled when missing.
+   `docker-executor-lifecycle-test` acquires the :default itself."
   "docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e")
 
 (defn ^{:stratum 0} docker-available?
@@ -168,9 +169,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} docker-executor-lifecycle-test
-  (testing "Docker executor full lifecycle"
+  (testing "Docker executor full lifecycle, from images.edn's :default image,
+            so the test fails if that digest can no longer be pulled"
     (when-docker
-      (let [exec (executor/create-docker-executor {:image test-image})
+      (let [exec (executor/create-docker-executor {})
             task-id (random-uuid)]
 
         (testing "acquire environment creates container"

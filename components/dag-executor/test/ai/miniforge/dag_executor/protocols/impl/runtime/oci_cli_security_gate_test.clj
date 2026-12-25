@@ -122,17 +122,18 @@
       (is (str/includes? message "never pulled"))
       (is (str/includes? message "@sha256:"))))
   (testing "for a reference that is not plain and fully qualified, which is
-            never pulled, the message says to give it in that form, not to
-            pull it"
+            never pulled, the message says to give it in that form or pull
+            it by hand"
     (doseq [image [(str "docker://docker.io/library/alpine@" valid-digest)
                    (str "alpine@" valid-digest)
                    (str "docker.io/library/alpine:3@" valid-digest)
+                   (str "docker.io:0443/library/alpine@" valid-digest)
                    "alpine:3.25"]]
       (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
                             [:error :message])]
         (is (= (messages/t :oci/image-ref-not-plain {:image image}) message) image)
         (is (str/includes? message "never pulled"))
-        (is (not (str/includes? message "Pull it yourself"))))))
+        (is (str/includes? message "or pull it yourself")))))
   (testing "for another image given by digest the message says to check the
             digest and registry access, not to pull it or pin it"
     (let [image   (str "docker.io/library/alpine@" valid-digest)

@@ -136,6 +136,25 @@
           (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
           (is (= [] (pulls @calls)) pinned))))))
 
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-zero-padded-port-test
+  (testing "a port with a leading zero, which a client reads as the same
+            port, is outside the allowlist, so it is never pulled, whether
+            the repository is a task image's or not"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images
+            host                ["docker.io:0443" "registry-1.docker.io:00443"]]
+      (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
+            pinned (str host "/" path "@" digest)
+            calls  (atom [])]
+        (is (not (oci-img/pullable-reference? pinned)) pinned)
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
+          (is (= [] (pulls @calls)) pinned))))
+    (let [calls  (atom [])
+          pinned (str "ghcr.io:0443/example/tool@" digest)]
+      (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+        (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
+        (is (= [] (pulls @calls)))))))
+
 (deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-plain-qualified-digest-test
   (testing "only a plain, fully qualified host/path@sha256 reference outside
             the task repositories is pulled when missing; a transport prefix,
@@ -228,6 +247,8 @@
     (is (not (oci-img/pullable-reference? nil)))
     (is (oci-img/qualified-tag-reference? "docker.io/library/alpine:3.25"))
     (is (oci-img/qualified-tag-reference? "localhost:5000/x"))
+    (is (not (oci-img/qualified-tag-reference? "localhost:05000/x")))
+    (is (not (oci-img/pullable-reference? (str "ghcr.io:0443/a/b@" digest))))
     (is (not (oci-img/qualified-tag-reference? "alpine:3.25")))
     (is (not (oci-img/qualified-tag-reference? "docker://docker.io/library/alpine:3.25")))
     (is (not (oci-img/qualified-tag-reference? (str "docker.io/library/alpine@" digest))))))

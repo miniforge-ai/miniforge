@@ -152,9 +152,10 @@
 
 (def ^{:stratum 0} ^:private qualified-name-pattern
   ;; host[:port]/path, as a regex source: the host has a dot or a port, or
-  ;; is localhost; each path component is lower-case, as the OCI
-  ;; distribution spec requires. No transport prefix fits it.
-  (str "(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[0-9]+)?|[A-Za-z0-9-]+:[0-9]+|localhost)"
+  ;; is localhost; a port has no leading zero, so each port has one
+  ;; spelling; each path component is lower-case, as the OCI distribution
+  ;; spec requires. No transport prefix fits it.
+  (str "(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[1-9][0-9]{0,4})?|[A-Za-z0-9-]+:[1-9][0-9]{0,4}|localhost)"
        "/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"))
 
 (defn ^{:stratum 0} build-by-digest-refusal
