@@ -112,15 +112,15 @@
            argv))))
 
 (deftest ^{:stratum 1} test-removal-checks-the-label-and-never-forces
-  (testing "a network this attempt owns is listed by its label and removed by its id, without -f"
+  (testing "given a network this attempt owns → it is listed by its label and removed by its id, without -f"
     (let [[r calls] (run (runtime-with [own]) #(network/remove-network! podman "n1" "attempt-1"))]
       (is (= {:released? true :removed "id-1"} (result/unwrap r)))
       (is (= [ls-argv ["network" "rm" "id-1"]] calls))))
-  (testing "a network with the name but another owner stays, and counts as gone"
+  (testing "given a network with the name but another owner → it stays and counts as gone"
     (let [[r calls] (run (runtime-with [foreign]) #(network/remove-network! podman "n1" "attempt-1"))]
       (is (= {:released? true :removed nil} (result/unwrap r)))
       (is (= [ls-argv] calls))))
-  (testing "a network still in use fails release, naming its containers"
+  (testing "given a network still in use → release fails, naming its containers"
     (let [[r calls] (run (fn [argv]
                            (case (second argv)
                              "rm"      {:exit 2 :err "network is being used"}
@@ -132,7 +132,7 @@
       (is (= [ls-argv ["network" "rm" "id-1"] ls-argv
               ["network" "inspect" "--format" network/attached-format "id-1"]]
              calls))))
-  (testing "a runtime that cannot list fails release rather than guessing"
+  (testing "given a runtime that cannot list → release fails rather than guessing"
     (let [[r calls] (run (constantly {:exit 125}) #(network/remove-network! podman "n1" "attempt-1"))]
       (is (= :egress/network-remove-failed (get-in r [:error :code])))
       (is (= [ls-argv] calls)))))
@@ -163,7 +163,7 @@
                                     "{{.Host.Distribution.Variant}}|{{.Host.Distribution.Version}}|"
                                     "{{.Host.Kernel}}|{{.Version.Version}}")]]
            calls)))
-  (testing "an empty field keeps its place"
+  (testing "given an empty info field → the fields after it keep their places"
     (let [[facts] (run (constantly (info-out {4 ""})) #(network/runtime-facts podman))]
       (is (= "" (:distribution-variant facts)))
       (is (= "44" (:distribution-version facts))))))
@@ -184,7 +184,7 @@
                        [{:out "false|netavark|5.8.3"} :info]
                        [{:out (str (str/join "|" measured) "|extra")} :info]
                        [{:exit 125 :out ""} :info]]]
-    (testing (pr-str info)
+    (testing (str "given info " (pr-str info) " → unqualified on " fact)
       (let [r (check info)]
         (is (= :egress/runtime-unqualified (get-in r [:error :code])))
         (is (= fact (get-in r [:error :data :fact])))
