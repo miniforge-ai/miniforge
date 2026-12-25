@@ -95,6 +95,17 @@
     (loop [ends []]
       (if (.find m) (recur (conj ends (.end m))) ends))))
 
+(defn ^{:stratum 0} content-start
+  "The index of the first character at or after `from` in `s` that is not
+   a CR or LF. Line ends that open an event are empty lines, which an SSE
+   parser dispatches as nothing, or the LF completing a CRLF whose CR was
+   already sent; neither is part of the next event."
+  [^String s from]
+  (loop [i from]
+    (if (and (< i (count s)) (#{\return \newline} (.charAt s i)))
+      (recur (inc i))
+      i)))
+
 (defn ^{:stratum 0} bodyless
   "The response to send for a `bodyless-statuses` `resp`: its status and
    relayed headers, a `304`'s validators included, and a nil body, so
@@ -114,7 +125,7 @@
   [{:keys [redactor max-body]} {:keys [status headers body]} coding]
   (let [raw   (try (read-capped body max-body) (catch IOException _ ::interrupted))
         plain (when (bytes? raw)
-                (try (read-capped (decoding-stream coding raw) max-body)
+                (try (with-open [in (decoding-stream coding raw)] (read-capped in max-body))
                      (catch IOException _ ::undecodable)))]
     (cond
       (= ::interrupted raw)   [(gateway-response 502 :upstream-interrupted) :upstream-interrupted]
@@ -136,28 +147,27 @@
    an unterminated event is not a whole stream. Events are measured in
    order, so the whole events before an oversized one are sent first. An
    interrupted stream drops its partial or oversized event and ends with
-   `interrupted-event`. When the text sent so far ends in CR, an LF that
-   comes next completes that line end: it is sent with the next event but
-   not counted against `max-event`. Returns `:client-closed` when the
-   capsule stops reading, from the response head on."
+   `interrupted-event`. Line ends that open an event (`content-start`) are
+   sent with it but not counted against `max-event`. Returns
+   `:client-closed` when the capsule stops reading, from the response head
+   on."
   [{:keys [redactor interrupted-event max-event]} send! {:keys [status headers ^InputStream body]}]
   (if-not (send! {:status status :headers (response/relayed-headers redactor headers)} false)
     :client-closed
     (let [buf        (byte-array 16384)
           send-text! (fn [t close?] (send! (redact/latin1->bytes (redact/redact redactor t)) close?))]
-      (loop [pending "" cr? false]
+      (loop [pending ""]
         (let [n (try (.read body buf) (catch IOException _ -2))]
           (if (neg? n)
             (if (and (= -1 n) (re-matches #"[\r\n]*" (subs pending (or (last (event-ends pending)) 0))))
               (do (send-text! pending true) nil)
               (do (send! interrupted-event true) :upstream-interrupted))
             (let [text  (str pending (redact/bytes->latin1 (Arrays/copyOf buf (int n))))
-                  skip  (if (and cr? (str/starts-with? text "\n")) 1 0)
                   ends  (event-ends text)
-                  whole (take-while (fn [[start end]] (<= (- end start) max-event))
-                                    (map vector (cons skip ends) ends))
+                  whole (take-while (fn [[start end]] (<= (- end (min end (content-start text start))) max-event))
+                                    (map vector (cons 0 ends) ends))
                   end   (if (seq whole) (second (last whole)) 0)
-                  over? (or (< (count whole) (count ends)) (> (- (count text) (max end skip)) max-event))]
+                  over? (or (< (count whole) (count ends)) (> (- (count text) (content-start text end)) max-event))]
               (cond
                 (and (pos? end) (not (send-text! (subs text 0 end) false)))
                 :client-closed
@@ -166,7 +176,7 @@
                 (do (send! interrupted-event true) :upstream-interrupted)
 
                 :else
-                (recur (subs text end) (if (pos? end) (= \return (.charAt text (dec end))) cr?))))))))))
+                (recur (subs text end))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
