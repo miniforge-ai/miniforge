@@ -1009,6 +1009,16 @@
       (is (deadline-error? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
 
+(deftest ^{:stratum 1} test-a-submodule-checkout-that-ends-at-the-deadline-runs-no-status
+  (testing "given a submodule update that succeeds as the deadline passes →
+            no submodule status runs, the worktree is removed, and the
+            result is the run's :timeout"
+    (let [[r calls] (expiring-at #{["submodule" "update"]} {})]
+      (is (deadline-error? r))
+      (is (some #{["submodule" "update"]} calls))
+      (is (not-any? #{["submodule" "status"]} calls))
+      (is (= removal (take-last 4 calls))))))
+
 (deftest ^{:stratum 1} an-interrupted-add-is-removed-and-thrown-without-another-add-test
   (let [calls (atom [])
         record (fn [& args]

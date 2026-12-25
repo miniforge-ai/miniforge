@@ -172,8 +172,8 @@
    DEADLINE-MS, a governed run's (N11 §2.2), or nil: every wait ends by
    it, for the lock, resolving the base, `git worktree add` and the
    submodules, and a worktree that is not ready is still cleaned up. The
-   deadline is checked again before the submodules start and after they
-   finish. Past it the error is :timeout, whose :cause is the error of a
+   deadline is checked again before the submodules start, between their
+   checkout and its verification, and after they finish. Past it the error is :timeout, whose :cause is the error of a
    step it ended. An interrupt while waiting for the lock or resolving the
    base is :exec-interrupted, and one during `git worktree add` or the
    submodules is thrown."
@@ -187,7 +187,8 @@
         (-> (create-empty-worktree base-path repo-path worktree-name branch deadline-ms)
             (by-deadline deadline-ms repo-path worktree-name)
             (result/and-then #(submodules/initialize! repo-path
-                                                      (deadline/submodule-timeout-ms configured deadline-ms) %))
+                                                      (deadline/submodule-timeout-ms configured deadline-ms)
+                                                      deadline-ms %))
             (by-deadline deadline-ms repo-path worktree-name)))
       (finally
         (.unlock ^ReentrantLock worktree-lock)))))
