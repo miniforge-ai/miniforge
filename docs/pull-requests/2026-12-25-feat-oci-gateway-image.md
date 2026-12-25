@@ -50,6 +50,9 @@ from the id its own build wrote, as §8.3 requires.
    5. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
       the launch exists.
 5. `runtime/messages/en-US.edn`: the build failure messages.
+6. `components/dag-executor/deps.edn` adds `resource-cleanup`, which `gateway_image.clj` and the existing
+   `worktree/boundary/submodules.clj` require. The workspace's `:dev` and `:test` aliases put every component on
+   the classpath, which hid the missing entry. resource-cleanup depends only on slingshot, so no cycle forms.
 
 ## Testing Plan
 
