@@ -406,6 +406,37 @@
       (is (:interrupted? r))
       (is (str/includes? (str (:error r)) "was not started")))))
 
+(deftest ^{:stratum 0} create-branch-stops-at-an-interrupted-fetch-test
+  (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
+    (let [started (atom [])]
+      (with-redefs [process/shell     (fn [_opts & args]
+                                        (swap! started conj (vec args))
+                                        {:exit 0 :out "refs/remotes/origin/main\n" :err ""})
+                    shell/run-bounded (fn [& _]
+                                        (.interrupt (Thread/currentThread))
+                                        {:exit shell/interrupted-exit-code :out "" :err "git fetch origin was interrupted"
+                                         :interrupted? true})]
+        (let [r     (git/create-branch! "/tmp/wt" "mf/task")
+              flag? (Thread/interrupted)]
+          (is (false? (:success? r)))
+          (is (true? (:interrupted? r)))
+          (is (true? flag?))
+          (is (= [["git" "symbolic-ref" "refs/remotes/origin/HEAD"]] @started) "no checkout was started"))))))
+
+(deftest ^{:stratum 0} local-git-calls-on-an-interrupted-thread-start-nothing-test
+  (testing "exec! and stage-files! on an interrupted thread start no git; exec! fails with :interrupted?, and the flag stays set"
+    (let [started (atom 0)]
+      (with-redefs [process/shell (fn [& _] (swap! started inc) {:exit 0 :out "" :err ""})]
+        (.interrupt (Thread/currentThread))
+        (let [e     (git/exec! "/tmp/wt" ["git" "rev-parse" "HEAD"])
+              s     (git/stage-files! "/tmp/wt" :all)
+              flag? (Thread/interrupted)]
+          (is (true? (:interrupted? e)))
+          (is (= "git rev-parse HEAD was not started: the calling thread was interrupted." (:error e)))
+          (is (false? (:success? s)))
+          (is (true? flag?))
+          (is (zero? @started)))))))
+
 (deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
   (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"
     (let [calls (atom [])]
