@@ -131,10 +131,11 @@
 (defn ^{:stratum 2} emit-phase-decision!
   "Publish the :gate/decision event for a gated transition. Returns the
    acknowledged receipt, or an anomaly when there is no envelope or no event
-   stream, when the thread is interrupted (nothing is published, and the
-   flag stays set), when construction or publication returns an anomaly, when the
+   stream, when the thread is interrupted before publication (nothing is
+   published) or after it, when construction or publication returns an anomaly, when the
    decision was not persisted, when the receipt is rejected or does not match
-   the decision, or when publication throws. Errors propagate; an interrupt is restored on the thread. Stream
+   the decision, or when publication throws. The interrupt checks read the flag and leave it set.
+   Errors propagate; an interrupt is restored on the thread. Stream
    and workflow id come from the same resolvers as phase telemetry."
   [ctx phase-result envelope]
   (let [stream (resolve-event-stream ctx)]
@@ -148,7 +149,12 @@
                                            (resolve-phase ctx phase-result) envelope)]
           (if (anomaly/any-anomaly? event)
             event
-            (acknowledged-decision event (events/publish-persisted! stream event))))
+            (let [receipt (events/publish-persisted! stream event)]
+              ;; The file sink holds off a pending interrupt, so one that arrived
+              ;; during publication is seen only here.
+              (if (.isInterrupted (Thread/currentThread))
+                (decision-failure :interrupted {})
+                (acknowledged-decision event receipt)))))
         (catch anomaly/any-anomaly? failure failure)
         #_{:clj-kondo/ignore [:unresolved-symbol]}
         (catch nonfatal? _

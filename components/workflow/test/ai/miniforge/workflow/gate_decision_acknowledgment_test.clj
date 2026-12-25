@@ -19,6 +19,28 @@
 (defn- ^{:stratum 0} throwing [thrown & _args]
   (throw thrown))
 
+(defn- ^{:stratum 0} step-and-flag
+  "Run `step!` and return [its result, whether the thread was interrupted
+   after it]. The flag is cleared even when `step!` throws, so it never
+   reaches later tests; read it before any assertion, since clojure.test can
+   consume a pending flag."
+  [step!]
+  (try [(step!) (Thread/interrupted)]
+       (finally (Thread/interrupted))))
+
+(defn- ^{:stratum 0} interrupt-on-decision!
+  "A durable sink's write: it interrupts the thread when the event is the
+   gate decision, as an interrupt that arrives while the file sink holds a
+   pending one off."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (.interrupt (Thread/currentThread))))
+
+(defn- ^{:stratum 0} refusal-reason
+  "The :gate/publication-reason of a gated step's last execution error."
+  [[result _calls]]
+  (-> result :execution/errors last :anomaly :anomaly/data :gate/publication-reason))
+
 (defn- ^{:stratum 0} other-envelope [_stream event]
   (assoc event :envelope/id (random-uuid)))
 
@@ -54,6 +76,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} interrupt-then-step [stream]
+  (.interrupt (Thread/currentThread))
+  (gated-step [:review-approved] (support/context stream)))
+
 (defn- ^{:stratum 1} verify-durable-advance [stream _options]
   (let [[result calls] (gated-step [:review-approved] (support/context stream))
         [decision] (support/decisions stream)]
@@ -86,17 +112,13 @@
     (is interrupted?)
     (assert-refused step-result "interrupted publication")))
 
-(deftest ^{:stratum 1} pending-interrupt-refuses-before-publication
-  (let [stream (support/legacy-stream)
-        [step-result interrupted?]
-        (do (.interrupt (Thread/currentThread))
-            (let [step-result (gated-step [:review-approved] (support/context stream))]
-              ;; Read and clear before any assertion: clojure.test can consume the flag.
-              [step-result (Thread/interrupted)]))]
+(deftest ^{:stratum 1} interrupt-during-publication-refuses
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-on-decision!)]})
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
     (is interrupted?)
-    (is (empty? (support/decisions stream)) "the decision is not published")
-    (is (= :interrupted (-> step-result first :execution/errors last :anomaly :anomaly/data :gate/publication-reason)))
-    (assert-refused step-result "pending interrupt")))
+    (is (= 1 (count (support/decisions stream))) "the decision was published and written")
+    (is (= :interrupted (refusal-reason step-result)))
+    (assert-refused step-result "interrupt during publication")))
 
 (deftest ^{:stratum 1} fatal-publication-error-propagates
   (with-redefs [events/publish-persisted! (partial throwing (AssertionError. "fatal"))]
@@ -131,6 +153,14 @@
     (is (= [:dag :transition] calls))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} pending-interrupt-refuses-before-publication
+  (let [stream (support/legacy-stream)
+        [step-result interrupted?] (step-and-flag (partial interrupt-then-step stream))]
+    (is interrupted?)
+    (is (empty? (support/decisions stream)) "the decision is not published")
+    (is (= :interrupted (refusal-reason step-result)))
+    (assert-refused step-result "pending interrupt")))
 
 (deftest ^{:stratum 2} durable-decision-advances-through-a-current-journal
   (journal/with-stream verify-durable-advance))
