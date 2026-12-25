@@ -35,30 +35,31 @@
    read HEAD afresh would take it as its base and push it unread.
    Git runs in the worktree with the environment the fix loop gives it."
   (:require
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-objects :as fix-objects]
    [ai.miniforge.pr-lifecycle.git-object :as git-object]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
-   [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} git-out
-  "Stdout of `git args` run in `worktree-path` with `git-env` as its whole
-   environment, or nil when git fails or cannot start. Objects are read
+  "Stdout of `git args` run in `worktree-path` from `git-env`, under
+   `bounded-git/timeout-ms`, or nil when git fails, cannot start, runs
+   past the deadline or is interrupted (`bounded-git/run`). Objects are read
    as the fix's push reads them (`release/pinned-object-args` and
    `release/pinned-object-env`): no replace ref, graft, commit-graph file
    or pack bitmap changes a commit's parents or files. No hooks-directory
    hook or fsmonitor runs (`git-dir/hooks-disabled-args`)."
   [worktree-path git-env & args]
   (let [env                (merge git-env release/pinned-object-env)
-        {:keys [exit out]} (try+ (apply process/sh {:dir (str worktree-path) :env env}
-                                        "git" (concat release/pinned-object-args
-                                                      git-dir/hooks-disabled-args args))
+        {:keys [exit out]} (try+ (bounded-git/run worktree-path env
+                                                  (concat release/pinned-object-args
+                                                          git-dir/hooks-disabled-args args))
                                  (catch Exception _ nil))]
     (when (= 0 exit)
       out)))
