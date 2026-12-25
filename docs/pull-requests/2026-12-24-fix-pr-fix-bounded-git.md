@@ -104,7 +104,8 @@ flag-keeping creates on the shipped release path, and a split would put that def
    creation (core, `files`, pr-lifecycle's `controller`) are the work itself, not an undo. No release-executor or
    controller code resets, restores or stashes. `with-https-token-fallback!` changes neither origin nor `.git/config`,
    so it has nothing to restore. On the fix path (PR 4i), `take-back-fix!`'s path checks run git and go through
-   `bounded-git/uninterrupted`; `push-fix`'s store deletion and `fix-stage`'s lock removal are file operations.
+   `resource-cleanup/holding-interrupt`, from PR 4f0; `push-fix`'s store deletion and `fix-stage`'s lock removal are
+   file operations.
 
 ## Testing Plan
 
