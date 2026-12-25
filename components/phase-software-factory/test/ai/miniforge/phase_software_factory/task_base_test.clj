@@ -28,7 +28,8 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
    [ai.miniforge.phase-software-factory.task-base :as task-base]
-   [ai.miniforge.release-executor.interface :as release-executor]))
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.subprocess.interface :as subprocess]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -95,6 +96,13 @@
          "GIT_DIR"        (str (fs/path other ".git"))
          "GIT_WORK_TREE"  (str other)
          "GIT_INDEX_FILE" (str (fs/path other ".git" "index"))))
+
+(defn- ^{:stratum 0} inheriting
+  "A stand-in for `subprocess/run-bounded` (REAL) under which a command
+   given no :env inherits ENV, as it would inherit a hook's environment."
+  [real env]
+  (fn [argv opts]
+    (real argv (update opts :env #(or % env)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -171,12 +179,10 @@
   (let [{:keys [dir base-sha]} (task-repo)
         other (str (fs/create-temp-dir {:prefix "task-base-hook-"}))
         env   (hook-env other)
-        sh    shell/sh
         ctx   (worktree-ctx dir {:base-sha base-sha} [])]
     (try
       (git! other "init" "-q")
-      (with-redefs [shell/sh (fn [& args]
-                               (if (some #{:env} args) (apply sh args) (apply sh (concat args [:env env]))))
+      (with-redefs [subprocess/run-bounded         (inheriting subprocess/run-bounded env)
                     release-executor/local-git-env (fn [] (release-executor/without-repository-env env))]
         (testing "given this process runs inside a git hook of another repository → the worktree's diff"
           (is (str/includes? (str (task-base/base-diff nil ctx ["src/a.clj"])) "+(def x 2)")))
