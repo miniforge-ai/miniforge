@@ -23,8 +23,8 @@ time limit or a deadline when it is given one:
    the capsule's run must end by. `acquire-environment!` turns it into
    the `:time-limit-ms` left at launch: after any task-image build and
    after the image's digest resolves, which can pull a digest-pinned
-   image that is not a task image, and just before the security gate
-   builds the plan
+   image that is not a task image, and after the image's ENV is read,
+   just before the security gate builds the plan
    (`launch/gate-before-deadline`, `launch/with-launch-time-limit`).
    Time spent acquiring is not added to the capsule's life. With no
    time left then, or once the gate has run, it launches nothing and
@@ -80,6 +80,17 @@ kept its own 120 s timeout, so a run whose deadline fell inside
 acquisition stayed in it, and held its owner lock, until acquisition
 ended. Item 4 of the Overview bounds acquisition by the deadline.
 
+Copilot's second review of this PR found two more (threads 5053709739
+and 5053709768):
+
+1. The gate read the image's ENV (`image-env`) after the clock was
+   read, so a slow inspection made the keep-alive outlast the deadline
+   by the time the inspection took. `acquire-environment!` now reads
+   the ENV before the clock, with the digest, and hands both to the
+   gate.
+2. The clock-order test slept 30 ms twice to make its point. It now
+   runs on an atom clock, which the stubbed pull and ENV read advance.
+
 ## Changes in Detail
 
 1. `dag-executor` `oci_cli/launch.clj`: new private `keep-alive-command`,
@@ -104,8 +115,8 @@ ended. Item 4 of the Overview bounds acquisition by the deadline.
    after a passing gate and refuses the launch if the deadline passed
    meanwhile.
 5. `dag-executor` `oci_cli.clj`: `acquire-environment!` resolves the
-   image's digest first and hands it to the gate, then runs the gate
-   through `gate-before-deadline`.
+   image's digest and reads its ENV first and hands both to the gate,
+   then runs the gate through `gate-before-deadline`.
 6. `config/dag-executor/runtime/messages/en-US.edn`: `:oci/deadline-passed`.
 7. `dag-executor` `oci_cli/launch.clj`: new `acquisition-timeout-ms` (the
    acquisition timeout, or the time left before `:deadline-ms` when less;
@@ -130,7 +141,8 @@ the same `run` argv as on main. The `oci-cli-test` case "without a plan
 the container keeps running until released" checks it. The digest is
 resolved by the same function as on main, once, after the task-image
 build and before the gate rather than inside it, and the gate gets it
-unchanged. A failed build ends the acquire before the digest is
+unchanged. The ENV is read the same way, by `image-env`, once, when
+there is a digest. A failed build ends the acquire before the digest is
 resolved, as on main. Without `:deadline-ms`,
 `acquisition-timeout-ms` returns the same timeout as main, 0 and nil
 included, so `with-acquisition-timeout` runs as on main.
@@ -151,11 +163,13 @@ Run with a temporary `MINIFORGE_HOME`:
    included), `deadline-passed?-test`, and
    `gate-before-deadline-test` (the gate sees the time left; a deadline
    passing while the gate runs, or before it, launches nothing), and
-   `acquire-bounds-the-capsule-by-its-deadline-test` (a passed deadline
-   returns `:timeout` and creates no container; a deadline ten minutes
-   ahead launches `sleep` for no more than the time left; with a
-   resolver that takes 30 ms, the time left is read after it, and a
-   deadline 10 ms ahead launches nothing).
+   `acquire-bounds-the-capsule-by-its-deadline-test`, on an atom clock
+   the stubbed pull and ENV read advance: a passed deadline returns
+   `:timeout` and creates no container; a deadline ten minutes ahead
+   launches `sleep 600` with the whole ten minutes; a pull that takes
+   20 s, an ENV read that takes 15 s, or both, leave exactly that much
+   less; a deadline 10 s ahead that passes during either launches
+   nothing.
 4. `oci-cli-security-gate-test`: `acquisition-timeout-ms-test` (the
    timeout unchanged without a deadline, 0 included; a sooner deadline
    bounds it, with or without a timeout; a sooner timeout is kept) and
@@ -174,19 +188,19 @@ Run with a temporary `MINIFORGE_HOME`:
    `gate-before-deadline` without the check after the gate. The gate
    tests catch each one, as they do `acquire-by-deadline` ignoring the
    deadline, `acquisition-timeout-ms` ignoring it, and
-   `acquire-by-deadline` running the acquire after a passed deadline. A
-   source mutant that restores the old order,
-   resolving the digest inside the gate after the clock is read, fails
-   the resolver case.
+   `acquire-by-deadline` running the acquire after a passed deadline.
+   Two source mutants restore the old order: one resolves the digest
+   and reads the ENV inside the gate, after the clock is read; the
+   other reads only the ENV there. Each must fail the clock-order test.
 
-Results on this branch, after merging main with #3326: the five
-namespaces above and #3326's `oci-cli-image-test`, 178 tests, 796
-assertions, 0 failures, 0 errors. `acquire-bounds-the-capsule-by-its-deadline-test`
-takes 57 ms, most of it the two 30 ms resolver delays, and
-`acquire-stops-at-the-deadline-test` 53 ms, the 40 ms to its deadline;
-the other new tests take 1 ms or less. All eight mutants are caught.
-The source mutant was run at 2ff916fab, before the acquisition bound,
-and was caught there.
+Results on this branch: the five namespaces above and #3326's
+`oci-cli-image-test`, 178 tests, 802 assertions, 0 failures, 0 errors.
+`acquire-bounds-the-capsule-by-its-deadline-test` takes 1 ms and
+`acquire-stops-at-the-deadline-test` 44 ms, most of it the 40 ms to its
+deadline; the other new tests take 1 ms or less. All eight mutants are
+caught. The ENV-only source mutant fails 2 assertions (a limit of
+600000 where 585000 was due, and 580000 where 565000 was).
+The digest-and-ENV source mutant fails 3 assertions.
 
 ### Merge with #3326
 
