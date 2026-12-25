@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
@@ -575,13 +576,27 @@
           (is (empty? @launched) (pr-str delay)))))))
 
 (deftest ^{:stratum 1} acquire-stops-at-the-deadline-test
-  (testing "a step still running at the deadline is interrupted then, not
-            at the 120 s acquisition timeout, and nothing launches"
+  (testing "the acquire is bounded by the time left, not the 120 s
+            acquisition timeout"
+    (let [bound (atom nil)]
+      (with-redefs [oci-acq/with-acquisition-timeout (fn [timeout-ms _body-fn _abandon!]
+                                                       (reset! bound timeout-ms)
+                                                       (result/err :timeout "stubbed"))]
+        (acquire-stubbed (rootless-executor) (atom []) (+ (System/currentTimeMillis) 60000)
+                         (constantly valid-digest)))
+      (is (<= 50000 @bound 60000))))
+  (testing "a step still running at the deadline is cancelled then: the
+            acquire returns :timeout at once and nothing launches. A step
+            that had started is interrupted. The worker may not have
+            started it by the deadline, and then it never runs, so the
+            interrupt is checked only for a step that started."
     (let [launched (atom [])
+          entered  (promise)
           stopped  (promise)
           started  (System/nanoTime)
           r        (acquire-stubbed (rootless-executor) launched (+ (System/currentTimeMillis) 40)
                                     (fn []
+                                      (deliver entered true)
                                       (try (Thread/sleep 2000)
                                            (catch InterruptedException e
                                              (deliver stopped true)
@@ -590,7 +605,7 @@
           took-ms  (quot (- (System/nanoTime) started) 1000000)]
       (is (= :timeout (get-in r [:error :code])))
       (is (< took-ms 1000) "the deadline was 40 ms away")
-      (is (true? (deref stopped 1000 false)))
+      (is (or (not (realized? entered)) (true? (deref stopped 1000 false))))
       (is (empty? @launched))))
   (testing "with the deadline already passed no step runs"
     (let [r (acquire-stubbed (rootless-executor) (atom []) (dec (System/currentTimeMillis))

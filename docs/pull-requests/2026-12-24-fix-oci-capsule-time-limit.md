@@ -91,6 +91,19 @@ and 5053709768):
 2. The clock-order test slept 30 ms twice to make its point. It now
    runs on an atom clock, which the stubbed pull and ENV read advance.
 
+Copilot's third review of this PR found one more (thread 5054048844).
+`acquire-stops-at-the-deadline-test` required the stubbed resolver to
+be interrupted, but its 40 ms deadline starts before the worker reaches
+the resolver. If setup takes that window, the acquire times out without
+running the resolver, as it should, and the assertion failed. The test
+now checks two things that do not depend on scheduling. First, with
+`with-acquisition-timeout` stubbed, the acquire is given the time left,
+not 120 s. Second, a 40 ms deadline returns `:timeout` in under a
+second and launches nothing, and a step that had started is
+interrupted. A step the worker never reached is not required to be.
+The case with the deadline already passed, where no step runs, is
+unchanged.
+
 ## Changes in Detail
 
 1. `dag-executor` `oci_cli/launch.clj`: new private `keep-alive-command`,
@@ -173,9 +186,10 @@ Run with a temporary `MINIFORGE_HOME`:
 4. `oci-cli-security-gate-test`: `acquisition-timeout-ms-test` (the
    timeout unchanged without a deadline, 0 included; a sooner deadline
    bounds it, with or without a timeout; a sooner timeout is kept) and
-   `acquire-stops-at-the-deadline-test` (a step that would take 2 s,
-   with the deadline 40 ms away, is interrupted and the acquire returns
-   `:timeout` in under a second, launching nothing; with the deadline
+   `acquire-stops-at-the-deadline-test` (the acquire is bounded by the
+   time left, not 120 s; a step that would take 2 s, with the deadline
+   40 ms away, ends with `:timeout` in under a second, launching
+   nothing, and is interrupted if it had started; with the deadline
    passed, a step that throws is never reached).
 5. `execution-plan-test`, `session-mount-test` and `executor-test`,
    unchanged, still pass.
@@ -192,15 +206,21 @@ Run with a temporary `MINIFORGE_HOME`:
    Two source mutants restore the old order: one resolves the digest
    and reads the ENV inside the gate, after the clock is read; the
    other reads only the ENV there. Each must fail the clock-order test.
+   A third source mutant removes the `future-cancel` from
+   `with-acquisition-timeout`, so a step running at the deadline is
+   not interrupted. `acquire-stops-at-the-deadline-test` must catch it.
 
 Results on this branch: the five namespaces above and #3326's
-`oci-cli-image-test`, 178 tests, 802 assertions, 0 failures, 0 errors.
+`oci-cli-image-test`, 178 tests, 803 assertions, 0 failures, 0 errors.
 `acquire-bounds-the-capsule-by-its-deadline-test` takes 1 ms and
-`acquire-stops-at-the-deadline-test` 44 ms, most of it the 40 ms to its
+`acquire-stops-at-the-deadline-test` 55 ms, most of it the 40 ms to its
 deadline; the other new tests take 1 ms or less. All eight mutants are
 caught. The ENV-only source mutant fails 2 assertions (a limit of
 600000 where 585000 was due, and 580000 where 565000 was).
-The digest-and-ENV source mutant fails 3 assertions.
+The digest-and-ENV source mutant fails 3 assertions. The
+no-interrupt source mutant fails 1 assertion in each of 3 runs.
+`oci-cli-security-gate-test` passed 5 more runs in a row, 33 tests and
+168 assertions each.
 
 ### Merge with #3326
 
