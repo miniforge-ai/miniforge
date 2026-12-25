@@ -42,6 +42,8 @@ loop needs a way to be told which PRs are its own.
    ones; it used to do so before. Comments that could not be classified are read
    again at the next poll. It still saves before any comment is handled, because a
    handler pushes commits and posts replies, and must not run twice for one comment.
+   For the same reason nothing is handled when the save fails: the cycle reports the
+   error, and the next poll reads the comments again.
 6. The `CycleResult` schema check on the cycle's own result is gone. The loop
    builds that map itself, so the check could only fail on a bug in the function
    that ran it.
@@ -69,9 +71,11 @@ comments, the ones it had not reached are not read again.
       a map, the second is still handled, and the error is logged with its PR and
       comment.
    5. Given a batch that cannot be classified, nothing is saved.
+   6. Given a save that fails, no comment is handled and the cycle reports it; when the
+      next save lands, the comment is handled once.
 2. The tests for the monitor loop, its handlers and the poller pass under Babashka.
    CI runs them on the JVM.
-3. Twelve deliberate breakages of the loop and the cycle each fail a test.
+3. Fifteen deliberate breakages of the loop and the cycle each fail a test.
 
 ## Deployment Plan
 

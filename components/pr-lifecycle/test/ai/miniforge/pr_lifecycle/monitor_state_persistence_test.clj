@@ -108,6 +108,17 @@
     (testing "and not new to a restarted monitor of the same repository"
       (is (= 0 (:new-comments (first (run-cycle-with (monitor-for "acme/app") 7 comments))))))))
 
+(deftest ^{:stratum 1} comments-whose-watermark-was-not-saved-stay-new-test
+  (let [monitor  (monitor-for "acme/app")
+        comments [(review-comment 1 "2026-10-01T00:00:00Z")]]
+    (testing "given a save that fails → no comment is handled and the cycle reports it"
+      (let [[result routed] (with-redefs [store/update-file! (fn [& _] (anomaly/anomaly :unavailable "lock busy" {}))]
+                              (run-cycle-with monitor 7 comments))]
+        (is (= [:watermarks-unsaved "lock busy"] ((juxt :code :message) (:error result))))
+        (is (empty? routed))))
+    (testing "given the next save lands → the comment is handled, once"
+      (is (= [[1] []] (vec (repeatedly 2 #(second (run-cycle-with monitor 7 comments)))))))))
+
 (deftest ^{:stratum 1} two-monitors-of-one-repo-keep-each-others-watermarks-test
   (let [first-monitor  (monitor-for "acme/app")
         second-monitor (monitor-for "acme/app")

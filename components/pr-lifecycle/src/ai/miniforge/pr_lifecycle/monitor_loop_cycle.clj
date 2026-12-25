@@ -19,6 +19,7 @@
   "One PR's cycle in the PR monitor loop: poll its comments, classify the
    new ones, and route those that ask for something."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
@@ -84,13 +85,23 @@
                                               :method (:method classification)}))))
 
 (defn- ^{:stratum 0} persist-poll-state!
+  "Save WATERMARKS, then move the monitor past NEW-COMMENTS. Returns what
+   `poller/save-watermarks!` did; on its anomaly the monitor stays put."
   [monitor pr-number watermarks new-comments]
-  (swap! monitor assoc :watermarks watermarks)
-  (poller/save-watermarks! watermarks)
-  (swap! monitor update-in [:evidence :comments-received] + (count new-comments))
-  (state/emit! monitor
-               (mevents/poll-completed pr-number
-                                       {:new-comment-count (count new-comments)})))
+  (let [logger (get-in @monitor [:config :logger])
+        saved  (poller/save-watermarks! watermarks)]
+    (if (anomaly/anomaly? saved)
+      (when logger
+        (log/warn logger :pr-monitor :watermarks/save-failed
+                  {:message (:anomaly/message saved)
+                   :data {:pr-number pr-number}}))
+      (do
+        (swap! monitor assoc :watermarks watermarks)
+        (swap! monitor update-in [:evidence :comments-received] + (count new-comments))
+        (state/emit! monitor
+                     (mevents/poll-completed pr-number
+                                             {:new-comment-count (count new-comments)}))))
+    saved))
 
 (defn- ^{:stratum 0} time-budget-stop-result
   []
@@ -132,9 +143,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} route-actionable-comments
-  [monitor pr-info classified]
-  (mapv #(handle-comment monitor pr-info %) (actionable-comments classified)))
+(defn- ^{:stratum 1} handle-batch!
+  "Classify a poll's new comments, save the watermarks past them, then
+   handle those that ask for something. A handler pushes commits and posts
+   replies, so none runs before the save: comments whose position is not on
+   disk would be handled again after a restart. When the save fails, the
+   comments stay new and the next poll reads them again."
+  [monitor {:pr/keys [number] :as pr-info} {:keys [new-comments watermarks]}]
+  (let [{:keys [self-author generate-fn trusted-authors]} (:config @monitor)
+        classified (classify-comments new-comments generate-fn self-author trusted-authors)
+        saved      (persist-poll-state! monitor number watermarks new-comments)]
+    (if (anomaly/anomaly? saved)
+      (poll-error-result (dag/err :watermarks-unsaved (:anomaly/message saved) {:pr-number number}))
+      (let [_       (emit-classification-events! monitor number classified)
+            results (mapv #(handle-comment monitor pr-info %) (actionable-comments classified))]
+        (state/emit! monitor
+                     (mevents/cycle-completed number
+                                              {:new-comments (count new-comments)
+                                               :classified-stats (:stats classified)
+                                               :actions-taken (count results)}))
+        (completed-cycle-result new-comments classified results)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -144,13 +172,9 @@
    Reads `:trusted-authors` from the monitor config: logins whose comments
    are acted on even without an OWNER, MEMBER or COLLABORATOR author
    association (a bot account, say). Everyone else without one is
-   classified `:untrusted` and never routed.
-
-   The watermark moves past the new comments once they are classified and
-   before any is handled: a handler pushes commits and posts replies, so
-   none may run twice for one comment."
+   classified `:untrusted` and never routed."
   [monitor pr-info]
-  (let [{:keys [worktree-path self-author generate-fn logger trusted-authors]} (:config @monitor)
+  (let [{:keys [worktree-path logger]} (:config @monitor)
         pr-number  (:pr/number pr-info)
         watermarks (:watermarks @monitor)
         pr-budget  (state/get-or-create-budget monitor pr-number)]
@@ -162,15 +186,4 @@
                          worktree-path pr-number watermarks logger)]
         (if (dag/err? poll-result)
           (poll-error-result poll-result)
-          (let [{:keys [new-comments watermarks]} (:data poll-result)
-                classified (classify-comments new-comments generate-fn self-author
-                                              trusted-authors)
-                _          (persist-poll-state! monitor pr-number watermarks new-comments)
-                _          (emit-classification-events! monitor pr-number classified)
-                results    (route-actionable-comments monitor pr-info classified)]
-            (state/emit! monitor
-                         (mevents/cycle-completed pr-number
-                                                  {:new-comments (count new-comments)
-                                                   :classified-stats (:stats classified)
-                                                   :actions-taken (count results)}))
-            (completed-cycle-result new-comments classified results)))))))
+          (handle-batch! monitor pr-info (:data poll-result)))))))
