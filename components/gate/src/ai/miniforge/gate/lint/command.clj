@@ -63,10 +63,10 @@
         out  (str (get data :stdout ""))
         err  (str (get data :stderr ""))]
     (cond
-      (or (get result :timed-out?) (get data :timed-out?)) {:outcome :timed-out :out out :err err}
-      (int? exit)                                          {:outcome :exited :exit exit :out out :err err}
-      :else                                                {:outcome :not-started
-                                                            :err (str (get-in result [:error :message] ""))})))
+      (get result :timed-out?) {:outcome :timed-out :out out :err err}
+      (int? exit)              {:outcome :exited :exit exit :out out :err err}
+      :else                    {:outcome :not-started
+                                :err (str (get-in result [:error :message] ""))})))
 
 (def ^{:stratum 0} default-max-runs
   "Most times a linter whose declaration names no `:max-runs` runs over

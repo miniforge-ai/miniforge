@@ -26,7 +26,7 @@
 
 (def ^{:stratum 0} timed-out
   "An executor's result for a command stopped at its deadline."
-  {:ok? false :data {:timed-out? true :stdout "partial" :stderr ""}})
+  {:ok? true :timed-out? true :data {:exit-code 124 :stdout "partial" :stderr ""}})
 
 (def ^{:stratum 0} not-run
   "An executor's result for a command it could not run."
@@ -35,7 +35,7 @@
 (defn ^{:stratum 0} exited
   "An executor's result for a command that exited with CODE."
   [code]
-  {:ok? (zero? code) :data {:exit-code code :stdout "" :stderr ""}})
+  {:ok? true :data {:exit-code code :stdout "" :stderr ""}})
 
 (defn ^{:stratum 0} run-against
   "[outcome runs] of a linter declared with EXTRA, whose runs end as RESULTS
@@ -58,8 +58,10 @@
     (is (= [:timed-out 1] (run-against [timed-out] {:max-runs 1})))))
 
 (deftest ^{:stratum 1} test-any-other-ending-runs-a-linter-once
-  (doseq [[ending result] {:exited (exited 1) :not-started not-run}]
-    (testing (str "given " ending " → one run")
+  (doseq [[said ending result] [["findings" :exited (exited 1)]
+                                ["its own exit 124, before the deadline" :exited (exited 124)]
+                                ["a failure to start" :not-started not-run]]]
+    (testing (str "given " said " → one run")
       (is (= [ending 1] (run-against [result] {}))))))
 
 (comment

@@ -178,10 +178,12 @@
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
                 env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
+    (env-deadline/mark-timed-out
+     (result/ok {:exit-code (:exit result)
+                 :stdout (:out result)
+                 :stderr (:err result)
+                 :duration-ms (- (System/currentTimeMillis) start-time)})
+     close-at)))
 
 (defn ^{:stratum 0} copy-to-container
   "Copy files from host to container."
