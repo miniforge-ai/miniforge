@@ -10,8 +10,9 @@
 
 PR 4i of 26 that replace PR #2263. Stacked on PR 4f (`fix/pr-fix-bounded-git`, #3303), which has
 `release/run-bounded` kill its child on an interrupt and return the interrupt as data; until PR 4f merges, this PR's
-base is PR 4f's branch, so its diff shows only its own part. Each local git call on the fix path now runs under a
-60-second deadline (`bounded-git/run`, through `release/run-bounded`). A FIFO in place of the repository's config, a
+base is PR 4f's branch, so its diff shows only its own part. `run-bounded` gets `:env`, `:in` and `:out` options and
+an interface export, and each local git call on the fix path now runs under a 60-second deadline through it
+(`bounded-git/run`). A FIFO in place of the repository's config, a
 file it includes, the index or an object file then ends the step that reads it, instead of holding the fix loop with no
 end. An interrupt fails the step with the thread's flag left set, so the fix path's next git call starts no git; a fix
 that an interrupt stopped is still taken back. The next PR, 4h (`fix/pr-fix-bounded-gates`), bounds the gates' git and
@@ -23,39 +24,44 @@ pr-lifecycle's gh calls.
    the config blocked the fix loop before it reached the push.
 2. PR 4g's Known Limits 6: the object reads (`git cat-file --batch`, one per object) had no deadline. An interrupt
    there was also lost: the read returned nil with the flag cleared, so a cancelled fix loop read on.
-3. These calls were first part of PR 4f, which came to 757 lines once interrupts became data; they are this PR.
+3. These calls were first part of PR 4f, which came to 757 lines once interrupts became data; they are this PR, with
+   the `run-bounded` options and export that only they use.
 
 ## Changes in Detail
 
-1. `bounded-git` (new namespace):
+1. `release-executor`:
+   1. `shell/run-bounded`'s new options: `:env`, the environment the child starts from, used as given (default: this
+      process's without the repository-binding variables); `:in`, stdin text or bytes (default: empty); `:out :bytes`.
+   2. The interface exports `release/run-bounded` and `release/interrupted-exit-code`; the shell namespace's docstring
+      names the fix path's calls.
+2. `bounded-git` (new namespace):
    1. `timeout-ms` (60 seconds) and `run`, which runs git through `release/run-bounded` from the caller's environment
       and returns its result as it is: a timeout as exit 124 with `:timed-out?`, an interrupt as exit -1
       (`release/interrupted-exit-code`) with `:interrupted?` and the flag set. It catches nothing; it throws only when
       git cannot start.
    2. `uninterrupted` calls a function with the interrupt flag clear and sets it again afterwards, for work that must
       finish after an interrupt.
-2. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as bytes;
+3. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as bytes;
    `fix-stage`'s `index-paths`, `git-exit`, `git-result` and `stage-file!`; and `policy-eval.git-dir`'s `metadata` and
    `tracked-exactly?`. A timeout or an interrupt reads as the failure each already handled.
-3. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
+4. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
    empty: `fix-stage`'s `process/shell` calls inherited this process's stdin.
-4. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
+5. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
    interrupt during the apply step would make every check start no git, so each path would be refused and the files
    the fix had written would stay.
-5. `fix-loop/push-fix`'s docstring: git and its descendants are killed before the store is deleted, after a deadline
-   or an interrupt. That settles PR 4g's Known Limits 7, the store deleted while an interrupted push's git might still
-   run.
 
 ## Testing Plan
 
-1. `bounded-git-test` (brick):
+1. `release-executor.shell-test/options-test` (brick): `:env` is the child's environment (an unset `HOME` stays unset),
+   `:in` its stdin, and `:out :bytes` keeps a 0xFF byte.
+2. `bounded-git-test` (brick):
    1. `an-interrupted-thread-starts-no-git-test`: `run` on an interrupted thread starts no git and returns exit -1,
       empty stdout and `:interrupted?`, the flag still set; a checked object read (`read-object`) then reads nothing,
       the flag still set.
    2. `an-interrupted-caller-s-object-read-starts-no-cat-file-test`: `batch-output` on an interrupted thread, in a
       directory that does not exist. Its git call comes back `:interrupted?`, saying `git cat-file --batch` was not
       started, not the IOException a start there throws, so no `cat-file` was tried; the flag is still set.
-2. `bounded-git-integration-test` (project):
+3. `bounded-git-integration-test` (project):
    1. `a-fifo-config-ends-each-step-at-its-deadline-test`: the worktree's `.git/config` replaced by a FIFO no process
       writes, with both deadlines at 500 ms. `git-dir/metadata`, `fix-head/git-out`, `fix-head/remote-tip` (its error
       names the `get-url` call), `fix-objects/read-commit` and `fix-stage/stage-files!` each fail, all within 20
@@ -65,21 +71,21 @@ pr-lifecycle's gh calls.
       the change. That covers the calls the FIFO test does not reach (mutants I5 to I8).
    3. `a-take-back-on-an-interrupted-thread-puts-files-back-test`: a file the fix wrote is put back by
       `take-back-fix!` on an interrupted thread, and the flag is set afterwards (I3, I4).
-3. Under babashka, 129 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
+4. Under babashka, 129 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
-   `workflow`; 4 of them are test support namespaces. 1689 tests, 7368 passing. The 3 failures and 3 errors fail the
+   `workflow`; 4 of them are test support namespaces. 1691 tests, 7377 passing. The 3 failures and 3 errors fail the
    same way on main under babashka: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test` cannot build a
    `StackOverflowError` there, and four `gate.format-test` `repair-format-*` tests, one of which fails two assertions.
-   On the JVM, the 6 brick test namespaces of the changed code and its callers (pr-lifecycle's `bounded-git-test`,
-   `fix-head-test`, `fix-loop-test`, `fix-loop-head-test`, `fix-loop-stage-test` and `policy-eval-responder-test`):
-   106 tests, 451 assertions; and through `-M:test:integration`, the new project namespace and the three that push or
-   read a fix's objects: 24 tests, 106 assertions. No failures or errors.
-4. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
-   babashka: all 63 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 8
-   are new: `batch-output` sending no id (I1) or reading text (I2); `uninterrupted` leaving the flag set (I3) or not
-   setting it again (I4); and `git-result` (I5), `git-exit` (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put
-   back on `process/shell`.
-5. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
+   On the JVM, the 7 brick test namespaces of the changed code and its callers (release-executor's `shell-test`, and
+   pr-lifecycle's `bounded-git-test`, `fix-head-test`, `fix-loop-test`, `fix-loop-head-test`, `fix-loop-stage-test`
+   and `policy-eval-responder-test`): 113 tests, 482 assertions; and through `-M:test:integration`, the new project
+   namespace and the three that push or read a fix's objects: 24 tests, 106 assertions. No failures or errors.
+5. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under babashka:
+   all 66 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 11 are new:
+   `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3); `batch-output` sending no id (I1) or reading text
+   (I2); `uninterrupted` leaving the flag set (I3) or not setting it again (I4); and `git-result` (I5), `git-exit`
+   (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put back on `process/shell`.
+6. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
    either, the FIFO test waits the 5-minute default per call, or with no end.
 
 ## Deployment Plan
