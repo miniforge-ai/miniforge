@@ -70,8 +70,10 @@
   [["pulls" :review-comment] ["issues" :issue-comment]])
 
 (defn- ^{:stratum 0} comments-command
+  "gh reading every page of a comment list, printed as a JSON list of pages."
   [endpoint pr-number]
-  ["gh" "api" (str "repos/{owner}/{repo}/" endpoint "/" pr-number "/comments?per_page=100")])
+  ["gh" "api" "--paginate" "--slurp"
+   (str "repos/{owner}/{repo}/" endpoint "/" pr-number "/comments?per_page=100")])
 
 (defn- ^{:stratum 0} normalize-rest-comment
   "A REST comment in the shape `pr-poller/fetch-pr-comments` gives."
@@ -103,14 +105,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-comments
-  "The comments at one of `comment-endpoints` as an ok result of a vector,
-   or an error result when gh fails or prints no JSON list of comments."
+  "The comments on every page of one of `comment-endpoints`, as an ok result
+   of a vector, or an error result when gh fails on any page or prints no
+   JSON list of pages of comments."
   [worktree-path pr-number [endpoint comment-type]]
   (let [result (ci-checks/run-gh-command (comments-command endpoint pr-number) worktree-path)
         output (:output (:data result))
         parsed (if (dag/ok? result) (parse-json output) result)
-        comments (when (sequential? (:data parsed))
-                   (mapv #(normalize-rest-comment comment-type %) (:data parsed)))]
+        pages (:data parsed)
+        comments (when (and (sequential? pages) (every? sequential? pages))
+                   (into [] (comp cat (map #(normalize-rest-comment comment-type %))) pages))]
     (cond
       (dag/err? parsed) parsed
       (and comments (every? #(schema/valid? pr-poller/PrComment %) comments)) (dag/ok comments)
@@ -167,7 +171,8 @@
 (defn ^{:stratum 2} fetch-comments
   "Read PR `pr-number`'s inline and conversation comments, as an ok result
    of {:comments [...]}. Unlike `pr-poller/fetch-pr-comments`, which returns
-   what it can, this is an error result unless both are read and parsed."
+   what it can from the first page of each, this is an error result unless
+   every page of both is read and parsed."
   [worktree-path pr-number]
   (let [results (mapv #(read-comments worktree-path pr-number %) comment-endpoints)]
     (or (first (filter dag/err? results))
