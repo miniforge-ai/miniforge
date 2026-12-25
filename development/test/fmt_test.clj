@@ -26,12 +26,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} dispatch
-  "Run `fmt/md-staged` with STAGED as the staged Markdown files and DIRTY
+  "Run `fmt/md-staged` with STAGED as the staged files and DIRTY
    as the files with unstaged changes. Returns its calls, in order, each
    [:refused files] or [:formatted files]."
   [staged dirty]
   (let [calls (atom [])]
-    (with-redefs [fmt/staged-by-ext            (fn [_ext] staged)
+    (with-redefs [fmt/staged-files             (constantly staged)
                   fmt/unstaged-files           (constantly dirty)
                   fmt/refuse-partially-staged! (fn [files] (swap! calls conj [:refused (vec files)]))
                   fmt/format-and-restage!      (fn [files] (swap! calls conj [:formatted (vec files)]))]
@@ -41,8 +41,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-fully-staged-markdown-files-are-formatted-and-restaged
-  (testing "given two fully staged files → both are formatted and re-staged"
-    (is (= [[:formatted ["a.md" "b.md"]]] (dispatch ["a.md" "b.md"] #{}))))
+  (testing "given two fully staged Markdown files and a Clojure file → both Markdown files are formatted and re-staged"
+    (is (= [[:formatted ["a.md" "b.md"]]] (dispatch ["a.md" "src/x.clj" "b.md"] #{}))))
   (testing "given an unstaged change only to a file not staged → the staged file is formatted"
     (is (= [[:formatted ["a.md"]]] (dispatch ["a.md"] #{"notes.md"})))))
 

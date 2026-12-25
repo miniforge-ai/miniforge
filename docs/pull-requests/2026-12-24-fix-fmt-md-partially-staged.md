@@ -18,6 +18,15 @@ changes included.
 changes, and names the files. Fully staged files are formatted and
 re-staged as before.
 
+It also stops the commit when either git listing fails, naming the
+command and git's error: before, a failed listing's empty output read
+as no files. Both listings run with `-z`, so git quotes no name and a
+file such as `résumé.md` is checked; before, its quoted name did not
+end in `.md` and the file was skipped. Re-staging passes each name as
+a literal pathspec (`git --literal-pathspecs add -- <files>`), so
+`notes[1].md` stages that file and not `notes1.md`'s unstaged changes
+as well.
+
 ## Motivation
 
 The hook staged work the author had left out on purpose, with no
@@ -36,47 +45,64 @@ stage the file whole or move the unstaged part aside.
 
 | File | Change |
 |------|--------|
-| `tasks/fmt.clj` | `md-staged` reads the files with unstaged changes (`unstaged-files`). If a staged Markdown file is among them, `refuse-partially-staged!` names the files and exits 1 before any file is formatted. Otherwise `format-and-restage!` runs the existing wrap, fix and `git add`. Its text moved to the message catalog. |
-| `tasks/config/bb-tasks/messages/system.edn` | Four `:fmt/` messages. The old text's emoji are dropped (ui-restraint UI-012). |
+| `tasks/fmt.clj` | `md-staged` reads the files with unstaged changes (`unstaged-files`). If a staged Markdown file is among them, `refuse-partially-staged!` names the files and exits 1 before any file is formatted. Otherwise `format-and-restage!` runs the existing wrap and fix, then one `git --literal-pathspecs add --` of the files. Every git call goes through `git!`, which stops the commit when git fails; the listings run with `-z` (`names`). `staged-by-ext` is folded into `md-staged`, which keeps the file at three layers. Its text moved to the message catalog. |
+| `tasks/config/bb-tasks/messages/system.edn` | Five `:fmt/` messages. The old text's emoji are dropped (ui-restraint UI-012). |
 | `development/test/task_messages_test.clj` | `fmt.clj` joins the task files that route all their text through the catalog. |
 | `development/test/fmt_test.clj` (new) | `md-staged`'s dispatch. |
+| `development/test/fmt_git_test.clj` (new) | `bb fmt:md` run by bb in a scratch repository. |
 
 Files under `test-resources/` or `fixtures/` are still skipped before
 the check, so an unstaged change to a fixture stops nothing.
 
-`unstaged-files` is the same `git diff --name-only` as
-`lint/unstaged-files`. `fmt` keeps its own copy, as it already does for
-`staged-files`, so that `bb fmt:md` does not load `lint` and the
-stratum-lint policy it requires.
+`unstaged-files` is `lint/unstaged-files`'s `git diff --name-only`,
+with `-z` and an exit check. `fmt` keeps its own copy, as it already
+does for `staged-files`, so that `bb fmt:md` does not load `lint` and
+the stratum-lint policy it requires.
+
+`fmt_git_test` is in `development/test`, beside `fmt_test`, although
+each case takes longer than 100 ms. The Polylith placement rule sorts
+brick tests between `components/<name>/test` and `projects/<name>/test`;
+`tasks/*.clj` belongs to no brick or project, no project's test
+classpath has `tasks/`, and `development/test` is where the task tests
+run, `commit_budget_test`'s scratch-repository cases among them.
 
 ## Testing Plan
 
-Run under Babashka with a temporary `MINIFORGE_HOME`:
+Run with a temporary `MINIFORGE_HOME`:
 
 1. `fmt-test` (new), one test per case: fully staged files are
-   formatted; a staged file with unstaged changes is refused and
-   nothing is formatted; an unstaged change to a file not staged stops
-   nothing; a fixture is neither formatted nor refused; with no staged
-   Markdown nothing runs.
-2. `task-messages-test`: every `:fmt/` key is in the catalog and
+   formatted, and a Clojure file among them is left out; a staged file
+   with unstaged changes is refused and nothing is formatted; an
+   unstaged change to a file not staged stops nothing; a fixture is
+   neither formatted nor refused; with no staged Markdown nothing runs.
+   Its dispatch helper now stubs `staged-files`, as `staged-by-ext` is
+   gone; the test names are unchanged.
+2. `fmt-git-test` (new), each case running `bb fmt:md` in a scratch
+   repository with its own empty git config:
+   1. `résumé.md` staged with an unstaged change: exit 1, the file
+      named, and the index (`git ls-files -s`) and the file as they
+      were.
+   2. A directory that is not a repository: exit 1, and the failed
+      `git diff --cached` command named.
+   3. `notes[1].md` staged whole and `notes1.md` with an unstaged
+      change, with a `markdownlint` stub that changes nothing on PATH:
+      exit 0, `notes[1].md` the only staged file, and `notes1.md`'s
+      change still unstaged.
+3. `task-messages-test`: every `:fmt/` key is in the catalog and
    `fmt.clj` prints no string literal.
-3. Mutants, each must fail a test: `md-staged` as on main, formatting
-   every staged file; `md-staged` checking fixtures for unstaged
-   changes; `fmt.clj` printing a literal string.
-4. In a new repository, `fmt/md-staged` with a Markdown file staged in
-   part, then staged whole.
+4. Mutants, each must fail a test: the listing's exit unchecked;
+   the listings without `-z`; the add without `--literal-pathspecs`;
+   the refusal without its exit; `md-staged` formatting a partially
+   staged file; `fmt.clj` printing a literal string.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Results:
-
-1. `fmt-test` and `task-messages-test` ran 8 tests with 54 assertions,
-   0 failures and 0 errors.
-2. The three mutants failed 1, 1 and 2 assertions.
-3. In the new repository, the file staged in part stopped the run with
-   exit 1, the file named, and left the index and working tree as they
-   were. Staged whole, it was formatted and the run exited 0.
-4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
+Results: `fmt-test`, `fmt-git-test` and `task-messages-test` ran 11
+tests, 65 assertions, 0 failures, 0 errors. Each of the six mutants of
+item 4 failed a test, in the order listed: 2 failures; 3 failures; 2
+failures; 1 failure; 4 failures; 2 failures. The `fmt-git-test` cases
+take 187 ms to 644 ms; the others take 91 ms or less. clj-kondo: 0
+errors, 0 warnings. `bb lint:stratum-files`: clean.
 
 ## Deployment Plan
 
@@ -87,6 +113,7 @@ pre-commit hook, with the files named.
 
 1. PR #277: the wrap step.
 2. PR #1459: the same guard for `bb lint:stratum`.
+3. Copilot's threads 5056172809, 5056172837 and 5056172845 on this PR.
 
 ## Checklist
 

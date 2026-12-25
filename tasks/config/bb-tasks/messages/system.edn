@@ -17,6 +17,7 @@
   :fmt/formatting "Formatting {count} Markdown file(s)..."
   :fmt/wrapped "Wrapped long lines in {file}"
   :fmt/no-files "No Markdown files to format"
+  :fmt/git-failed "{command} failed, so the staged Markdown files are not known: {error}"
   :fmt/partially-staged "Markdown file(s) with unstaged changes. Formatting rewrites the working-tree file and stages it whole, which would commit the unstaged changes. Stage each file whole, or move its unstaged changes aside, and commit again:"
   :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
   :release-notes/unknown "unknown"
