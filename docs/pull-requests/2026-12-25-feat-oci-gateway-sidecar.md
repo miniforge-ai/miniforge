@@ -36,9 +36,9 @@ same name from another acquisition stays.
       It returns the record `release!` takes, with the networks the capsule joins after its `run`. On a failure it
       releases that record and returns the failure; a release that fails too goes under the failure's `:cleanup`
       and into its message, with the record, which holds no secret, under `:release-record`. On a throw, an
-      interrupt included, it releases the record through `resource-cleanup`'s `after-failure!` and the throw
-      propagates. Both releases run with a pending interrupt cleared, then restored: an interrupted runtime
-      command returns a failure and leaves the flag set, and with it set every later command would end at once.
+      interrupt included, it releases the record through `resource-cleanup`'s `after-failure!`; a release that
+      fails is suppressed on the throw, as an `ex-info` holding the same `:cleanup` and `:release-record`, and the
+      throw propagates.
    2. `stage-program!`: a new directory holding the listed classpath files under `src/` and the gateway's
       configuration as `config.edn`, mode 755 for directories and 644 for files, since the sidecar's user reads it
       and nothing in it is secret. A file missing from the classpath is `:egress/gateway-program-missing`, before
@@ -54,7 +54,11 @@ same name from another acquisition stays.
       evidence never reads as a run that made no model calls. The runner fails past its 64 MiB capture limit
       and drops the output, so evidence is whole or marked missing, never cut short. The reason holds none of
       the runtime's stderr, which can carry the sidecar's own. A network still in use fails with
-      `:egress/network-in-use`.
+      `:egress/network-in-use`, and a program directory that cannot be deleted with
+      `:egress/gateway-release-failed`, returned rather than thrown. `release!` runs out of reach of an interrupt
+      (`acquisition/without-interrupt`): an interrupted runtime command fails and leaves the flag set, and every
+      later command would then fail too and leave the sidecar that holds the credential. An interrupt pending
+      before it, or arriving during it, is set again afterwards. #3359 specifies the evidence marker.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
       argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
       sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
@@ -92,8 +96,15 @@ same name from another acquisition stays.
       `:no-sidecar`. Readable logs give the lines as before.
    8. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
       line, and passes no read a bound above 20 ms.
-2. `network-test`: the options follow the keys, in order. 20 tests, 183 assertions with `gateway-sidecar-test`,
-   on the JVM. These mutants each failed the tests: no rollback on a throw, the rollback run with the flag set,
+   9. A release with an interrupt pending before it, and one interrupted while it reads the logs, both return
+      the evidence lines and remove everything, with the flag set again afterwards. A program directory whose
+      deletion throws is a release failure, not a throw, and after a failed start the start's own failure is
+      kept with it under `:cleanup`. A delivery that throws, followed by a network that cannot be removed,
+      propagates with the failed release suppressed on it, holding the cleanup code and the record and no
+      secret.
+2. `network-test`: the options follow the keys, in order. 23 tests, 203 assertions with `gateway-sidecar-test`,
+   on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within reach of an
+   interrupt, a failed release after a throw dropped, a directory failure thrown or dropped,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
    without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
@@ -116,13 +127,17 @@ same name from another acquisition stays.
 
 No runtime change: nothing calls `start!` or `release!` yet.
 
+Known limit: a sidecar log past the runner's 64 MiB capture limit is recorded as unavailable (`:capture-limit`),
+not cut short. The runner stops the `logs` call there and drops its output.
+
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 spec.
-2. #3342: the gateway image. This PR is stacked on it.
-3. #3334, #3331: the topology, the gate and the launch plan this PR runs.
-4. #3325, #3329 and #3330: the gateway program the sidecar runs.
-5. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+2. #3359: the spec of the evidence marker. It merges before this PR.
+3. #3342: the gateway image. This PR is stacked on it.
+4. #3334, #3331: the topology, the gate and the launch plan this PR runs.
+5. #3325, #3329 and #3330: the gateway program the sidecar runs.
+6. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
 
 ## Checklist
 

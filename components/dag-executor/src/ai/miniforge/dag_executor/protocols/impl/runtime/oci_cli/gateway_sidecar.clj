@@ -27,6 +27,7 @@
    No function here prints or returns the token or the value."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-gate :as gateway-gate]
@@ -222,23 +223,40 @@
    id, then removes each network that carries the label, then the program
    directory when its name records the same attempt. Another acquisition's
    resources stay, and its evidence is not read. Every step runs even when
-   one before it fails, a failed read of the evidence included. Ok
-   `{:released? true}` with `read-evidence`'s entry, else the first
-   failure, a network still in use (`:egress/network-in-use`) included."
+   one before it fails, a failed read of the evidence included. It runs
+   out of reach of an interrupt (`without-interrupt`): an interrupted
+   runtime command fails and leaves the flag set, and every later one
+   would then fail too, leaving the sidecar that holds the credential. A
+   pending interrupt, or one that arrives meanwhile, is set again after.
+   Ok `{:released? true}` with `read-evidence`'s entry, else the first
+   failure: a network still in use (`:egress/network-in-use`), the
+   sidecar, or the program directory, whose removal failure is returned,
+   not thrown, unless it is an Error or an interrupt."
   [descriptor {:keys [attempt sidecar networks program-dir]}]
-  (let [owned    (owned-sidecars descriptor sidecar attempt)
-        evidence (read-evidence descriptor (first (:ids owned)))
-        removed  (and owned
-                      (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
-                              (:ids owned)))
-        nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))]
-    (when (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
-      (session-files/delete-tree! program-dir))
-    (cond
-      (some (complement result/ok?) nets) (first (remove result/ok? nets))
-      (not removed)
-      (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-      :else (result/ok (assoc evidence :released? true)))))
+  (without-interrupt
+   (fn []
+     (let [owned    (owned-sidecars descriptor sidecar attempt)
+           evidence (read-evidence descriptor (first (:ids owned)))
+           removed  (and owned
+                         (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
+                                 (:ids owned)))
+           nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))
+           dir-err  (when (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
+                      (try+
+                        (session-files/delete-tree! program-dir)
+                        nil
+                        (catch Object _
+                          (let [t (:throwable &throw-context)]
+                            (if (cleanup/fatal-cause t)
+                              (cleanup/propagate! t)
+                              (or (ex-message t) (.getName (class t))))))))]
+       (cond
+         (some (complement result/ok?) nets) (first (remove result/ok? nets))
+         (not removed)
+         (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
+         dir-err
+         (failed :egress/gateway-release-failed :gateway/program-dir-remove-failed {:dir program-dir :err dir-err})
+         :else (result/ok (assoc evidence :released? true)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -255,11 +273,11 @@
    Ok: the record `release!` takes, with the :capsule-attach networks the
    capsule joins after `run`. On a failure, what this call created is
    removed and the failure returned, with a failed removal under its
-   `:cleanup`. On a throw, an interrupt included, it is removed through
-   `cleanup/after-failure!` and the throw propagates. Either removal runs
-   with a pending interrupt cleared, then restored: a step the interrupt
-   ended returns a failure and leaves the flag set, and every runtime
-   command would end at once while it is set."
+   `:cleanup` and the record under `:release-record`. On a throw, an
+   interrupt included, it is removed through `cleanup/after-failure!`, a
+   failed removal is suppressed on the throw with the same data, and the
+   throw propagates. `release!` runs out of reach of an interrupt, so a
+   step the interrupt ended, which leaves the flag set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms)
@@ -293,9 +311,14 @@
                 started (try+
                           (reduce (fn [_ step] (let [r (step)] (if (result/ok? r) r (reduced r)))) nil steps)
                           (catch Object _
-                            (cleanup/after-failure! (:throwable &throw-context) (partial release! descriptor record))))]
+                            (let [t (:throwable &throw-context)]
+                              (cleanup/after-failure!
+                               t #(let [released (release! descriptor record)]
+                                    (when-not (result/ok? released)
+                                      (.addSuppressed ^Throwable t
+                                                      (ex-info (str (get-in released [:error :message]))
+                                                               {:cleanup        (:error released)
+                                                                :release-record record}))))))))]
             (if (result/ok? started)
               (result/ok record)
-              (let [released (volatile! nil)]
-                (cleanup/finish! (constantly nil) #(vreset! released (release! descriptor record)))
-                (with-cleanup started @released record)))))))))
+              (with-cleanup started (release! descriptor record) record))))))))

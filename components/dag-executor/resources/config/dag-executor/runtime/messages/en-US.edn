@@ -128,4 +128,6 @@
   :gateway/exited
   "The model gateway sidecar {sidecar} exited before it reported ready, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
   :gateway/sidecar-remove-failed
-  "Could not remove the model gateway sidecar {sidecar}."}}
+  "Could not remove the model gateway sidecar {sidecar}."
+  :gateway/program-dir-remove-failed
+  "Could not remove the model gateway's program directory {dir}: {err}"}}

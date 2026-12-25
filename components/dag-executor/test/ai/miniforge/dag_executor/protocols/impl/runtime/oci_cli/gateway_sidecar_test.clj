@@ -370,3 +370,50 @@
       (is (empty? @(:sidecars rt)) (pr-str why))
       (is (empty? @(:networks rt)) (pr-str why))
       (is (not (.exists (io/file (:program-dir record)))) (pr-str why)))))
+
+(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-throw-is-suppressed-on-it
+  (let [rt (fake-runtime {:throws :deliver :fail #{:network-rm}})
+        e  (with-runtime rt #(try (sidecar/start! podman (launch)) nil (catch Throwable t t)))
+        s  (first (.getSuppressed ^Throwable e))]
+    (is (instance? java.io.IOException e))
+    (is (= :egress/network-remove-failed (get-in (ex-data s) [:cleanup :code])))
+    (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
+    (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))
+
+(deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
+  (let [rt     (fake-runtime {})
+        failed (fake-runtime {:fail #{:run}})
+        record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+        delete session-files/delete-tree!]
+    (try
+      (with-redefs [session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE cannot delete")))]
+        (let [r (with-runtime rt #(sidecar/release! podman record))]
+          (is (= :egress/gateway-release-failed (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "FAKE cannot delete"))
+          (is (empty? @(:sidecars rt)))
+          (is (empty? @(:networks rt))))
+        (testing "after a failed start, the start's failure is kept"
+          (let [r (with-runtime failed #(sidecar/start! podman (launch)))]
+            (is (str/includes? (get-in r [:error :message]) "FAKE run error"))
+            (is (= :egress/gateway-release-failed (get-in r [:error :data :cleanup :code]))))))
+      (finally
+        (delete (:program-dir record))
+        (some-> (staged-dir failed) delete)))))
+
+(deftest ^{:stratum 2} test-release-finishes-under-an-interrupt-and-sets-it-again
+  (doseq [[label pending?] [["an interrupt pending before release" true]
+                            ["an interrupt while release reads the logs" false]]]
+    (let [rt     (fake-runtime {})
+          record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+          caller (Thread/currentThread)
+          rt2    (assoc rt :timed (let [f (:timed rt)]
+                                    (fn [ms d & args]
+                                      (when (and (not pending?) (= "logs" (first args))) (.interrupt caller))
+                                      (apply f ms d args))))
+          [r flag] (with-runtime rt2 #(do (when pending? (.interrupt caller))
+                                          (let [r (sidecar/release! podman record)] [r (Thread/interrupted)])))]
+      (is (= {:released? true :evidence/model-gateway [evidence-line]} (:data r)) label)
+      (is flag (str label ": the flag is set again"))
+      (is (empty? @(:sidecars rt)) label)
+      (is (empty? @(:networks rt)) label)
+      (is (not (.exists (io/file (:program-dir record)))) label))))
