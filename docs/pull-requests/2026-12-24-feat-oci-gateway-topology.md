@@ -66,7 +66,10 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    `--read-only`, `--read-only-tmpfs=true` or `--http-proxy true` added, and either registry flag moved into a
    label's value or the command each refuse; root and an image by name refuse; a refusal names its rules and holds
    no part of the token or value; a host path outside the allowlist and a runtime without `:rootless` refuse
-   through the capsule gate.
+   through the capsule gate. These tests build the argv with Podman's registry flags only. Podman is the only
+   runtime that advertises `:network-modes/isolated`, so it is the only one that can launch a gateway. Another
+   runtime needs its own argv test before it gains that capability, since its flag overrides change the argv
+   the gate reads.
 3. `gateway-test`, `registry-test` and `network-test` pass unchanged apart from the network list.
 4. By hand on Podman 5.8.3, with alpine:3.19 containers removed afterwards: a container on the default network and
    a second routed network gets two default routes of metric 100, attached at `run` or by `network connect`; with
