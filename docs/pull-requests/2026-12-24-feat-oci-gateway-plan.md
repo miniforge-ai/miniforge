@@ -26,7 +26,8 @@ before any container exists, so every refusal happens with nothing to clean up.
    1. `resolve-gateway`: the served credential from the launch env under a trusted plan, else miniforge's env.
       It refuses, naming the backend and variable and never the value: no `:gateway` declaration, only another
       of the backend's credentials set, no value, a value outside §5.4's character set, a value under 16 bytes
-      (`:egress/credential-too-short`), and an upstream override that is not `https`. The value is held only as
+      (`:egress/credential-too-short`), and an upstream override that is not a URI with the `https` scheme, in
+      any case, and a host. The value is held only as
       a function of no arguments, so a printed result shows none of it.
    2. `new-token`: 32 bytes from `SecureRandom` as unpadded base64url, 43 characters.
    3. `capsule-env`: the backend's base-URL variable naming the sidecar, and its token variable.
@@ -35,7 +36,8 @@ before any container exists, so every refusal happens with nothing to clean up.
       `/dev/shm`, one tmpfs for the secret (mode 0700, owned by the container user, `noexec`, `nosuid`, `nodev`,
       1 MiB), the program directory read-only, no env, and `--http-proxy=false`.
    5. `deliver-args` and `secret-bytes`: the secret goes on stdin to `exec -i`, written owner-only and renamed
-      into place, so the argv holds only paths.
+      into place, so the argv holds only paths. It is printed with fixed printer bindings, so a caller's
+      `*print-level*` or `*print-length*` cannot truncate it.
    6. `gateway-config`: the non-secret configuration the gateway reads (declaration, upstream, port, body and
       event bounds, secret path and wait).
    7. `ready?` and `evidence`: the gateway's ready line and request lines in its stdout.
@@ -43,6 +45,8 @@ before any container exists, so every refusal happens with nothing to clean up.
    trust level, blanks one the image's ENV sets, and sets `:model-gateway/capsule-env` last. `NO_PROXY` and
    `no_proxy` keep the value the capsule would otherwise have and gain `:model-gateway/no-proxy`, the gateway's
    names, so a proxy variable in the capsule does not divert its gateway traffic (§5.8.3 item 5).
+   `security-gate-check` refuses a gateway launch at any trust level when the image's ENV cannot be read, since
+   a served credential the ENV sets must be blanked.
 3. `oci_cli/env.clj`: `merge-no-proxy`.
 4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
    measured on Podman 5.8.3.
@@ -54,7 +58,10 @@ before any container exists, so every refusal happens with nothing to clean up.
    env and no secret; the delivery argv; readiness and evidence from stdout; every refusal, naming the variable
    and not printing the value; the launch env counting only under a trusted plan; an `https` override replacing
    the upstream; the capsule env; the launch plan at each trust level holding the token, the URL and a blanked
-   image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order.
+   image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order;
+   hostless, malformed and plain-http overrides refused and an uppercase `HTTPS` scheme accepted; the secret
+   read back whole under `*print-level* 0` and `*print-length* 1`; a gateway launch whose image ENV cannot be
+   read refused at the trusted and privileged levels.
 2. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
    `/tmp`, `/var/tmp` and `/dev/shm` are writable; with `--read-only-tmpfs=false` none is; the secret tmpfs
    with these options is mode 0700, owned by uid 1000, refuses execution, and holds no more than 1 MiB.

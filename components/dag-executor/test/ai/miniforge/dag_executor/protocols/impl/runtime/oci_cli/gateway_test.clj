@@ -111,6 +111,17 @@
         (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
         (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))))
 
+(deftest ^{:stratum 1} test-a-gateway-launch-with-an-unreadable-image-env-is-refused
+  (doseq [level [:trusted :privileged]]
+    (let [r (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                        "docker.io/miniforge/task-runner:latest"
+                                        {:agent-backend :claude :trust-level level
+                                         :model-gateway/credential-names names}
+                                        (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                        (constantly nil))]
+      (is (= :security-policy-violation (code r)) (str level))
+      (is (str/includes? (get-in r [:error :message]) "cannot blank a credential") (str level)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-served-credential-resolves-without-printing-its-value
@@ -144,9 +155,11 @@
       (is (= :egress/credential-too-short (code r)))
       (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_API_KEY"))
       (is (not (str/includes? (pr-str r) "sk-ant-short")))))
-  (testing "an upstream override that is not https"
-    (is (= :egress/gateway-upstream-invalid
-           (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "http://localhost:4000"})))))
+  (testing "an upstream override that is not an https URL with a host"
+    (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"]]
+      (is (= :egress/gateway-upstream-invalid
+             (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
+          url)))
   (doseq [r [(resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})
              (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+")})]]
     (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
@@ -155,7 +168,17 @@
   (is (= "https://gw.example.test/anthropic"
          (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value
                                 "ANTHROPIC_BASE_URL" "https://gw.example.test/anthropic/"})
-                 [:data :upstream]))))
+                 [:data :upstream])))
+  (is (= "HTTPS://gw.example.test"
+         (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "HTTPS://gw.example.test"})
+                 [:data :upstream]))
+      "the scheme is matched without case"))
+
+(deftest ^{:stratum 2} test-the-secret-is-readable-whatever-the-printer-bindings
+  (let [resolved (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
+        printed  (binding [*print-level* 0 *print-length* 1]
+                   (String. ^bytes (gateway/secret-bytes resolved "TOKEN") "UTF-8"))]
+    (is (= {:token "TOKEN" :value fake-value} (edn/read-string printed)))))
 
 (deftest ^{:stratum 2} test-the-capsule-gets-the-url-and-the-token-only
   (let [g   (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))

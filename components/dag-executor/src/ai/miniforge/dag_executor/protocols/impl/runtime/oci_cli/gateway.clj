@@ -39,6 +39,7 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
+   (java.net URI)
    (java.security SecureRandom)
    (java.util Base64)))
 
@@ -120,9 +121,24 @@
   (result/err code (messages/t message-key params) params))
 
 (defn ^{:stratum 0} secret-bytes
-  "What the delivery writes to the sidecar's stdin: the token and the value."
+  "What the delivery writes to the sidecar's stdin: the token and the value,
+   printed as readable EDN whatever the caller's printer bindings are, so a
+   REPL's `*print-level*` or `*print-length*` cannot truncate the secret."
   [{:keys [value]} token]
-  (.getBytes (pr-str {:token token :value (value)}) "UTF-8"))
+  (.getBytes (binding [*print-length* nil *print-level* nil *print-dup* false *print-readably* true
+                       *print-meta* false *print-namespace-maps* false]
+               (pr-str {:token token :value (value)}))
+             "UTF-8"))
+
+(defn- ^{:stratum 0} https-url?
+  "True when `s` parses as a URI whose scheme is https, in any case, and
+   that names a host."
+  [s]
+  (try+
+    (let [u (URI. (str s))]
+      (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
+                    (not (str/blank? (.getHost u))))))
+    (catch Exception _ false)))
 
 (defn ^{:stratum 0} ready?
   "True when the sidecar's stdout `out` holds the gateway's ready line."
@@ -221,7 +237,7 @@
         (refused :egress/credential-too-short :gateway/credential-too-short
                  (assoc names :min min-value-bytes))
 
-        (not (str/starts-with? upstream "https://"))
+        (not (https-url? upstream))
         (refused :egress/gateway-upstream-invalid :gateway/upstream-invalid
                  (assoc names :variable (:base-url-env declaration)))
 

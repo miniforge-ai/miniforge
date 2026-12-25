@@ -140,7 +140,9 @@
 
    `image-env-fn` (injected) gives the pinned image's ENV, whose secrets an
    :untrusted plan blanks (`untrusted-env-blanks`). An :untrusted launch
-   whose image ENV cannot be read fails closed."
+   whose image ENV cannot be read fails closed, and so does a model gateway
+   launch at any trust level, since a served credential the ENV sets must
+   be blanked."
   [descriptor image env-config digest-fn image-env-fn]
   (let [digest          (digest-fn descriptor image)
         image-env       (when digest (image-env-fn descriptor digest))
@@ -163,6 +165,11 @@
 
       (and (= :untrusted (:trust-level plan)) (nil? image-env))
       (result/err :security-policy-violation (messages/t :oci/image-env-unreadable {:image image}))
+
+      ;; A gateway launch blanks every served credential the image's ENV
+      ;; sets (`build-launch-plan`); an ENV it cannot read could hold one.
+      (and (seq (:model-gateway/credential-names env-config)) (nil? image-env))
+      (result/err :security-policy-violation (messages/t :gateway/image-env-unreadable {:image image}))
 
       :else
       (result/ok (assoc (:output decision) :launch-plan plan)))))
