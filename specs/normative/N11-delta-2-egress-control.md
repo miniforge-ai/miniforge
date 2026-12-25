@@ -592,7 +592,7 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
 
-The sidecar holds the real value, so its launch passes a gate before the executor creates its network or any
+The sidecar holds the real value, so its launch passes a gate before the executor creates its networks or any
 container. The gate checks the `run` argv the executor will execute, not a description of it. It applies the
 capsule's security gate (`plan-security`, N11-delta §6), with the program directory as the only allowlisted
 host path, and these rules:
@@ -1434,9 +1434,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 40. A `:stream-interrupted` event written with a message holding a quote, a backslash and a newline is one event:
     the frame has one `event:` line and one `data:` line, and the data parses back to the declared map with that
     message at `[:error :message]`.
-41. Requests whose path is `/<token>`, whose method is the token, and that carry the token or the value as a
-    header name, each refused, leave no 8-byte substring of the token or the value in the gateway's stdout or in
-    `:evidence/model-gateway`, whose lines name `unmatched-route` or `unmatched-method`.
+41. A request whose path is `/<token>`, one whose method is the token, and one that carries the token or the
+    value as a header name leave no 8-byte substring of the token or the value in the gateway's stdout or in
+    `:evidence/model-gateway`. The first two requests' lines name `unmatched-route` and `unmatched-method`.
 42. With another image tagged with the gateway image's name before the first gateway acquisition, the sidecar
     runs the id the executor's build produced, not the tagged image's id, and that image's process never starts.
 43. Each governed `:standard` acquisition emits the open-egress warning once, naming the capsule; a `:restricted`
