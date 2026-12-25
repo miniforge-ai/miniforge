@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.selector
   "Resolve a runtime descriptor from config + host state.
 
@@ -32,54 +31,19 @@
         can fall through to a non-OCI executor (e.g. worktree) if their
         contract allows."
   (:require
-   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.selector-probe :as probe]
    [ai.miniforge.dag-executor.result :as result]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Constants
 
-(def probe-order
-  "Auto-probe order. Podman first as the OSS-preferred default per
-   N11-delta; Docker second for compatibility; nerdctl is :supported?
-   false today and is filtered out at probe time."
-  [:podman :docker :nerdctl])
-
-;------------------------------------------------------------------------------ Layer 1
-;; Probe — single-kind helper used by both explicit and auto paths
-
-(defn- probe-kind!
-  "Build a descriptor for `kind` from `config` and run the runtime-info
-   probe. Returns {:kind :descriptor :probe-result} so callers can surface
-   every part (the descriptor for the chosen runtime, the probe-result for
-   the doctor's per-kind report).
-
-   The explicit-selection path passes the caller's full config so overrides
-   like :executable reach the probe; the auto-probe path passes {} — an
-   :executable override is per-kind and has no meaning when several kinds
-   are being tried."
-  [config kind]
-  (let [d            (descriptor/make-descriptor (assoc config :runtime-kind kind))
-        probe-result (descriptor/runtime-info d)]
-    {:kind         kind
-     :descriptor   d
-     :probe-result probe-result}))
-
-(defn- probe-summary
-  "Compact map describing a single probe outcome — the shape the doctor
-   command renders. Strips the descriptor itself so logs/output stay
-   small; callers that need the descriptor get it from the chosen entry."
-  [{:keys [kind probe-result]}]
-  {:kind            kind
-   :available?      (boolean (:available? probe-result))
-   :runtime-version (:runtime-version probe-result)
-   :reason          (:reason probe-result)})
-
-;------------------------------------------------------------------------------ Layer 2
 ;; Selection
+(def ^{:stratum 0} probe-order
+  "Auto-probe order (`selector-probe/probe-order`)."
+  probe/probe-order)
 
-(defn- select-explicit
+(defn- ^{:stratum 0} select-explicit
   "Resolve an explicit :runtime-kind. Fails loudly when the named runtime
    is unsupported or when its probe fails — never falls back."
   [config kind]
@@ -88,7 +52,7 @@
                 (messages/t :selector/explicit-unsupported {:kind kind})
                 {:kind      kind
                  :supported (registry/supported-kinds)})
-    (let [{:keys [descriptor probe-result]} (probe-kind! config kind)]
+    (let [{:keys [descriptor probe-result]} (probe/probe-kind! config kind)]
       (if (:available? probe-result)
         (result/ok {:descriptor      descriptor
                     :kind            kind
@@ -99,28 +63,10 @@
                     {:kind   kind
                      :reason (:reason probe-result)})))))
 
-(defn- supported-probe-order
-  "probe-order filtered to runtimes the registry currently supports.
-   Phase 3 ships [:podman :docker]; nerdctl is filtered out until Phase 4+."
-  []
-  (filterv registry/supported? probe-order))
-
-(defn- run-auto-probe
-  "Walk the supported probe-order, building a per-kind summary list.
-   Returns {:probed [...] :winner {...|nil}} where :winner is the first
-   summary with :available? true plus the descriptor."
-  []
-  (let [probes  (mapv #(probe-kind! {} %) (supported-probe-order))
-        probed  (mapv probe-summary probes)
-        winner  (some (fn [{:keys [probe-result] :as p}]
-                        (when (:available? probe-result) p))
-                      probes)]
-    {:probed probed :winner winner}))
-
-(defn- select-auto
+(defn- ^{:stratum 0} select-auto
   "Auto-probe selection per N11-delta §3 step 2."
   []
-  (let [{:keys [probed winner]} (run-auto-probe)]
+  (let [{:keys [probed winner]} (probe/run-auto-probe)]
     (if winner
       (result/ok {:descriptor      (:descriptor winner)
                   :kind            (:kind winner)
@@ -131,7 +77,10 @@
                   (messages/t :selector/none-available)
                   {:probed probed}))))
 
-(defn select-runtime
+;------------------------------------------------------------------------------ Layer 1
+
+;; Entry point
+(defn ^{:stratum 1} select-runtime
   "Resolve a runtime descriptor from `config`.
 
    Returns a result map. On success, `:data` carries:
