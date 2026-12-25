@@ -29,7 +29,10 @@ finds in `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github` in
 `gh auth login` is enough on a workstation. A profile token is used
 before `GH_TOKEN`, so changing `GH_TOKEN` does not change the PR's
 GitHub identity while the profile has one. The capsule's git clone and
-push use the same order.
+push use the same order. The release uses the token only when origin's
+host is github.com; for any other host, such as GitHub Enterprise, gh
+authenticates as it does on its own, for example from
+`gh auth login --hostname <host>`.
 
 ## Environment Variables
 

@@ -201,10 +201,13 @@
 ;; Git / GH operations (mirrors git.clj)
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated inside the container.
-   Optional opts supports :env for injecting GH_TOKEN."
+   Optional opts supports :env for injecting GH_TOKEN. With `host`, a
+   name `push-auth/url-host` gave, the check is of that host alone
+   (`--hostname`)."
   ([executor env-id] (check-gh-auth! executor env-id {}))
-  ([executor env-id opts]
-   (let [r (exec! executor env-id "gh auth status" opts)]
+  ([executor env-id opts] (check-gh-auth! executor env-id opts nil))
+  ([executor env-id opts host]
+   (let [r (exec! executor env-id (cond-> "gh auth status" host (str " --hostname " host)) opts)]
      (if (result/succeeded? r)
        {:available? true :authenticated? true :user "container-token"}
        {:available? true :authenticated? false :error (:error r)}))))

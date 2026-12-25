@@ -41,6 +41,7 @@
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]))
@@ -432,18 +433,37 @@
 
         :else state))))
 
+(defn ^{:stratum 1} step-scope-github-token
+  "STATE with :pr-host, the host of origin's URL (`push-auth/url-host`),
+   and with its :github-token only when that host is github.com
+   (`push-auth/trusted-host`). gh applies GH_TOKEN to more hosts than
+   github.com, so the token is set for gh and the push only when the PR
+   goes there; any other host uses gh's own per-host login. An origin
+   that cannot be read, or a URL with no host `url-host` reads, gives no
+   :pr-host and no token."
+  [state]
+  (if (failed? state)
+    state
+    (let [url-r (if (:host-mode? state)
+                  (git/exec! (:worktree-path state) ["git" "remote" "get-url" "origin"])
+                  (sandbox/exec! (:executor state) (:environment-id state) "git remote get-url origin"))
+          host  (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))]
+      (cond-> (assoc state :pr-host host)
+        (not= push-auth/trusted-host host) (dissoc :github-token)))))
+
 (defn ^{:stratum 1} step-check-gh-auth
-  "Check gh CLI auth.  Dispatches to git/check-gh-auth! (host) or
-   sandbox/check-gh-auth! (sandbox)."
+  "Check gh CLI auth, of origin's host (:pr-host) when it is known.
+   Dispatches to git/check-gh-auth! (host) or sandbox/check-gh-auth!
+   (sandbox)."
   [state]
   (cond
     (failed? state)           state
     (not (:create-pr? state)) state
     :else
     (let [gh-auth (if (:host-mode? state)
-                    (git/check-gh-auth! (:github-token state))
+                    (git/check-gh-auth! (:github-token state) (:pr-host state))
                     (sandbox/check-gh-auth! (:executor state) (:environment-id state)
-                                            (gh-exec-opts state)))]
+                                            (gh-exec-opts state) (:pr-host state)))]
       (if (:authenticated? gh-auth)
         state
         (fail state :gh-auth-failed (:error gh-auth)
@@ -861,6 +881,7 @@
                         :create-pr?    (:create-pr? state)}}))
     (-> state
         step-validate-inputs
+        step-scope-github-token
         step-check-gh-auth
         step-generate-metadata
         step-create-branch

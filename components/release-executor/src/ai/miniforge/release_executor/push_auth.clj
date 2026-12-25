@@ -78,6 +78,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} url-host
+  "The lowercased host of URL in a form `https-url` reads, or nil: for any
+   other form, and for a host with characters a DNS name does not have,
+   since gh is given it as an argument."
+  [url]
+  (let [[host] (https-url url)]
+    (when (and host (re-matches #"[a-z0-9][a-z0-9.-]*" host)) host)))
+
 (defn ^{:stratum 1} retry-plan
   "Decide the token retry for origin. `configured` are origin's push targets
    as written (remote.origin.pushurl values when `pushurl?`, else

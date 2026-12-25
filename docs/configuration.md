@@ -44,7 +44,9 @@ mf config init | edit | reset | validate
 - `MINIFORGE_GIT_TOKEN`, `GH_TOKEN` - Token the release phase uses to open the
   PR. The order is `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github`
   (`$MINIFORGE_HOME/profile.edn`), `GH_TOKEN`, then `gh auth token`, so a
-  profile token wins over `GH_TOKEN`.
+  profile token wins over `GH_TOKEN`. The release uses the token only when
+  origin's host is github.com; for any other host, gh authenticates as it
+  does on its own, for example from `gh auth login --hostname <host>`.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).
 - `MINIFORGE_NETWORK_MONITOR` - Set to `off` (or `false`, `0`, `no`) to turn
   off the network-drop monitor. During a streaming CLI call (`:claude`,

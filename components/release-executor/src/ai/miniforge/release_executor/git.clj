@@ -412,17 +412,21 @@
    auth); the 0-arity keeps the historical public-interface signature and
    inherits the ambient environment.
 
+   With `host`, the check is of that host alone (`--hostname`); without
+   one, of every host gh has a login for.
+
    Returns {:available? bool :authenticated? bool :user string :error string},
    plus :timed-out? or :interrupted?, and :anomaly, when `gh auth status`
    hit its deadline or was interrupted."
   ([] (check-gh-auth! nil))
-  ([github-token]
+  ([github-token] (check-gh-auth! github-token nil))
+  ([github-token host]
    (try
     ;; fs/which, not the `which` binary: Windows has none, so shelling out
     ;; to it reported gh missing on every Windows host.
     (if-not (fs/which "gh")
       (gh-unavailable "gh CLI not found. Install with: brew install gh")
-      (let [auth-r (shell/run-bounded ["gh" "auth" "status"]
+      (let [auth-r (shell/run-bounded (cond-> ["gh" "auth" "status"] host (into ["--hostname" host]))
                                       (gh-shell-opts nil github-token))]
         (if (zero? (:exit auth-r))
           (let [output (get auth-r :out "")

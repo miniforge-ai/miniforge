@@ -1,0 +1,139 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.release-executor.github-token-scope-test
+  "A release sets its GitHub token for gh and the push only when origin's
+   host is github.com, and checks gh's login for origin's host alone
+   (`core/step-scope-github-token`, `core/step-check-gh-auth`)."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.release-executor.core :as core]
+   [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.shell :as shell]
+   [babashka.fs :as fs]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private token "tok-4242")
+
+(defn- ^{:stratum 0} auth-call
+  "The `gh auth status` call among CALLS."
+  [calls]
+  (first (filter #(str/starts-with? (first %) "gh auth status") calls)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} sandbox-release
+  "Scope and check a sandbox release whose origin is ORIGIN-URL (nil: no
+   origin). Returns the state and each [command opts] the executor ran."
+  [origin-url]
+  (let [calls (atom [])
+        exec  (reify dag/TaskExecutor
+                (executor-type [_] :mock)
+                (execute! [_ _env-id command opts]
+                  (swap! calls conj [(str command) opts])
+                  (dag/ok (if (str/includes? (str command) "get-url")
+                            {:exit-code (if origin-url 0 2) :stdout (str origin-url "\n") :stderr ""}
+                            {:exit-code 0 :stdout "Logged in" :stderr ""}))))
+        state (-> {:executor exec :environment-id "env" :worktree-path "/tmp/wt"
+                   :create-pr? true :github-token token}
+                  core/step-validate-inputs
+                  core/step-scope-github-token
+                  core/step-check-gh-auth)]
+    [state @calls]))
+
+(defn- ^{:stratum 1} host-release
+  "Scope and check a host release whose origin is ORIGIN-URL (nil: no
+   origin). Returns the state and the [argv opts] `gh auth status` ran
+   with."
+  [origin-url]
+  (let [seen (atom nil)]
+    (with-redefs [git/exec!         (fn [_ _] (if origin-url
+                                                {:success? true :output origin-url}
+                                                {:success? false :output "" :error "No such remote"}))
+                  fs/which          (constantly "/usr/bin/gh")
+                  shell/run-bounded (fn [argv opts] (reset! seen [argv opts]) {:exit 0 :out "Logged in" :err ""})]
+      (let [state (-> {:worktree-path "/tmp/wt" :create-pr? true :github-token token}
+                      core/step-validate-inputs
+                      core/step-scope-github-token
+                      core/step-check-gh-auth)]
+        [state @seen]))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-github-com-origin-keeps-the-token
+  (testing "given an scp-like, https or ssh origin on github.com → the token, and
+            gh's login checked for github.com with it"
+    (doseq [url ["git@github.com:o/r.git" "https://github.com/o/r.git" "ssh://git@GitHub.com/o/r.git"]]
+      (let [[state calls] (sandbox-release url)
+            [command opts] (auth-call calls)]
+        (is (= token (:github-token state)) url)
+        (is (= "github.com" (:pr-host state)) url)
+        (is (= "gh auth status --hostname github.com" command) url)
+        (is (= {"GH_TOKEN" token} (:env opts)) url))
+      (let [[state [argv opts]] (host-release url)]
+        (is (= token (:github-token state)) url)
+        (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv) url)
+        (is (= token (get-in opts [:extra-env "GH_TOKEN"])) url)))))
+
+(deftest ^{:stratum 2} test-a-ghe-com-origin-gets-no-token
+  (testing "given an origin on a *.ghe.com tenant → no token, and gh's own login
+            for that host checked"
+    (let [[state calls] (sandbox-release "https://tenant.ghe.com/o/r.git")
+          [command opts] (auth-call calls)]
+      (is (nil? (:github-token state)))
+      (is (= "tenant.ghe.com" (:pr-host state)))
+      (is (= "gh auth status --hostname tenant.ghe.com" command))
+      (is (nil? (get-in opts [:env "GH_TOKEN"]))))
+    (let [[state [argv opts]] (host-release "git@tenant.ghe.com:o/r.git")]
+      (is (nil? (:github-token state)))
+      (is (= ["gh" "auth" "status" "--hostname" "tenant.ghe.com"] argv))
+      (is (nil? (:extra-env opts))))))
+
+(deftest ^{:stratum 2} test-a-ghes-origin-gets-no-token-and-its-enterprise-token-is-untouched
+  (testing "given a GitHub Enterprise Server origin → no token, gh checked for that
+            host, and no env set, so the GH_ENTERPRISE_TOKEN gh reads there is
+            neither set nor removed"
+    (let [[state [argv opts]] (host-release "https://ghes.example.com/o/r.git")]
+      (is (nil? (:github-token state)))
+      (is (= ["gh" "auth" "status" "--hostname" "ghes.example.com"] argv))
+      (is (nil? (:extra-env opts))))
+    (let [[_ calls] (sandbox-release "git@ghes.example.com:o/r.git")
+          [command opts] (auth-call calls)]
+      (is (= "gh auth status --hostname ghes.example.com" command))
+      (is (= {} (select-keys (:env opts) ["GH_TOKEN" "GH_ENTERPRISE_TOKEN"]))))))
+
+(deftest ^{:stratum 2} test-an-origin-with-no-host-gets-no-token
+  (testing "given no origin, a local path, file://, https on another port, or a
+            host a DNS name cannot be → no token, no :pr-host, and gh's
+            login checked unscoped with no token"
+    (doseq [url [nil "/srv/repo.git" "file:///srv/repo.git" "https://github.com:8443/o/r.git"
+                 "git@github.com;x:o/r.git"]]
+      (let [[state calls] (sandbox-release url)
+            [command opts] (auth-call calls)]
+        (is (nil? (:github-token state)) (pr-str url))
+        (is (nil? (:pr-host state)) (pr-str url))
+        (is (= "gh auth status" command) (pr-str url))
+        (is (nil? (get-in opts [:env "GH_TOKEN"])) (pr-str url)))
+      (let [[state [argv opts]] (host-release url)]
+        (is (nil? (:github-token state)) (pr-str url))
+        (is (= ["gh" "auth" "status"] argv) (pr-str url))
+        (is (nil? (:extra-env opts)) (pr-str url))))))
+
+(comment (clojure.test/run-tests 'ai.miniforge.release-executor.github-token-scope-test))
