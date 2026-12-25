@@ -110,21 +110,24 @@
       (is (not (str/includes? image "@")) k)
       (is (re-find #":[^/:]+$" image) k))))
 
-(deftest ^{:stratum 0} build-context-sha256-follows-the-context-test
+(deftest ^{:stratum 0} context-sha256-follows-the-context-test
   (testing "the hash covers each file of the Dockerfile's directory, so a
-            change to any of them changes it; a missing Dockerfile is nil"
+            change to any of them changes it; a missing Dockerfile has no
+            context and no hash"
     (let [dir (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
           df  (io/file dir "Dockerfile.t")
           sib (io/file dir "other")]
       (spit df "FROM scratch\n")
       (spit sib "one")
-      (let [before (oci-img/build-context-sha256 (.getAbsolutePath df))]
+      (let [hash   #(oci-img/context-sha256 (oci-img/build-context (.getAbsolutePath df)))
+            before (hash)]
         (is (re-matches #"[a-f0-9]{64}" before))
-        (is (= before (oci-img/build-context-sha256 (.getAbsolutePath df))))
+        (is (= before (hash)))
         (spit sib "two")
-        (is (not= before (oci-img/build-context-sha256 (.getAbsolutePath df)))))
+        (is (not= before (hash))))
       (run! #(.delete ^java.io.File %) [df sib dir]))
-    (is (nil? (oci-img/build-context-sha256 "no/such/Dockerfile")))))
+    (is (nil? (oci-img/build-context "no/such/Dockerfile")))
+    (is (nil? (oci-img/context-sha256 nil)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -401,7 +404,7 @@
       (let [calls    (atom [])
             contexts (atom ["context-a" "context-b"])]
         (with-redefs [oci-img/built-task-images    (atom {})
-                      oci-img/build-context-sha256 (fn [_] (ffirst (swap-vals! contexts rest)))
+                      oci-img/context-sha256       (fn [_] (ffirst (swap-vals! contexts rest)))
                       oci-run/run-runtime          (runtime-stub (atom #{}) calls digest true)]
           (oci-img/ensure-task-image! (docker) image)
           (oci-img/ensure-task-image! (docker) image)
@@ -438,6 +441,34 @@
           (is (str/includes? message "never pulled"))
           (is (= :build-failed (get-in r [:error :data :cause :code])))
           (is (= [] (pulls @calls))))))))
+
+(deftest ^{:stratum 1} a-task-image-is-built-from-the-context-its-key-was-hashed-from-test
+  (testing "a bundled Dockerfile that changes after its key was hashed does
+            not change what that build sends: the build runs from a copy of
+            the context read for the key, the copy is removed after it, and
+            the context's next version builds again"
+    (let [dir   (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          live  (io/file dir "Dockerfile.t")
+          image "docker.io/example/task:latest"
+          sent  (atom [])
+          stub  (runtime-stub (atom #{}) (atom []) digest true)
+          real-run-once oci-img/run-once-per-key!]
+      (spit live "FROM a\n")
+      (with-redefs [oci-img/task-runner-images {:t {:image image :dockerfile (.getAbsolutePath live)}}
+                    oci-img/built-task-images  (atom {})
+                    oci-img/run-once-per-key!  (fn [in-flight k f]
+                                                 ;; The bundled file changes after the key was hashed.
+                                                 (spit live "FROM b\n")
+                                                 (real-run-once in-flight k f))
+                    oci-run/run-runtime        (fn [d & args]
+                                                 (when (= "build" (first args))
+                                                   (swap! sent conj [(slurp (nth args 6)) (nth args 7)]))
+                                                 (apply stub d args))]
+        (oci-img/ensure-task-image! (docker) image)
+        (oci-img/ensure-task-image! (docker) image))
+      (is (= ["FROM a\n" "FROM b\n"] (map first @sent)) "the first build sent A, the context its key was hashed from")
+      (is (not-any? #(.exists (io/file (second %))) @sent) "each copy is removed")
+      (run! #(.delete ^java.io.File %) [live dir]))))
 
 (deftest ^{:stratum 1} a-failed-build-that-removes-its-iidfile-is-image-not-built-test
   (testing "a failed build that removes its --iidfile, as Docker Buildx does,

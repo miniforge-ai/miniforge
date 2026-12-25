@@ -32,7 +32,8 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io File]
-   [java.nio.file Files]
+   [java.nio.file Files OpenOption]
+   [java.nio.file.attribute FileAttribute]
    [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -59,7 +60,7 @@
 ;; Image Management
 ;; ============================================================================
 (defonce ^{:stratum 0} ^:private built-task-images
-  ;; [descriptor image-key build-context-sha256] -> the id of the image this
+  ;; [descriptor image-key context-sha256] -> the id of the image this
   ;; process built for it (`ensure-task-image!`).
   (atom {}))
 
@@ -92,32 +93,62 @@
           (swap! in-flight (fn [runs] (if (identical? (get runs k) mine) (dissoc runs k) runs)))
           (deliver mine ::abandoned))))))
 
-(defn ^{:stratum 0} build-context-sha256
-  "The sha256, as hex, of the build context `build-image!` sends for
-   Dockerfile resource `resource-path`: each file under the Dockerfile's
-   directory, by relative path and content, in path order. A Dockerfile in a
-   JAR is a context of that one file, named Dockerfile, as
-   `find-dockerfile-path` extracts it. nil when there is no such Dockerfile."
+(defn ^{:stratum 0} build-context
+  "The build context `build-image!` sends for Dockerfile resource
+   `resource-path`, read into memory once: {:dockerfile name :files
+   [[relative-path bytes] ...]}, each file under the Dockerfile's directory
+   in path order, and :dockerfile the Dockerfile's path among them. A
+   Dockerfile in a JAR is a context of that one file, named Dockerfile, as
+   `find-dockerfile-path` extracts it. nil when there is no such
+   Dockerfile."
   [resource-path]
   (let [resource (clojure.java.io/resource resource-path)
         file     (if resource
                    (when (= "file" (.getScheme (.toURI resource))) (clojure.java.io/file (.toURI resource)))
-                   (let [f (clojure.java.io/file resource-path)] (when (.exists f) f)))
-        entries  (cond
-                   file     (let [dir (.toPath (.getParentFile (.getAbsoluteFile ^File file)))]
-                              (->> (file-seq (.toFile dir))
+                   (let [f (clojure.java.io/file resource-path)] (when (.exists f) f)))]
+    (cond
+      file     (let [dir (.toPath (.getParentFile (.getAbsoluteFile ^File file)))]
+                 {:dockerfile (.getName ^File file)
+                  :files      (->> (file-seq (.toFile dir))
                                    (filter #(.isFile ^File %))
                                    (map (fn [^File f] [(str (.relativize dir (.toPath f)))
                                                        (Files/readAllBytes (.toPath f))]))
-                                   (sort-by first)))
-                   resource [["Dockerfile" (with-open [in (clojure.java.io/input-stream resource)]
-                                             (.readAllBytes in))]])]
-    (when (seq entries)
-      (let [md (MessageDigest/getInstance "SHA-256")]
-        (doseq [[path ^bytes content] entries]
-          (.update md (.getBytes (str path "\u0000" (alength content) "\u0000") "UTF-8"))
-          (.update md content))
-        (format "%064x" (BigInteger. 1 (.digest md)))))))
+                                   (sort-by first)
+                                   vec)})
+      resource {:dockerfile "Dockerfile"
+                :files      [["Dockerfile" (with-open [in (clojure.java.io/input-stream resource)]
+                                             (.readAllBytes in))]]}
+      :else    nil)))
+
+(defn ^{:stratum 0} context-sha256
+  "The sha256, as hex, of build context `context` (`build-context`): each
+   file by relative path, length and content, in path order. nil for no
+   context."
+  [context]
+  (when (seq (:files context))
+    (let [md (MessageDigest/getInstance "SHA-256")]
+      (doseq [[path ^bytes content] (:files context)]
+        (.update md (.getBytes (str path "\u0000" (alength content) "\u0000") "UTF-8"))
+        (.update md content))
+      (format "%064x" (BigInteger. 1 (.digest md))))))
+
+(defn ^{:stratum 0} write-context!
+  "Write build context `context` into a new temp directory, so a build
+   sends the bytes its key was hashed from even if the bundled files change
+   meanwhile. Returns the Dockerfile's path there."
+  [{:keys [dockerfile files]}]
+  (let [dir (Files/createTempDirectory "miniforge-build-context-" (make-array FileAttribute 0))]
+    (doseq [[path ^bytes content] files]
+      (let [target (.resolve dir ^String path)]
+        (Files/createDirectories (.getParent target) (make-array FileAttribute 0))
+        (Files/write target content ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))))
+    (str (.resolve dir ^String dockerfile))))
+
+(defn ^{:stratum 0} delete-context!
+  "Delete the temp directory `write-context!` wrote Dockerfile `dockerfile`
+   into."
+  [dockerfile]
+  (run! #(.delete ^File %) (reverse (file-seq (.getParentFile (File. ^String dockerfile))))))
 
 (def ^{:stratum 0} task-runner-images
   "Pre-defined task runner images that can be built from bundled Dockerfiles.
@@ -387,7 +418,10 @@
    the id of a build from its bundled Dockerfile that this process made, even
    when an image is present under the name: that image may have been pulled.
    Each process builds a task image once for each runtime and build context
-   (`build-context-sha256`), and again if the image it built is gone. One
+   (`context-sha256`), and again if the image it built is gone. The build
+   runs from a copy of the context read when the key was hashed
+   (`write-context!`), so the id is kept under the hash of what it was built
+   from. One
    caller at a time checks for or builds it, and callers that overlap it
    take its result (`run-once-per-key!`). The capsule runs by that id, so
    neither a pulled image nor a re-tag of the name can take its place. A
@@ -402,20 +436,24 @@
       (str/includes? image "@") (build-by-digest-refusal image)
       :else
       (let [{catalog :image dockerfile :dockerfile} (get task-runner-images image-key)
-            built-key [descriptor image-key (build-context-sha256 dockerfile)]]
+            context   (build-context dockerfile)
+            built-key [descriptor image-key (context-sha256 context)]]
         (run-once-per-key!
          task-image-builds built-key
          (fn []
            (if-let [built-id (built-task-image descriptor built-key)]
              (result/ok {:image built-id})
-             (-> (build-image! descriptor catalog dockerfile)
-                 (result/and-then (fn [{:keys [image-id]}]
-                                    (swap! built-task-images assoc built-key image-id)
-                                    (result/ok {:image image-id :built? true})))
-                 (result/or-else (fn [error]
-                                   (result/err :image-not-built
-                                               (messages/t :oci/image-not-built {:image catalog})
-                                               {:image catalog :cause error})))))))))))
+             (let [snapshot (some-> context write-context!)]
+               (try
+                 (-> (build-image! descriptor catalog (or snapshot dockerfile))
+                     (result/and-then (fn [{:keys [image-id]}]
+                                        (swap! built-task-images assoc built-key image-id)
+                                        (result/ok {:image image-id :built? true})))
+                     (result/or-else (fn [error]
+                                       (result/err :image-not-built
+                                                   (messages/t :oci/image-not-built {:image catalog})
+                                                   {:image catalog :cause error}))))
+                 (finally (some-> snapshot delete-context!)))))))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.

@@ -39,9 +39,9 @@ and an upgrade with a changed Dockerfile builds the new image.
       gate inspects: Podman writes the image id, and buildx writes the config digest, or the manifest digest when
       Docker uses the containerd image store, which resolves images by that digest (`prefer-image-digest` in
       buildx's `build/opt.go`).
-   2. `build-context-sha256` (layer 0): the sha256 of the context `build-image!` sends, over each file under the
-      Dockerfile's directory by relative path and content. A Dockerfile inside a JAR is a context of that one file,
-      as `find-dockerfile-path` extracts it.
+   2. `build-context` and `context-sha256` (layer 0): the context `build-image!` sends, read into memory, and its
+      sha256 over each file under the Dockerfile's directory by relative path and content. A Dockerfile inside a
+      JAR is a context of that one file, as `find-dockerfile-path` extracts it.
    3. `built-task-images` (layer 0): a per-process atom from `[descriptor image-key context-sha256]` to the id
       built.
    4. `ensure-task-image!` builds a task image once per process for each runtime and context, and returns
@@ -64,6 +64,11 @@ and an upgrade with a changed Dockerfile builds the new image.
          its run throws, a waiter runs the check and build itself. The run removes its entry, only if the entry is
          still its own, before it tells its waiters the run was abandoned, so a waiter that tries again never finds
          that entry and does not loop on it.
+      4. After the review of 5cf0c47b5: `ensure-task-image!` reads the context once, hashes it for the key, and
+         builds from a copy of it in a new temp directory (`write-context!`), removed after the build
+         (`delete-context!`). Before, the build reread the bundled directory, so a file that changed between the
+         hash and the build, for example while a caller waited on another's build, gave an id kept under the
+         hash of a context it was not built from.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id
@@ -77,7 +82,8 @@ and an upgrade with a changed Dockerfile builds the new image.
          not the present image's id. A second ensure reuses it with no build, and nothing is pulled.
       3. Another context hash or another runtime builds again, and so does a built image that is gone.
       4. `build-image!` passes `--iidfile`, returns the id and removes the file, and a build with no id fails.
-      5. `build-context-sha256` changes when any file in the directory changes, and is nil without a Dockerfile.
+      5. `context-sha256` of `build-context` changes when any file in the directory changes; there is no context
+         without a Dockerfile.
       6. `acquire-environment!` on a task image present under its name runs the capsule from the id this process
          built.
       7. Every test that ensures a task image binds its own `built-task-images`.
@@ -90,13 +96,17 @@ and an upgrade with a changed Dockerfile builds the new image.
       12. `run-once-per-key!`: when the run a waiter waits on throws, the throw stays with its caller, `f` runs twice
           in all, and the in-flight map changes 5 times. The test holds the leader's removal for 20 ms, so with
           the old order (tell, then remove) the waiter's retries would each count.
+      13. A Dockerfile that changes after its key was hashed: the build sends the content that was hashed, its
+          copy is removed, and the next ensure builds the new content.
    2. `oci_cli_security_gate_test`: the image-id refusal carries `:oci/image-id-not-local`.
 
 ## Testing Plan
 
-1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 636
-   tests, 3219 assertions, no failure. Of the five tests added after the review, four take under 7 ms each, warm,
-   and the one that holds a removal for 20 ms takes 29 ms. With the old order in `run-once-per-key!` (tell the
+1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 637
+   tests, 3222 assertions, no failure. Of the six tests added after the review, five take under 14 ms each,
+   warm, and the one that holds a removal for 20 ms takes 29 to 42 ms. Building from the live directory, as before the
+   snapshot, fails the snapshot test: the first build sends the changed file. With the old order in `run-once-per-key!`
+   (tell the
    waiters, then remove the entry) that test fails: the in-flight map changed 56179 times instead of 5.
 2. On Podman 5.8.2, through the real executor in one process, with both runtime entry points (`run-runtime` and
    `run-runtime-process`) recording each `build`, `pull` and `run`: two acquisitions from the local `task-runner`.
@@ -131,6 +141,10 @@ No configuration change. Operators should know of these behavior changes:
 1. That a build does not take a pulled image as cache was measured on Podman 5.8.x only, and read from the source
    for Docker's legacy builder and BuildKit. It was not measured on nerdctl or BuildKit on containerd, or on Podman
    versions other than 5.8.x.
+2. The copy a build runs from keeps each file's contents, not its file mode, and the hash covers contents only.
+   Today's contexts hold only the two Dockerfiles, which no `COPY` reads, so this changes no image. A context
+   that later adds an executable file for `COPY` would need its mode kept and hashed. A Dockerfile read from a
+   JAR already lost its mode when `find-dockerfile-path` extracted it.
 
 ## Related Issues/PRs
 
