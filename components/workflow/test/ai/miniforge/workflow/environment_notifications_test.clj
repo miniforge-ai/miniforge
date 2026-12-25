@@ -10,6 +10,7 @@
             [ai.miniforge.workflow.environment-notifications :as notifications]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as environment]
+            [ai.miniforge.workflow.runner-preparation :as preparation]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+]]))
@@ -73,6 +74,24 @@
     {:run-id run-id
      :logs (filterv (comp egress-log-events :log/event) @sink)
      :events (filterv #(= :capsule/open-egress (:event/type %)) @published)}))
+
+(defn- ^{:stratum 1} pre-acquired-notices
+  "Prepare a `mode` run whose capsule its caller acquired before it, as
+   `mf run --sandbox` does, with `metadata` as the capsule's
+   :environment-metadata (nil: none). Returns the run id, the environment
+   preparation acquired (nil: none), and the egress log entries and events."
+  [mode metadata]
+  (let [sink (atom []) published (atom []) run-id (random-uuid)]
+    (with-redefs [environment/env-logger (log/create-logger {:min-level :debug :output (partial capture! sink)})
+                  dag/executor-type identity
+                  events/publish! (fn [_stream event] (swap! published conj event))]
+      (let [opts (cond-> {:execution-mode mode :executor :pre-acquired :environment-id "capsule"
+                          :event-stream (events/create-event-stream) :workflow-id run-id}
+                   metadata (assoc :environment-metadata metadata))]
+        {:run-id run-id
+         :acquired (first (preparation/acquire-environment {:workflow/id :fixture-workflow} {} opts))
+         :logs (filterv (comp egress-log-events :log/event) @sink)
+         :events (filterv #(= :capsule/open-egress (:event/type %)) @published)}))))
 
 (deftest ^{:stratum 1} public-persistence-preserves-publication-interruption
   (let [failure (InterruptedException. "fixture publication interruption")]
@@ -170,5 +189,26 @@
   (let [sink (atom [])]
     (notifications/warn-open-egress! (capturing-logger sink) nil (random-uuid) nil)
     (is (= [] @sink))))
+
+(deftest ^{:stratum 2} a-pre-acquired-governed-capsule-warns-by-its-metadata
+  ;; `mf run --sandbox` acquires its capsule before the run, so the run's
+  ;; own acquisition, which warns, never runs.
+  (doseq [[metadata log-event message status] [[{:egress/open? true} :workflow/capsule-open-egress
+                                                 :env/open-egress :open]
+                                                [nil :workflow/capsule-egress-unconfirmed
+                                                 :env/egress-unconfirmed :unconfirmed]]]
+    (let [{:keys [run-id acquired logs events]} (pre-acquired-notices :governed metadata)]
+      (is (nil? acquired) "nothing more is acquired")
+      (is (= [[log-event (messages/t message {:capsule "capsule"})]] (mapv (juxt :log/event :log/message) logs))
+          (pr-str metadata))
+      (is (= [[:capsule/open-egress "capsule" run-id status]]
+             (mapv (juxt :event/type :capsule/id :workflow/id :egress/status) events))
+          (pr-str metadata)))))
+
+(deftest ^{:stratum 2} a-pre-acquired-capsule-with-closed-egress-or-a-local-run-does-not-warn
+  (doseq [[mode metadata] [[:governed {:egress/open? false}] [:local {:egress/open? true}] [:local nil]]]
+    (let [{:keys [logs events]} (pre-acquired-notices mode metadata)]
+      (is (= [] logs) (str mode " " (pr-str metadata)))
+      (is (= [] events) (str mode " " (pr-str metadata))))))
 
 (comment ::packaged-persistence-diagnostics)

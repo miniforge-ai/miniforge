@@ -524,6 +524,17 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} warn-pre-acquired-egress!
+  "Warn about the egress of a governed capsule its caller acquired before
+   the run, as `mf run --sandbox` does: `opts` carries its :executor,
+   :environment-id and :environment-metadata. A capsule whose metadata does
+   not report its egress is warned about as not confirmed restricted
+   (`notifications/warn-open-egress!`). Nothing for a local run."
+  [opts]
+  (when (= :governed (:execution-mode opts))
+    (notifications/warn-open-egress! env-logger (:event-stream opts) (:workflow-id opts)
+                                     (select-keys opts [:environment-id :environment-metadata]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Full acquisition and release
