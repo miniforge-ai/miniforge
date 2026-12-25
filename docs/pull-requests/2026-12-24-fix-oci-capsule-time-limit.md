@@ -31,6 +31,16 @@ time limit or a deadline when it is given one:
    `:oci/deadline-passed`.
 3. `container/create-container` no longer derives `--stop-timeout` from
    the plan's `:time-limit-ms`.
+4. With `:deadline-ms`, acquisition itself ends by the deadline. Its
+   timeout, 120 s or env-config's `:acquisition-timeout-ms`, becomes the
+   time left before the deadline when that is less
+   (`launch/acquisition-timeout-ms`, `launch/acquire-by-deadline`). At
+   the deadline the acquire is cancelled: the step running then (an
+   image build or pull, the gate, the container create, the bootstrap)
+   is interrupted, and the process runners destroy that step's runtime
+   process. Cleanup runs out of reach of the interrupt, as it does for
+   the acquisition timeout, and an acquire that still finishes is
+   released. With the deadline already passed no step runs.
 
 No caller on main passes `:time-limit-ms` or `:deadline-ms` to an OCI
 capsule yet, so this PR changes nothing for any current run. #3328,
@@ -64,6 +74,11 @@ Copilot's review of this PR found two gaps, fixed here:
 2. An explicit nil `:time-limit-ms` next to a `:deadline-ms` made
    `with-launch-time-limit` throw.
 
+Copilot's review of #3328 found a third (thread 5053763364): acquisition
+kept its own 120 s timeout, so a run whose deadline fell inside
+acquisition stayed in it, and held its owner lock, until acquisition
+ended. Item 4 of the Overview bounds acquisition by the deadline.
+
 ## Changes in Detail
 
 1. `dag-executor` `oci_cli/launch.clj`: new private `keep-alive-command`,
@@ -91,6 +106,17 @@ Copilot's review of this PR found two gaps, fixed here:
    image's digest first and hands it to the gate, then runs the gate
    through `gate-before-deadline`.
 6. `config/dag-executor/runtime/messages/en-US.edn`: `:oci/deadline-passed`.
+7. `dag-executor` `oci_cli/launch.clj`: new `acquisition-timeout-ms` (the
+   acquisition timeout, or the time left before `:deadline-ms` when less;
+   a nil or non-positive timeout leaves only the deadline) and
+   `acquire-by-deadline` (`with-acquisition-timeout` with that timeout,
+   or the `:timeout` result without running the acquire when the
+   deadline has passed). `acquire-environment!` runs its body through
+   `acquire-by-deadline`.
+8. `dag-executor` `oci_cli/acquisition.clj`: the `with-acquisition-timeout`
+   docstring said a cancel does not reach child processes. It does: the
+   process runners destroy the process tree when interrupted, as
+   `run-runtime-returns-interrupted-result-test` checks.
 
 ### Behaviour for callers that pass no limit
 
@@ -102,7 +128,9 @@ sees the same config as on main. A caller that passes neither key gets
 the same `run` argv as on main. The `oci-cli-test` case "without a plan
 the container keeps running until released" checks it. The digest is
 resolved by the same function as on main, once, before the gate rather
-than inside it, and the gate gets it unchanged.
+than inside it, and the gate gets it unchanged. Without `:deadline-ms`,
+`acquisition-timeout-ms` returns the same timeout as main, 0 and nil
+included, so `with-acquisition-timeout` runs as on main.
 
 ## Testing Plan
 
@@ -125,24 +153,36 @@ Run with a temporary `MINIFORGE_HOME`:
    ahead launches `sleep` for no more than the time left; with a
    resolver that takes 30 ms, the time left is read after it, and a
    deadline 10 ms ahead launches nothing).
-4. `execution-plan-test`, `session-mount-test` and `executor-test`,
+4. `oci-cli-security-gate-test`: `acquisition-timeout-ms-test` (the
+   timeout unchanged without a deadline, 0 included; a sooner deadline
+   bounds it, with or without a timeout; a sooner timeout is kept) and
+   `acquire-stops-at-the-deadline-test` (a step that would take 2 s,
+   with the deadline 40 ms away, is interrupted and the acquire returns
+   `:timeout` in under a second, launching nothing; with the deadline
+   passed, a step that throws is never reached).
+5. `execution-plan-test`, `session-mount-test` and `executor-test`,
    unchanged, still pass.
-5. clj-kondo reports nothing on the changed files, and
+6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
-6. Mutants: `deadline-passed?` always false (launch past the deadline),
+7. Mutants: `deadline-passed?` always false (launch past the deadline),
    `with-launch-time-limit` returning env-config unchanged (ignore the
    deadline), `with-launch-time-limit` dropping a given earlier limit,
    `with-launch-time-limit` treating a nil limit as a number, and
    `gate-before-deadline` without the check after the gate. The gate
-   tests catch each one. A source mutant that restores the old order,
+   tests catch each one, as they do `acquire-by-deadline` ignoring the
+   deadline, `acquisition-timeout-ms` ignoring it, and
+   `acquire-by-deadline` running the acquire after a passed deadline. A
+   source mutant that restores the old order,
    resolving the digest inside the gate after the clock is read, fails
    the resolver case.
 
-Results on this branch: the five namespaces above, 155 tests, 570
+Results on this branch: the five namespaces above, 157 tests, 581
 assertions, 0 failures, 0 errors. `acquire-bounds-the-capsule-by-its-deadline-test`
-takes 85 ms, most of it the two 30 ms resolver delays; the other new
-tests take 1 ms or less. All five mutants and the source mutant are
-caught.
+takes 64 ms, most of it the two 30 ms resolver delays, and
+`acquire-stops-at-the-deadline-test` 50 ms, the 40 ms to its deadline;
+the other new tests take 1 ms or less. All eight mutants are caught.
+The source mutant was run at 2ff916fab, before the acquisition bound,
+and was caught there.
 
 No test starts a real capsule.
 
@@ -157,7 +197,9 @@ None. Nothing passes a limit or a deadline until #3328 merges.
 2. PR #506, closed unmerged: the earlier attempt on
    `feat/n11-artifact-export-timeout`. Only its `--stop-timeout` part
    landed, which this PR removes.
-3. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
+3. #3337 changes the task-image build at the same acquire site. The
+   build runs inside the acquire, so the deadline bounds it too.
+4. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
 
 ## Checklist
 
