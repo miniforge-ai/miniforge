@@ -713,7 +713,8 @@ events and reads every other response to its end before sending any of it.
    limit. The body is redacted and sent with the gateway's own `Content-Length`. A body that ends early or
    cannot be read gets `502` with `upstream-interrupted`, a larger one `502` with `response-too-large`, and one
    that fails to decode or uses another coding `502` with `response-undecodable`. No part of such a body is
-   sent. Error bodies are forwarded unchanged apart from redaction.
+   sent. Error bodies are forwarded unchanged apart from redaction. A response whose Content-Type holds a comma is
+   buffered too, since a repeated field or a list in one names more than one media type.
 4. **Streamed responses.** A `text/event-stream` response with no content coding is framed with chunked transfer
    coding, and forwarded in whole events only. The gateway holds the bytes of the current event until the blank
    line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past

@@ -67,10 +67,14 @@
 
 (defn ^{:stratum 1} event-stream?
   "True when the response's media type, before any parameters, is
-   `text/event-stream`."
+   `text/event-stream` and its Content-Type holds no comma. A repeated
+   Content-Type, which `header` joins with commas, or a list in one field
+   names more than one media type, so such a response is buffered; a comma
+   in a quoted parameter is buffered too."
   [headers]
-  (= "text/event-stream"
-     (some-> (header headers "content-type") (str/split #";" 2) first str/trim str/lower-case)))
+  (let [v (header headers "content-type")]
+    (and (some? v) (not (str/includes? v ","))
+         (= "text/event-stream" (-> v (str/split #";" 2) first str/trim str/lower-case)))))
 
 (defn ^{:stratum 1} relayed-headers
   "`headers` less `removed-headers` and the names the `Connection` header

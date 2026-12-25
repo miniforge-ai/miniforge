@@ -40,7 +40,10 @@
     (is (= {:mode :stream} (response/plan 200 {"Content-Type" ["Text/Event-Stream ;charset=utf-8"]})))
     (is (= {:mode :buffer :decoding :identity}
            (response/plan 200 {"content-type" ["text/event-stream+json"]}))
-        "a media type that only starts with text/event-stream is buffered")))
+        "a media type that only starts with text/event-stream is buffered")
+    (testing "given a repeated Content-Type or a list in one field → buffered, never streamed"
+      (doseq [cts [["text/event-stream; charset=utf-8" "application/json"] ["text/event-stream;charset=utf-8, application/json"]]]
+        (is (= {:mode :buffer :decoding :identity} (response/plan 200 {"content-type" cts})) (pr-str cts))))))
 
 (deftest ^{:stratum 0} test-plan-refuses-what-redaction-cannot-read
   (is (= {:refusal :response-partial} (response/plan 206 {})))

@@ -48,17 +48,18 @@ only Clojure and the JDK.
       §5.4's headers and every auth header, then adds the credential header. `route-label` names a request's
       route for evidence: the matched declared route, or `unmatched-route` / `unmatched-method`, never the
       client's own method or path (§5.8.10).
-   3. `response`: `plan` streams only an uncoded response whose media type is exactly `text/event-stream` and
-      buffers every other one, because http-kit cannot abort a body once its headers are out. It refuses `206`,
-      `101` and a coding other than gzip or deflate, a list of codings included. A repeated field is read whole, so
-      `Content-Encoding` twice is a list and a second `Connection` value's names are dropped. `relayed-headers`
-      removes hop-by-hop, framing, coding, cookie and digest headers and redacts the rest: names with
-      `redact-name`, values with `redact`. The hop-by-hop set includes `Proxy-Authenticate` and
-      `Proxy-Authentication-Info`, which apply only to the next client on the chain (RFC 9110 §11.7.1,
-      §11.7.3). A header whose redacted name is not a field-name (RFC 9110 §5.1) is dropped. With `base64-source`
-      a redacted name gains no padding, so this drops names that already were not field-names. The server library
-      in babashka 1.13.231, the image's, answers a response whose header name is not a token with its own `500`,
-      whose body repeats the name; the one in babashka 1.12.217 writes the name unchecked.
+   3. `response`: `plan` streams only an uncoded response whose media type is exactly `text/event-stream` and buffers
+      every other one, because http-kit cannot abort a body once its headers are out. A Content-Type that holds a comma
+      is buffered, since a repeated field or a list in one names more than one media type. It refuses `206`, `101` and a
+      coding other than gzip or deflate, a list of codings included. A repeated field is read whole, so
+      `Content-Encoding` twice is a list and a second `Connection` value's names are dropped. `relayed-headers` removes
+      hop-by-hop, framing, coding, cookie and digest headers and redacts the rest: names with `redact-name`, values with
+      `redact`. The hop-by-hop set includes `Proxy-Authenticate` and `Proxy-Authentication-Info`, which apply only to
+      the next client on the chain (RFC 9110 §11.7.1, §11.7.3). A header whose redacted name is not a field-name (RFC
+      9110 §5.1) is dropped. With `base64-source` a redacted name gains no padding, so this drops names that already
+      were not field-names. The server library in babashka 1.13.231, the image's, answers a response whose header name
+      is not a token with its own `500`, whose body repeats the name; the one in babashka 1.12.217 writes the name
+      unchecked.
    4. `interface/program-files`: the classpath files of the gateway program. A test checks that each is on the
       classpath and requires only the others or namespaces babashka bundles. The OCI executor copies these
       files into the sidecar in a later PR.
@@ -72,6 +73,13 @@ only Clojure and the JDK.
    1. §5.8.7 item 2: a header whose redacted name is not a field-name is removed.
    2. §5.8.8: the base64 forms of the replacement come from the token prefix above, and an echo embedded in a
       longer base64 string keeps up to 2 bytes of the value at each end, a property of base64 alignment.
+   3. §5.8.7 item 3: a response whose Content-Type holds a comma is buffered.
+
+### Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 606 reportable lines, 6 over. The PR stood at 596 when Copilot found that a repeated
+Content-Type was streamed; the fix and its regression cases add 10. Moving them to a later PR would leave this PR's
+`plan` streaming an ambiguous response, and no docstring was cut to fit.
 
 ## Testing Plan
 
@@ -93,17 +101,26 @@ only Clojure and the JDK.
    `Content-Encoding` (`gzip` twice, `identity` then `gzip`, `gzip` then `br`) is refused, a second `Connection`
    value's name is dropped, and `text/event-stream+json` is buffered. `Proxy-Authenticate` and
    `Proxy-Authentication-Info` are not relayed. A name that holds the base64 of a 54-byte value keeps a redacted
-   name that is a field-name, and upstream names holding `/` or `=` are dropped. Five mutants (each proxy field left in,
-   the name check removed, `=` or `/` allowed in a name) are each caught.
+   name that is a field-name, and upstream names holding `/` or `=` are dropped. A repeated Content-Type and a list
+   in one field, each with `text/event-stream` and a parameter first, are buffered. Six mutants (each proxy field
+   left in, the name check removed, `=` or `/` allowed in a name, the comma check removed) are each caught.
 
 ## Deployment Plan
 
-No runtime change: nothing loads the component yet.
+No runtime change: nothing loads the component yet. Later PRs in the stack add its callers:
+
+1. #3330 adds the server entrypoint, `ai.miniforge.model-gateway.main`, which the gateway sidecar runs under
+   babashka.
+2. The executor's gateway acquire PR (`feat/oci-gateway-acquire`, opened after #3376) adds the first JVM caller.
+   dag-executor's `gateway-acquire` requires `model-gateway.interface` for the program files the sidecar mounts.
+   Until it lands, `poly check` prints warning 207, which reports model-gateway as unused in the miniforge project.
+   The project lists the component so that `poly test` runs its tests.
 
 ## Related Issues/PRs
 
 1. N11-delta-2 §5.8 spec PR (docs/n11-delta-model-gateway).
 2. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+3. #3329, the relay, and #3330, the server, stacked on this PR.
 
 ## Checklist
 
