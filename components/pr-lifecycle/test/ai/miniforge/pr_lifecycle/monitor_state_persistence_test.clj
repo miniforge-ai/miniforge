@@ -25,6 +25,7 @@
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -33,6 +34,7 @@
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -130,6 +132,31 @@
         (is (nil? (budget/any-budget-exhausted? (state/get-or-create-budget monitor 42) nil))))
       (testing "an unkeyed watermark is not applied to this repository's PR"
         (is (= 1 (:new-comments (first (run-cycle-with monitor 7 [(review-comment 1 "2026-10-01T00:00:00Z")])))))))))
+
+(deftest ^{:stratum 1} test-an-unread-comment-list-is-an-error-not-a-quiet-cycle
+  (let [monitor (monitor-for "acme/app")
+        inline  {:id 1 :body "Please rename this function" :user {:login "alice"}
+                 :author_association "MEMBER" :created_at "2026-10-01T00:00:00Z"}
+        cycle   (fn [lists]
+                  (let [routed (atom [])]
+                    (with-redefs [process/shell (gh-answering lists)
+                                  handlers/route-comment (fn [_ _ classified]
+                                                           (swap! routed conj (get-in classified [:comment :comment/id]))
+                                                           {:success? true})]
+                      [(monitor-loop/run-cycle monitor {:pr/number 7 :pr/url "https://github.com/acme/app/pull/7"
+                                                        :pr/title "Test PR" :pr/branch "feat/test" :pr/sha "abc123"
+                                                        :pr/updated-at "2026-10-01T00:00:00Z"})
+                       @routed])))]
+    (testing "given the conversation comments unread → the cycle reports gh's error and routes nothing"
+      (let [[result routed] (cycle {"pulls" [inline]})]
+        (is (= :gh-command-failed (get-in result [:error :code])))
+        (is (= 0 (:new-comments result)))
+        (is (empty? routed))))
+    (testing "given both lists read on the next cycle → the inline comment is new and routed"
+      (let [[result routed] (cycle {"pulls" [inline] "issues" []})]
+        (is (nil? (:error result)))
+        (is (= 1 (:new-comments result)))
+        (is (= [1] routed))))))
 
 (deftest ^{:stratum 1} monitor-without-a-repo-takes-no-action-test
   (let [[result routed] (run-cycle-with (state/create-monitor {:self-author "miniforge[bot]"}) 7
