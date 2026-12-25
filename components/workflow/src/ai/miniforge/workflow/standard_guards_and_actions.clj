@@ -73,9 +73,15 @@
    :review/reviewer-failed is too: the reviewer agent errored before it
    produced a review. Not evidence the work is wrong, and an implement
    cycle cannot fix it; a retry of review can clear a transient error,
-   and the infra budget bounds one that is not."
+   and the infra budget bounds one that is not.
+
+   So are the :check-unfinished verdicts: a gate's check, such as a linter,
+   was stopped at its deadline or never started, and no gate found fault
+   with the work."
   #{:verify/timeout
     :verify/rate-limited
+    :verify/check-unfinished
+    :implement/check-unfinished
     :implement/rate-limited
     :implement/network-dropped
     :implement/backend-timeout
@@ -83,12 +89,14 @@
     :review/reviewer-failed
     :phase/timeout})
 
-(def ^{:stratum 0} phase-retried-verdicts
-  "Infrastructure verdicts implement gives only after its own in-place
-   retries reach `:budget :iterations`; they end the run without an infra
-   retry."
+(def ^{:stratum 0} unretried-verdicts
+  "Infrastructure verdicts that end the run without an infra retry.
+   Implement gives the network and backend ones only after its own in-place
+   retries reach `:budget :iterations`. After an unfinished check, a retry
+   would pay for another agent turn, which cannot make the check finish."
   #{:implement/network-dropped
-    :implement/backend-timeout})
+    :implement/backend-timeout
+    :implement/check-unfinished})
 
 (def ^{:stratum 0} no-op-verdicts
   "EVIDENCE-OF-ABSENCE failures — the work produced nothing actionable, so a
@@ -183,8 +191,8 @@
 
 (defn ^{:stratum 1} verdict-infra-retriable?
   "Guard: true when the failing-phase verdict is a TRANSIENT infrastructure
-   verdict (timeout / rate-limit / backend-died) that its phase has not
-   already retried in place (`phase-retried-verdicts`) AND the
+   verdict (timeout / rate-limit / backend-died) that a retry of its phase
+   can help (not one of `unretried-verdicts`) AND the
    infra-retry budget is not yet spent. When true the guarded `:phase/fail`
    array retries the SAME phase (a backoff can clear the failure) against the
    dedicated infra budget — not the redirect/work budget. Once the budget is
@@ -197,7 +205,7 @@
   [state event]
   (let [verdict (:phase/verdict event)]
     (and (contains? infrastructure-verdicts verdict)
-         (not (contains? phase-retried-verdicts verdict))
+         (not (contains? unretried-verdicts verdict))
          (< (get (fsm/context state) :infra-retry-count 0)
             (defaults/max-infra-retries)))))
 

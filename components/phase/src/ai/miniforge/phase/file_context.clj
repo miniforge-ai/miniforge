@@ -20,19 +20,15 @@
 
    Reads files with safety limits, from disk or through a reader the
    caller supplies (a governed run's capsule checkout), providing agents
-   visibility into existing implementations."
-  (:require [clojure.java.io :as io]
+   visibility into existing implementations. The limits come from
+   `file-context-config/limits`."
+  (:require [ai.miniforge.phase.file-context-config :as file-context-config]
+            [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.nio.charset StandardCharsets)
            (java.nio.file LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Defaults
-(def ^{:stratum 0} defaults
-  "Default limits for file loading. Override via opts map."
-  {:max-files 25
-   :max-lines-per-file 500})
 
 ;; File reading
 (defn ^{:stratum 0} limited-entry
@@ -109,7 +105,7 @@
      capped at max-files. Paths READ-TEXT returns nil for are removed. A
      cut by bytes marks :truncated? as a cut by lines does."
   [read-text files-in-scope opts]
-  (let [{:keys [max-files max-lines-per-file max-bytes-per-file]} (merge defaults opts)]
+  (let [{:keys [max-files max-lines-per-file max-bytes-per-file]} (merge file-context-config/limits opts)]
     (when (seq files-in-scope)
       (into []
             (keep (fn [path]

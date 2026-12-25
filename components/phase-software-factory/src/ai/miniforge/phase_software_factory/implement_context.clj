@@ -27,6 +27,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase.interface.task-base :as task-base]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
@@ -135,11 +136,13 @@
    :policy-verify) deny on the verify result and redirect to implement, and
    their errors travel the same [:phase/gate-failures] channel — so the
    failing tests reach the implementer as a denial, not only as test output.
+   Checks that never finished are left out: they found nothing to fix.
    nil when no prior denial exists."
   [ctx]
-  (seq (mapcat (fn [phase-name]
-                 (get-in ctx [:execution/phase-results phase-name :phase/gate-failures]))
-               [:implement :verify])))
+  (->> [:implement :verify]
+       (mapcat #(get-in ctx [:execution/phase-results % :phase/gate-failures]))
+       phase-gate/code-failures
+       seq))
 
 (defn ^{:stratum 0} prior-gate-warnings
   "The warnings implement's own gates raised on its prior attempt, whether
@@ -210,6 +213,7 @@
   (let [shown (set (gate-error-pairs current))]
     (->> (:execution/gate-failure-history ctx)
          (mapcat :gate-failures)
+         phase-gate/code-failures
          gate-error-pairs
          distinct
          (remove shown)

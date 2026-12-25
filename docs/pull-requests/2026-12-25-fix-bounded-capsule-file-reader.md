@@ -9,8 +9,9 @@
 ## Overview
 
 A governed implement reads its files in scope from the capsule's checkout, and only from there. A file is read only
-when it resolves to a regular file inside the checkout. At most 25 files are read, and each is read in the capsule
-with `head -c`, so at most 16000 bytes and one more reach the host. Each is kept to 16000 bytes and 500 lines, and
+when it resolves to a regular file inside the checkout. At most 25 files are read (the shipped
+`config/phase/file-context.edn`), and each is read in the capsule with `head -c`, so at most 16000 bytes and one
+more reach the host. Each is kept to 16000 bytes and 500 lines, and
 marked `:truncated?` when cut. The context pack's files, which come from the host worktree, are not used in a
 governed run. An interrupt or an Error during a capsule read now propagates, also when the exec's exception carries
 it as its cause.
@@ -76,14 +77,15 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
       The host loader passes no cap and is unchanged.
    4. `capsule_checkout.clj`: `max-bytes-per-file` is the implement phase's context-pack budget in characters over
       the file count, `(context-pack/phase-budget :implement)` × `context-pack/chars-per-token` ÷ `:max-files`.
-      Today that is 100000 × 4 ÷ 25 = 16000 bytes. `read-file-head` reads with `gate/capsule-file-head`.
+      With the shipped limits that is 100000 × 4 ÷ 25 = 16000 bytes. `read-file-head` reads with `gate/capsule-file-head`.
       `load-files-in-scope` caps each file at opts' `:max-bytes-per-file`, by default `max-bytes-per-file`.
       `resolve-existing-files` passes no opts, so implement gets the default.
    5. `context-pack`: new `tokens.clj` holds `chars-per-token`, 4, the ratio `budget/estimate-tokens` used as a
       literal. `estimate-tokens` reads it and the interface exports it. It has its own namespace because
       `config.clj` is over the layer budget (SL003), so a change there fails the pre-commit lint.
       `repo-index.repo-map` keeps a second copy of the ratio, which this PR leaves alone.
-   6. `phase/interface.clj`: `file-context-limits` exports `file-context/defaults`.
+   6. `phase/interface.clj`: `file-context-limits` exports `file-context-config/limits`, the limits #3380 reads
+      from config. `load-files-with` merges the same map.
 4. Before #3351, a DAG task's sub-workflow context has no `:execution/mode`. `capsule-target` is nil for it, and its
    implement reads the host placeholder worktree, through the pack or the disk, as on main today. #3351 gives DAG
    tasks the run's mode.
@@ -143,12 +145,20 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
    6. No default cap: 4 failures.
    7. A governed run takes the pack's files: 2 failures.
 5. stratum-lint: no finding, and `--fix` on a copy changes nothing. clj-kondo: no error or warning.
+6. After merging main with #3380 (f98432d8b9):
+   1. `git_change_test`, `capsule_checkout_test`, `capsule_checkout_shell_integration_test`, `implement_test`,
+      `file_context_test` and `file_context_config_test`: 84 tests, 324 assertions, no failure.
+   2. `gate` (34 namespaces): 397 tests, 1717 assertions. `phase` (11): 68 tests, 373 assertions.
+      `phase-software-factory` (41): 387 tests, 1490 assertions. `context-pack`: 11 tests, 29 assertions. No
+      failure.
+   3. `poly check`: OK. stratum-lint: no finding. clj-kondo: no error or warning.
 
 ## Deployment Plan
 
-No configuration change. A governed implement's prompt holds at most 25 files from the capsule's checkout, each at
-most 16000 bytes and 500 lines, none outside the checkout, and none from the host worktree. The local task images
-have `realpath` and `head -c` (checked in both with `podman run --pull=never --network=none`).
+No configuration change. With the shipped `config/phase/file-context.edn`, a governed implement's prompt holds at
+most 25 files from the capsule's checkout, each at most 16000 bytes and 500 lines, none outside the checkout, and
+none from the host worktree. The local task images have `realpath` and `head -c` (checked in both with
+`podman run --pull=never --network=none`).
 
 ## Related Issues/PRs
 
@@ -173,12 +183,12 @@ have `realpath` and `head -c` (checked in both with `podman run --pull=never --n
    and search results are used.
 3. #3377 passes a DAG task's own `:files-in-scope` to implement. This PR merges first.
 4. Copilot's threads on #3365 that found the reader's gaps: 5055258994 and 5055259025.
-5. #3380 reads the file-loading limits from config. It deletes `file-context/defaults`, and its
-   `load-files-in-scope` merges `file-context-config/limits`. If #3380 merges first, merge main here:
-   1. Point `phase/file-context-limits` and `load-files-with`'s merge at `file-context-config/limits`.
-   2. Keep this PR's `load-files-in-scope`, which calls `load-files-with`, over #3380's body, and take #3380's ns
-      docstring line and require.
-   3. Run the suites again. The interface line does not conflict as text; it fails only to compile.
+5. #3380 reads the file-loading limits from config. It merged first, deleting `file-context/defaults`, so this PR
+   merged main:
+   1. `phase/file-context-limits` and `load-files-with`'s merge read `file-context-config/limits`.
+   2. This PR's `load-files-in-scope`, which calls `load-files-with`, is kept over #3380's body. The ns docstring
+      keeps this PR's text with #3380's sentence on where the limits come from, and takes #3380's require.
+   3. The suites and `poly check` ran again on the merged tree; results are under Results.
 
 ## Checklist
 
