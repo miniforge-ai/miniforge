@@ -66,26 +66,39 @@
   [path]
   (PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))))
 
+(defn- ^{:stratum 0} staged-dir
+  "The program directory the sidecar's `run` mounted, from `rt`'s calls."
+  [rt]
+  (some (fn [args] (when (= "run" (first args))
+                     (first (str/split (second (drop-while #(not= "-v" %) args)) #":"))))
+        @(:calls rt)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} fake-runtime
   "A runtime CLI that keeps the networks and the sidecar it creates, with
-   their labels, and answers as Podman does. `fail` names one step that
-   exits 1: :create, :run, :deliver or :network-rm. The gateway reports
-   ready once its secret arrives, unless `never-ready?`. Returns
-   `{:calls atom :stdin atom :timed f :process f}`."
-  [{:keys [fail never-ready?]}]
+   their labels, and answers as Podman does. `fail` is a set of the steps
+   that exit 1: :create, :run, :deliver or :network-rm. The gateway reports
+   ready once its secret arrives, unless `never-ready?`; `inspect` reports
+   it stopped when `exits?`. `interrupt` names where the thread is
+   interrupted: :run ends that command as the real helpers do (exit 130,
+   the flag left set) and :logs sets the flag during a read of the logs.
+   `throws` names the step that throws an IOException: :deliver. While
+   the flag is set, every command ends at once with exit 130, as a real
+   one does. Returns `{:calls atom :stdin atom :timed f :process f}`."
+  [{:keys [fail never-ready? exits? interrupt throws] :or {fail #{}}}]
   (let [calls    (atom [])
         stdin    (atom [])
         networks (atom {})
         sidecars (atom {})
         delivered (atom false)
+        logs-read (atom false)
         answer   (fn [args]
                    (let [[a b] args
                          label (some (fn [[k v]] (when (= "--label" k) v)) (partition 2 1 args))]
                      (cond
                        (= ["network" "create"] [a b])
-                       (if (= fail :create)
+                       (if (fail :create)
                          {:exit 1 :err "FAKE create error"}
                          (do (swap! networks assoc (last args) {:id (str "net-" (count @networks)) :label label})
                              {:exit 0}))
@@ -96,21 +109,29 @@
                                                   (str n " " id "\n")))}
 
                        (= ["network" "rm"] [a b])
-                       (if (= fail :network-rm)
+                       (if (fail :network-rm)
                          {:exit 1 :err "FAKE in use"}
                          (do (swap! networks #(into {} (remove (fn [[_ v]] (= (last args) (:id v)))) %))
                              {:exit 0}))
 
                        (= "run" a)
-                       (if (= fail :run)
-                         {:exit 1 :err "FAKE run error"}
+                       (cond
+                         (fail :run)          {:exit 1 :err "FAKE run error"}
+                         (= :run interrupt)   (do (.interrupt (Thread/currentThread))
+                                                  {:exit 130 :err "FAKE interrupted"})
+                         :else
                          (do (swap! sidecars assoc (second (drop-while #(not= "--name" %) args)) label)
                              {:exit 0 :out "sidecar-id\n"}))
 
                        (= "logs" a)
-                       {:exit 0 :out (if (and @delivered (not never-ready?))
-                                       (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n")
-                                       "")}
+                       (do (when (and (= :logs interrupt) (compare-and-set! logs-read false true))
+                             (.interrupt (Thread/currentThread)))
+                           {:exit 0 :out (if (and @delivered (not never-ready?))
+                                           (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n")
+                                           "")})
+
+                       (= "inspect" a)
+                       {:exit 0 :out (if exits? "false\n" "true\n")}
 
                        (= "ps" a)
                        {:exit 0 :out (apply str (for [[n l] @sidecars
@@ -128,14 +149,18 @@
      :sidecars sidecars
      :timed    (fn [_ms _d & args]
                  (swap! calls conj (vec args))
-                 (merge {:out "" :err ""} (answer (vec args))))
+                 (if (.isInterrupted (Thread/currentThread))
+                   {:exit 130 :out "" :err "FAKE interrupted"}
+                   (merge {:out "" :err ""} (answer (vec args)))))
      :process  (fn [_ms _d args & {:keys [stdin-bytes]}]
                  (swap! calls conj (vec args))
                  (when stdin-bytes (swap! stdin conj (String. ^bytes stdin-bytes "UTF-8")))
-                 (if (= fail :deliver)
-                   {:exit 1 :out "" :err "FAKE exec error"}
-                   (do (reset! delivered true)
-                       (merge {:out "" :err ""} (answer (vec args))))))}))
+                 (cond
+                   (.isInterrupted (Thread/currentThread)) {:exit 130 :out "" :err "FAKE interrupted"}
+                   (and stdin-bytes (= :deliver throws))   (throw (java.io.IOException. "FAKE pipe closed"))
+                   (and stdin-bytes (fail :deliver))       {:exit 1 :out "" :err "FAKE exec error"}
+                   :else (do (when stdin-bytes (reset! delivered true))
+                             (merge {:out "" :err ""} (answer (vec args))))))}))
 
 (defn- ^{:stratum 1} launch
   []
@@ -170,7 +195,14 @@
   (testing "a file not on the classpath is refused, naming it"
     (let [r (sidecar/stage-program! ["no/such/gateway.clj"] {})]
       (is (= :egress/gateway-program-missing (get-in r [:error :code])))
-      (is (str/includes? (get-in r [:error :message]) "no/such/gateway.clj")))))
+      (is (str/includes? (get-in r [:error :message]) "no/such/gateway.clj"))))
+  (testing "a throw while the directory is filled removes it and propagates"
+    (let [made (atom nil)]
+      (with-redefs [session-files/set-mode! (fn [path _]
+                                              (reset! made (str path))
+                                              (throw (java.io.IOException. "FAKE chmod")))]
+        (is (thrown-with-msg? java.io.IOException #"FAKE chmod" (sidecar/stage-program! program-files {}))))
+      (is (not (.exists (io/file @made)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -209,7 +241,7 @@
   (doseq [[fail code text] [[:create :egress/network-create-failed "FAKE create error"]
                             [:run :egress/gateway-start-failed "FAKE run error"]
                             [:deliver :egress/gateway-start-failed "FAKE exec error"]]]
-    (let [rt (fake-runtime {:fail fail})
+    (let [rt (fake-runtime {:fail #{fail}})
           r  (with-runtime rt #(sidecar/start! podman (launch)))]
       (is (= code (get-in r [:error :code])) (pr-str fail))
       (is (str/includes? (get-in r [:error :message]) text) (pr-str fail))
@@ -222,6 +254,45 @@
           (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
           (is (empty? @(:sidecars rt)))
           (is (empty? @(:networks rt))))))))
+
+(deftest ^{:stratum 2} test-a-throw-or-an-interrupt-during-start-removes-what-it-made
+  (doseq [[label opts thrown] [["an interrupt while it waits for ready" {:never-ready? true :interrupt :logs}
+                                InterruptedException]
+                               ["a step that throws" {:throws :deliver} java.io.IOException]]]
+    (let [rt       (fake-runtime opts)
+          [e flag] (with-runtime rt #(let [e (try (sidecar/start! podman (launch)) nil (catch Throwable t t))]
+                                       [e (Thread/interrupted)]))]
+      (is (instance? thrown e) label)
+      (is (= (= InterruptedException thrown) flag) (str label ": the interrupt flag"))
+      (is (empty? @(:sidecars rt)) label)
+      (is (empty? @(:networks rt)) label)
+      (is (not (.exists (io/file (staged-dir rt)))) label))))
+
+(deftest ^{:stratum 2} test-a-step-an-interrupt-ended-is-removed-with-the-flag-cleared
+  (let [rt       (fake-runtime {:interrupt :run})
+        [r flag] (with-runtime rt #(let [r (sidecar/start! podman (launch))] [r (Thread/interrupted)]))]
+    (is (= :egress/gateway-start-failed (get-in r [:error :code])))
+    (is flag "the interrupt is set again for the caller")
+    (is (nil? (get-in r [:error :data :cleanup])))
+    (is (empty? @(:networks rt)))
+    (is (not (.exists (io/file (staged-dir rt)))))))
+
+(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-failed-start-is-reported
+  (let [rt (fake-runtime {:fail #{:run :network-rm}})
+        r  (with-runtime rt #(sidecar/start! podman (launch)))]
+    (is (= :egress/gateway-start-failed (get-in r [:error :code])))
+    (is (= :egress/network-remove-failed (get-in r [:error :data :cleanup :code])))
+    (is (str/includes? (get-in r [:error :message]) "FAKE run error"))
+    (is (str/includes? (get-in r [:error :message]) (str capsule "-net")) "the message names what stayed")
+    (is (not (.exists (io/file (staged-dir rt)))))))
+
+(deftest ^{:stratum 2} test-a-sidecar-that-exits-fails-without-waiting
+  (let [rt (fake-runtime {:never-ready? true :exits? true})
+        r  (with-runtime rt #(sidecar/start! podman (launch)))]
+    (is (str/includes? (get-in r [:error :message]) "exited before it reported ready"))
+    (is (= 1 (count (filter #(= "inspect" (first %)) @(:calls rt)))) "one state check, no waiting")
+    (is (empty? @(:sidecars rt)))
+    (is (empty? @(:networks rt)))))
 
 (deftest ^{:stratum 2} test-a-refused-image-or-gate-creates-nothing
   (let [rt (fake-runtime {})]
