@@ -59,7 +59,8 @@
 
    Attempts in order:
    1. git worktree add -b <name> <path> <sha-or-ref>
-   2. Clean up stale branch/directory and retry step 1
+   2. Clean up stale branch/directory, unlock and prune a stale entry, and
+      retry step 1
    3. git worktree add --detach <path> — detached HEAD (last resort)
 
    Detached HEAD is a real fallback path here, but downstream `archive-bundle!`
@@ -79,9 +80,13 @@
         (result/ok {:worktree-path worktree-path
                     :base-sha base-sha
                     :base-ref branch})
-        ;; Failed — clean up stale branch/directory from a prior run and retry
+        ;; Failed — clean up stale branch/directory from a prior run and retry.
+        ;; An add killed before git cleans up leaves the entry locked, and
+        ;; prune skips a locked entry; unlock fails, harmlessly, when there
+        ;; is no lock.
         (do
           (worktree/run-shell "rm" "-rf" worktree-path)
+          (worktree/run-git "-C" repo-path "worktree" "unlock" worktree-path)
           (worktree/run-git "-C" repo-path "worktree" "prune")
           (worktree/run-git "-C" repo-path "branch" "-D" worktree-name)
           (let [result2 (deadline/add-git deadline-ms "-C" repo-path

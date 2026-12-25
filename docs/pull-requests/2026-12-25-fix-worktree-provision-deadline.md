@@ -24,8 +24,10 @@ provisioning by `:deadline-ms` when env-config has it:
    deadline it does not run.
 3. The submodule initialization gets the configured 120 s or the time
    left, whichever is less.
-4. Cleanup runs as before and is not bounded: the removal and prune
-   after a failed add, and the submodule rollback.
+4. Cleanup is not bounded: the removal and prune after a failed add, and
+   the submodule rollback. Before the prune it now runs
+   `git worktree unlock` on the path. An add killed before git can clean
+   up leaves the worktree's entry locked, and prune skips a locked entry.
 5. A deadline that passes before or during provisioning returns the
    `:timeout` error with the catalog text `:worktree/deadline-passed`.
 
@@ -60,10 +62,11 @@ alone. PR #3328 already passes `:deadline-ms` for governed runs.
 | File | Change |
 |------|--------|
 | `worktree/deadline.clj` (new) | `ms-left`, `past?`, `add-git` (a `git worktree add` bounded by the time left, at least 1 ms), `submodule-timeout-ms` (the configured timeout cut to the time left, at least 1 ms, because the process runner reads 0 as no bound), and `lock-by!` (`lock`, or `tryLock` with the time left). |
-| `worktree/provision.clj` | `worktree-lock` is a `ReentrantLock`. `create-worktree` takes a fifth argument, `deadline-ms`, and is the only place that takes the lock. It unlocks in a `finally` on the same thread, once per lock taken. `create-empty-worktree` no longer takes the lock itself. It is private, and `create-worktree`, its only caller, holds the lock while it runs. Its three `git worktree add` calls go through `add-git`. Its last error is `:timeout` when the deadline has passed. |
+| `worktree/provision.clj` | `worktree-lock` is a `ReentrantLock`. `create-worktree` takes a fifth argument, `deadline-ms`, and is the only place that takes the lock. It unlocks in a `finally` on the same thread, once per lock taken. `create-empty-worktree` no longer takes the lock itself. It is private, and `create-worktree`, its only caller, holds the lock while it runs. Its three `git worktree add` calls go through `add-git`. Its last error is `:timeout` when the deadline has passed. The cleanup after a failed add runs `git worktree unlock` on the path before `worktree prune`, ignoring its exit, which is non-zero when nothing is locked. |
 | `worktree/executor.clj` | `acquire-environment!` passes env-config's `:deadline-ms` to `create-worktree`. |
 | `config/dag-executor/runtime/messages/en-US.edn` | `:worktree/deadline-passed`, `:worktree/lock-interrupted`. |
 | `worktree_test.clj` | The existing `create-worktree` calls pass `nil` for the new argument. Six new tests, listed below. |
+| `projects/miniforge/test/.../dag_executor/worktree_locked_entry_test.clj` (new) | A locked entry whose directory is gone is recovered by the next `create-worktree`. A project test: it runs real git and takes over 100 ms. |
 
 Why only one site takes the lock: a monitor and a `ReentrantLock` do
 not exclude each other, so the two sites had to change together. The
@@ -81,7 +84,9 @@ then git itself, without waiting. What that leaves depends on whether
 git cleans up after its killed child before the kill reaches it. These
 cases were run against this branch's code, in a temporary repository
 with git 2.54.0. The checkout was made slow with a smudge filter that
-sleeps 6 s, and each deadline was 1.5 s ahead.
+sleeps 6 s, and each deadline was 1.5 s ahead. Cases 1, 2 and 4 ran
+before the unlock below was added to the cleanup; case 3 ran before and
+after.
 
 1. The kill alone (`add-git` called on its own). The add exited 124.
    Only the new branch was left: git had removed the new worktree's
@@ -95,16 +100,17 @@ sleeps 6 s, and each deadline was 1.5 s ahead.
 3. Git killed before it cleans up. This was produced by killing only
    the `git worktree add` process, so its checkout child ran to its
    end. Left behind: the worktree directory, the branch, and the
-   `.git/worktrees/<name>` entry with git's `locked` file. The next
-   `create-worktree` with the same name is not recovered: after its
-   cleanup the entry and the branch were still there, and its last add,
-   the detached one, failed with git's "is a missing but locked
-   worktree". The result is `:worktree-create-failed`, and the entry
-   stays until someone runs `git worktree unlock` and
-   `git worktree prune`. The process runner kills the children first,
-   and in cases 1 and 2 git cleaned up before the kill reached it. Case
-   3 needs the kill to reach git first. The cleanup does not unlock the
-   entry, and this PR does not change that.
+   `.git/worktrees/<name>` entry with git's `locked` file. Before the
+   unlock was added to the cleanup, the next `create-worktree` with the
+   same name was not recovered. Prune skipped the locked entry, the
+   branch stayed, and the last add, the detached one, failed with git's
+   "is a missing but locked worktree", so the result was
+   `:worktree-create-failed`. With the unlock, the same case recovers:
+   the next `create-worktree` succeeded, its worktree is on the task
+   branch, and the new entry has no `locked` file.
+   `worktree-locked-entry-test` checks this without timing. Main never
+   kills an add, so without the unlock this PR would have added the
+   failure.
 4. A stale `refs/heads/<name>.lock`, made by hand, not by a kill. The
    next `create-worktree` succeeded, but on the detached-HEAD fallback,
    with no branch made, and the lock file stayed.
@@ -130,23 +136,29 @@ Run with a temporary `MINIFORGE_HOME`:
    5. With a deadline 60 s ahead, `git worktree add` and the submodule
       update get a timeout of at most 60 s, not the configured 120 s.
    6. `acquire-environment!` passes env-config's `:deadline-ms` on.
-2. Every dag-executor test namespace that touches worktrees, 17 of them.
-3. Mutants. Each replaces one function, and each must be caught:
+2. New project test `worktree-locked-entry-test`, on a real repository.
+   It makes the task's worktree, locks it with `git worktree lock`, and
+   deletes its directory, as an add killed before git's cleanup leaves
+   it. The next `create-worktree` must succeed on the `-b` path, with
+   the worktree on the task branch, and leave no `locked` file.
+3. Every dag-executor test namespace that touches worktrees, 17 of them.
+4. Mutants. Each replaces one function, and each must be caught:
    1. `lock-by!` that waits with no deadline.
    2. `add-git` that ignores the deadline.
    3. `submodule-timeout-ms` that ignores it.
    4. `past?` that is never true.
-4. Source mutants, each an edit to the source that is then restored:
+5. Source mutants, each an edit to the source that is then restored:
    1. `create-worktree` back on a monitor (`locking`) while another
       worktree holds the lock: a one-site conversion.
    2. The untimed path taking no lock, and unlocking only a lock it
       holds.
    3. The executor passing `nil` for the deadline.
-5. clj-kondo reports nothing on the changed files, and
+   4. The cleanup without the unlock.
+6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Results: the 17 namespaces ran 266 tests and 993 assertions, with 0
-failures and 0 errors. All four mutants were caught. Three failed
+Results: the 17 namespaces and the project test ran 267 tests and 996
+assertions, with 0 failures and 0 errors. All four mutants were caught. Three failed
 assertions; `add-git` failed with an error, because the bounds test
 found no timeout to compare. The source mutants were caught as follows:
 
@@ -156,9 +168,12 @@ found no timeout to compare. The source mutants were caught as follows:
 2. The untimed path without the lock failed the serialization test.
 3. The executor passing `nil` failed the deadline test for
    `acquire-environment!`.
+4. The cleanup without the unlock failed the project test: 2 failed
+   assertions and 1 error.
 
 The lock-wait test takes 60 ms and the serialization test 59 ms. The
-other new tests take under 1 ms.
+other new component tests take under 1 ms. The project test took
+560 ms.
 
 ## Deployment Plan
 
