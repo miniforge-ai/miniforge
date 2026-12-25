@@ -27,17 +27,25 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} work-prefix
-  "Path prefix shared by all working specs moved through the kanban board."
+(def ^{:stratum 0} ^:private work-prefix
+  "Where work specs live, relative to the repository root."
   "work/")
 
 (def ^{:stratum 0} kanban-folders
-  "Policy table: a deletion under `work-prefix` whose basename lives in one
-   of these folders is a kanban move, not a dirty-tree violation.
-
-   The three folders represent the full set of valid kanban destinations
-   a spec can be moved to — in-progress, done, or failed."
+  "The folders a run moves its spec to: the CLI's `spec-kanban/work-dirs`,
+   repeated here since the bb task classpath does not include the CLI.
+   `dogfood-env-test` fails when the two differ."
   ["work/in-progress/" "work/done/" "work/failed/"])
+
+(defn- ^{:stratum 0} tracked-changes
+  "The changes `git diff` lists with FLAGS, each a [status path] pair, or
+   nil when git fails, so a tree git cannot read never counts as clean.
+   With -z git separates the fields by NUL and leaves every path unquoted."
+  [& flags]
+  (let [{:keys [exit out]} (apply p/sh {:continue true :err :discard}
+                                  "git" "diff" "--name-status" "--no-renames" "-z" flags)]
+    (when (zero? exit)
+      (partition 2 (str/split out #"\u0000")))))
 
 (defn ^{:stratum 0} command-available? [cmd]
   (zero? (:exit (p/sh {:continue true :out :discard :err :discard} "which" cmd))))
@@ -112,38 +120,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} kanban-moves
-  "Returns a vector of moved paths when every entry in `unstaged-lines` is
-   a kanban move, [] when there are no changes, or nil when any change is
-   not a kanban move or any staged change exists in `staged-lines`.
-
-   A kanban move is a deletion (status D) of a path under `work-prefix`
-   whose basename is present in at least one entry of `kanban-folders`
-   according to `exists?`.
-
-   Pure: `unstaged-lines` and `staged-lines` are the raw lines produced by
-   `git diff --name-status`; `exists?` is a predicate injected by the
-   caller so the function has no filesystem dependency."
-  [unstaged-lines staged-lines exists?]
-  (cond
-    (seq staged-lines)
-    nil
-
-    (empty? unstaged-lines)
-    []
-
-    :else
-    (reduce (fn [acc line]
-              (let [[status path] (str/split line #"\t" 2)
-                    basename (when (string? path) (fs/file-name path))]
-                (if (and (= status "D")
-                         (string? path)
-                         (str/starts-with? path work-prefix)
-                         basename
-                         (some #(exists? (str % basename)) kanban-folders))
-                  (conj acc path)
-                  (reduced nil))))
-            []
-            unstaged-lines)))
+  "The deleted paths when every tracked change is a kanban move, else nil;
+   [] when there are no changes. A run moves its spec between folders
+   without git, so a move shows as an unstaged deletion under work/ of a
+   file whose name one of `kanban-folders` holds. `unstaged` and `staged`
+   are [status path] pairs (`tracked-changes`); `exists?` says whether a
+   path exists."
+  [unstaged staged exists?]
+  (let [move? (fn [[status path]]
+                (and (= "D" status)
+                     (str/starts-with? path work-prefix)
+                     (some #(exists? (str % (fs/file-name path))) kanban-folders)))]
+    (when (and (empty? staged) (every? move? unstaged))
+      (mapv second unstaged))))
 
 (defn- ^{:stratum 1} gh-authenticated? []
   (and (command-available? "gh")
@@ -171,28 +160,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} git-clean?
-  "Returns {:clean? bool :kanban-moves vec-or-nil}.
-
-   :clean? is true when the working tree has no tracked changes, or when its
-   only unstaged changes are kanban moves (deletions of spec files under
-   work/ that have already been placed in a kanban folder).
-
-   :kanban-moves is a non-empty vector of the moved paths when the only
-   changes are kanban moves, nil in all other cases (clean tree with no
-   changes, or any non-kanban change present)."
+(defn ^{:stratum 2} uncommitted-moves
+  "The kanban moves this checkout has not committed (`kanban-moves`); []
+   when the working tree and the index both match HEAD, nil when any other
+   tracked change is there or git fails. Untracked files do not count."
   []
-  (let [unstaged (-> (p/sh {:continue true :out :string :err :discard}
-                           "git" "diff" "--name-status")
-                     :out)
-        staged   (-> (p/sh {:continue true :out :string :err :discard}
-                           "git" "diff" "--cached" "--name-status")
-                     :out)
-        u-lines  (remove str/blank? (str/split-lines (or unstaged "")))
-        s-lines  (remove str/blank? (str/split-lines (or staged "")))
-        km       (kanban-moves u-lines s-lines fs/exists?)]
-    {:clean?       (some? km)
-     :kanban-moves (not-empty km)}))
+  (let [unstaged (tracked-changes)
+        staged   (tracked-changes "--cached")]
+    (when (and unstaged staged)
+      (kanban-moves unstaged staged fs/exists?))))
 
 (defn ^{:stratum 2} stream-dump-path
   "Per-run timestamped path the LLM client tees every stream line to.

@@ -16,81 +16,47 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns dogfood-test
-  "Tests for the dogfood task: prerequisite-status propagates git-clean? map
-   fields to :checks and :kanban-moves as the design requires."
+  "The `bb dogfood` prerequisites that come from the state of the checkout."
   (:require
-   [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]
    [dogfood :as sut]
-   [dogfood-command :as dogfood-command]
    [dogfood-env :as dogfood-env]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private test-spec-path "work/test.spec.edn")
-
-(def ^{:stratum 0} ^:private test-registry
-  {:claude {:cmd "claude" :requires-cli? true}})
-
-(def ^{:stratum 0} ^:private test-backend-config
-  {:backend/defaults {:current :claude}})
-
-(def ^{:stratum 0} ^:private test-auth {:source :env :token "test-token"})
-
-(def ^{:stratum 0} ^:private kanban-path-a "work/a.spec.edn")
+(def ^{:stratum 0} ^:private spec-path "work/a.spec.edn")
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private kanban-paths [kanban-path-a "work/b.spec.edn"])
+(defn- ^{:stratum 1} status-with-moves
+  "`prerequisite-status` for `spec-path` in a checkout whose
+   `uncommitted-moves` are MOVES, without running git or gh or reading the
+   host's config."
+  [moves]
+  (with-redefs [dogfood-env/uncommitted-moves   (constantly moves)
+                dogfood-env/resolve-github-auth (constantly nil)
+                dogfood-env/read-edn-file       (constantly nil)
+                dogfood-env/run-backend         (constantly :claude)]
+    (#'sut/prerequisite-status [spec-path])))
 
-(defn- ^{:stratum 1} with-git-clean-stub
-  "Calls `f` with all external dependencies of `prerequisite-status`
-   replaced by test doubles. `git-clean-result` is the map returned by
-   the stubbed `dogfood-env/git-clean?`."
-  [git-clean-result f]
-  (with-redefs [dogfood-env/git-clean?         (constantly git-clean-result)
-                dogfood-env/resolve-github-auth (constantly test-auth)
-                dogfood-env/read-edn-file       (fn [p]
-                                                  (cond
-                                                    (= p dogfood-env/backends-edn-path)
-                                                    test-backend-config
-                                                    (= p dogfood-env/runtime-backends-path)
-                                                    test-registry
-                                                    :else nil))
-                dogfood-env/command-available?  (constantly true)
-                dogfood-command/split-args      (constantly {:spec-path test-spec-path
-                                                             :run-flags []})
-                dogfood-command/flag-backend    (constantly nil)
-                fs/exists?                      (constantly true)]
-    (f)))
+(deftest ^{:stratum 1} test-print-kanban-moves-names-each-one
+  (testing "given two moves → one line with both"
+    (is (= "Kanban moves (uncommitted): work/a.spec.edn, work/b.spec.edn\n"
+           (with-out-str (#'sut/print-kanban-moves! [spec-path "work/b.spec.edn"])))))
+  (testing "given no moves → nothing"
+    (is (= "" (with-out-str (#'sut/print-kanban-moves! []))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} test-prerequisite-status-reflects-git-clean-result
-  (testing ":git-clean false for a modified tracked file"
-    (with-git-clean-stub {:clean? false :kanban-moves nil}
-      (fn []
-        (let [result (#'sut/prerequisite-status [test-spec-path])]
-          (is (false? (get-in result [:checks :git-clean])))
-          (is (nil? (:kanban-moves result)))))))
+(deftest ^{:stratum 2} test-the-clean-tree-check-lets-only-spec-moves-through
+  (doseq [[given moves clean?] [["a clean tree" [] true]
+                                ["only spec moves" [spec-path] true]
+                                ["any other tracked change" nil false]]]
+    (testing (str "given " given " → :git-clean is " clean?)
+      (is (= clean? (get-in (status-with-moves moves) [:checks :git-clean]))))))
 
-  (testing ":git-clean true for a tree with only kanban moves"
-    (with-git-clean-stub {:clean? true :kanban-moves [kanban-path-a]}
-      (fn []
-        (let [result (#'sut/prerequisite-status [test-spec-path])]
-          (is (true? (get-in result [:checks :git-clean])))
-          (is (= [kanban-path-a] (:kanban-moves result)))))))
-
-  (testing ":kanban-moves carries all moved paths beside :checks"
-    (with-git-clean-stub {:clean? true :kanban-moves kanban-paths}
-      (fn []
-        (let [result (#'sut/prerequisite-status [test-spec-path])]
-          (is (= kanban-paths (:kanban-moves result)))
-          (is (true? (get-in result [:checks :git-clean])))))))
-
-  (testing "clean tree with no kanban moves → :git-clean true, :kanban-moves nil"
-    (with-git-clean-stub {:clean? true :kanban-moves nil}
-      (fn []
-        (let [result (#'sut/prerequisite-status [test-spec-path])]
-          (is (true? (get-in result [:checks :git-clean])))
-          (is (nil? (:kanban-moves result))))))))
+(deftest ^{:stratum 2} test-spec-moves-travel-beside-the-checks
+  (testing "given spec moves → they are named, and not as a check"
+    (let [status (status-with-moves [spec-path])]
+      (is (= [spec-path] (:kanban-moves status)))
+      (is (every? boolean? (vals (:checks status)))))))
