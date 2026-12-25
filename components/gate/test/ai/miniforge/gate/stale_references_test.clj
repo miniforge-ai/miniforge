@@ -419,10 +419,15 @@
 
 (deftest ^{:stratum 2} check-passes-a-removed-private-def
   (testing "given a removed private def and an importer of its family that
-            defs its own var of that name → nothing is listed, where the
-            same change to a public def is denied"
-    (is (= {:passed? true} (check-removed-retry-cap "(def ^:private retry-cap 3)")))
-    (is (= {:passed? true} (check-removed-retry-cap "(def ^{:stratum 0 :private true} retry-cap 3)")))
-    (is (= {:passed? true} (check-removed-retry-cap "(defn retry-cap {:private true} [] 3)")))
-    (is (= [["retry-cap" [family-importer]]]
-           (mapv (juxt :token :files) (:errors (check-removed-retry-cap "(def retry-cap 3)")))))))
+            defs its own var of that name → nothing is listed"
+    (doseq [def-form ["(def ^:private retry-cap 3)"
+                      "(def ^{:stratum 0 :private true} retry-cap 3)"
+                      "(defn retry-cap {:private true} [] 3)"
+                      "(defn retry-cap ([] 3) {:private true})"]]
+      (is (= {:passed? true} (check-removed-retry-cap def-form)) def-form)))
+  (testing "given the same removal of a def Clojure makes public → the importer is listed"
+    (doseq [def-form ["(def retry-cap 3)"
+                      "(defn ^:private retry-cap {:private false} [] 3)"]]
+      (is (= [["retry-cap" [family-importer]]]
+             (mapv (juxt :token :files) (:errors (check-removed-retry-cap def-form))))
+          def-form))))

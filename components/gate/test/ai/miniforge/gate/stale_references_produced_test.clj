@@ -164,9 +164,19 @@
     (is (= #{"run-all"} (produced-in "(defn- helper [] 1)\n(defn run-all [] (helper))")))
     (is (= #{"run-all"} (produced-in "(def ^{:stratum 0} ^:private cap 3)\n(defn run-all [] cap)")))
     (is (= #{"run-all"} (produced-in "(def ^{:stratum 0 :private true} cap 3)\n(defn ^:private load! [] cap)\n(defn run-all [] (load!))"))))
-  (testing "given a fn made private by its attr map, after a docstring or not → it is not produced"
+  (testing "given a fn made private by an attr map, after a docstring or its arities, or by a reader
+            conditional every platform reads as true → it is not produced"
     (is (= #{"run-all"} (produced-in "(defn helper {:private true} [] 1)\n(defn run-all [] (helper))")))
-    (is (= #{"run-all"} (produced-in "(defmacro helper \"Doc.\" {:private true} [] 1)\n(defn run-all [] (helper))"))))
+    (is (= #{"run-all"} (produced-in "(defmacro helper \"Doc.\" {:private true} [] 1)\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defn helper ([] 1) {:private true})\n(defn run-all [] (helper))")))
+    (is (= #{"run-all"} (produced-in "(defn helper {:private #?(:clj true :default true)} [] 1)\n(defn run-all [] (helper))"))))
+  (testing "given metadata Clojure merges to public: an attr map's :private false over the name's, a
+            platform that reads false, or a single-arity body map → the name is produced"
+    (is (contains? (produced-in "(defn ^:private helper {:private false} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn- helper {:private false} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private #?(:clj false :default false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private #?(:clj true :default false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper [] {:private true})") "helper")))
   (testing "given a private def inside a reader conditional → it is not produced"
     (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)"))))
   (testing "given a name also def'd publicly, in another branch or beside quoted data, or a def whose value is a map → it is produced"
