@@ -18,9 +18,9 @@
 (ns ai.miniforge.gate.git-change-interrupt-integration-test
   "Gates over real repositories when git-change/run cannot finish: a git
    held by a FIFO config ends at the deadline; on an interrupted thread
-   the gate fails instead of passing, with the flag still set; and the
-   scratch index and base export a gate makes are removed after an
-   interrupt. Project tests: they build repositories and wait out a
+   the no-secrets gate fails instead of passing, with the flag still set;
+   and the scratch index (with git's lock on it) and base export a gate
+   makes are removed after an interrupt. Project tests: they build repositories and wait out a
    deadline."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-config :as git-config]
@@ -29,7 +29,6 @@
             [ai.miniforge.gate.lint.base :as base]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
-            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -53,25 +52,43 @@
     (fs/create-file fifo)))
 
 (defn- ^{:stratum 0} scratch-indexes
-  "The index files a gate wrote into DIR's git dir and left there."
+  "The index files, and their lock files, a gate wrote into DIR's git dir
+   and left there."
   [dir]
-  (filterv #(str/ends-with? % ".index") (map (comp str fs/file-name) (fs/list-dir (str dir "/.git")))))
+  (filterv #(re-find #"\.index(\.lock)?$" %) (map (comp str fs/file-name) (fs/list-dir (str dir "/.git")))))
 
-(deftest ^{:stratum 0} the-base-export-is-removed-after-an-interrupt-test
+(defn- ^{:stratum 0} interrupting-add
+  "A stand-in for `git-change/run` that calls REAL, except that at the
+   gate's `git add` into its index copy it first leaves git's lock file
+   beside the copy, as a git killed there can, and interrupts the thread."
+  [real]
+  (fn [ctx argv & more]
+    (when-let [index (and (some #{"add"} argv)
+                          (some #(second (re-find #"^GIT_INDEX_FILE=(.+)" %)) argv))]
+      (fs/create-file (str index ".lock"))
+      (.interrupt (Thread/currentThread)))
+    (apply real ctx argv more)))
+
+(defn- ^{:stratum 0} interrupt-after-export
+  "A body for `base/with-base-tree`: read EXPORT, then interrupt the
+   thread, and return what was read."
+  [export]
+  (let [written @export]
+    (.interrupt (Thread/currentThread))
+    written))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} the-base-export-is-removed-after-an-interrupt-test
   (testing "given an interrupt while the lint gate uses the base tree → the export is still deleted"
     (let [dir (temp-git-repo {"a.clj" "(ns a)\n"})]
       (try
         (let [[export flag] (on-thread false #(base/with-base-tree {:execution/worktree-path dir} (head-of dir)
-                                                (fn [export]
-                                                  (let [written @export]
-                                                    (.interrupt (Thread/currentThread))
-                                                    written))))]
+                                                interrupt-after-export))]
           (is (some? (:dir export)) "the export was written before the interrupt")
           (is (true? flag))
           (is (not (fs/exists? (:dir export)))))
         (finally (fs/delete-tree dir))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-git-held-by-a-fifo-config-ends-at-the-deadline-test
   (let [dir    (temp-git-repo {"a.py" "x = 1\n"})
@@ -101,14 +118,10 @@
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} the-scratch-index-is-removed-after-an-interrupt-test
-  (testing "given an interrupt while no-secrets stages its copy of the index → the copy is still removed"
-    (let [dir  (temp-git-repo {"a.py" "x = 1\n"})
-          real git-change/run]
+  (testing "given an interrupt as no-secrets stages its index copy, with git's lock left beside it → both are removed"
+    (let [dir (temp-git-repo {"a.py" "x = 1\n"})]
       (try
-        (let [[result flag] (with-redefs [git-change/run (fn [ctx argv & more]
-                                                           (when (some #{"add"} argv)
-                                                             (.interrupt (Thread/currentThread)))
-                                                           (apply real ctx argv more))]
+        (let [[result flag] (with-redefs [git-change/run (interrupting-add git-change/run)]
                               (on-thread false #(gate/check-gate :no-secrets plain-artifact
                                                                  {:execution/worktree-path dir})))]
           (is (false? (:passed? result)))

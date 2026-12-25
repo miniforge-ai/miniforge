@@ -17,6 +17,7 @@
         babashka/fs {:mvn/version "0.5.34"}
         borkdude/edamame {:mvn/version "1.6.42"}
         cheshire/cheshire {:mvn/version "5.13.0"}
+        metosin/malli {:mvn/version "0.16.4"}
         slingshot/slingshot {:mvn/version "0.12.2"}}
  :aliases
  {:test {:extra-paths ["test"]

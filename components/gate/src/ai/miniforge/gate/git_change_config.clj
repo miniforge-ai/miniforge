@@ -35,8 +35,10 @@
   "config/gate/git-change.edn")
 
 (def ^{:stratum 0} GitChangeConfig
-  "The deadline is a positive whole number of milliseconds."
-  [:map [:gate/git-timeout-ms [:int {:min 1}]]])
+  "The deadline is a positive whole number of milliseconds, at most
+   Integer/MAX_VALUE (about 24 days), so that it stays a long in
+   nanoseconds."
+  [:map [:gate/git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

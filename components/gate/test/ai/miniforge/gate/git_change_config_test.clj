@@ -49,8 +49,8 @@
 (deftest ^{:stratum 1} a-missing-key-falls-back-and-a-bad-value-throws-test
   (testing "given no key → the fallback"
     (is (= sut/default-timeout-ms (sut/configured-timeout-ms {}))))
-  (testing "given a value that is not a positive whole number of milliseconds → it throws"
-    (doseq [bad [0 -1 1.5 "60000" nil]]
+  (testing "given a value that is not a whole number of milliseconds from 1 to Integer/MAX_VALUE → it throws"
+    (doseq [bad [0 -1 (inc Integer/MAX_VALUE) 1.5 "60000" nil]]
       (is (thrown? Exception (sut/configured-timeout-ms {timeout-key bad})) (pr-str bad)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
