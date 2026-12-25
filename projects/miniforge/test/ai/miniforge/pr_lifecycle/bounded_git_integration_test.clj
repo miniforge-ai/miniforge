@@ -18,10 +18,12 @@
 (ns ai.miniforge.pr-lifecycle.bounded-git-integration-test
   "The fix path's local git calls end at their deadline: with the
    repository's config a FIFO no process writes, each step fails soon
-   after it instead of waiting for a writer. A take-back on an
-   interrupted thread still puts files back. Project tests: they wait out
-   deadlines and build repositories."
+   after it instead of waiting for a writer. Staging and the commit start
+   git only through bounded-git, and a take-back on an interrupted thread
+   still puts files back. Project tests: they wait out deadlines and build
+   repositories."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
@@ -57,6 +59,24 @@
           (is (nil? (fix-objects/read-commit worktree env head)))
           (is (:error (fix-stage/stage-files! worktree [{:path "a.txt" :action :modify}] env))))
         (is (< (- (System/currentTimeMillis) started) 20000) "no step waited for a writer")
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} staging-and-the-commit-run-no-git-outside-bounded-git-test
+  (testing "with process/shell and process/sh made to throw, staging, the commit, HEAD's move and the tracked-path check still succeed"
+    (let [{:keys [base worktree]} (pushed-repo! "bounded-git-calls-")
+          root      (str (fs/canonicalize worktree))
+          env       (release/local-git-env)
+          unbounded (fn [& _] (throw (ex-info "git run outside bounded-git" {})))]
+      (try
+        (git! root "config" "commit.gpgSign" "false")
+        (spit (str (fs/path root "a.txt")) "changed\n")
+        (with-redefs [process/shell unbounded process/sh unbounded]
+          (let [staged (fix-stage/stage-files! root [{:path "a.txt" :action :modify}] env)
+                built  (fix-stage/commit-tree! root env staged "fix")]
+            (is (nil? (:error staged)))
+            (is (dag/ok? (dag/when-let-ok [{commit :data} built] (fix-stage/move-head! root env commit))))
+            (is (true? (git-dir/tracked-exactly? root (str (fs/path root "a.txt")))))))
+        (is (= "changed" (git! root "show" "HEAD:a.txt")))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} a-take-back-on-an-interrupted-thread-puts-files-back-test
