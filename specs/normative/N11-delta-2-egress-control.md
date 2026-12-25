@@ -600,8 +600,10 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
    else is writable. Podman's `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
    unless `--read-only-tmpfs=false` is given (measured on Podman 5.8.3), so the sidecar argv carries the
-   registry's flag that turns them off. The gateway needs no `/tmp`: under babashka 1.13.231 with every path
-   but item 1's tmpfs read-only, it listened, answered a local route and completed a verified upstream call.
+   registry's flag that turns them off. The gateway needs no `/tmp`: in the gateway image, with every path but
+   item 1's tmpfs read-only, a babashka program using the gateway's libraries (http-kit's server and the JDK
+   HTTP client) listened, answered a request, and completed an HTTPS call upstream with certificate
+   verification.
 
 The sidecar holds the real value, so its launch passes a gate before the executor creates its networks or any
 container. The gate checks the `run` argv the executor will execute, not a description of it. It applies the
@@ -689,9 +691,9 @@ events and reads every other response to its end before sending any of it.
    line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past
    1 MiB is an interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
    redacted whole. When the upstream connection fails before the body ends, an event passes the bound, or the
-   body ends cleanly with an event its blank line has not ended, the gateway drops the partial event, sends the backend's
-   `:stream-interrupted` event, and closes the response. The event uses the backend's own streaming error form.
-   The gateway puts its catalog message, which says that the gateway ended the response early, at
+   body ends cleanly before the blank line that ends its last event, the gateway drops the partial event, sends
+   the backend's `:stream-interrupted` event, and closes the response. The event uses the backend's own
+   streaming error form. The gateway puts its catalog message, which says that the gateway ended the response early, at
    `[:data :error :message]`, serializes `:data` as one line of JSON, and writes
    `"\n\nevent: " event "\ndata: " json "\n\n"`. The leading blank line ends any event the cut left open.
    JSON escapes every quote, backslash and newline, so no message can break the frame. The request's

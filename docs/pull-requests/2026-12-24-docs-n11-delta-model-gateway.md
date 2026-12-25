@@ -44,19 +44,19 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       gateway, so a proxy variable in the capsule does not divert its gateway traffic; the value and token reach the
       sidecar on stdin into a capped `noexec` owner-only tmpfs only, never argv, env or an env file, which `inspect`
       would show. The sidecar has no other writable path: Podman's `--read-only` adds writable `/tmp`, `/var/tmp` and
-      `/dev/shm` unless `--read-only-tmpfs=false` is given, and the gateway runs without them. The sidecar's `run` argv
-      passes the capsule's security gate and eight gateway rules (no privilege, hardening flags, one read-only host
-      mount and the one tmpfs, the profile's networks only, no published port, the built image id with `--pull=never`,
-      no env, no secret in argv) before any network or container exists.
+      `/dev/shm` unless `--read-only-tmpfs=false` is given, and the gateway runs without them. The sidecar's `run`
+      argv passes the capsule's security gate and eight gateway rules (no privilege, hardening flags, one read-only
+      host mount and the one tmpfs, the profile's networks only, no published port, the built image id with
+      `--pull=never`, no env, no secret in argv) before any network or container exists.
    5. §5.8.5–§5.8.8: request checks (exact bearer token, other auth headers empty, routes, `Upgrade`), with a declared
       `:local` route such as Claude Code's credential-less `HEAD /api/hello` answered before them and never forwarded;
       header handling, why §5.3 item 4's first case does not apply, upstream rules, and redaction scope. Responses:
       server-sent events stream; every other response is read to its end and sent with the gateway's own
-      `Content-Length` or refused with `502`, because http-kit cannot abort a body once its headers are out. A stream is
-      forwarded in whole events of up to 1 MiB; a cut stream, or one that ends cleanly inside an event, drops the
+      `Content-Length` or refused with `502`, because http-kit cannot abort a body once its headers are out. A stream
+      is forwarded in whole events of up to 1 MiB; a cut stream, or one that ends cleanly inside an event, drops the
       partial event and ends with the backend's `:stream-interrupted` event, declared as data, which the gateway
-      serializes as JSON with its message, so no message can break the frame. A failure inside the gateway ends an open
-      stream the same way, and gets `502` before the headers.
+      serializes as JSON with its message, so no message can break the frame. A failure inside the gateway ends an
+      open stream the same way, and gets `502` before the headers.
    6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id, taken
       only from the acquisition's record (with none, release removes nothing and names what it found); evidence
       lines that name only the matched route or a fixed placeholder, with requests the HTTP decoder refuses
