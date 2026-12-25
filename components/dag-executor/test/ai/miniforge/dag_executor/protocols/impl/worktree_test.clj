@@ -999,6 +999,57 @@
           (is (= [(git-mock/base-lookup "main")] @calls)
               "no origin lookup, add or removal runs after the interrupted lookup"))))))
 
+(deftest ^{:stratum 0} test-an-interrupted-origin-lookup-lists-no-remotes
+  (testing "given a local lookup that finds nothing and an interrupted origin
+            lookup → :exec-interrupted with the flag kept, and no remote
+            listing or add runs"
+    (let [calls  (atom [])
+          origin ["rev-parse" "--verify" "--quiet" "refs/remotes/origin/main^{commit}"]
+          record (fn [& args]
+                   (let [whole (vec (git-mock/subcommand args))]
+                     (swap! calls conj whole)
+                     (if (= origin whole)
+                       (do (.interrupt (Thread/currentThread))
+                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+                       {:exit 1 :out "" :err ""})))]
+      (with-redefs [worktree/run-git record
+                    worktree/run-shell record
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [[r interrupted?] (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                                         {:deadline-ms (+ (System/currentTimeMillis) 60000)})
+                                     (.isInterrupted (Thread/currentThread))]
+                                    (finally (Thread/interrupted)))]
+          (is (= :exec-interrupted (get-in r [:error :code])))
+          (is (true? interrupted?))
+          (is (= [(git-mock/base-lookup "main") origin] @calls)))))))
+
+(defn- ^{:stratum 0} interrupting-at
+  "`create-worktree` for task-abc at main, with each `git worktree add -b`
+   failing and the thread interrupted by the git call whose args
+   INTERRUPTS? matches, as a cancelled timed git leaves it. Returns
+   [result interrupted? git-calls]; the flag is cleared after."
+  [interrupts?]
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args]
+                                     (swap! calls conj (vec args))
+                                     (cond
+                                       (and (some #{"add"} args) (some #{"-b"} args))
+                                       {:exit 128 :out "" :err "fatal: cannot lock ref"}
+
+                                       (interrupts? args)
+                                       (do (.interrupt (Thread/currentThread))
+                                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+
+                                       :else {:exit 0 :out (str git-mock/base-sha "\n") :err ""}))
+                  worktree/run-shell (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" nil)
+            (.isInterrupted (Thread/currentThread))
+            @calls]
+           (finally (Thread/interrupted))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
@@ -1071,6 +1122,22 @@
       (is (= :worktree-create-failed (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "already exists"))
       (is (not-any? #(some #{"--detach"} %) calls)))))
+
+(deftest ^{:stratum 1} test-an-interrupt-at-the-lock-lookup-is-not-a-branch-error
+  (testing "given both task-branch attempts failed and the lookup of the
+            ref's lock interrupted → :exec-interrupted with the catalog
+            text and the flag kept"
+    (let [[r interrupted?] (interrupting-at (fn [args] (some #{"--git-common-dir"} args)))]
+      (is (= :exec-interrupted (get-in r [:error :code])))
+      (is (= (messages/t :worktree/create-interrupted {:task-branch "task-abc"}) (get-in r [:error :message])))
+      (is (true? interrupted?))))
+  (testing "given the flag set while the second attempt is removed → no
+            lookup of the lock starts"
+    (let [deletes (atom 0)
+          [r interrupted? calls] (interrupting-at (fn [args] (and (some #{"-D"} args) (= 2 (swap! deletes inc)))))]
+      (is (= :exec-interrupted (get-in r [:error :code])))
+      (is (true? interrupted?))
+      (is (not-any? #(some #{"--git-common-dir"} %) calls)))))
 
 (deftest ^{:stratum 1} test-a-governed-placeholder-falls-back-and-says-so
   (testing "given a governed run's placeholder → it still falls back to a

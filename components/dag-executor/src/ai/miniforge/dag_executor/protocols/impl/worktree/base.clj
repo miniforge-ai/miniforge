@@ -33,9 +33,10 @@
    is read, not a guess across remotes. When neither resolves :base-sha is
    nil, and :remotes lists the repo's remotes when none is origin. Each
    git call ends by DEADLINE-MS; once it has passed none runs and nothing
-   resolves. A local lookup that left the thread interrupted, as a
-   cancelled timed git does, ends it too: no origin lookup runs, and the
-   caller sees the flag."
+   resolves. A lookup that left the thread interrupted, as a cancelled
+   timed git does, ends it too: after the local one no origin lookup
+   runs, after origin's no remote listing, and the caller sees the
+   flag."
   [repo-path branch deadline-ms]
   (if (deadline/past? deadline-ms)
     {:base-sha nil}
@@ -47,7 +48,8 @@
                                         (str "refs/remotes/origin/" branch "^{commit}"))
               sha      (when (zero? (:exit tracking))
                          (let [out (str/trim (str (:out tracking)))] (when (worktree/object-id? out) out)))
-              listed   (when-not sha (deadline/git-by deadline-ms "-C" repo-path "remote"))
+              listed   (when-not (or sha (.isInterrupted (Thread/currentThread)))
+                         (deadline/git-by deadline-ms "-C" repo-path "remote"))
               remotes  (when (some-> listed :exit zero?)
                          (vec (remove str/blank? (map str/trim (str/split-lines (:out listed))))))]
           (cond

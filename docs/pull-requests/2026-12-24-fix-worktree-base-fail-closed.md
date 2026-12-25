@@ -162,7 +162,7 @@ with `:exec-interrupted` when the base lookup is interrupted, and that
 check runs before `branch-failure`, so an interrupted lookup is not
 reported as a missing base. `resolve-base` now also skips the origin
 lookup and the remote listing once the local lookup has left the thread
-interrupted. Otherwise each would start a git and kill it at once. The
+interrupted, and the remote listing once origin's has. Otherwise each would start a git and kill it at once. The
 interrupt test expects the `--verify` base lookup as the only call.
 
 ### A failed attempt leaves nothing behind
@@ -179,6 +179,16 @@ before the next one starts or the error returns. A task-branch ref's
 lock still stays, for `branch-failure` to name. Since a failed attempt
 is removed when it fails, the deadline check at the top of the loop no
 longer removes anything itself.
+
+### An interrupt at the lookup of the ref's lock
+
+After both `-b` attempts fail, `branch-failure` looks up the common git
+directory to find the task branch's ref lock. An interrupt during that
+lookup used to come back as a branch error, `:worktree-create-failed`,
+or a locked ref reported without its lock. Now an interrupt before or
+during it is `:exec-interrupted`, with the catalog text
+`:worktree/create-interrupted` and the thread's flag kept, and no lookup
+starts once the flag is set.
 
 ## Testing Plan
 
@@ -203,6 +213,11 @@ Run with a temporary `MINIFORGE_HOME`:
       resolves nothing. A local lookup that prints a path falls to
       origin's sha, and runs the `--verify ... ^{commit}` command; an
       origin lookup that prints no object id refuses the base.
+   9. An interrupted origin lookup: `:exec-interrupted` with the flag
+      kept, and no remote listing runs. After both `-b` attempts fail,
+      an interrupted lookup of the ref's lock: `:exec-interrupted` with
+      the catalog text and the flag kept; with the flag set while the
+      second attempt is removed, no lookup of the lock starts.
 2. `worktree-base-fail-closed-test` (new, under `projects/miniforge/test`,
    because it runs real git and takes over 100 ms):
    1. A local run with a missing base fails and makes no worktree and
@@ -243,6 +258,9 @@ Run with a temporary `MINIFORGE_HOME`:
       check removed; `--verify` removed.
    9. Source mutant: the loop removing only the first failed attempt's
       leftovers, as before. The three cases of item 2.6 must fail.
+   10. Source mutants: `resolve-base` listing the remotes after an
+       interrupted origin lookup; `branch-failure` without its interrupt
+       check; `branch-failure` looking up the lock with the flag set.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -296,14 +314,22 @@ Results, after the merge of PR #3352's head:
    assertions, 0 failures and 0 errors. The source mutant of item 3.9,
    over `worktree-base-fail-closed-test` and `worktree-test`, was caught
    with 10 failures and 0 errors. The new real-git test takes 3603 ms.
+9. After the interrupt checks at the origin and lock lookups: the
+   same four namespaces ran 86 tests and 328 assertions, 0 failures and
+   0 errors. The three source mutants of item 3.10, over
+   `worktree-test`, were caught: the remote listing after an
+   interrupted origin lookup, 1 failure; no interrupt check in
+   `branch-failure`, 3 failures; the lock lookup with the flag set, 1
+   failure.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 687 reportable lines, over the 600
-budget. Before the fixes below it counted 516. The rest are fixes for
-review threads on this PR's own code, with their tests: the base lookup
-read only as a commit, an interrupted lookup that starts no other git,
-and a failed attempt that leaves nothing behind.
+MINIFORGE_PR_BUDGET_OVERRIDE: 755 reportable lines, over the 600
+budget. The first pushed head, 097bfb1e61, counted 516. The rest are
+fixes for review threads on this PR's own code, with their tests: the
+base lookup read only as a commit, an interrupted lookup that starts no
+other git and is not reported as a branch error, and a failed attempt
+that leaves nothing behind.
 
 ## Deployment Plan
 

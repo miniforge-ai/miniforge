@@ -105,17 +105,22 @@
    a locked task-branch ref and any other failure each have their own
    code. The ref's lock, which a git killed
    while creating the branch leaves, is named and left for the operator to
-   remove. Finding it ends by DEADLINE-MS."
+   remove. Finding it ends by DEADLINE-MS. An interrupt before or during
+   that lookup is :exec-interrupted, with the thread's flag kept, and no
+   lookup starts once the flag is set."
   [{:keys [repo-path worktree-name branch base-sha remotes git-error deadline-ms]}]
   (let [data    (cond-> {:base-ref branch :task-branch worktree-name :git-error git-error}
                   remotes (assoc :remotes remotes))
-        git-dir (when base-sha
+        git-dir (when (and base-sha (not (.isInterrupted (Thread/currentThread))))
                   (deadline/git-by deadline-ms "-C" repo-path "rev-parse" "--path-format=absolute" "--git-common-dir"))
         lock    (when (some-> git-dir :exit zero?)
                   (io/file (str/trim (:out git-dir)) "refs" "heads" (str worktree-name ".lock")))]
     (cond
       (not base-sha)
       (result/err :worktree-base-missing (base/missing-text branch repo-path remotes) data)
+
+      (.isInterrupted (Thread/currentThread))
+      (result/err :exec-interrupted (messages/t :worktree/create-interrupted {:task-branch worktree-name}) data)
 
       (and lock (.exists ^java.io.File lock))
       (result/err :worktree-branch-locked
