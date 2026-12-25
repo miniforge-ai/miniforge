@@ -4,12 +4,17 @@
 (ns ai.miniforge.workflow.acquisition-deadline-test
   "A governed run whose deadline passes while its capsule is acquired, run
    through `run-pipeline`: it is returned failed with its timeout (N11
-   §2.2), starts no phase, and frees its owner lock. Here, not in the
-   workflow component, because a whole run takes over 100 ms."
+   §2.2), starts no phase, and frees its owner lock; and a resume whose
+   deadline passed first keeps its checkpoint. Here, not in the workflow
+   component, because a whole run takes over 100 ms."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.response.interface :as response]
+   [ai.miniforge.tenancy.interface :as tenancy]
+   [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
+   [ai.miniforge.workflow.checkpoint-store-records :as checkpoint-records]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
+   [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
@@ -55,6 +60,33 @@
                            {:execution-mode        :governed
                             :workflow-id           run-id
                             :skip-lifecycle-events true}))))
+
+(deftest ^{:stratum 1} a-resume-timed-out-before-start-keeps-its-checkpoint-test
+  (testing "a resume whose deadline passed before acquisition fails with its
+            timeout on its checkpoint's context: the run id, saved
+            artifacts, acting identity and phase results stay"
+    (checkpoint-test-support/call-with-temp-checkpoint-root
+     (fn [root]
+       (let [stamp    (java.time.Instant/parse "2026-12-25T00:00:00Z")
+             acting   (tenancy/establish-acting (tenancy/operator-identity "operator" stamp) stamp)
+             workflow {:workflow/id :test :workflow/version "1.0.0"
+                       :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+             artifact {:status :success :summary "from the earlier attempt"}
+             saved    (-> (ctx/create-context workflow {:task "Test"} {:acting acting})
+                          (assoc :execution/mode :local :execution/artifacts [artifact]))
+             results  {phase-test-support/runner-test-plan {:status :completed :summary "plan"}}
+             result   (runner/run-pipeline workflow {:task "Test"}
+                                           {:checkpoint/root root
+                                            :resume-machine-snapshot (checkpoint-records/build-machine-snapshot saved)
+                                            :resume-phase-results results
+                                            :run-time-limit {:time-limit-ms 1000 :deadline-ms 1}})
+             stored   (checkpoint-store/load-checkpoint-data (:execution/id result) {:checkpoint/root root})]
+         (is (= :failed (:execution/status result)))
+         (is (some? (timeout-error result)))
+         (is (= (:execution/id saved) (:execution/id result)))
+         (is (= results (select-keys (:phase-results stored) (keys results))))
+         (is (= [artifact] (get-in stored [:machine-snapshot :execution/artifacts])))
+         (is (= acting (get-in stored [:machine-snapshot :execution/acting]))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

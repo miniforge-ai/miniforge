@@ -9,8 +9,11 @@
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag-exec]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.workflow.boundary.environment-ownership :as ownership]
+   [ai.miniforge.workflow.checkpoint-store-records :as checkpoint-records]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
    [ai.miniforge.workflow.context :as ctx]
+   [ai.miniforge.workflow.environment-records :as records]
    [ai.miniforge.workflow.governed-environment :as governed]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
@@ -22,6 +25,7 @@
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [ai.miniforge.workflow.runner-preparation :as preparation]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
+   [ai.miniforge.workflow.stop-signal :as stop-signal]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -280,6 +284,51 @@
   (testing "a failure before it stays the acquisition failure"
     (is (= :anomalies.executor/acquisition-failed
            (:anomaly/category (acquire-failing-at configured-workflow (inc start-ms)))))))
+
+(deftest ^{:stratum 2} a-governed-runs-host-worktree-gets-the-deadline-too-test
+  (testing "governed acquisition provisions the host worktree first; its
+            executor is given the same deadline as the capsule's"
+    (let [built (atom [])]
+      (with-redefs [records/build (fn [executor _ _ config _]
+                                    (swap! built conj [executor (:deadline-ms config)])
+                                    {:environment-id (str executor)})
+                    ownership/transfer! (fn [_ _ f] (f))]
+        (governed/acquire! ::capsule :wf :governed {:deadline-ms (:deadline-ms run-limit)}
+                           {:create-registry (constantly :registry) :select-exec (constantly ::worktree)}))
+      (is (= [[::worktree (:deadline-ms run-limit)] [::capsule (:deadline-ms run-limit)]] @built)))))
+
+(deftest ^{:stratum 2} a-retry-backoff-ends-at-the-deadline-test
+  (let [retry  (assoc (test-context run-limit)
+                      :execution/current-phase :implement
+                      :execution/phase-results {:implement {:status :retrying}}
+                      :phase {:iterations 3})
+        waited (fn [context now]
+                 (let [ms (atom nil)]
+                   (with-redefs [clock/now-ms (constantly now)
+                                 stop-signal/sleep! (fn [_ wait-ms] (reset! ms wait-ms) false)]
+                     (#'phase-step/apply-backoff-if-retrying! context (live-control-state)))
+                   @ms))]
+    (is (= 500 (waited retry (- (:deadline-ms run-limit) 500)))
+        "the 4 s backoff of a third attempt is cut to the 500 ms left")
+    (is (= 0 (waited retry (:deadline-ms run-limit))) "none once the deadline has passed")
+    (is (= 4000 (waited (dissoc retry :execution/time-limit) start-ms)) "a run with no limit waits it all")))
+
+(deftest ^{:stratum 2} a-checkpoint-records-the-runs-limit-test
+  (let [workflow (:execution/workflow (test-context nil))
+        snapshot (checkpoint-records/build-machine-snapshot
+                  (assoc (test-context run-limit) :execution/mode :local))
+        resumed  (fn [opts] (preparation/build-initial-context
+                             workflow {:task "x"}
+                             (merge {:resume-machine-snapshot snapshot :resume-phase-results {}} opts)
+                             (constantly nil)))]
+    (is (= run-limit (:execution/time-limit snapshot)))
+    (testing "a resume runs under the limit its own opts give it, not the checkpoint's"
+      (let [unlimited (resumed {})
+            inherited (resumed {:run-time-limit {:time-limit-ms configured-limit-ms :deadline-ms 5000000}})]
+        (is (= (:execution/id snapshot) (:execution/id unlimited) (:execution/id inherited))
+            "both are the resumed run")
+        (is (nil? (:execution/time-limit unlimited)) "a local resume with no limit has none")
+        (is (= configured-limit-ms (get-in inherited [:execution/time-limit :time-limit-ms])))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.runner-time-limit-test))
