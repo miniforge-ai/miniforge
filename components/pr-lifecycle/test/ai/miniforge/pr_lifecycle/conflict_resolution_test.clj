@@ -25,6 +25,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as sut]
    [ai.miniforge.pr-lifecycle.conflict-resolution.git :as git]
+   [ai.miniforge.pr-lifecycle.conflict-resolution.push :as push]
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -165,45 +166,6 @@
           (is (= [] (:data r))))
         (finally (fs/delete-tree repo))))))
 
-;------------------------------------------------------------------------------ rev-parse + push-resolution! (push mocked — no remote)
-(deftest ^{:stratum 1} rev-parse-resolves-head-test
-  (testing "rev-parse against HEAD on a fresh init+commit returns
-            the 40-char commit SHA via dag/ok."
-    (let [repo (str (fs/create-temp-dir {:prefix "pr-rev-test-"}))]
-      (try
-        (run-git! repo "init" "-b" "main")
-        (run-git! repo "config" "user.email" "t@t")
-        (run-git! repo "config" "user.name" "t")
-        (run-git! repo "config" "commit.gpgsign" "false")
-        (spit (str repo "/x.txt") "x\n")
-        (run-git! repo "add" "x.txt")
-        (run-git! repo "commit" "-m" "x")
-        (let [r (git/rev-parse repo "HEAD")]
-          (is (dag/ok? r))
-          (is (= 40 (count (:sha (:data r))))
-              "rev-parse returns full SHA"))
-        (finally (fs/delete-tree repo))))))
-
-(deftest ^{:stratum 1} push-resolution-surfaces-failure-when-no-remote-test
-  (testing "push-resolution! against a repo with no `origin` remote
-            surfaces git's failure as a dag/err with :command-failed.
-            Without this, an unconfigured remote would silently
-            succeed-look (no exception thrown) and the orchestrator
-            would think the resolution landed."
-    (let [repo (str (fs/create-temp-dir {:prefix "pr-push-test-"}))]
-      (try
-        (run-git! repo "init" "-b" "main")
-        (run-git! repo "config" "user.email" "t@t")
-        (run-git! repo "config" "user.name" "t")
-        (run-git! repo "config" "commit.gpgsign" "false")
-        (spit (str repo "/x.txt") "x\n")
-        (run-git! repo "add" "x.txt")
-        (run-git! repo "commit" "-m" "x")
-        (let [r (git/push-resolution! repo "feat/x")]
-          (is (dag/err? r))
-          (is (= :command-failed (:code (:error r)))))
-        (finally (fs/delete-tree repo))))))
-
 (deftest ^{:stratum 1} resolve-pr-conflicts-no-conflicts-detected-test
   (testing "If extract-conflict-paths comes back empty (caller
             staged the wrong worktree, or git already cleaned the
@@ -275,9 +237,9 @@
             resolve-fn that simulates the merge-resolution sub-
             workflow's success contract: writes a clean file, commits,
             returns dag/ok with :commit-sha. resolve-pr-conflicts!
-            then push-resolution!s the result. We mock push by
-            redef'ing push-resolution! — the real `git push` would
-            fail without a configured remote."
+            then hands push-resolution! the PR and that commit. The
+            push is mocked: conflict-resolution-push-integration-test
+            runs the real one against a remote."
     (let [repo (temp-conflict-repo! "conflict.txt")
           mock-resolve (fn [{:keys [worktree-path]}]
                          (spit (str worktree-path "/conflict.txt")
@@ -291,11 +253,11 @@
                            (dag/ok {:commit-sha (str/trim head)
                                     :iterations 1
                                     :resolved?  true})))]
-      (with-redefs [git/push-resolution!
-                    (fn [_ pr-branch]
+      (with-redefs [push/push-resolution!
+                    (fn [_ pr sha _]
                       (dag/ok {:pushed?    true
-                               :pushed-sha "fake-sha"
-                               :pr-branch  pr-branch}))]
+                               :pushed-sha sha
+                               :pr-branch  (:pr/branch pr)}))]
         (try
           (let [r (sut/resolve-pr-conflicts!
                    {:worktree-path repo
@@ -305,6 +267,9 @@
             (is (dag/ok? r))
             (is (true? (:resolved? (:data r))))
             (is (= 1 (:iterations (:data r))))
+            (is (= (str/trim (:out (run-git! repo "rev-parse" "HEAD")))
+                   (:pushed-sha (:data r)))
+                "the commit the resolver returned is the one pushed")
             (is (= "feat/widget" (:pr-branch (:data r)))))
           (finally (fs/delete-tree repo)))))))
 
@@ -323,10 +288,10 @@
                          (reset! captured opts)
                          (dag/ok {:commit-sha "fake" :iterations 1
                                   :resolved? true}))]
-      (with-redefs [git/push-resolution!
-                    (fn [_ pr-branch]
-                      (dag/ok {:pushed? true :pushed-sha "x"
-                               :pr-branch pr-branch}))]
+      (with-redefs [push/push-resolution!
+                    (fn [_ pr sha _]
+                      (dag/ok {:pushed? true :pushed-sha sha
+                               :pr-branch (:pr/branch pr)}))]
         (try
           (sut/resolve-pr-conflicts!
            {:worktree-path repo
