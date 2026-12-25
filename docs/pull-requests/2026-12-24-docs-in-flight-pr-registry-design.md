@@ -117,7 +117,10 @@ the code it rested on has changed since May. The rewrite:
     nothing at run time asks GitHub, which the design's own account of
     release contradicts. It now says what does ask: release's `find-pr!`
     for the run's own head branch, and the CLI's `pr` commands for a PR
-    by number. What is missing is a lookup by intent across runs.
+    by number. pr-sync, the PR poller's `poll-open-prs`, the dashboard's
+    trains, and the CLI's `pr list` and fleet commands list open PRs by
+    repository or author. What is missing is a lookup by intent across
+    runs.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and

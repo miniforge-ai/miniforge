@@ -19,10 +19,11 @@ Producers of branches and PRs have no shared, durable registry that they write a
 closest primitive is the per-run branch registry (`dag-executor` `branch_registry.clj`). The DAG loop
 (`ai.miniforge.workflow.dag-loop/execute-dag-loop`) fills it only after a batch completes. Sibling tasks in one batch
 cannot see each other's claims while they run, and separate runs cannot see each other at all. GitHub is the only
-durable record of what is open. The code that asks it takes a branch or PR it already has: release's `find-pr!` looks
-up the PR for the run's own head branch (`pr-lookup/lookup-argv`), and the CLI's `pr` commands read a PR by number,
-directly or through `pr-lifecycle`. Nothing asks which open PRs, from this run or another, share a task's intent, and no
-PR records an intent.
+durable record of what is open. The code that asks it either takes a branch or PR it already has, or lists open PRs by
+repository or author. Release's `find-pr!` looks up the PR for the run's own head branch (`pr-lookup/lookup-argv`), and
+the CLI's `pr` commands read a PR by number, directly or through `pr-lifecycle`. pr-sync, the PR poller's
+`poll-open-prs`, the dashboard's trains, and the CLI's `pr list` and fleet commands list open PRs by repository or
+author. Nothing asks which open PRs, from this run or another, share a task's intent, and no PR records an intent.
 
 The same gap leaves work stranded: a run that dies mid-task leaves its task orphaned. A claim that times out would let
 recovery find it, within the limits N2-delta §11 sets (below).
