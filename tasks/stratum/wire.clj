@@ -26,6 +26,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} encoding
+  "Read and write source in the wire encoding on both sides, even on non-UTF-8 hosts."
+  (.name StandardCharsets/UTF_8))
+
 (defn ^{:stratum 0} check! [ok tag]
   (when-not ok (throw (ex-info (str tag) {:type tag}))))
 

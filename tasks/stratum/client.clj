@@ -33,8 +33,8 @@
 
 (defn- ^{:stratum 0} apply-fixes! [files contents fixed]
   (doseq [[file before after] (map vector files contents fixed) :when (not= before after)]
-    (wire/check! (= before (slurp file :encoding (.name java.nio.charset.StandardCharsets/UTF_8))) :stratum/source-changed)
-    (spit file after :encoding (.name java.nio.charset.StandardCharsets/UTF_8))))
+    (wire/check! (= before (slurp file :encoding wire/encoding)) :stratum/source-changed)
+    (spit file after :encoding wire/encoding)))
 
 (defn- ^{:stratum 0} report! [paths [idx line col rule]]
   (let [path (nth paths (parse-long idx))
@@ -45,7 +45,7 @@
 
 (defn ^{:stratum 1} batch! [exchange fix? paths]
   (let [files (mapv fs/file paths)
-        contents (mapv #(slurp % :encoding (.name java.nio.charset.StandardCharsets/UTF_8)) files)
+        contents (mapv #(slurp % :encoding wire/encoding) files)
         reply (exchange [fix? contents])
         [exit issues fixed] (wire/response! fix? (count files) reply)]
     (run! (partial report! paths) issues)

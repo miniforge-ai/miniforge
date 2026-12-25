@@ -47,9 +47,9 @@
     (let [names (mapv #(str % ".clj") (range (count contents)))
           files (mapv #(fs/file root %) names)
           command (tool-command classpath fix? names)]
-      (doseq [[file body] (map vector files contents)] (spit file body :encoding (.name java.nio.charset.StandardCharsets/UTF_8)))
+      (doseq [[file body] (map vector files contents)] (spit file body :encoding wire/encoding))
       (let [{:keys [exit out]} (lifecycle/execute! (options (str root)) command)
-            fixed (when (and fix? (#{0 1} exit)) (mapv #(slurp % :encoding (.name java.nio.charset.StandardCharsets/UTF_8)) files))]
+            fixed (when (and fix? (#{0 1} exit)) (mapv #(slurp % :encoding wire/encoding) files))]
         [exit (findings out) fixed]))))
 
 ;------------------------------------------------------------------------------ Layer 2

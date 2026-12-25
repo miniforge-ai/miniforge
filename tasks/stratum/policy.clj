@@ -80,6 +80,13 @@
       ["bb" "--config" task-file "check" socket]
       (into ["bb" "-Sdeps" (pr-str spec)] entry))))
 
+(defn ^{:stratum 1} checked-result [socket {:keys [exit out] :as process}]
+  ;; Babashka itself exits 1 if it cannot load the client task.
+  (let [diagnostic #"(?m):[0-9]+:[0-9]+: SL[0-9]+$"]
+    (if (and (some? socket) (= 1 exit) (not (re-find diagnostic out)))
+      (assoc process :exit tool-error)
+      process)))
+
 (def ^{:stratum 1} schema
   "The offline task uses a closed predicate schema so validation needs no Maven access."
   {:stratum/revision revision?
