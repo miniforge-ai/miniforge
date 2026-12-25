@@ -83,7 +83,8 @@ context pack and the file loaders already apply.
 
 1. #3365 reads a governed task's files from its capsule when its host worktree is stale. Its tests take this input
    shape after this PR merges.
-2. A bounded capsule reader PR puts limits and a workspace check on the capsule's file reads.
+2. #3394 puts limits and a workspace check on the capsule's file reads. #3394 merges first; this PR then merges main
+   and runs its tests again.
 
 ## Checklist
 
