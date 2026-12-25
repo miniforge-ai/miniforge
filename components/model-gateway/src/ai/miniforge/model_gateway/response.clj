@@ -37,16 +37,20 @@
     "set-cookie" "content-digest" "repr-digest" "digest" "content-md5"})
 
 (defn ^{:stratum 0} header
-  "The first value of the header named `header-name` (lower case) in
-   `headers`."
+  "Every value of the header named `header-name` (lower case) in
+   `headers`, comma-joined as one field value (RFC 9110 §5.3), or nil when
+   it is absent. A repeated field is read whole, so a second
+   `Content-Encoding` or `Connection` value is never overlooked."
   [headers header-name]
-  (some (fn [[k vs]] (when (= header-name (str/lower-case k)) (first vs))) headers))
+  (some->> (seq (mapcat (fn [[k vs]] (when (= header-name (str/lower-case k)) vs)) headers))
+           (str/join ", ")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} decoding
   "The content coding of a response: `:identity`, `:gzip`, `:deflate`, or
-   `:unsupported` for any other coding or a list of codings."
+   `:unsupported` for any other coding or a list of codings, whether one
+   field lists them or the field repeats."
   [headers]
   (case (some-> (header headers "content-encoding") str/trim str/lower-case)
     (nil "" "identity") :identity
@@ -55,10 +59,11 @@
     :unsupported))
 
 (defn ^{:stratum 1} event-stream?
-  "True when the response is server-sent events."
+  "True when the response's media type, before any parameters, is
+   `text/event-stream`."
   [headers]
-  (some-> (header headers "content-type") str/lower-case str/trim
-          (str/starts-with? "text/event-stream")))
+  (= "text/event-stream"
+     (some-> (header headers "content-type") (str/split #";" 2) first str/trim str/lower-case)))
 
 (defn ^{:stratum 1} relayed-headers
   "`headers` less `removed-headers` and the names the `Connection` header
