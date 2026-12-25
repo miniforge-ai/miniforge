@@ -130,7 +130,7 @@
       (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
             pinned (str host "/" path "@" digest)
             calls  (atom [])]
-        (is (oci-img/task-image-repository? pinned) pinned)
+        (is (= image (oci-img/task-repository-image pinned)) pinned)
         (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
           (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
           (is (= [] (pulls @calls)) pinned))))))
@@ -153,12 +153,15 @@
                                 ["registry.hub.docker.com/alpine"          "docker.io/library/alpine"]
                                 ["Registry-1.Docker.IO/a/b"                "docker.io/a/b"]]]
       (is (= repository (oci-img/image-repository image)) image)))
-  (testing "a task image's repository by any tag or digest, and only that, is a
-            task repository"
-    (is (oci-img/task-image-repository? "miniforge/task-runner"))
-    (is (oci-img/task-image-repository? (str "docker.io/miniforge/task-runner-clojure@" digest)))
-    (is (not (oci-img/task-image-repository? "docker.io/miniforge/task-runner-other:latest")))
-    (is (not (oci-img/task-image-repository? "docker.io/library/alpine:latest")))))
+  (testing "a reference to a task image's repository, by any tag or digest,
+            gives that task image's catalog reference; any other gives nil"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images]
+      (let [repository (oci-img/image-repository image)]
+        (is (= image (oci-img/task-repository-image image)))
+        (is (= image (oci-img/task-repository-image (str repository ":other"))))
+        (is (= image (oci-img/task-repository-image (str repository "@" digest))))
+        (is (nil? (oci-img/task-repository-image (str repository "-other:latest"))))))
+    (is (nil? (oci-img/task-repository-image "docker.io/library/alpine:latest")))))
 
 (deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-missing-pinned-image-test
   (testing "a local image is not pulled; a missing digest-pinned image is

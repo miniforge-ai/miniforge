@@ -180,13 +180,14 @@
   [image]
   (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
 
-(defn ^{:stratum 1} task-image-repository?
-  "True when `image`, by any tag or digest, names the repository of a task
-   image (`image-repository`). Task images are built here and never pulled,
-   so no reference to their repositories is pulled either."
+(defn ^{:stratum 1} task-repository-image
+  "The images.edn reference of the task image whose repository `image`
+   names (`image-repository`), by any tag or digest, or nil. Task images are
+   built here and never pulled, so no reference to their repositories is
+   pulled either."
   [image]
   (let [repository (image-repository image)]
-    (boolean (some #(= repository (image-repository (:image %))) (vals task-runner-images)))))
+    (some #(when (= repository (image-repository %)) %) (map :image (vals task-runner-images)))))
 
 (defn ^{:stratum 1} container-image-digest
   "Return the SHA256 image digest for a container, or nil on failure."
@@ -247,11 +248,11 @@
    production digest resolver injected into `security-gate-check`. Inspect
    does not pull, so a missing image is pulled first only when it is a
    digest-pinned reference (`digest-pinned?`) outside every task image's
-   repository (`task-image-repository?`). nil when the image is not local,
+   repository (`task-repository-image`). nil when the image is not local,
    which the security gate blocks."
   [descriptor image]
   (when (and (digest-pinned? image)
-             (not (task-image-repository? image))
+             (nil? (task-repository-image image))
              (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
   (image-config-digest descriptor image))

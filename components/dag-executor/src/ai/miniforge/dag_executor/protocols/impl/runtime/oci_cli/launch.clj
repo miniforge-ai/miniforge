@@ -26,7 +26,7 @@
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [digest-pinned? task-image-repository?]]
+    :refer [digest-pinned? task-image-key task-repository-image]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -107,12 +107,16 @@
    non-rootless runtime in OSS), or `result/err :security-policy-violation`
    with the findings on a hard-stop. A nil digest fails closed (hard-stop),
    since a plan with no pinned digest cannot satisfy require-image-digest-pin.
-   Its message says what to do, by case: for a reference to a task image's
-   repository, which is never pulled, rebuild it and check that the runtime
-   can inspect it (`:oci/task-image-not-local`); for another image given by
-   digest, whose pull or inspect failed, check the digest and registry
-   access (`:oci/pinned-image-not-local`); for one given by tag, which is
-   never pulled, pull it or give it by digest (`:oci/image-not-local`).
+   Its message says what to do, by case. Task images and every reference to
+   their repositories are never pulled: for a task image's catalog
+   reference, rebuild it and check that the runtime can inspect it
+   (`:oci/task-image-not-local`); for another reference to a task image's
+   repository, which a rebuild does not make, use the catalog reference or
+   make this one local (`:oci/task-repository-ref-not-local`). For another
+   image given by digest, whose pull or inspect failed, check the digest and
+   registry access (`:oci/pinned-image-not-local`); for one given by tag,
+   which is never pulled, pull it or give it by digest
+   (`:oci/image-not-local`).
 
    A passing result also carries the checked `:launch-plan`;
    `acquire-environment!` creates the container FROM that plan — its digest as
@@ -140,11 +144,13 @@
     (cond
       (nil? digest)
       (result/err :security-policy-violation
-                  (messages/t (cond
-                                (task-image-repository? image) :oci/task-image-not-local
-                                (digest-pinned? image)         :oci/pinned-image-not-local
-                                :else                          :oci/image-not-local)
-                              {:image image})
+                  (let [catalog (task-repository-image image)]
+                    (messages/t (cond
+                                  (task-image-key image) :oci/task-image-not-local
+                                  catalog                :oci/task-repository-ref-not-local
+                                  (digest-pinned? image) :oci/pinned-image-not-local
+                                  :else                  :oci/image-not-local)
+                                {:image image :catalog catalog}))
                   {:security/findings (:security/findings decision)})
 
       (response/anomaly-map? decision)

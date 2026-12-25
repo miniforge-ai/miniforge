@@ -130,16 +130,29 @@
       (is (str/includes? message image))
       (is (str/includes? message "registry"))
       (is (not (str/includes? message "Pull it yourself")))))
-  (testing "for a task image, by its tag or by a digest of its repository, the
-            message says it is built locally and never pulled, and does not
-            tell the operator to pull it"
-    (let [tagged (:image (val (first oci-img/task-runner-images)))]
-      (doseq [image [tagged (str (oci-img/image-repository tagged) "@" valid-digest)]]
+  (testing "for a task image's catalog reference the message says it is built
+            locally and never pulled, and to rebuild it, not to pull it"
+    (let [catalog (:image (val (first oci-img/task-runner-images)))
+          message (get-in (gate-check-without-image-env rootless-descriptor catalog base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/task-image-not-local {:image catalog}) message))
+      (is (str/includes? message catalog))
+      (is (str/includes? message "never pulled"))
+      (is (str/includes? message "Rebuild"))
+      (is (not (str/includes? message "Pull it yourself")))))
+  (testing "for another tag or a digest in a task image's repository, which a
+            rebuild does not make, the message names the catalog reference to
+            use and does not say to rebuild or pull"
+    (let [catalog    (:image (val (first oci-img/task-runner-images)))
+          repository (oci-img/image-repository catalog)]
+      (doseq [image [(str repository ":other") (str repository "@" valid-digest)]]
         (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
                               [:error :message])]
-          (is (= (messages/t :oci/task-image-not-local {:image image}) message))
+          (is (= (messages/t :oci/task-repository-ref-not-local {:image image :catalog catalog}) message) image)
           (is (str/includes? message image))
+          (is (str/includes? message (str "catalog reference " catalog)))
           (is (str/includes? message "never pulled"))
+          (is (not (str/includes? message "Rebuild")))
           (is (not (str/includes? message "Pull it yourself"))))))))
 
 (deftest ^{:stratum 1} unpinned-digest-hard-stops-test
