@@ -44,6 +44,11 @@
 ;;                                  proxy env and writable tmpfs mounts
 ;;                   :private-tmpfs-options  The options of an owner-only
 ;;                                  tmpfs for a secret
+;;                   :gateway-route-metric  `network create` options that
+;;                                  give a gateway network's default route
+;;                                  a higher metric than the default
+;;                                  network's, so a capsule on both keeps
+;;                                  its default route there
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images
@@ -85,7 +90,10 @@
                            ;; isolate=strict: checked on Podman 5.8 with
                            ;; netavark (N11-delta-2 §5.8.2). isolate=true
                            ;; still lets the default network reach it.
-                           :network-modes/isolated}
+                           :network-modes/isolated
+                           ;; More than one network at `run` and by
+                           ;; `network connect`: checked on Podman 5.8.3.
+                           :network-attach}
            ;; Container-process UID/GID stays 1000:1000 — under rootless
            ;; Podman that maps to the host user via subuid/subgid, but the
            ;; in-container value is the same. Memory / CPU / process /
@@ -112,6 +120,10 @@
                           :no-host-proxy-env       ["--http-proxy=false"]
                           :no-runtime-tmpfs        ["--read-only-tmpfs=false"]
                           :private-tmpfs-options   "mode=0700,U,noexec,nosuid,nodev,size=1m"
+                          ;; Two default routes of metric 100 otherwise:
+                          ;; which one a capsule uses depends on route
+                          ;; order (§5.8.2, measured on Podman 5.8.3).
+                          :gateway-route-metric    ["--opt" "metric=200"]
                           ;; Measured (Test Obligation 31) on one setup: the
                           ;; podman machine, rootful Podman 5.8.3, netavark
                           ;; 1.17.2 with its nftables driver, Fedora CoreOS

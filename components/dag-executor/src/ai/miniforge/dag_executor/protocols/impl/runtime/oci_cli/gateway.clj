@@ -154,7 +154,7 @@
 (defn ^{:stratum 1} sidecar-run-args
   "`run` argv for the sidecar named `sidecar` from the local gateway image
    `image` (its id: the run never pulls, so a registry image of the same
-   name cannot replace the one built here): on `network` only, labeled
+   name cannot replace the one built here): on `networks` only, labeled
    with `attempt`, hardened as a capsule is, with an owner-only tmpfs for
    the secret and `host-dir` (the program and its configuration) mounted
    read-only. Nothing else is writable: the registry's `:no-runtime-tmpfs`
@@ -162,11 +162,11 @@
    It sets no env, so the sidecar's env is its image's ENV (§5.8.4 item 4);
    the registry's `:no-host-proxy-env` keeps the runtime from adding its
    own proxy variables."
-  [descriptor image sidecar network attempt host-dir]
+  [descriptor image sidecar networks attempt host-dir]
   (let [kind (descriptor/kind descriptor)]
     (vec (concat ["run" "-d" "--pull=never" "--name" sidecar
-                  "--label" (str attempt-label "=" attempt)
-                  "--network" network]
+                  "--label" (str attempt-label "=" attempt)]
+                 (mapcat (fn [n] ["--network" n]) networks)
                  (registry/flag kind :no-host-proxy-env)
                  (build-security-args descriptor nil)
                  (registry/flag kind :no-runtime-tmpfs)
