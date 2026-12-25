@@ -27,14 +27,19 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    2. §5.8.1: the `:gateway` declaration in `backends.edn`, with credential, token and base-URL variables,
       upstream, client and credential headers, auth headers and routes. `HEAD /api/hello` is a local route
       answered with `204`. OAuth, Codex, a missing value and an `http` upstream fail closed.
-   3. §5.8.2: the topology per network profile. A governed launch with no profile runs under `:standard`.
-      `:standard` is interim: one `isolate=strict` network per capsule, which the capsule and the sidecar
-      attach to alone; the capsule's egress stays open and the warning stays. `:restricted` composes with §2.1:
-      the capsule is on an internal network with the gateway (and the egress proxy once it is built), and the
-      gateway also joins its own outbound network and binds only its internal address. `:none` is refused with
-      `:egress/gateway-needs-network` before anything exists, and `:full` with `:egress/profile-forbidden`.
-      Records the Podman measurements behind each choice, including Podman's exit-125 refusal of a named
-      network with `--network=none`.
+   3. §5.8.2: the topology per network profile, with a table comparing each profile's reach on `main` today
+      with its reach behind the gateway. A governed launch with no profile runs under `:standard`. `:standard`
+      keeps today's egress: the capsule stays on the default network and also joins a per-capsule
+      `isolate=strict` gateway network, which the sidecar alone shares with it, so only the model credential
+      moves. The open-egress warning, which no code emits today, is required for every governed capsule with
+      unrestricted egress. `:restricted` composes with §2.1: the capsule is on an internal network with the
+      gateway (and the egress proxy once it is built), and the gateway also joins its own outbound network and
+      binds only its internal address. `:none` is refused with `:egress/gateway-needs-network` before anything
+      exists, and `:full` with `:egress/profile-forbidden`. The gateway's route is a scoped exception to
+      EG.1–EG.3: it belongs to the sidecar, which dials only its upstream. Records the Podman measurements
+      behind each choice, including Podman's exit-125 refusal of a named network with `--network=none` and a
+      netavark bridge-name reuse that leaves a new network without egress, which the executor avoids by naming
+      its bridges.
    4. §5.8.3–§5.8.4: a 256-bit token per acquisition, never logged; the value and token reach the sidecar on
       stdin into tmpfs only, never argv, env or an env file, which `inspect` would show. The sidecar's `run`
       argv passes the capsule's security gate and eight gateway rules (no privilege, hardening flags, one
@@ -44,19 +49,23 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       handling, why §5.3 item 4's first case does not apply, upstream rules, and redaction scope. Responses:
       server-sent events stream; every other response is read to its end and sent with the gateway's own
       `Content-Length` or refused with `502`, because http-kit cannot abort a body once its headers are out. A
-      cut stream ends with the backend's `:stream-interrupted` event, declared as data; the gateway adds its
-      message and serializes the event as JSON, so no message can break the frame.
-   6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id,
-      evidence lines, and known limits (any capsule process can use the token, no spend limit, sidecar cost,
-      open egress, library limits).
+      stream is forwarded in whole events of up to 1 MiB; a cut stream drops the partial event and ends with the
+      backend's `:stream-interrupted` event, declared as data, which the gateway serializes as JSON with its
+      message, so no message can break the frame.
+   6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id, taken
+      only from the acquisition's record (with none, release removes nothing and names what it found); evidence
+      lines that name only the matched route or a fixed placeholder; and known limits (any capsule process can
+      use the token, no spend limit, sidecar cost, open egress under `:standard`, `:restricted` reaching only
+      the gateway, library limits).
    7. §6.3: gateway credentials need no CA. §7.1: adds `path-not-allowed`, `upstream-interrupted`,
       `response-too-large`, `upstream-unavailable` and `gateway-error`, and the gateway's case of
       `credential-not-issued`. §8.1–§8.2: adds
       `:network-modes/isolated`, advertised by Podman only.
    8. §8.3: the gateway image `docker.io/miniforge/task-gateway:latest`, built locally from the pinned
-      eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. Records the
+      eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. The sidecar
+      runs only the id the executor's own `--iidfile` build produced, never an image found by name. Records the
       Java source, JVM Clojure, Node and capsule-image babashka alternatives with their measurements.
-   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.40 and Test Obligations 27–40.
+   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.44 and Test Obligations 27–43.
       Annex A and Open Questions updated.
 2. `specs/SPEC_INDEX.md`: 0.34.0-draft, summary bullet and version history.
 
@@ -68,7 +77,8 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    1. Multi-network attach, container-name DNS, and the resolver behavior of internal networks.
    2. `isolate=true` versus `isolate=strict` reachability, and a capsule on an `--internal` network with a
       sidecar on that network and an `isolate=strict` one.
-   3. Podman's refusal of `--network <name>` with `--network=none` (exit 125).
+   3. Podman's refusal of `--network <name>` with `--network=none` (exit 125), the reach of a capsule on the
+      default network plus a gateway network, and the bridge-name reuse after an `--internal` network.
    4. babashka 1.13.231 in the clojure task image: http-kit streaming and reason phrases, joined duplicate
       headers, one listener, verified TLS, ready time and memory. Its aarch64 build is glibc-linked and fails on
       alpine.
