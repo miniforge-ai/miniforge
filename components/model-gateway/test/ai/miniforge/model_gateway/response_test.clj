@@ -19,7 +19,10 @@
   (:require
    [ai.miniforge.model-gateway.redact :as redact]
    [ai.miniforge.model-gateway.response :as response]
-   [clojure.test :refer [deftest is]]))
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.util Base64)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -59,3 +62,20 @@
            "Connection"            ["x-hop"]
            "X-Hop"                 ["1"]
            (str "X-Echo-" value)   [(str "key=" value)]}))))
+
+(deftest ^{:stratum 1} test-a-form-in-a-lowercased-header-name-is-redacted
+  ;; HTTP/2 lowercases field names, so an echo of the mixed-case value in a
+  ;; name arrives lowercased.
+  (let [r       (redact/redactor value token)
+        b64     (.encodeToString (Base64/getEncoder) (.getBytes ^String value "UTF-8"))
+        relayed (response/relayed-headers r {(str "x-echo-" (str/lower-case value)) ["1"]
+                                             (str "x-b64-" (str/lower-case b64))   ["2"]})]
+    (is (= #{"1" "2"} (set (map first (vals relayed)))))
+    (doseq [n (keys relayed)]
+      (is (not (str/includes? n (str/lower-case value))) n)
+      (is (not (str/includes? n (str/lower-case (subs b64 0 40)))) n)))
+  (testing "a value is still matched exactly"
+    (let [r (redact/redactor value token)]
+      (is (= (str "v=" token) (first (get (response/relayed-headers r {"x-v" [(str "v=" value)]}) "x-v"))))
+      (is (= (str "v=" (str/lower-case value))
+             (first (get (response/relayed-headers r {"x-v" [(str "v=" (str/lower-case value))]}) "x-v")))))))

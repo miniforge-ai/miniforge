@@ -26,7 +26,10 @@ only Clojure and the JDK.
       without padding and aligned at three offsets). `redactor` pairs each form of the value with the same form of
       the token. It refuses a value shorter than 16 bytes, blank or nil included, with `{:refusal
       :value-too-short}`: a blank value has no forms, and an empty pattern matches at every position, so the gateway
-      must not start with it. `redact` replaces every form in a text. The relay redacts only whole bodies and whole
+      must not start with it. `redact` replaces every form in a text, matched exactly, for bodies and header values.
+      `redact-name` matches the same forms without regard to ASCII case, for header names: HTTP/2 lowercases field
+      names, so a name can carry a form lowercased. Forms that differ only in case, such as hex lower and upper,
+      share one name key, with the first form's token replacement. The relay redacts only whole bodies and whole
       server-sent events (§5.8.7 item 4), so no form is split across the text it redacts and no hold-back is needed.
       An earlier commit in this PR had a streaming hold-back, `step`; the last redaction commit removes it, since
       whole-event relaying leaves it without a caller.
@@ -38,10 +41,10 @@ only Clojure and the JDK.
       §5.4's headers and every auth header, then adds the credential header. `route-label` names a request's
       route for evidence: the matched declared route, or `unmatched-route` / `unmatched-method`, never the
       client's own method or path (§5.8.10).
-   3. `response`: `plan` streams only an uncoded `text/event-stream` response and buffers every other one,
-      because http-kit cannot abort a body once its headers are out. It refuses `206`, `101` and a coding other
-      than gzip or deflate. `relayed-headers` removes framing, coding, cookie and digest headers and redacts the
-      rest, names included.
+   3. `response`: `plan` streams only an uncoded `text/event-stream` response and buffers every other one, because
+      http-kit cannot abort a body once its headers are out. It refuses `206`, `101` and a coding other than gzip or
+      deflate. `relayed-headers` removes framing, coding, cookie and digest headers and redacts the rest: names with
+      `redact-name`, values with `redact`.
    4. `interface/program-files`: the classpath files of the gateway program. A test checks that each is on the
       classpath and requires only the others or namespaces babashka bundles. The OCI executor copies these
       files into the sidecar in a later PR.
@@ -61,7 +64,8 @@ only Clojure and the JDK.
    (no credential needed for the probe, an upstream route without a token refused, no exemption without
    `:local`), and the evidence names of obligation 41, a token-valued path and method included.
 4. Responses: the stream and buffer plan, the refusals, and header filtering with a value in a header name
-   and value.
+   and value. A lowercased raw value and a lowercased base64 form in a header name are redacted; a header value
+   and a body are still matched exactly, so a lowercased value there is left as it is.
 
 ## Deployment Plan
 

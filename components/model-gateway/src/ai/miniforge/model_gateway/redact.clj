@@ -53,6 +53,18 @@
   ^bytes [^String s]
   (.getBytes s StandardCharsets/ISO_8859_1))
 
+(defn- ^{:stratum 0} ascii-lower
+  "`s` with A-Z lowered and every other char kept, the folding
+   `Pattern/CASE_INSENSITIVE` does without `UNICODE_CASE`."
+  [^String s]
+  (apply str (map #(if (<= (int \A) (int %) (int \Z)) (char (+ (int %) 32)) %) s)))
+
+(defn- ^{:stratum 0} alternation
+  "A pattern matching any of `forms`, longest first so the longest wins
+   at each position, compiled with `flags`."
+  [forms flags]
+  (Pattern/compile (str/join "|" (map #(Pattern/quote %) (sort-by (comp - count) forms))) flags))
+
 (defn- ^{:stratum 0} hex
   "`b` in hex, lower case."
   [^bytes b]
@@ -79,11 +91,19 @@
           (map aligned [0 1 2]))))
 
 (defn ^{:stratum 0} redact
-  "`s` (latin-1) with every form of the value replaced."
+  "`s` (latin-1) with every form of the value replaced, matched exactly:
+   for bodies and header values."
   [{:keys [pattern replacements]} ^String s]
   (str/replace s pattern replacements))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} redact-name
+  "Header name `s` with every form of the value replaced, matched without
+   regard to ASCII case. HTTP/2 lowercases field names (RFC 9113 §8.2.1),
+   so a name can carry a form lowercased (§5.8.8)."
+  [{:keys [name-pattern name-replacements]} ^String s]
+  (str/replace s name-pattern #(get name-replacements (ascii-lower %))))
 
 (defn ^{:stratum 1} forms
   "Every form of `b` that §5.8.8 matches, in a fixed order, as latin-1
@@ -101,7 +121,10 @@
   "A redactor of credential `value` by `token`, both strings. Each form of
    the value is replaced by the token's form at the same position in
    `forms`. A value form that occurs twice keeps its first replacement.
-   Returns `{:refusal :value-too-short}` for a value shorter than
+   The name pattern matches the same forms without regard to ASCII case;
+   forms that differ only in case (hex lower and upper) share one key, the
+   first form's, with that form's token replacement. Returns
+   `{:refusal :value-too-short}` for a value shorter than
    `min-value-bytes`, blank or nil included: the gateway does not start
    without a redactor."
   [value ^String token]
@@ -112,9 +135,13 @@
                                    (forms value-bytes)
                                    (forms (.getBytes token StandardCharsets/UTF_8)))
                               (filter (comp seq first)))
-            replacements (reduce (fn [m [v t]] (if (contains? m v) m (assoc m v (or t ""))))
-                                 {}
-                                 pairs)
-            by-length    (sort-by (comp - count) (keys replacements))]
-        {:replacements replacements
-         :pattern      (Pattern/compile (str/join "|" (map #(Pattern/quote %) by-length)))}))))
+            first-wins   (fn [key-of]
+                           (reduce (fn [m [v t]] (let [k (key-of v)] (if (contains? m k) m (assoc m k (or t "")))))
+                                   {}
+                                   pairs))
+            replacements (first-wins identity)
+            names        (first-wins ascii-lower)]
+        {:replacements      replacements
+         :pattern           (alternation (keys replacements) 0)
+         :name-replacements names
+         :name-pattern      (alternation (keys names) Pattern/CASE_INSENSITIVE)}))))
