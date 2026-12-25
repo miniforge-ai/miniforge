@@ -58,9 +58,27 @@ returns.
 | `llm/resources/config/llm/messages/en-US.edn` | `:http.system/run-cancelled`. |
 | `projects/miniforge/test/.../llm/http_backend_cancel_integration_test.clj` (new) | The held-body test. |
 
-What is left on purpose: a request the run stopped waiting for is not
-aborted, since http-kit has no abort for a request in flight. It holds
-no thread, and ends at the server's reply or the 600 s idle timeout.
+### Known limits
+
+1. A request the run stopped waiting for is not aborted. It runs on at
+   the provider until the provider replies or the 600 s idle timeout
+   passes, so the provider may still bill for it. It holds no thread
+   here.
+2. Its usage is not recorded in the run's cost, since nothing reads the
+   late reply.
+
+http-kit 2.9.0's client cannot abort one pending request. Its request
+API returns a promise and has no cancel. Two mechanisms come close, and
+neither is used:
+
+1. A request's `:filter` (`IFilter`) can abort it by returning false,
+   but http-kit asks it only when headers or body bytes arrive. A
+   non-streaming completion's headers usually come only once the
+   provider has finished, so the abort would come after the work is
+   done.
+2. `HttpClient.stop` closes every connection of a client. Using it for
+   one call needs a client of its own, with its own selector thread,
+   for every call.
 
 ## Testing Plan
 
