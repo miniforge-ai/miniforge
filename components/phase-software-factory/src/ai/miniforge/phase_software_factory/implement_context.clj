@@ -34,7 +34,9 @@
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.repo-index.interface :as repo-index]
-   [clojure.string :as str]))
+   [clojure.java.shell :as shell]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -202,7 +204,49 @@
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
+(defn ^{:stratum 0} capsule-head
+  "The commit the capsule's workspace at `workdir` is checked out at, or
+   nil when it holds uncommitted changes or git fails there."
+  [execute-fn executor env-id workdir]
+  (try+
+    (let [run    #(execute-fn executor env-id % {:workdir workdir})
+          ok?    #(zero? (get-in % [:data :exit-code] 1))
+          head   (run "git rev-parse HEAD")
+          status (run "git status --porcelain")]
+      (when (and (ok? head) (ok? status) (str/blank? (get-in status [:data :stdout])))
+        (not-empty (str/trim (get-in head [:data :stdout] "")))))
+    ;; A cancelled run's interrupt is not a commit git cannot read.
+    (catch InterruptedException e (throw e))
+    (catch Object _ nil)))
+
+(defn ^{:stratum 0} host-head
+  "The commit the host worktree at `worktree-path` is checked out at, or
+   nil when git cannot say."
+  [worktree-path]
+  (try+
+    (let [{:keys [exit out]} (shell/sh "git" "-C" (str worktree-path) "rev-parse" "HEAD")]
+      (when (zero? exit) (not-empty (str/trim out))))
+    (catch InterruptedException e (throw e))
+    (catch Object _ nil)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} context-source
+  "Where implement takes its context pack and files from: `:worktree`, a
+   context pack built from the host worktree at `worktree-path`, or
+   `:capsule`, no pack and the files in scope read from the capsule.
+   A local run's worktree is its workspace. A governed run's host
+   worktree is a placeholder, cut on the host from a branch the host may
+   not have, so it is used only when it is at the commit the capsule's
+   clean workspace is at; a commit either side cannot read counts as not
+   equal."
+  [ctx worktree-path]
+  (if-let [execute-fn (get ctx :execution/execute-fn)]
+    (let [capsule (capsule-head execute-fn (get ctx :execution/executor) (get ctx :execution/environment-id)
+                                (or (get ctx :execution/capsule-workdir) worktree-path))
+          host    (host-head worktree-path)]
+      (if (and capsule (= capsule host)) :worktree :capsule))
+    :worktree))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest

@@ -64,8 +64,13 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        pack-ctx (or (get-in ctx [:execution/pack-context])
-                     (impl-context/build-context-pack worktree-path files-in-scope))
+        cached-pack (get-in ctx [:execution/pack-context])
+        ;; Decided once, when the pack is first built, and carried with it.
+        context-source (or (get ctx :execution/context-source)
+                           (when-not cached-pack (impl-context/context-source ctx worktree-path)))
+        pack-ctx (or cached-pack
+                     (when (= :worktree context-source)
+                       (impl-context/build-context-pack worktree-path files-in-scope)))
         existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to. Retry iterations
@@ -140,7 +145,8 @@
                        :instruction    (messages/t :implement/retry-instruction)}))]
     {:task task
      :rules-manifest manifest
-     :codex-outcome codex-outcome}))
+     :codex-outcome codex-outcome
+     :context-source context-source}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -371,7 +377,10 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
+        _ (when (and (= :capsule context-source) (not (get ctx :execution/context-source)))
+            (log/warn logger :implement :implement/context-from-capsule
+                      {:message (messages/t :implement/context-from-capsule)}))
         ;; Cache loaded files and context pack for subsequent retries
         ctx (cond-> ctx
               ;; Resolved once and carried: the artifact collector, the
@@ -381,6 +390,8 @@
               (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
               (not (get-in ctx [:execution/cached-files]))
               (assoc-in [:execution/cached-files] (:task/existing-files task))
+              (and context-source (not (get ctx :execution/context-source)))
+              (assoc :execution/context-source context-source)
               (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
               (assoc-in [:execution/pack-context]
                         (context-pack/->pack-context
@@ -603,7 +614,11 @@
         ;; same task base rather than from HEAD.
         result (cond-> result
                  (map? (:output result))
-                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs)))]
+                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs))
+                 ;; Which context the agent saw: a run with no repository
+                 ;; index shows it here.
+                 (and (map? (:output result)) (get ctx :execution/context-source))
+                 (assoc-in [:output :code/context-source] (get ctx :execution/context-source)))]
     (-> (phase/enter-context ctx :implement :implementer gates budget start-time result)
         (assoc-in [:phase :rules-manifest] rules-manifest)
         (assoc-in [:phase :watchdog-state]
