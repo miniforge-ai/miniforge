@@ -131,7 +131,8 @@
 (defn ^{:stratum 2} emit-phase-decision!
   "Publish the :gate/decision event for a gated transition. Returns the
    acknowledged receipt, or an anomaly when there is no envelope or no event
-   stream, when construction or publication returns an anomaly, when the
+   stream, when the thread is interrupted (nothing is published, and the
+   flag stays set), when construction or publication returns an anomaly, when the
    decision was not persisted, when the receipt is rejected or does not match
    the decision, or when publication throws. Errors propagate; an interrupt is restored on the thread. Stream
    and workflow id come from the same resolvers as phase telemetry."
@@ -140,6 +141,7 @@
     (cond
       (nil? envelope) (decision-failure :missing-envelope {})
       (nil? stream) (decision-failure :missing-stream {})
+      (.isInterrupted (Thread/currentThread)) (decision-failure :interrupted {})
       :else
       (try+
         (let [event (events/phase-decision stream (resolve-workflow-id ctx)

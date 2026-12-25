@@ -86,6 +86,18 @@
     (is interrupted?)
     (assert-refused step-result "interrupted publication")))
 
+(deftest ^{:stratum 1} pending-interrupt-refuses-before-publication
+  (let [stream (support/legacy-stream)
+        [step-result interrupted?]
+        (do (.interrupt (Thread/currentThread))
+            (let [step-result (gated-step [:review-approved] (support/context stream))]
+              ;; Read and clear before any assertion: clojure.test can consume the flag.
+              [step-result (Thread/interrupted)]))]
+    (is interrupted?)
+    (is (empty? (support/decisions stream)) "the decision is not published")
+    (is (= :interrupted (-> step-result first :execution/errors last :anomaly :anomaly/data :gate/publication-reason)))
+    (assert-refused step-result "pending interrupt")))
+
 (deftest ^{:stratum 1} fatal-publication-error-propagates
   (with-redefs [events/publish-persisted! (partial throwing (AssertionError. "fatal"))]
     (is (thrown? AssertionError
