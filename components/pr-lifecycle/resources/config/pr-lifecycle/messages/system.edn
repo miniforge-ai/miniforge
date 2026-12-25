@@ -33,6 +33,26 @@
   :poller/new-comments
   "{count} new comment(s) on PR #{pr-number}"
 
+  ;; monitor-loop — the loop ended without a throw (no open PRs, or a manual stop)
+  :loop/stopped
+  "PR monitor loop stopped"
+
+  ;; monitor-loop — one PR's time budget ran out; the loop goes on
+  :loop/pr-budget-stopped
+  "PR #{pr-number} stopped: {reason}"
+
+  ;; monitor-loop — one PR's cycle threw; the loop goes on
+  :loop/cycle-error
+  "Error in monitor cycle"
+
+  ;; monitor-loop — one comment's handler threw; the PR's other comments still get theirs
+  :handler/threw
+  "A comment handler threw on PR #{pr-number}"
+
+  ;; Ends a PR diff that a comment-fix spec carries cut (responder-fix/bound-diff)
+  :responder/diff-cut
+  "[PR diff cut: showing the first {kept} of {total} bytes]"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
