@@ -21,9 +21,10 @@ time limit or a deadline when it is given one:
    keep-alive is `sleep infinity`, as before.
 2. env-config may carry `:deadline-ms` instead, the epoch millisecond
    the capsule's run must end by. `acquire-environment!` turns it into
-   the `:time-limit-ms` left at launch: after any image build and after
-   the image's digest resolves, which can pull the image, and just
-   before the security gate builds the plan
+   the `:time-limit-ms` left at launch: after any task-image build and
+   after the image's digest resolves, which can pull a digest-pinned
+   image that is not a task image, and just before the security gate
+   builds the plan
    (`launch/gate-before-deadline`, `launch/with-launch-time-limit`).
    Time spent acquiring is not added to the capsule's life. With no
    time left then, or once the gate has run, it launches nothing and
@@ -127,8 +128,10 @@ returns env-config unchanged when it has no `:deadline-ms`, so the gate
 sees the same config as on main. A caller that passes neither key gets
 the same `run` argv as on main. The `oci-cli-test` case "without a plan
 the container keeps running until released" checks it. The digest is
-resolved by the same function as on main, once, before the gate rather
-than inside it, and the gate gets it unchanged. Without `:deadline-ms`,
+resolved by the same function as on main, once, after the task-image
+build and before the gate rather than inside it, and the gate gets it
+unchanged. A failed build ends the acquire before the digest is
+resolved, as on main. Without `:deadline-ms`,
 `acquisition-timeout-ms` returns the same timeout as main, 0 and nil
 included, so `with-acquisition-timeout` runs as on main.
 
@@ -176,13 +179,22 @@ Run with a temporary `MINIFORGE_HOME`:
    resolving the digest inside the gate after the clock is read, fails
    the resolver case.
 
-Results on this branch: the five namespaces above, 157 tests, 581
+Results on this branch, after merging main with #3326: the five
+namespaces above and #3326's `oci-cli-image-test`, 178 tests, 796
 assertions, 0 failures, 0 errors. `acquire-bounds-the-capsule-by-its-deadline-test`
-takes 64 ms, most of it the two 30 ms resolver delays, and
-`acquire-stops-at-the-deadline-test` 50 ms, the 40 ms to its deadline;
+takes 57 ms, most of it the two 30 ms resolver delays, and
+`acquire-stops-at-the-deadline-test` 53 ms, the 40 ms to its deadline;
 the other new tests take 1 ms or less. All eight mutants are caught.
 The source mutant was run at 2ff916fab, before the acquisition bound,
 and was caught there.
+
+### Merge with #3326
+
+PR #3326 builds a missing task image before the gate (`ensure-task-image!`)
+and never pulls it. The merge keeps that order and this PR's: the task
+image is built, then its digest is resolved (only when the build is
+ok), then the clock is read and the gate runs (`gate-before-deadline`,
+given the resolved digest). A failed build ends the acquire as on main.
 
 No test starts a real capsule.
 
