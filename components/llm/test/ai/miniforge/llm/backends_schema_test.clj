@@ -57,7 +57,9 @@
 (deftest ^{:stratum 1} test-a-refused-file-fails-the-load-with-the-path
   (let [f (doto (File/createTempFile "backends" ".edn") (.deleteOnExit))]
     (spit f (pr-str (assoc-in shipped [:claude :gateway :upstream] "http://api.anthropic.com")))
-    (let [thrown (with-redefs [io/resource (fn [_] (io/as-url f))]
+    (let [real   io/resource
+          thrown (with-redefs [io/resource (fn [n & more]
+                                             (if (= "llm/backends.edn" n) (io/as-url f) (apply real n more)))]
                    (try+ (#'settings/load-backend-data) nil
                          (catch [:anomaly/category :anomalies/incorrect] a a)))]
       (is (= [:claude :gateway :upstream] (:backends/path thrown)))
