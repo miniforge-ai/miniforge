@@ -111,6 +111,13 @@
   (and (some? (re-find config/ran-tests-pattern output))
        (some? (re-find config/namespace-summary-pattern output))))
 
+(defn- ^{:stratum 0} after-last-summary
+  "The part of `output` after its last Cargo or clojure.test summary. A test
+   prints before its runner's summary, so another runner's summary counts only
+   after it, where a later command printed it."
+  [output]
+  (peek (str/split output config/own-summary-pattern -1)))
+
 (defn- ^{:stratum 0} deciding-result
   "The result that decides a run, from those of each summary in its output: one
    that counted a failure, or else one that failed outside any test, or else one
@@ -190,12 +197,15 @@
   [output exit-code]
   (let [cargo    (runner-tally/cargo-tally output)
         clojure? (clojure-summary? output)
+        others   (runner-tally/tally (if (or cargo clojure?) (after-last-summary output) output))
         stopped? (and (not clojure?) (some pos? (header-counts output)))
         no-work? (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output)
+        others?  (and others (or (not no-work?) (:broken? others) (pos? (:tests others))))
         results  (cond-> []
                    cargo    (conj (parse-tally cargo output exit-code))
                    clojure? (conj (parse-clojure output exit-code))
-                   stopped? (conj (parse-unsummarized output exit-code)))]
+                   stopped? (conj (parse-unsummarized output exit-code))
+                   others?  (conj (parse-tally others output exit-code)))]
     (cond
       (seq results) (deciding-result results)
       no-work?      (parse-no-tests output exit-code)

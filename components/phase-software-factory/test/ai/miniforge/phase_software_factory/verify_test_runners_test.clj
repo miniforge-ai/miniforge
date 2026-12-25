@@ -4,8 +4,10 @@
 (ns ai.miniforge.phase-software-factory.verify-test-runners-test
   "Verify counts the tests of runners other than clojure.test.
 
-   The Cargo output was captured from real runs."
+   The pytest and Cargo output was captured from real runs. The Jest and Vitest
+   lines follow what each project's own reporter source prints."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.phase-software-factory.messages :as messages]
@@ -22,12 +24,43 @@
 (def ^{:stratum 0} ^:private cargo-run
   "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n")
 
+(def ^{:stratum 0} ^:private empty-cargo-run
+  "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n")
+
 (def ^{:stratum 0} ^:private compile-error
   "Syntax error compiling at (a/b.clj:3:1).")
+
+(def ^{:stratum 0} ^:private printed-failure
+  "A line that a test printed, not a runner."
+  "1 failed in 0.02s\n")
 
 (def ^{:stratum 0} ^:private killed-exit
   "The exit code a shell reports for a process SIGKILL ended."
   137)
+
+(def ^{:stratum 0} ^:private failing-runs
+  "[runner output exit-code failures errors] for runs with a failing test."
+  [["pytest"
+    (str "FAILED test_fail.py::test_x - assert 1 == 2\nERROR test_fail.py::test_y - RuntimeError: boom\n"
+         "==================== 1 failed, 1 xfailed, 1 error in 0.02s =====================\n")
+    1 1 1]
+   ["pytest, broken import"
+    (str "!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n"
+         "=============================== 1 error in 0.05s ===============================\n")
+    2 0 1]
+   ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 1 0]
+   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]])
+
+(def ^{:stratum 0} ^:private untested-runs
+  "[case output] for runs that exited 0 without running a test."
+  [["pytest skipped every test" "============================== 1 skipped in 0.01s =====\n"]
+   ["pytest expected every test to fail, so may have run none" "=== 1 xfailed in 0.01s ===\n"]
+   ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]])
+
+(def ^{:stratum 0} ^:private unreadable-runs
+  "[case output] that no runner's summary matches."
+  [["prose about tests" "All 12 tests passed, 3 packages in 0.5s\n"]
+   ["a line shaped like pytest's" "3 packages in 0.50s\n"]])
 
 (defn- ^{:stratum 0} entered
   "The ctx verify's :enter returns when its test command printed `output` and
@@ -51,25 +84,106 @@
 
 (def ^{:stratum 1} ^:private passing-runs
   "[runner output tests-counted] for runs that exited 0."
-  [["Cargo in color"
+  [["pytest"
+    (str "test_pass.py ..s                                    [100%]\n\n"
+         "========================= 2 passed, 1 skipped in 0.01s =========================\n")
+    2]
+   ["pytest -q" "..s                              [100%]\n2 passed, 1 skipped in 0.00s\n" 2]
+   ["pytest --color=yes"
+    (str "\u001b[32m========================= \u001b[32m\u001b[1m2 passed\u001b[0m, "
+         "\u001b[33m1 skipped\u001b[0m\u001b[32m in 0.02s\u001b[0m\u001b[32m =========\u001b[0m\n")
+    2]
+   ["pytest, over a minute" "=== 40 passed, 3 warnings in 75.21s (0:01:15) ===\n" 40]
+   ["pytest, expected failures" "=== 1 passed, 1 xfailed, 1 xpassed in 0.02s ===\n" 2]
+   ["pytest 4" "=== 3 passed in 0.12 seconds ===\n" 3]
+   ["Jest"
+    (str "PASS ./sum.test.js\n\nTest Suites: 1 passed, 1 total\n"
+         "Tests:       1 skipped, 2 todo, 5 passed, 8 total\n"
+         "Snapshots:   0 total\nTime:        0.5 s\nRan all test suites.\n")
+    5]
+   ["Jest in two workspaces"
+    "web:test: Tests:       3 passed, 3 total\napi:test: Tests:       4 passed, 4 total\n"
+    7]
+   ["Vitest"
+    " Test Files  1 passed (1)\n      Tests  3 passed | 1 expected fail | 1 skipped (5)\n   Start at  10:00:00\n"
+    4]
+   ["Cargo in color"
     "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
     7]
-   ["Cargo, then clojure.test" (str cargo-run clojure-run) 7]])
+   ["Cargo, then clojure.test" (str cargo-run clojure-run) 7]
+   ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
+   ["pytest, then Jest" "=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
+   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\n" 2]])
 
 (def ^{:stratum 1} ^:private broken-runs
   "[case output] for runs that failed with no test counted as failed."
-  [["Cargo, a test binary that crashed"
+  [["pytest, a plugin that crashed" "INTERNALERROR> RuntimeError: boom\n\n=== 2 passed in 0.02s ===\n"]
+   ["pytest, stopped by a test"
+    "!!!!!!!!!!!! _pytest.outcomes.Exit: db is down !!!!!!!!!!!!!\n=== 1 passed in 0.02s ===\n"]
+   ["pytest, then a Jest suite that did not load"
+    "=== 2 passed in 0.01s ===\nTest Suites: 1 failed, 1 total\nTests:       0 total\n"]
+   ["Cargo passed, then a Jest suite did not load"
+    (str cargo-run "Test Suites: 1 failed, 1 total\nTests:       0 total\n")]
+   ["Jest, a suite that did not load"
+    "Test Suites: 1 failed, 1 passed, 2 total\nTests:       2 passed, 2 total\n"]
+   ["Vitest, a file that did not load"
+    " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n"]
+   ["Vitest, an unhandled error"
+    " Test Files  1 passed (1)\n      Tests  2 passed (2)\n     Errors  1 error\n"]
+   ["Cargo, a test binary that crashed"
     (str "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"
          "running 1 test\nerror: test failed, to rerun pass `--test crash`\n")]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed"
     (str cargo-run "error: test failed, to rerun pass `--test crash`\n" clojure-run)]])
 
+(deftest ^{:stratum 1} test-a-failing-run-fails-with-its-counts
+  (doseq [[runner output exit-code failures errors] failing-runs
+          exit [exit-code 0]]
+    (testing (str "given a failing " runner " run that exited " exit " → verify and its gate fail")
+      (let [parsed (verify/parse-test-output output exit)]
+        (is (false? (:passed? parsed)))
+        (is (= [failures errors] ((juxt :fail-count :error-count) parsed)))
+        (is (not (:uncounted-error? parsed)))
+        (is (not (tests-pass? (entered output exit))))))))
+
+(deftest ^{:stratum 1} test-a-run-without-tests-does-not-pass
+  (doseq [[given output] untested-runs]
+    (testing (str "given " given " → no test is counted and the gate fails")
+      (is (= 0 (:test-count (verify/parse-test-output output 0))))
+      (is (not (tests-pass? (entered output 0)))))))
+
+(deftest ^{:stratum 1} test-unreadable-output-does-not-pass
+  (doseq [[given output] unreadable-runs]
+    (testing (str "given " given " and exit 0 → verify fails and says it could not count tests")
+      (let [ctx (entered output 0)]
+        (is (true? (:parse-error? (verify/parse-test-output output 0))))
+        (is (str/starts-with? (get-in ctx [:phase :result :summary])
+                              (messages/t :verify/output-unparseable)))
+        (is (not (tests-pass? ctx)))))))
+
+(deftest ^{:stratum 1} test-printed-text-does-not-decide-a-run
+  (doseq [[runner output tests] [["clojure.test" clojure-run 5] ["Cargo" cargo-run 7]]
+          exit-code             [0 killed-exit]]
+    (testing (str "given a clean " runner " run whose tests print another runner's summary, and exit " exit-code
+                  " → its own counts and exit code")
+      (let [parsed (verify/parse-test-output (str printed-failure output) exit-code)]
+        (is (= (zero? exit-code) (:passed? parsed)))
+        (is (= tests (:test-count parsed)))
+        (is (zero? (:fail-count parsed)))
+        (is (= (when-not (zero? exit-code) exit-code) (:exit-code parsed)))))))
+
 (deftest ^{:stratum 1} test-a-compile-error-after-another-runners-summary-is-listed
   (testing "given `cargo test && bb test` whose Clojure code does not compile → the compile error"
     (let [parsed (verify/parse-test-output (str cargo-run compile-error "\n") 1)]
       (is (true? (:uncounted-error? parsed)))
       (is (= [compile-error] (:compile-errors parsed))))))
+
+(deftest ^{:stratum 1} test-a-run-with-nothing-to-test-passes-after-skipped-tests
+  (testing "given `npm test && bb test` with every Jest test skipped and no changed brick → a pass"
+    (let [output "Tests:       2 skipped, 2 total\nNo changed bricks\n"]
+      (is (true? (:no-tests? (verify/parse-test-output output 0))))
+      (is (tests-pass? (entered output 0))))))
 
 (deftest ^{:stratum 1} test-printed-text-does-not-hide-a-stopped-clojure-run
   (doseq [exit-code [killed-exit 0]]
@@ -81,7 +195,9 @@
         (is (= ["t1"] (map :test (:failures parsed))))))))
 
 (deftest ^{:stratum 1} test-the-runner-that-failed-explains-a-failed-run
-  (doseq [[given output] [["cargo test && bb test" (str cargo-run failing-clojure-run)]]]
+  (doseq [[given output] [["cargo test && bb test" (str cargo-run failing-clojure-run)]
+                          ["bb test && pytest" (str clojure-run "=== 1 failed, 2 passed in 0.12s ===\n")]
+                          ["cargo test && npm test" (str cargo-run "Tests:       1 failed, 2 passed, 3 total\n")]]]
     (testing (str "given " given " with a test failing in the second → that failure is counted")
       (let [parsed (verify/parse-test-output output 1)]
         (is (= 1 (:fail-count parsed)))

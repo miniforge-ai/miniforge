@@ -28,6 +28,11 @@
    same numbers, is not counted a second time."
   #"(?m)^(\d+) failures?,\s*(\d+) errors?")
 
+(def ^{:stratum 0} own-summary-pattern
+  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
+   `namespace-summary-pattern`, or Cargo's line for one test binary."
+  #"(?m)^\d+ failures?,\s*\d+ errors?|test result: [^\n]*")
+
 (def ^{:stratum 0} failure-header-pattern
   "One clojure.test failure header: `FAIL in (test-name) (file:line)` or
    `ERROR in (test-name) (file:line)`. The location group is optional —
