@@ -25,6 +25,10 @@
   :monitor-state/budget-held
   "Budget for PR #{pr-number} was not saved: it stands in for state that could not be read."
 
+  ;; PR monitor loop lifecycle
+  :monitor/loop-stopped
+  "PR monitor loop stopped"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
