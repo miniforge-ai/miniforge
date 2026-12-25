@@ -46,7 +46,7 @@
   [f]
   (let [task (future (try+ {::value (f)}
                            (catch Object _ {::thrown (:throwable &throw-context)})))]
-    (loop [interrupted? (Boolean/valueOf (Thread/interrupted))]
+    (loop [interrupted? (identity (Thread/interrupted))]
       (let [r (try+ (deref task)
                     (catch InterruptedException _ ::interrupted))]
         (if (= ::interrupted r)
