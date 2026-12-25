@@ -470,8 +470,12 @@ The acquisition fails with `:egress/credential-not-substitutable`, before it cre
 2. the launch's credential is not the declared `:credential-env`, as for `CLAUDE_CODE_OAUTH_TOKEN` today;
 3. no value resolves for the declared credential (§5.8.3).
 
-A value outside §5.4's character set fails it with `:egress/credential-charset`. The `:escaped-credentials`
-list does not apply to a gateway credential. Each refusal message names the backend and the variable, never a
+A value outside §5.4's character set fails it with `:egress/credential-charset`, and a value shorter than 16
+bytes with `:egress/credential-too-short`. A blank value has no §5.8.8 forms, and a redaction pattern of none
+matches at every position; a short one matches ordinary text, so redaction would rewrite responses, and below
+6 bytes the aligned base64 forms do not all exist. Provider keys are far longer. The gateway applies the same
+floor to the value it receives and does not start below it. The `:escaped-credentials` list does not apply to
+a gateway credential. Each refusal message names the backend and the variable, never a
 value. `CLAUDE_CODE_OAUTH_TOKEN` and the Codex CLI can be added later by their own declarations.
 
 #### 5.8.2 Topology
@@ -896,15 +900,35 @@ This delta adds three capabilities to N11-delta §4:
 requires `:network-modes/isolated` and, for the capsule's second network, `:network-attach`. The executor MUST
 check them before step 1 of §2.3. A runtime missing one cannot provide those profiles (§2.4). When no substrate
 can, the acquisition fails with `:egress/capability-missing`, naming the capability. A runtime advertises
-`:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes, and
-`:network-modes/isolated` only where Test Obligation 31 passes. Podman advertises it with
-`network create --opt isolate=strict`. Docker does not advertise it until the obligation is run there.
+`:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes.
+`:network-modes/isolated` holds only on a setup whose facts match one where Test Obligation 31 passed, as the
+next paragraph defines. Podman advertises it with `network create --opt isolate=strict`. Docker does not
+advertise it until the obligation is run there.
 
-Where the obligation passed is data: the kind's `:isolated-network-qualified` registry entry names the live
-facts it was measured under (rootless or not, network backend, least version) and the `info` template that
-reads them. The executor reads them once per run, and `:network-modes/isolated` holds only when they match.
-Otherwise the acquisition fails with `:egress/runtime-unqualified`, naming the fact and its value; facts that
-cannot be read fail the same way. Podman's entry is rootful, netavark, and 5.8.3 or later.
+Where the obligation passed is data. `isolate=strict` is enforced by the network backend's firewall rules, so
+the host's setup is part of what was measured. The kind's `:isolated-network-qualified` registry entry lists
+the facts the isolation depends on that the runtime's `info` can read, the `info` template that reads them,
+the values measured for each fact but the version, and the least version. Qualification is that set of facts,
+each matched: every fact but the version holds one of its measured values, and the version is a release at
+least the least version. A release version is digits and dots only; a version with a prerelease or build
+suffix (`5.8.3-dev`, `5.9.0-rc.1`) is refused at any numeric part, since only release builds were measured.
+A setup that differs in any fact is refused until Test Obligation 31 has run on it and its values are added
+to the entry. The executor reads the facts once per run, and `:network-modes/isolated` holds only when they
+match. Otherwise the acquisition fails with `:egress/runtime-unqualified`, naming the fact and its value;
+facts that cannot be read fail the same way.
+
+Podman's entry reads rootless or not, the network backend and its version, the host's distribution, variant
+and distribution version, the kernel, and the Podman version. It holds the one setup measured: the podman
+machine on macOS, rootful, netavark 1.17.2, Fedora CoreOS 44, kernel `7.0.9-205.fc44.aarch64`, and Podman
+5.8.3 or a later release. Distro packages report the plain release: that machine's Fedora package reports
+`5.8.3`.
+
+`info` cannot read every fact the isolation depends on, so the qualification cannot check these: netavark's
+firewall driver (nftables or iptables, set by `containers.conf`'s `firewall_driver` or netavark's default),
+whether firewalld or another firewall manager runs and rewrites the rules, and other host rules on forwarded
+traffic. On the measured setup the driver was nftables (netavark's `inet netavark` table), `firewall_driver`
+was unset, and firewalld was inactive. A host whose `info` facts match but which differs in one of these is
+outside what was measured; running Test Obligation 31 on that host is the check, and the operator owns it.
 
 ### 8.2 Flag Dialect
 
@@ -1280,7 +1304,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.42 | MUST | Take the gateway's ownership id only from the acquisition's record; with none, remove nothing and fail with `:egress/gateway-unowned` while a resource with an expected name remains (§5.8.9). |
 | N11D2.EG.43 | MUST | Log only the matched route or a fixed placeholder, never the client's method, path or header names (§5.8.10). |
 | N11D2.EG.44 | MUST | Run the sidecar only from the id the executor's own build of the bundled context produced, never from an image found by name (§8.3). |
-| N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when the runtime's live facts match its registry qualification; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
+| N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when every live fact the runtime's registry qualification lists holds a measured value and the version is a release at least its least version; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
 | N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
 
@@ -1453,9 +1477,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     naming those it found. A capsule of a later acquisition that reuses the name, with its own sidecar and
     network, survives a release of the earlier acquisition that has no record, and so do its sidecar and
     network.
-35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, and an
-    `http` upstream override each fail before any network or container exists, with §5.8.1's anomaly, and no
-    container receives the value. A launch whose configuration explicitly selects a runtime kind without
+35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, a
+    15-byte value, and an `http` upstream override each fail before any network or container exists, with
+    §5.8.1's anomaly, and no container receives the value. The gateway given a blank or 15-byte value does not
+    start. A launch whose configuration explicitly selects a runtime kind without
     `:network-modes/isolated` (§2.4) fails the same way with `:egress/capability-missing` naming the
     capability, and one whose live facts do not match the kind's qualification (§8.1) with
     `:egress/runtime-unqualified` naming the fact.
@@ -1569,7 +1594,7 @@ N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and 
   redaction. Whether it is a miniforge program (bb or JVM) in its own image, or an existing proxy configured
   per capsule, is open. §2–§7 bind its behavior either way.
 - **Rootless Podman.** Internal networks and multi-network attach under rootless Podman with netavark need
-  confirming per `(runtime, OS, arch)` triple before Podman advertises §8.1's capabilities. Rootful Podman 5.8
+  confirming per setup (§8.1's facts) before Podman advertises §8.1's capabilities. Rootful Podman 5.8
   on macOS (libkrun, netavark) passed the checks §5.8.2 records: multi-network attach, container-name DNS, and
   `isolate=strict`.
 - **Gateway for other credentials.** `CLAUDE_CODE_OAUTH_TOKEN` is a bearer token the Anthropic API reads from

@@ -26,7 +26,8 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    1. §0 points to §5.8, and the header records the 2026-12-24 decision.
    2. §5.8.1: the `:gateway` declaration in `backends.edn`, with credential, token and base-URL variables,
       upstream, client and credential headers, auth headers and routes. `HEAD /api/hello` is a local route
-      answered with `204`. OAuth, Codex, a missing value and an `http` upstream fail closed.
+      answered with `204`. OAuth, Codex, a missing value, a value under 16 bytes and an `http` upstream fail
+      closed.
    3. §5.8.2: the topology per network profile, with a table comparing each profile's reach on `main` today
       with its reach behind the gateway. A governed launch with no profile runs under `:standard`. `:standard`
       keeps today's egress: the capsule stays on the default network and also joins a per-capsule
@@ -66,8 +67,10 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    7. §6.3: gateway credentials need no CA. §7.1: adds `path-not-allowed`, `upstream-interrupted`,
       `response-too-large`, `upstream-unavailable` and `gateway-error`, and the gateway's case of
       `credential-not-issued`. §8.1–§8.2: adds `:network-modes/isolated`, advertised by Podman only and held
-      only where the runtime's live facts match its registry qualification (rootful, netavark, 5.8.3 or later),
-      else `:egress/runtime-unqualified`.
+      only where every live fact its registry qualification lists matches the one measured setup (rootful,
+      netavark 1.17.2, Fedora CoreOS 44, its kernel, a Podman release 5.8.3 or later; prereleases refused),
+      else `:egress/runtime-unqualified`. The facts `info` cannot read (netavark's firewall driver, firewalld,
+      other host rules) are named as a gap the qualification cannot check.
    8. §8.3: the gateway image `docker.io/miniforge/task-gateway:latest`, built locally from the pinned
       eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. The sidecar
       runs only the id the executor's own `--iidfile` build produced, never an image found by name. Records the
