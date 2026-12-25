@@ -81,6 +81,13 @@
   "JSON fields for `gh pr view` — same as pr-common-json-fields plus state for open filtering."
   "number,url,title,headRefName,headRefOid,updatedAt,state")
 
+(def ^{:stratum 0} ^:private pr-list-page-limit
+  "Maximum open PRs to fetch per `gh pr list` call, passed as the --limit argument.
+   50 covers the expected concurrency of open bot-authored PRs (miniforge typically
+   has fewer than 10 open at once) while staying well within gh's default page
+   size of 100 and avoiding pagination overhead."
+  "50")
+
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
   [repo-slug]
@@ -144,6 +151,18 @@
          (filter #(pos? (compare (str (:comment/created-at %)) (str since))))
          (sort-by :comment/created-at)
          vec)))
+
+(defn- ^{:stratum 0} parse-pr-view-json
+  "Parse a single `gh pr view` JSON string.
+
+   Returns {:ok? true :pr <map>} on success or {:ok? false :error <msg>} on
+   parse failure. Keeps the try-block isolated so the loop's recur stays
+   outside any try — Clojure does not allow recur across try."
+  [raw]
+  (try
+    {:ok? true :pr (json/parse-string raw true)}
+    (catch Exception e
+      {:ok? false :error (.getMessage e)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -293,7 +312,7 @@
                  "--author" author
                  "--state" "open"
                  "--json" pr-common-json-fields
-                 "--limit" "50"]
+                 "--limit" pr-list-page-limit]
                 worktree-path)]
     (if (dag/ok? result)
       (try
@@ -331,17 +350,17 @@
               result    (run-gh ["gh" "pr" "view" (str pr-number)
                                  "--json" pr-view-json-fields]
                                 worktree-path)]
-          (if (dag/ok? result)
-            (try
-              (let [raw (:output (:data result))
-                    pr  (json/parse-string raw true)]
+          (if-not (dag/ok? result)
+            result
+            ;; parse-pr-view-json keeps the try outside this loop's recur —
+            ;; Clojure disallows recur across try.
+            (let [{:keys [ok? pr error]} (parse-pr-view-json (:output (:data result)))]
+              (if-not ok?
+                (dag/err :json-parse-error error)
                 (recur (next remaining)
                        (if (= "OPEN" (:state pr))
                          (conj open-prs (normalize-pr pr))
-                         open-prs)))
-              (catch Exception e
-                (dag/err :json-parse-error (.getMessage e))))
-            result))))))
+                         open-prs))))))))))
 
 (defn- ^{:stratum 2} parse-gh-comments
   "Parse JSON output from gh api into normalized comment maps."
