@@ -123,6 +123,9 @@
    ;; An operator-facing security alert, like an SLO breach — :public, so
    ;; audit logs carry it.
    :capsule/open-egress :public
+   ;; A worktree not made at its base, which the operator must see:
+   ;; :public, as :workspace/persisted is.
+   :workspace/fallback :public
    :agent/started    :internal
    :agent/completed  :internal
    :agent/failed     :internal

@@ -267,6 +267,13 @@
   :json-string "capsule/open-egress"
   :browser?    false}
 
+ ;; ── Layer 1: Workspace fallback events ──────────────────────────────────
+
+ {:constructor "workspace-fallback"
+  :event-type  :workspace/fallback
+  :json-string "workspace/fallback"
+  :browser?    false}
+
  ;; ── Layer 1: Tool supervision events ─────────────────────────────────────
 
  {:constructor    "tool-use-evaluated"

@@ -890,6 +890,20 @@
                                    {:capsule capsule-id}))
       (assoc :capsule/id capsule-id :egress/status status)))
 
+;; Workspace fallback events
+(defn ^{:stratum 2} workspace-fallback
+  "Build a :workspace/fallback event: the worktree `environment-id` of
+   run `workflow-id` could not be made at its base, and was made another
+   way. `fallback` is the worktree executor's record, as {:kind
+   :detached-head :base-ref <branch> :reason <git's error>}: made at the
+   host's HEAD, not at `:base-ref`."
+  [stream workflow-id environment-id fallback]
+  (-> (create-envelope stream :workspace/fallback workflow-id
+                       (messages/t :workspace/fallback {:environment environment-id
+                                                        :base-ref    (:base-ref fallback)}))
+      (assoc :workspace/environment-id environment-id
+             :workspace/fallback fallback)))
+
 ;; Tool supervision events (N6/N8)
 (defn ^{:stratum 2} tool-use-evaluated
   "Emit when a tool-use request is evaluated by the supervisor.

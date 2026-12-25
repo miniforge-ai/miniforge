@@ -32,6 +32,7 @@
   :control/requested "Control action {action-type} requested"
   :control/executed "Control action {action-id} executed"
   :capsule/open-egress "Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."
+  :workspace/fallback "Worktree {environment} was made at the host's HEAD, not at its base {base-ref}."
   :capsule/egress-unconfirmed "Governed capsule {capsule} does not report its egress, so it could not be confirmed as restricted: it may reach any host."
   :opsv/experiment-planned "OPSV experiment planned: {hash}"
   :opsv/experiment-started "OPSV experiment started in {fingerprint}"
