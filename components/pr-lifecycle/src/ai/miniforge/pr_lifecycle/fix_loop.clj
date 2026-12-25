@@ -381,8 +381,8 @@
    or deleted meanwhile is refused. The store is deleted afterwards.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
-   or :interrupted?): it may have reached origin, and after an interrupt
-   git may still be running."
+   or :interrupted?): it may have reached origin. Either way git and its
+   descendants were killed before the store is deleted."
   [worktree-path git-env sha base branch objects]
   (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
                   (catch Exception _ nil))]
