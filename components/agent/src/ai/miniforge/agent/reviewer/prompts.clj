@@ -29,7 +29,7 @@
    - The artifact formatter that turns a `CodeArtifact` into the
      markdown the LLM sees (`format-artifact-for-review`).
    - The user-prompt builder, including the scope-bound `## Scope`
-     section and the warnings implement's gates passed the change with
+     section, the task's acceptance criteria and the warnings implement's gates passed the change with
      (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
      without enumerating blockers (`enumeration-retry-prompt`).
@@ -39,7 +39,8 @@
    Localization rule 050 applies to UI/log text, not LLM prompts. The
    system prompt lives in `resources/prompts/reviewer.edn`; this namespace
    only orchestrates loading + per-call template substitution."
-  (:require [ai.miniforge.agent.context-budget :as context-budget]
+  (:require [ai.miniforge.agent.acceptance-criteria :as criteria]
+            [ai.miniforge.agent.context-budget :as context-budget]
             [ai.miniforge.agent.gate-findings :as gate-findings]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.prompts :as prompts]
@@ -153,6 +154,7 @@
          title (or (:task/title input) "")
          intent (or (:task/intent input) "")
          constraints (or (:task/constraints input) "")
+         acceptance-criteria (criteria/items (:task/acceptance-criteria input))
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
          gate-warnings (:task/gate-warnings input)
@@ -170,6 +172,8 @@
        "review_scope" review-scope
        "constraints" (if (string? constraints) constraints (pr-str constraints))
        "has_constraints" (not (str/blank? (str constraints)))
+       "has_acceptance_criteria" (some? acceptance-criteria)
+       "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
        "artifact_text" artifact-text
        "has_tests" (some? tests)
        "tests" (when (some? tests) (format-test-results tests))
