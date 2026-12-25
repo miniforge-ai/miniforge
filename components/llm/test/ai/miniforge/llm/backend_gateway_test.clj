@@ -55,7 +55,7 @@
       (is (not-any? (conj (set (llm/backend-credential-env :claude)) token-env base-url-env) provider-env)))))
 
 (deftest ^{:stratum 0} test-every-head-route-is-local-and-every-local-answer-is-a-204
-  ;; http-kit adds `Content-Length: 0` to any other response to HEAD
+  ;; http-kit adds `Content-Length` to any other response to HEAD
   ;; (N11-delta-2 §5.8.7 item 7).
   (doseq [[backend {:keys [gateway]}] llm/backends
           {:keys [method local] :as route} (:routes gateway)]

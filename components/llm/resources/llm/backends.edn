@@ -44,8 +44,8 @@
 ;; the gateway. The event is data: the gateway puts its catalog text at
 ;; [:data :error :message] and serializes :data as JSON itself, so no text
 ;; can break the event's framing. Every HEAD route is :local and every
-;; :local response is 204, since the gateway's server adds
-;; Content-Length: 0 to any other response to HEAD. A backend without a
+;; :local response is 204, since the gateway's server adds a
+;; Content-Length to any other response to HEAD. A backend without a
 ;; :gateway cannot run its CLI in a governed capsule.
 ;;
 ;; :catalog-backend names the model-catalog backend whose models a
