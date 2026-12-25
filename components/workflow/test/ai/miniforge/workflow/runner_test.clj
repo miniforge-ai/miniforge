@@ -568,23 +568,27 @@
       (is (= env-id (:execution/environment-id result)))
       (is (= "/tmp/worktree" (:execution/worktree-path result))))))
 
-(deftest ^{:stratum 1} run-pipeline-threads-acquired-default-branch-test
-  (testing "the branch used to acquire a worktree is kept in execution opts"
-    (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)]
+(deftest ^{:stratum 1} test-run-pipeline-threads-the-acquired-default-branch
+  (testing "given no branch named and a repository default of develop → develop
+            is acquired and kept in execution opts with its source"
+    (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)
+          default-var (resolve 'ai.miniforge.workflow.default-branch/resolve-default)]
       (with-redefs-fn
         {acquire-var (fn [_workflow-id env-config]
                        {:executor ::stub-executor
                         :environment-id "task-branch-test"
                         :worktree-path "/tmp/task-branch-test"
                         :execution-mode :local
-                        :environment-metadata {:base-branch (:branch env-config)}})}
+                        :environment-metadata {:base-branch (:branch env-config)}})
+         default-var (constantly {:branch "develop" :source :origin-head})}
         (fn []
           (let [workflow {:workflow/id :test
                           :workflow/version "1.0.0"
                           :workflow/pipeline [{:phase test-done-phase}]}
                 result (runner/run-pipeline workflow {:task "Test"} {})]
-            (is (= "main" (get-in result [:execution/opts :branch])))
-            (is (= {:base-branch "main"}
+            (is (= "develop" (get-in result [:execution/opts :branch])))
+            (is (= :origin-head (get-in result [:execution/opts :branch-source])))
+            (is (= {:base-branch "develop"}
                    (:execution/environment-metadata result)))))))))
 
 (deftest ^{:stratum 1} run-pipeline-threads-resume-workspace-to-acquisition-test

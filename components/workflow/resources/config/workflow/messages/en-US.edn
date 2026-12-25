@@ -195,6 +195,7 @@
   :env/release-failed       "Environment release failed: {error}"
   :env/open-egress          "Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."
   :env/egress-unconfirmed   "Governed capsule {capsule} does not report its egress, so it could not be confirmed as restricted: it may reach any host."
+  :env/workspace-fallback   "Worktree {environment} was made at the host's HEAD, not at its base {base-ref}: {reason}"
   :env/persist-message      "{phase} phase completed"
   :env/persist-failed       "Workspace persist failed: {error}"
   :env/persist-skipped      "Workspace persist skipped at {phase}: {reason}"

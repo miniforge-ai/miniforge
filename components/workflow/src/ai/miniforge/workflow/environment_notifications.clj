@@ -2,8 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.environment-notifications
-  "Project one persistence record, or a governed capsule's open egress,
-   onto existing log and event surfaces."
+  "Project one persistence record, a governed capsule's open egress, or a
+   worktree not made at its base, onto existing log and event surfaces."
   (:require [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.boundary.environment :as boundary]))
@@ -38,6 +38,26 @@
                  :data {:environment-id capsule}})
       (when stream
         (boundary/publish-open-egress! stream run-id capsule status)))))
+
+(defn ^{:stratum 0} warn-workspace-fallback!
+  "Warn that `env`'s worktree was not made at its base: a warning naming
+   it on `logger`, and a :workspace/fallback event for run `run-id` on
+   `stream` when there is one. The worktree executor records a fallback
+   as :fallback in the worktree's metadata; a governed capsule's record
+   carries its host worktree's as :worktree-fallback. Nothing when
+   neither is there."
+  [logger stream run-id env]
+  (let [[worktree fallback] (if-let [capsule-host (:worktree-fallback env)]
+                              [(:worktree-environment-id env) capsule-host]
+                              [(:environment-id env) (get-in env [:environment-metadata :fallback])])]
+    (when fallback
+      (log/warn logger :workflow :workflow/workspace-fallback
+                {:message (messages/t :env/workspace-fallback {:environment worktree
+                                                               :base-ref    (:base-ref fallback)
+                                                               :reason      (:reason fallback)})
+                 :data {:environment-id worktree :fallback fallback}})
+      (when stream
+        (boundary/publish-workspace-fallback! stream run-id worktree fallback)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
