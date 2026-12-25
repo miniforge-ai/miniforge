@@ -1,0 +1,12 @@
+{:paths ["../../source/tasks" "tasks"]
+ :deps {ai.miniforge/bb-utils {:local/root "../../source/projects/bb-utils"}}
+ :tasks
+ {exercise {:doc "Run the signed commit fixture in the worker with no model access"
+            :requires ([preview])
+            :task (preview/exercise!)}
+  sign {:doc "Run real hooks and prepare a local signed test bundle"
+        :requires ([preview])
+        :task (preview/sign!)}
+  inspect {:doc "Compare exported files and check that the offline parser has stopped"
+           :requires ([preview])
+           :task (preview/inspect!)}}}
