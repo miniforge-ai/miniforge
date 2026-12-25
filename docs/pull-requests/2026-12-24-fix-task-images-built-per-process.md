@@ -61,7 +61,9 @@ and an upgrade with a changed Dockerfile builds the new image.
       3. `run-once-per-key!` (layer 0) runs `ensure-task-image!`'s check and build for one key at a time. Callers
          that overlap it wait for its result instead of building again. A failed result is not kept, so the next
          call builds again. When the running caller's thread is interrupted, as an acquisition timeout does, or
-         its run throws, a waiter runs the check and build itself.
+         its run throws, a waiter runs the check and build itself. The run removes its entry, only if the entry is
+         still its own, before it tells its waiters the run was abandoned, so a waiter that tries again never finds
+         that entry and does not loop on it.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id
@@ -85,12 +87,17 @@ and an upgrade with a changed Dockerfile builds the new image.
          `localhost/` name and a digest reference are not task images.
       10. An ensure that overlaps a build of the same task image takes that build's id, and one build runs.
       11. `run-once-per-key!`: a waiter on a run whose thread was interrupted runs its own.
+      12. `run-once-per-key!`: when the run a waiter waits on throws, the throw stays with its caller, `f` runs twice
+          in all, and the in-flight map changes 5 times. The test holds the leader's removal for 20 ms, so with
+          the old order (tell, then remove) the waiter's retries would each count.
    2. `oci_cli_security_gate_test`: the image-id refusal carries `:oci/image-id-not-local`.
 
 ## Testing Plan
 
-1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 635
-   tests, 3214 assertions, no failure. The four tests added after the review take under 7 ms each, warm.
+1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 636
+   tests, 3219 assertions, no failure. Of the five tests added after the review, four take under 7 ms each, warm,
+   and the one that holds a removal for 20 ms takes 29 ms. With the old order in `run-once-per-key!` (tell the
+   waiters, then remove the entry) that test fails: the in-flight map changed 56179 times instead of 5.
 2. On Podman 5.8.2, through the real executor in one process, with both runtime entry points (`run-runtime` and
    `run-runtime-process`) recording each `build`, `pull` and `run`: two acquisitions from the local `task-runner`.
    Both were ok, in 1383 ms and 1193 ms on a loaded host, and each ran `echo` in its capsule. One build and no pull

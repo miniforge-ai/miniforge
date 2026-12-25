@@ -33,7 +33,8 @@
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -502,6 +503,37 @@
       (is (= :leader (deref leader 5000 nil)))
       (is (= :waiter (deref waiter 5000 nil)))
       (is (= {} @in-flight)))))
+
+(deftest ^{:stratum 1} a-waiter-on-a-run-that-throws-runs-once-more-test
+  (testing "when the run a waiter waits on throws, the throw stays with that
+            run's caller and the waiter runs f once more: the abandoned entry
+            is gone before the waiter wakes, so it does not try again in a loop"
+    (let [in-flight (atom {})
+          calls     (atom 0)
+          checks    (atom 0)
+          counting? (atom false)
+          held?     (atom false)
+          release   (promise)
+          f         (fn [] (if (= 1 (swap! calls inc)) (do @release (throw (ex-info "leader failed" {}))) :ran))]
+      ;; Every change to in-flight is checked once. The first removal is held
+      ;; for 20 ms: a waiter told of the abandonment before it would find the
+      ;; entry still there, and try again on each check. set-validator! checks
+      ;; the current value too, so counting starts after it.
+      (set-validator! in-flight (fn [runs]
+                                  (when @counting?
+                                    (swap! checks inc)
+                                    (when (and (empty? runs) (compare-and-set! held? false true)) (Thread/sleep 20)))
+                                  true))
+      (reset! counting? true)
+      (let [leader (start-waiting! #(try+ (oci-img/run-once-per-key! in-flight :k f)
+                                          (catch Object _ (ex-message (:throwable &throw-context)))))
+            waiter (start-waiting! #(oci-img/run-once-per-key! in-flight :k f))]
+        (deliver release true)
+        (is (= "leader failed" (deref leader 5000 nil)))
+        (is (= :ran (deref waiter 5000 nil)))
+        (is (= 2 @calls))
+        (is (= 5 @checks) "the leader in, the waiter waiting, the leader out, the waiter in and out")
+        (is (= {} @in-flight))))))
 
 (deftest ^{:stratum 1} acquire-stops-on-a-task-image-that-is-not-built-test
   (testing "acquire-environment! on a task image whose build fails returns

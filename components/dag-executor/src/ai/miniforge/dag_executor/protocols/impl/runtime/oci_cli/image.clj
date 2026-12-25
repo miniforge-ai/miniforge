@@ -74,7 +74,9 @@
    a promise of it per key) instead of running `f`. The value is not kept
    after the run, so a later caller runs `f` again. When `f` throws, or the
    running caller's thread is interrupted, a waiter runs `f` itself rather
-   than return a value another caller's cancellation cut short."
+   than return a value another caller's cancellation cut short. The run's
+   entry is removed before its waiters are told it was abandoned, so a
+   waiter that tries again finds no entry or another caller's."
   [in-flight k f]
   (let [mine     (promise)
         [before] (swap-vals! in-flight (fn [runs] (if (contains? runs k) runs (assoc runs k mine))))]
@@ -83,11 +85,12 @@
         (if (= ::abandoned value) (recur in-flight k f) value))
       (try
         (let [value (f)]
-          (deliver mine (if (.isInterrupted (Thread/currentThread)) ::abandoned value))
+          (when-not (.isInterrupted (Thread/currentThread))
+            (deliver mine value))
           value)
         (finally
-          (deliver mine ::abandoned)
-          (swap! in-flight dissoc k))))))
+          (swap! in-flight (fn [runs] (if (identical? (get runs k) mine) (dissoc runs k) runs)))
+          (deliver mine ::abandoned))))))
 
 (defn ^{:stratum 0} build-context-sha256
   "The sha256, as hex, of the build context `build-image!` sends for
