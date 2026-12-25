@@ -49,6 +49,10 @@
   :handler/threw
   "A comment handler threw on PR #{pr-number}"
 
+  ;; events — a subscriber's filter or callback threw; the others still get the event
+  :event/subscriber-failed
+  "Event subscriber failed"
+
   ;; Ends a PR diff that a comment-fix spec carries cut (responder-fix/bound-diff)
   :responder/diff-cut
   "[PR diff cut: showing the first {kept} of {total} bytes]"

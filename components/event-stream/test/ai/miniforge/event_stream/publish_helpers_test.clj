@@ -22,7 +22,7 @@
    coverage in `core_test.clj` and `quiesce_drain_test.clj` exercises
    them composed."
   (:require
-   [clojure.test :refer [deftest is]]
+   [clojure.test :refer [deftest is testing]]
    [ai.miniforge.event-stream.core :as core]
    [ai.miniforge.event-stream.publication-fence :as fence]
    [ai.miniforge.event-stream.sink-durability :as durability]))
@@ -225,6 +225,13 @@
   (let [throwing-cb (fn [_] (throw (RuntimeException. "cb failed")))]
     (is (nil? (deliver-to-subscriber! :sub-1 throwing-cb (constantly true) (evt) nil))
         "callback exception must not propagate")))
+
+(deftest ^{:stratum 1} deliver-to-subscriber!-swallows-filter-exceptions
+  (testing "given a filter that throws → the exception stays here and the callback does not run"
+    (let [calls     (atom [])
+          broken-fn (fn [_] (throw (ex-info "filter failed" {})))]
+      (is (nil? (deliver-to-subscriber! :sub-1 #(swap! calls conj %) broken-fn (evt) nil)))
+      (is (empty? @calls)))))
 
 (deftest ^{:stratum 1} deliver-to-subscriber!-swallows-an-ex-info-and-lets-an-error-it-caused-through
   (let [failure    (ex-info "cb failed" {:reason :fixture})

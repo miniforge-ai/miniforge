@@ -22,7 +22,10 @@
    and the DAG scheduler. Each event represents a state change in the
    PR lifecycle that the scheduler needs to react to."
   (:require
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -81,33 +84,22 @@
          :subscribers {}
          :filters {}}))
 
-(defn ^{:stratum 0} publish!
-  "Publish an event to the event bus.
-   Notifies all subscribers whose filters match."
-  [event-bus event logger]
-  (let [{:keys [subscribers filters]} @event-bus]
-    ;; Add to event log
-    (swap! event-bus update :events conj event)
-    ;; Notify matching subscribers
-    (doseq [[sub-id callback] subscribers]
-      (let [filter-fn (get filters sub-id (constantly true))]
-        (when (filter-fn event)
-          (try
-            (callback event)
-            (catch Exception e
-              (when logger
-                (log/error logger :pr-lifecycle :event/callback-error
-                           {:message "Event callback failed"
-                            :data {:subscriber-id sub-id
-                                   :event-type (:event/type event)
-                                   :error (.getMessage e)}})))))))
-    (when logger
-      (log/debug logger :pr-lifecycle :event/published
-                 {:message "Event published"
-                  :data {:event-type (:event/type event)
-                         :task-id (:task/id event)
-                         :subscriber-count (count subscribers)}}))
-    event))
+(defn- ^{:stratum 0} notify!
+  "Call CALLBACK with EVENT when FILTER-FN accepts it. Anything either of
+   them throws is logged, so a broken subscriber fails neither the publisher
+   nor the other subscribers. An interrupt or a JVM Error is thrown on."
+  [sub-id callback filter-fn event logger]
+  (try+
+    (when (filter-fn event)
+      (callback event))
+    (catch Object _
+      (some-> (cleanup/fatal-cause (:throwable &throw-context)) cleanup/propagate!)
+      (when logger
+        (log/error logger :pr-lifecycle :event/callback-error
+                   {:message (msg/system-t :event/subscriber-failed {})
+                    :data {:subscriber-id sub-id
+                           :event-type (:event/type event)
+                           :error (ex-message (:throwable &throw-context))}})))))
 
 (defn ^{:stratum 0} subscribe!
   "Subscribe to events on the event bus.
@@ -161,6 +153,24 @@
        last))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} publish!
+  "Publish an event to the event bus.
+   Notifies all subscribers whose filters match."
+  [event-bus event logger]
+  (let [{:keys [subscribers filters]} @event-bus]
+    ;; Add to event log
+    (swap! event-bus update :events conj event)
+    ;; Notify matching subscribers
+    (doseq [[sub-id callback] subscribers]
+      (notify! sub-id callback (get filters sub-id (constantly true)) event logger))
+    (when logger
+      (log/debug logger :pr-lifecycle :event/published
+                 {:message "Event published"
+                  :data {:event-type (:event/type event)
+                         :task-id (:task/id event)
+                         :subscriber-count (count subscribers)}}))
+    event))
 
 (defn ^{:stratum 1} pr-opened
   [dag-id run-id task-id pr-id pr-url branch sha]
