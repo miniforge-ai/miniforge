@@ -34,7 +34,7 @@
   (let [home (fs/path root name)]
     (fs/create-dirs (fs/path home "bin"))
     (doseq [tool ["java" "javac"]]
-      (fs/create-file (fs/path home "bin" tool)))
+      (fs/set-posix-file-permissions (fs/create-file (fs/path home "bin" tool)) "rwx------"))
     (spit (str (fs/path home "release")) (str "JAVA_VERSION=\"" version "\"\n"))
     (str home)))
 
@@ -44,26 +44,37 @@
   (fs/with-temp-dir [root {}]
     (let [native (jdk! root "native" "21.0.13")
           legacy (jdk! root "legacy" major)]
-      (with-redefs [fs/executable? (constantly true)]
-        (doseq [[vars selected] [[{"JAVA_HOME_21_X64" legacy} legacy]
-                                 [{"JAVA_HOME_21_ARM64" native "JAVA_HOME_21_X64" legacy} native]]]
-          (fs/with-temp-dir [out {}]
-            (let [{env "GITHUB_ENV" path "GITHUB_PATH" :as files} (output-files out)]
-              (spit env "KEEP=1\n")
-              (storage/select-jdk! major (merge files vars))
-              (is (= (str "KEEP=1\nJAVA_HOME=" selected "\n") (slurp env)))
-              (is (= (str (fs/path selected "bin") "\n") (slurp path))))))))))
+      (doseq [[vars selected] [[{"JAVA_HOME_21_X64" legacy} legacy]
+                               [{"JAVA_HOME_21_ARM64" native "JAVA_HOME_21_X64" legacy} native]]]
+        (fs/with-temp-dir [out {}]
+          (let [{env "GITHUB_ENV" path "GITHUB_PATH" :as files} (output-files out)]
+            (spit env "KEEP=1\n")
+            (storage/select-jdk! major (merge files vars))
+            (is (= (str "KEEP=1\nJAVA_HOME=" selected "\n") (slurp env)))
+            (is (= (str (fs/path selected "bin") "\n") (slurp path)))))))))
 
 (deftest ^{:stratum 1 :integration true} test-dont-publish-a-broken-jdk
   (fs/with-temp-dir [root {}]
     (let [files (output-files root)
           wrong (jdk! root "wrong" "17.0.1")
           partial (jdk! root "partial" major)
-          invalid (jdk! root "invalid" "unknown")]
+          invalid (jdk! root "invalid" "unknown")
+          multiline (jdk! root "bad\nINJECT=true" major)]
       (fs/delete (fs/path partial "bin" "javac"))
       (is (thrown? clojure.lang.ExceptionInfo (storage/select-jdk! nil files)))
-      (with-redefs [fs/executable? (constantly true)]
-        (doseq [home [nil wrong partial invalid (str root) (str wrong "\nINJECT=true")]]
-          (is (thrown? clojure.lang.ExceptionInfo
-                       (storage/select-jdk! major (assoc files "JAVA_HOME_21_X64" home))))
-          (is (not-any? fs/exists? (vals files))))))))
+      (doseq [home [nil wrong partial invalid (str root) multiline]]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (storage/select-jdk! major (assoc files "JAVA_HOME_21_X64" home))))
+        (is (not-any? fs/exists? (vals files)))))))
+
+(deftest ^{:stratum 1 :integration true} test-require-both-executables-before-writing-either-command-file
+  (doseq [tool ["java" "javac"]]
+    (fs/with-temp-dir [root {}]
+      (let [jdk (jdk! root "complete" major)
+            files (output-files root)
+            binary (fs/path jdk "bin" tool)]
+        (fs/set-posix-file-permissions binary "rw-------")
+        (is (not (fs/executable? binary)))
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (storage/select-jdk! major (assoc files "JAVA_HOME_21_X64" jdk))))
+        (is (not-any? fs/exists? (vals files)))))))
