@@ -39,7 +39,7 @@
   [[mode & extra]]
   (let [settings (host/paths (policy/load-policy policy/resource))
         marker (str (random-uuid))]
-    (host/require! (empty? extra) :arguments)
+    (policy/require! (empty? extra) :arguments)
     (println (str "::stop-commands::" marker))
     (flush)
     (try
@@ -48,5 +48,5 @@
         "prepare" (host/with-inspector! settings host/prepare!)
         "execute" (host/with-inspector! settings host/execute!)
         "verify" (host/verify! settings)
-        (host/require! false :phase))
+        (policy/require! false :phase))
       (finally (println (str "::" marker "::"))))))
