@@ -65,6 +65,9 @@ views, including the planned localization work.
 5. A separate commit corrects the `event-message` docstring and comments.
    They now say that `:message` is the key `create-envelope` sets and that
    no producer sets `:event/message`. The code is unchanged.
+6. A last commit ends the new file with a `(comment …)` block of REPL
+   samples, as languages/clojure asks of a new namespace. The old file
+   had none.
 
 ### Commit-budget override
 
