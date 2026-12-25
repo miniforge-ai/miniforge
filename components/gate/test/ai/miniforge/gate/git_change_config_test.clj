@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change-config-test
-  "The deadline of a gate's commands that read the change comes from
-   config/gate/git-change.edn, with a fallback only for a missing key."
+  "The deadline of a gate's commands that read the change, and the bound
+   on its cleanup commands, come from config/gate/git-change.edn, with a
+   fallback only for a missing key."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.gate.git-change-config :as sut]
@@ -27,20 +28,40 @@
 
 (def ^{:stratum 0} ^:private timeout-key :gate/git-timeout-ms)
 
+(def ^{:stratum 0} ^:private cleanup-key :gate/cleanup-timeout-ms)
+
+(def ^{:stratum 0} ^:private configured-value
+  "A value no default has, so the tests see where it came from."
+  1234)
+
+(def ^{:stratum 0} ^:private loaded
+  "What the stand-in config resource holds: a different value per key, so
+   the tests see which key each bound was read from."
+  {:gate/git-timeout-ms 777 :gate/cleanup-timeout-ms 888})
+
+(def ^{:stratum 0} ^:private fallbacks
+  "Each key and its fallback."
+  [[:gate/git-timeout-ms sut/default-timeout-ms]
+   [:gate/cleanup-timeout-ms sut/default-cleanup-timeout-ms]])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-configured-deadline-is-used
-  (testing "given a value in the config → it is the deadline"
-    (is (= 1234 (sut/configured-timeout-ms {timeout-key 1234}))))
-  (testing "given the shipped file → its value is the one loaded"
-    (is (= (get (config/load-config-resource sut/config-path) timeout-key) sut/timeout-ms))))
+  (testing "given a value for each key in the config → it is that bound"
+    (doseq [[k] fallbacks]
+      (is (= configured-value (sut/configured-ms {k configured-value} k)) (str k))))
+  (testing "given the shipped file → its values are the ones loaded"
+    (let [shipped (config/load-config-resource sut/config-path)]
+      (is (= (get shipped timeout-key) sut/timeout-ms))
+      (is (= (get shipped cleanup-key) sut/cleanup-timeout-ms)))))
 
 (deftest ^{:stratum 1} test-the-deadline-is-read-when-the-namespace-loads
-  (testing "given a config resource holding 777 when the namespace loads → timeout-ms is 777"
+  (testing "given a config resource holding 777 and 888 when the namespace loads → the deadline is 777 and the cleanup bound 888"
     (try
-      (with-redefs [config/load-config-resource (constantly {timeout-key 777})]
+      (with-redefs [config/load-config-resource (constantly loaded)]
         (require 'ai.miniforge.gate.git-change-config :reload))
-      (is (= 777 sut/timeout-ms))
+      (is (= (get loaded timeout-key) sut/timeout-ms))
+      (is (= (get loaded cleanup-key) sut/cleanup-timeout-ms))
       (finally
         (require 'ai.miniforge.gate.git-change-config :reload)))
     (is (= (get (config/load-config-resource sut/config-path) timeout-key) sut/timeout-ms)
@@ -48,10 +69,12 @@
 
 (deftest ^{:stratum 1} test-a-missing-key-falls-back-and-a-bad-value-throws
   (testing "given no key → the fallback"
-    (is (= sut/default-timeout-ms (sut/configured-timeout-ms {}))))
+    (doseq [[k fallback] fallbacks]
+      (is (= fallback (sut/configured-ms {} k)) (str k))))
   (testing "given a value that is not a whole number of milliseconds from 1 to Integer/MAX_VALUE → it throws"
-    (doseq [bad [0 -1 (inc Integer/MAX_VALUE) 1.5 "60000" nil]]
-      (is (thrown? Exception (sut/configured-timeout-ms {timeout-key bad})) (pr-str bad)))))
+    (doseq [[k] fallbacks
+            bad [0 -1 (inc Integer/MAX_VALUE) 1.5 "60000" nil]]
+      (is (thrown? Exception (sut/configured-ms {k bad} k)) (pr-str k bad)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

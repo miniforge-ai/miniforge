@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change-config
-  "The deadline of a gate's commands that read the change, read from
+  "The deadline of a gate's commands that read the change, and the bound
+   on the cleanup commands after them, read from
    config/gate/git-change.edn and checked against `GitChangeConfig` when
    this namespace loads."
   (:require
@@ -30,37 +31,49 @@
    :gate/git-timeout-ms out: 60 s, the value that file ships with."
   (* 60 1000))
 
+(def ^{:stratum 0} default-cleanup-timeout-ms
+  "Bound used when config/gate/git-change.edn leaves
+   :gate/cleanup-timeout-ms out: 60 s, the value that file ships with."
+  (* 60 1000))
+
 (def ^{:stratum 0} config-path
-  "Classpath resource holding the deadline."
+  "Classpath resource holding the deadline and the cleanup bound."
   "config/gate/git-change.edn")
 
 (def ^{:stratum 0} GitChangeConfig
-  "The deadline is a positive whole number of milliseconds, at most
-   Integer/MAX_VALUE (about 24 days), so that it stays a long in
-   nanoseconds."
-  [:map [:gate/git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
+  "The deadline and the cleanup bound, each a positive whole number of
+   milliseconds, at most Integer/MAX_VALUE (about 24 days), so that it
+   stays a long in nanoseconds."
+  [:map
+   [:gate/git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
+   [:gate/cleanup-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} configured-timeout-ms
-  "The deadline `config`, a parsed git-change.edn, sets, or
-   `default-timeout-ms` when it leaves the key out. Throws when the value
-   fails `GitChangeConfig`, so a bad deadline stops startup instead of
-   reaching a gate."
-  [config]
-  (let [checked (m/coerce GitChangeConfig
-                          (merge {:gate/git-timeout-ms default-timeout-ms} config))]
-    (get checked :gate/git-timeout-ms)))
+(defn ^{:stratum 1} configured-ms
+  "The milliseconds `config`, a parsed git-change.edn, sets for K, or K's
+   fallback (`default-timeout-ms` or `default-cleanup-timeout-ms`) when it
+   leaves K out. Throws when a value fails `GitChangeConfig`, so a bad
+   bound stops startup instead of reaching a gate."
+  [config k]
+  (let [fallbacks {:gate/git-timeout-ms     default-timeout-ms
+                   :gate/cleanup-timeout-ms default-cleanup-timeout-ms}]
+    (get (m/coerce GitChangeConfig (merge fallbacks config)) k)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} timeout-ms
   "Deadline for one `git-change/run` call, from `config-path`. A missing
    or malformed file throws, as `config/load-config-resource` does."
-  (configured-timeout-ms (config/load-config-resource config-path)))
+  (configured-ms (config/load-config-resource config-path) :gate/git-timeout-ms))
+
+(def ^{:stratum 2} cleanup-timeout-ms
+  "Bound on one `git-change/cleanup!` call, from `config-path`, read as
+   `timeout-ms` is."
+  (configured-ms (config/load-config-resource config-path) :gate/cleanup-timeout-ms))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   timeout-ms
-  (configured-timeout-ms {})
+  (configured-ms {} :gate/git-timeout-ms)
   :leave-this-here)

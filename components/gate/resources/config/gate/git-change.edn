@@ -4,4 +4,10 @@
 ;; milliseconds; the lint gate's export of the base tree takes seconds for a
 ;; large repository. A minute leaves room for that and a loaded machine, and
 ;; still ends a read of a FIFO no process writes.
-{:gate/git-timeout-ms 60000}
+;;
+;; Bound on one cleanup command a gate runs after its reads, such as the lint
+;; gate's removal of the base export (`git-change/cleanup!`), in
+;; milliseconds. A cleanup that does not finish within it is logged and left;
+;; it never changes the gate's verdict.
+{:gate/git-timeout-ms 60000
+ :gate/cleanup-timeout-ms 60000}
