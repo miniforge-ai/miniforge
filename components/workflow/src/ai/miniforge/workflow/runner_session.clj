@@ -4,6 +4,7 @@
 (ns ai.miniforge.workflow.runner-session
   "Prepare and execute a session inside an already-owned resource lifetime."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-execution-boundary :as execution]
             [ai.miniforge.workflow.runner-outcome :as outcome]
@@ -21,11 +22,17 @@
    :session/exception (volatile! nil)})
 
 (defn- ^{:stratum 0} initial-context [workflow pipeline input opts recurse]
-  (let [result (or (preparation/input-refusal pipeline input opts)
-                   (preparation/build-initial-context workflow input opts recurse))]
-    (if (anomaly/anomaly? result)
-      (outcome/initial-context-anomaly->failed-context workflow input opts result)
-      result)))
+  (if-let [timeout (get opts :execution/timed-out-before-start)]
+    ;; The deadline passed in or before acquisition: the run fails with its
+    ;; timeout, as one that passes later does, and starts no phase.
+    (outcome/handle-pipeline-timeout (ctx/create-context workflow input opts)
+                                     (get opts :run-time-limit)
+                                     (select-keys timeout [:timeout/cause]))
+    (let [result (or (preparation/input-refusal pipeline input opts)
+                     (preparation/build-initial-context workflow input opts recurse))]
+      (if (anomaly/anomaly? result)
+        (outcome/initial-context-anomaly->failed-context workflow input opts result)
+        result))))
 
 (defn- ^{:stratum 0} control-state [opts]
   (get opts :control-state (atom {:paused false :stopped false :adjustments {}})))

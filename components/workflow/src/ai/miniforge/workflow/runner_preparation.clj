@@ -53,8 +53,10 @@
    (`time-limit/with-run-time-limit`), or the earlier one opts already
    carry. The capsule it acquires is given the deadline, and its executor
    the time left at launch, so it stops itself by then (N11 §2.2). With
-   the deadline already passed nothing is acquired, and the run's timeout
-   is thrown (`outcome/capsule-deadline-ms`)."
+   none left, or when acquisition fails after the deadline, nothing is
+   acquired and opts' carry the run's timeout as
+   :execution/timed-out-before-start (`outcome/call-before-deadline`):
+   the run then fails with it and starts no phase."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -64,23 +66,27 @@
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
     [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))]
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
+          run-limit (get opts :run-time-limit)
           repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))
           repo-path (get opts :repo-path (get input :repo-path "."))
-          acquired (env/acquire-execution-environment!
-                    (:workflow/id workflow)
-                    {:repo-url        repo-url
-                     :branch          branch
-                     :repo-path       repo-path
-                     :execution-mode  (:execution-mode opts)
-                     :executor-config (:executor-config opts)
-                     :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)
-                     :deadline-ms     (outcome/capsule-deadline-ms (get opts :run-time-limit))})
-          _ (env/require-start! (:expected-start-commit opts) branch acquired)]
-      [acquired (if acquired
-                  (merge opts {:branch branch} acquired)
-                  opts)])))
+          env-opts {:repo-url        repo-url
+                    :branch          branch
+                    :repo-path       repo-path
+                    :execution-mode  (:execution-mode opts)
+                    :executor-config (:executor-config opts)
+                    :runtime-config  (:runtime-config opts)
+                    :resume-workspace (:resume-workspace opts)}
+          [acquired timeout] (outcome/call-before-deadline
+                              run-limit
+                              #(env/acquire-execution-environment!
+                                (:workflow/id workflow)
+                                (assoc env-opts :deadline-ms (outcome/capsule-deadline-ms run-limit))))
+          _ (when-not timeout (env/require-start! (:expected-start-commit opts) branch acquired))]
+      [acquired (cond
+                  acquired (merge opts {:branch branch} acquired)
+                  timeout  (assoc opts :execution/timed-out-before-start timeout)
+                  :else    opts)])))
 
 (defn ^{:stratum 0} admit-input
   "Caller input as a fresh run admits it, once: without the input keys a

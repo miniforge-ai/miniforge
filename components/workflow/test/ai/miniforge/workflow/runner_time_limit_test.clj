@@ -23,7 +23,7 @@
    [ai.miniforge.workflow.runner-preparation :as preparation]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support
@@ -91,6 +91,20 @@
                   environment/acquire-execution-environment! (fn [_ env-opts] (reset! seen env-opts) nil)]
       (let [[_ opts'] (preparation/acquire-environment workflow {} opts)]
         [@seen opts']))))
+
+(defn- ^{:stratum 1} acquire-failing-at
+  "Run `preparation/acquire-environment` of WORKFLOW, governed, with an
+   acquisition that fails once the clock reads FAILED-AT. Returns
+   [acquired opts'], or the anomaly it throws."
+  [workflow failed-at]
+  (let [now (atom start-ms)]
+    (with-redefs [clock/now-ms (fn [] @now)
+                  environment/acquire-execution-environment!
+                  (fn [_ _]
+                    (reset! now failed-at)
+                    (throw+ {:anomaly/category :anomalies.executor/acquisition-failed}))]
+      (try+ (preparation/acquire-environment workflow {} {:execution-mode :governed})
+            (catch map? thrown thrown)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -234,6 +248,19 @@
       (is (some? env-opts))
       (is (nil? (:deadline-ms env-opts)))
       (is (not (contains? opts' :run-time-limit))))))
+
+(deftest ^{:stratum 2} expiry-during-acquisition-is-the-runs-timeout-test
+  (testing "a failure after the deadline acquires nothing and gives the run's
+            timeout as data"
+    (let [[acquired opts'] (acquire-failing-at configured-workflow (+ start-ms configured-limit-ms))
+          timeout          (:execution/timed-out-before-start opts')]
+      (is (nil? acquired))
+      (is (= :anomalies.executor/timeout (:anomaly/category timeout)))
+      (is (= :pipeline-timeout (:execution/error-type timeout)))
+      (is (= :anomalies.executor/acquisition-failed (:timeout/cause timeout)))))
+  (testing "a failure before it stays the acquisition failure"
+    (is (= :anomalies.executor/acquisition-failed
+           (:anomaly/category (acquire-failing-at configured-workflow (inc start-ms)))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.runner-time-limit-test))

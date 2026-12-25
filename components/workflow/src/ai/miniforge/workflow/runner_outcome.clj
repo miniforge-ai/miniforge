@@ -11,7 +11,7 @@
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-time-limit :as time-limit]
-            [slingshot.slingshot :refer [throw+]]))
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -141,11 +141,14 @@
   "A run passed the deadline of RUN-LIMIT, its :run-time-limit
    (`time-limit/with-run-time-limit`). Its capsule stops itself by the
    same deadline (N11 §2.2), so the run fails with a :timeout anomaly
-   instead of starting another phase."
-  [context run-limit]
-  (let [{:keys [message data]} (timeout-details run-limit)]
-    (pipeline-failure context :pipeline-timeout :anomalies.executor/timeout message data
-                      {:data data :anomaly (anomaly/anomaly :timeout message data)})))
+   instead of starting another phase. EXTRA adds data, such as the
+   :timeout/cause of a timeout in acquisition (`call-before-deadline`)."
+  ([context run-limit] (handle-pipeline-timeout context run-limit {}))
+  ([context run-limit extra]
+   (let [{:keys [message data]} (timeout-details run-limit)
+         data (merge data extra)]
+     (pipeline-failure context :pipeline-timeout :anomalies.executor/timeout message data
+                       {:data data :anomaly (anomaly/anomaly :timeout message data)}))))
 
 (defn ^{:stratum 2} capsule-deadline-ms
   "The :deadline-ms to give a capsule acquired now for a run with
@@ -158,5 +161,22 @@
     (if (time-limit/expired? run-limit (clock/now-ms))
       (throw+ (timeout-anomaly run-limit {}))
       deadline)))
+
+(defn ^{:stratum 2} call-before-deadline
+  "[(F) nil] for F, a step that runs before the run has a context, such as
+   capsule acquisition, or [nil timeout] when the run's deadline passed
+   before or during it. The timeout is the run's (`timeout-anomaly`): F
+   threw it, or F threw another anomaly after RUN-LIMIT's deadline, whose
+   category becomes :timeout/cause. Any other throw is rethrown. F's own
+   cleanup has run either way."
+  [run-limit f]
+  (try+
+    [(f) nil]
+    (catch [:execution/error-type :pipeline-timeout] thrown
+      [nil thrown])
+    (catch map? thrown
+      (if (time-limit/expired? run-limit (clock/now-ms))
+        [nil (timeout-anomaly run-limit {:timeout/cause (get thrown :anomaly/category)})]
+        (throw+)))))
 
 (comment ::runner-outcome)
