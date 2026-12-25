@@ -175,21 +175,21 @@
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
-   swallowing exceptions and logging them. After the log call, an
+   swallowing and logging exceptions from either. After the log call, an
    InterruptedException among the failure's causes sets the thread's
    interrupt, as in `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
-  (when (filter-fn event)
-    (try
-      (callback event)
-      (catch Exception e
-        (when logger
-          (log/error logger :event-stream :event/callback-error
-                     {:message "Event callback failed"
-                      :data    {:subscriber-id sub-id
-                                :event-type    (:event/type event)
-                                :anomaly       (response/from-exception e)}}))
-        (critical/restore-interrupt! e)))))
+  (try
+    (when (filter-fn event)
+      (callback event))
+    (catch Exception e
+      (when logger
+        (log/error logger :event-stream :event/callback-error
+                   {:message (messages/system :delivery/subscriber-failed)
+                    :data    {:subscriber-id sub-id
+                              :event-type    (:event/type event)
+                              :anomaly       (response/from-exception e)}}))
+      (critical/restore-interrupt! e))))
 
 (defn- ^{:stratum 0} log-published!
   "Debug-log that `event` reached the subscribers."
