@@ -1,0 +1,13 @@
+;; Load gate settings.
+;;
+;; :gate.load/timeout-ms — wall-clock bound on one load check (10 min). A
+;; warm JVM loads a large namespace graph in seconds (5 s for a
+;; dag-executor namespace in this repo, measured 2026-12-08); the rest
+;; covers a fresh capsule fetching every dependency on its first
+;; `clojure -Spath`.
+;;
+;; :gate.load/aliases — deps.edn aliases whose paths make the classpath
+;; the written namespaces are required on: a Polylith workspace's
+;; development project (:dev) and its test paths (:test).
+{:gate.load/timeout-ms 600000
+ :gate.load/aliases    [:dev :test]}

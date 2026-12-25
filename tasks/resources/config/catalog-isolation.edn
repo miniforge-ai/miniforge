@@ -1,0 +1,30 @@
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+{:catalog/image "docker.io/library/node@sha256:43ec2f95b8038531965a53e6f0ac513eaf732ca2e94684e3f68f8720884201a7"
+ :catalog/artifact-limit-bytes 10485760
+ ;; Cover the full hosted job. The agent dies with the disposable worker.
+ :catalog/signing-lifetime-seconds 3600
+ :catalog/startup-attempts 200
+ :catalog/poll-interval-ms 100
+ :catalog/inspector {:pids 96
+                     :memory-mib 768
+                     :cpus 1
+                     :scratch-mib 128}
+ :catalog/workspace "catalog-isolation"
+ :catalog/job "/job"
+ :catalog/tool "/tool"
+ :catalog/socket "/ipc/lint.sock"
+ :catalog/binaries "/usr/local/bin"
+ :catalog/jdk "/jdk"
+ :catalog/trust-store "/trust/cacerts"
+ :catalog/root-account ["root" "!" "0" "0" "root" "/root" "/usr/sbin/nologin"]
+ :catalog/worker-shell "/bin/sh"
+ :catalog/worker-path ["/usr/bin" "/bin"]
+ ;; The hosted worker runs Debian on x86-64. Keep search independent of host libraries.
+ :catalog/ripgrep {:url "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz"
+                   :member "ripgrep-16.0.0-x86_64-unknown-linux-musl/rg"
+                   :sha256 "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+                   :max-bytes 4194304}
+ :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"
+                      "LC_ALL" "C.UTF-8"}
+ :catalog/prepare ["catalog:setup-factory" "test:stratum-lint-files" "poly:check"]
+ :catalog/worker "catalog:worker"}

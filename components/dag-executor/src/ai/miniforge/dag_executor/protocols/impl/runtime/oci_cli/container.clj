@@ -33,6 +33,7 @@
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
             default-stop-timeout exec-deadline run-runtime run-runtime-process run-runtime-process-timed
             run-runtime-process-until run-runtime-timed shell-quote]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
@@ -178,10 +179,14 @@
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
                 env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
+    (env-deadline/mark-timed-out
+     (runtime-process/mark-ending
+      (result/ok {:exit-code (:exit result)
+                  :stdout (:out result)
+                  :stderr (:err result)
+                  :duration-ms (- (System/currentTimeMillis) start-time)})
+      result)
+     close-at)))
 
 (defn ^{:stratum 0} copy-to-container
   "Copy files from host to container."

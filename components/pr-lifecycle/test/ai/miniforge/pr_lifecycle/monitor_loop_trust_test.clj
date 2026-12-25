@@ -72,7 +72,7 @@
   (let [routed (atom [])]
     (with-redefs [poller/poll-pr-for-new-comments
                   (fn [& _] {:ok? true :data {:new-comments comments :watermarks {}}})
-                  poller/save-watermarks! (constantly nil)
+                  poller/save-watermarks! identity
                   handlers/route-comment
                   (fn [_ _ classified]
                     (swap! routed conj (get-in classified [:comment :comment/id]))
