@@ -95,14 +95,22 @@
     (loop [ends []]
       (if (.find m) (recur (conj ends (.end m))) ends))))
 
+(defn ^{:stratum 0} bodyless
+  "The response to send for a `bodyless-statuses` `resp`: its status and
+   relayed headers, a `304`'s validators included, and a nil body, so
+   http-kit writes no length. Its body is not read, and its content
+   coding and media type do not matter: a `304` can name a coding it
+   does not apply."
+  [{:keys [redactor]} {:keys [status headers]}]
+  {:status status :headers (response/relayed-headers redactor headers) :body nil})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} buffered
   "Reads `resp`'s body to its end, decodes it and redacts it. Returns
    `[response reason]`: the whole response to send, or a `502` and its
    reason when the body is cut short, too large or undecodable. Nothing
-   of a refused body is sent. A `bodyless-statuses` response gets a nil
-   body, and keeps its other headers, a `304`'s validators included."
+   of a refused body is sent."
   [{:keys [redactor max-body]} {:keys [status headers body]} coding]
   (let [raw   (try (read-capped body max-body) (catch IOException _ ::interrupted))
         plain (when (bytes? raw)
@@ -115,8 +123,7 @@
       :else
       [{:status  status
         :headers (response/relayed-headers redactor headers)
-        :body    (when-not (bodyless-statuses status)
-                   (redact/latin1->bytes (redact/redact redactor (redact/bytes->latin1 plain))))}
+        :body    (redact/latin1->bytes (redact/redact redactor (redact/bytes->latin1 plain)))}
        nil])))
 
 (defn ^{:stratum 1} streamed!
@@ -129,25 +136,28 @@
    an unterminated event is not a whole stream. Events are measured in
    order, so the whole events before an oversized one are sent first. An
    interrupted stream drops its partial or oversized event and ends with
-   `interrupted-event`. Returns `:client-closed` when the capsule stops
-   reading, from the response head on."
+   `interrupted-event`. When the text sent so far ends in CR, an LF that
+   comes next completes that line end: it is sent with the next event but
+   not counted against `max-event`. Returns `:client-closed` when the
+   capsule stops reading, from the response head on."
   [{:keys [redactor interrupted-event max-event]} send! {:keys [status headers ^InputStream body]}]
   (if-not (send! {:status status :headers (response/relayed-headers redactor headers)} false)
     :client-closed
     (let [buf        (byte-array 16384)
           send-text! (fn [t close?] (send! (redact/latin1->bytes (redact/redact redactor t)) close?))]
-      (loop [pending ""]
+      (loop [pending "" cr? false]
         (let [n (try (.read body buf) (catch IOException _ -2))]
           (if (neg? n)
             (if (and (= -1 n) (re-matches #"[\r\n]*" (subs pending (or (last (event-ends pending)) 0))))
               (do (send-text! pending true) nil)
               (do (send! interrupted-event true) :upstream-interrupted))
             (let [text  (str pending (redact/bytes->latin1 (Arrays/copyOf buf (int n))))
+                  skip  (if (and cr? (str/starts-with? text "\n")) 1 0)
                   ends  (event-ends text)
                   whole (take-while (fn [[start end]] (<= (- end start) max-event))
-                                    (map vector (cons 0 ends) ends))
+                                    (map vector (cons skip ends) ends))
                   end   (if (seq whole) (second (last whole)) 0)
-                  over? (or (< (count whole) (count ends)) (> (- (count text) end) max-event))]
+                  over? (or (< (count whole) (count ends)) (> (- (count text) (max end skip)) max-event))]
               (cond
                 (and (pos? end) (not (send-text! (subs text 0 end) false)))
                 :client-closed
@@ -156,7 +166,7 @@
                 (do (send! interrupted-event true) :upstream-interrupted)
 
                 :else
-                (recur (subs text end))))))))))
+                (recur (subs text end) (if (pos? end) (= \return (.charAt text (dec end))) cr?))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -169,6 +179,10 @@
     (with-open [^InputStream _body (:body resp)]
       (let [{:keys [refusal mode decoding]} (response/plan (:status resp) (:headers resp))]
         (cond
+          (bodyless-statuses (:status resp))
+          (do (send! (bodyless ctx resp) true)
+              {:status (:status resp) :reason nil})
+
           refusal          (do (send! (gateway-response 502 refusal) true)
                                {:status 502 :reason refusal})
           (= :stream mode) {:status (:status resp) :reason (streamed! ctx send! resp)}

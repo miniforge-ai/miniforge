@@ -93,8 +93,8 @@
 (defn ^{:stratum 0} redact
   "`s` (latin-1) with every form of the value replaced, matched exactly:
    for bodies and header values."
-  [{:keys [pattern replacements]} ^String s]
-  (str/replace s pattern replacements))
+  [redactor ^String s]
+  (str/replace s (:pattern redactor) (:replacements redactor)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -102,8 +102,8 @@
   "Header name `s` with every form of the value replaced, matched without
    regard to ASCII case. HTTP/2 lowercases field names (RFC 9113 §8.2.1),
    so a name can carry a form lowercased (§5.8.8)."
-  [{:keys [name-pattern name-replacements]} ^String s]
-  (str/replace s name-pattern #(get name-replacements (ascii-lower %))))
+  [redactor ^String s]
+  (str/replace s (:name-pattern redactor) #(get (:name-replacements redactor) (ascii-lower %))))
 
 (defn ^{:stratum 1} forms
   "Every form of `b` that §5.8.8 matches, in a fixed order, as latin-1

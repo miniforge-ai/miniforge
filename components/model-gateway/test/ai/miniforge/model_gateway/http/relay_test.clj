@@ -124,7 +124,7 @@
                     [(str "data: one\n\n" big)]
                     [(str "data: one\n\n" big "\n\ndata: three\n\n")]]]
       (let [[out body] (streamed-text ctx chunks false)]
-        (is (= :upstream-interrupted (:reason out)) (count (first chunks)))
+        (is (= :upstream-interrupted (:reason out)) (str (count (first chunks))))
         (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body))
             "the whole events before it are sent, and nothing of it or after it")))))
 
@@ -155,6 +155,16 @@
     (let [[out body] (streamed-text ctx chunks false)]
       (is (nil? (:reason out)) (pr-str chunks))
       (is (= (str/join chunks) body) (pr-str chunks)))))
+
+(deftest ^{:stratum 2} test-an-lf-completing-a-sent-cr-is-not-counted-against-the-next-event
+  (let [small #(assoc (ctx %) :max-event 9)]
+    (doseq [chunks [["data:a\r\r\ndata:bb\r\r"] ["data:a\r\r" "\ndata:bb\r\r"] ["data:a\r\r" "\nda" "ta:bb\r\r"]]]
+      (let [[out body] (streamed-text small chunks false)]
+        (is (nil? (:reason out)) (pr-str chunks))
+        (is (= (str/join chunks) body) (pr-str chunks))))
+    (testing "the bound still holds for the event after it"
+      (is (= :upstream-interrupted
+             (:reason (first (streamed-text small ["data:a\r\r" "\ndata:bbb\r\r"] false))))))))
 
 (deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
   (let [r (redact/redactor value fixture/token)]
@@ -222,11 +232,17 @@
 
 (deftest ^{:stratum 2} test-a-204-and-a-304-are-sent-with-no-body-and-no-length
   (doseq [[status headers] [[204 {"content-length" ["0"]}]
-                            [304 {"etag" ["\"v1\""] "cache-control" ["max-age=60"] "content-length" ["12"]}]]]
-    (let [[out [[r close?]]] (relay (ctx {:status status :headers headers :body (chunks-stream [] false)}))]
-      (is (= {:status status :reason nil} out))
-      (is (= [status nil true] [(:status r) (:body r) close?]) "a nil body, so http-kit writes no length")
-      (is (= (dissoc headers "content-length") (:headers r)) "the validators stay and the length goes"))))
+                            [304 {"etag" ["\"v1\""] "cache-control" ["max-age=60"] "content-length" ["12"]}]
+                            [304 {"etag" ["\"v2\""] "content-encoding" ["gzip"]}]
+                            [304 {"etag" ["\"v3\""] "content-encoding" ["br"]}]
+                            [304 {"etag" ["\"v4\""] "content-type" ["text/event-stream"]}]]]
+    (testing (pr-str status headers)
+      (let [[out [[r close?] :as sends]] (relay (ctx {:status status :headers headers :body (chunks-stream [] true)}))]
+        (is (= {:status status :reason nil} out) "neither decoded, refused for its coding, streamed nor read")
+        (is (= [status nil true 1] [(:status r) (:body r) close? (count sends)])
+            "one send with a nil body, so http-kit writes no length")
+        (is (= (dissoc headers "content-length" "content-encoding") (:headers r))
+            "the validators stay and the framing and coding go")))))
 
 (deftest ^{:stratum 2} test-upstream-failures-get-the-gateways-own-502
   (is (= {:status 502 :reason :upstream-unavailable}
