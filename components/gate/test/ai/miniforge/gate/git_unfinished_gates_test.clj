@@ -62,7 +62,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} lint-denies-when-a-git-read-does-not-finish-test
+(deftest ^{:stratum 2} test-lint-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"]}]
     (testing "given git exits nonzero → the gate's skip, as before"
       (with-redefs [subprocess/run-bounded (constantly failed)]
@@ -74,7 +74,7 @@
       (with-redefs [subprocess/run-bounded (answering "ls-tree" "0123abcd\n")]
         (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))))
 
-(deftest ^{:stratum 2} stale-references-denies-when-a-git-read-does-not-finish-test
+(deftest ^{:stratum 2} test-stale-references-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"] :code/files [{:path "src/a.clj" :content "(ns a)"}]}]
     (testing "given git exits nonzero → the gate's skip, as before"
       (with-redefs [subprocess/run-bounded (constantly failed)]

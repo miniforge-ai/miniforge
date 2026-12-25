@@ -104,18 +104,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} every-call-gets-the-configured-deadline-test
-  (let [seen (atom [])]
-    (with-redefs [git-config/timeout-ms  configured-ms
-                  subprocess/run-bounded (recording seen exited)]
-      (is (= "host" (git-change/run (assoc host :execution/git-env {"A" "1"}) ["git" "status"])))
-      (is (= "capsule" (git-change/run (capsule seen {:ok? true :data {:exit-code 0 :stdout "capsule"}})
-                                       ["git" "status"]))))
-    (is (= [[["git" "status"] {:timeout-ms configured-ms :dir "/w" :env {"A" "1"}}]
-            {:timeout-ms configured-ms :workdir "/workspace"}]
-           @seen))))
+(deftest ^{:stratum 1} test-every-call-gets-the-configured-deadline
+  (testing "given a host call and a capsule call → each gets the configured deadline and its own options"
+    (let [seen (atom [])]
+      (with-redefs [git-config/timeout-ms  configured-ms
+                    subprocess/run-bounded (recording seen exited)]
+        (is (= "host" (git-change/run (assoc host :execution/git-env {"A" "1"}) ["git" "status"])))
+        (is (= "capsule" (git-change/run (capsule seen {:ok? true :data {:exit-code 0 :stdout "capsule"}})
+                                         ["git" "status"]))))
+      (is (= [[["git" "status"] {:timeout-ms configured-ms :dir "/w" :env {"A" "1"}}]
+              {:timeout-ms configured-ms :workdir "/workspace"}]
+             @seen)))))
 
-(deftest ^{:stratum 1} a-call-that-does-not-exit-reads-as-nil-test
+(deftest ^{:stratum 1} test-a-call-that-does-not-exit-reads-as-nil
   (testing "given a host call ended by the deadline, the capture limit or an interrupt, or not started → nil"
     (doseq [result [{:outcome :timed-out :out "partial"} {:outcome :overflowed :out "y\n"}
                     {:outcome :interrupted :out ""} {:outcome :not-started}]]
@@ -126,18 +127,20 @@
                     {:ok? true :data {:exit-code 0 :stdout "x" :timed-out? true}}]]
       (is (nil? (git-change/run (capsule (atom []) result) ["git" "status"])) (pr-str result)))))
 
-(deftest ^{:stratum 1} an-interrupted-thread-starts-nothing-test
-  (let [seen (atom [])]
-    (with-redefs [subprocess/run-bounded (recording seen exited)]
-      (is (= [nil true] (on-thread true #(git-change/run host ["git" "status"]))))
-      (is (= [nil true] (on-thread true #(git-change/run (capsule seen {:ok? true :data {:exit-code 0}})
-                                                         ["git" "status"])))))
-    (is (empty? @seen) "no command was started, on the host or in the capsule")))
+(deftest ^{:stratum 1} test-an-interrupted-thread-starts-nothing
+  (testing "given an interrupted thread → nil, the flag still set, and nothing started"
+    (let [seen (atom [])]
+      (with-redefs [subprocess/run-bounded (recording seen exited)]
+        (is (= [nil true] (on-thread true #(git-change/run host ["git" "status"]))))
+        (is (= [nil true] (on-thread true #(git-change/run (capsule seen {:ok? true :data {:exit-code 0}})
+                                                           ["git" "status"])))))
+      (is (empty? @seen) "no command was started, on the host or in the capsule"))))
 
-(deftest ^{:stratum 1} an-interrupt-the-executor-throws-keeps-the-flag-test
-  (is (= [nil true] (on-thread false #(git-change/run {:execution/execute-fn throw-interrupted} ["git" "status"])))))
+(deftest ^{:stratum 1} test-an-interrupt-the-executor-throws-keeps-the-flag
+  (testing "given an executor that throws an InterruptedException → nil, with the flag set again"
+    (is (= [nil true] (on-thread false #(git-change/run {:execution/execute-fn throw-interrupted} ["git" "status"]))))))
 
-(deftest ^{:stratum 1} stale-references-git-runs-under-the-deadline-test
+(deftest ^{:stratum 1} test-stale-references-git-runs-under-the-deadline
   (testing "given a git call of the stale-references gate, its context naming a checkout and an executor →
             git-change/run runs it on the host, in this process's directory"
     (let [seen (atom [])
@@ -148,7 +151,7 @@
         (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
 
-(deftest ^{:stratum 1} a-check-whose-call-did-not-exit-is-denied-test
+(deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
     (testing "given every call exited, even nonzero, or could not start → the check's own result"
       (doseq [result [exited {:outcome :exited :exit git-failure-exit :out "" :err ""} {:outcome :not-started}]]

@@ -175,7 +175,7 @@
         (fs/delete-tree dir)
         (fs/delete-tree host)))))
 
-(deftest ^{:stratum 2} a-git-hook-environment-does-not-redirect-the-diff-test
+(deftest ^{:stratum 2} test-a-git-hook-environment-does-not-redirect-the-diff
   (let [{:keys [dir base-sha]} (task-repo)
         other (str (fs/create-temp-dir {:prefix "task-base-hook-"}))
         env   (hook-env other)
@@ -186,7 +186,7 @@
                     release-executor/local-git-env (fn [] (release-executor/without-repository-env env))]
         (testing "given this process runs inside a git hook of another repository → the worktree's diff"
           (is (str/includes? (str (task-base/base-diff nil ctx ["src/a.clj"])) "+(def x 2)")))
-        (testing "a git that inherits the hook's variables reads the other repository instead"
+        (testing "given a git that inherits the hook's variables → it reads the other repository instead"
           (is (nil? (gate/change-diff nil ctx ["src/a.clj"])))))
       (finally
         (fs/delete-tree dir)

@@ -158,13 +158,13 @@
       (is (= "to-out" (str/trim (:out result))))
       (is (= "to-err" (str/trim (:err result)))))))
 
-(deftest ^{:stratum 2} test-without-env-the-command-inherits-this-process-s
+(deftest ^{:stratum 2} test-without-env-the-command-inherits-this-process-environment
   (testing "given no :env → the child's environment is this process's, entry for entry"
     (let [result (run-in-tmp ["env" "-0"] {})]
       (is (= :exited (:outcome result)))
       (is (= (into {} (System/getenv)) (printed-env (:out result)))))))
 
-(deftest ^{:stratum 2} test-env-is-the-command-s-whole-environment
+(deftest ^{:stratum 2} test-env-is-the-whole-environment-of-the-command
   (testing "given :env → the child's environment is that map alone, keys by name and values by str"
     (let [result (run-in-tmp ["env" "-0"] {:env {"MINIFORGE_RUN_TEST" "one" :MINIFORGE_RUN_COUNT 2}})]
       (is (= :exited (:outcome result)))

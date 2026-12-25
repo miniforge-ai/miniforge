@@ -29,13 +29,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} the-configured-deadline-is-used-test
+(deftest ^{:stratum 1} test-the-configured-deadline-is-used
   (testing "given a value in the config → it is the deadline"
     (is (= 1234 (sut/configured-timeout-ms {timeout-key 1234}))))
   (testing "given the shipped file → its value is the one loaded"
     (is (= (get (config/load-config-resource sut/config-path) timeout-key) sut/timeout-ms))))
 
-(deftest ^{:stratum 1} the-deadline-is-read-when-the-namespace-loads-test
+(deftest ^{:stratum 1} test-the-deadline-is-read-when-the-namespace-loads
   (testing "given a config resource holding 777 when the namespace loads → timeout-ms is 777"
     (try
       (with-redefs [config/load-config-resource (constantly {timeout-key 777})]
@@ -46,7 +46,7 @@
     (is (= (get (config/load-config-resource sut/config-path) timeout-key) sut/timeout-ms)
         "loaded again from the shipped file")))
 
-(deftest ^{:stratum 1} a-missing-key-falls-back-and-a-bad-value-throws-test
+(deftest ^{:stratum 1} test-a-missing-key-falls-back-and-a-bad-value-throws
   (testing "given no key → the fallback"
     (is (= sut/default-timeout-ms (sut/configured-timeout-ms {}))))
   (testing "given a value that is not a whole number of milliseconds from 1 to Integer/MAX_VALUE → it throws"

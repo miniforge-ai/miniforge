@@ -80,7 +80,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} the-base-export-is-removed-after-an-interrupt-test
+(deftest ^{:stratum 1} test-the-base-export-is-removed-after-an-interrupt
   (testing "given an interrupt while the lint gate uses the base tree → the export is still deleted"
     (let [dir (temp-git-repo {"a.clj" "(ns a)\n"})]
       (try
@@ -91,23 +91,24 @@
           (is (not (fs/exists? (:dir export)))))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 1} a-git-held-by-a-fifo-config-ends-at-the-deadline-test
-  (let [dir    (temp-git-repo {"a.py" "x = 1\n"})
-        config (str dir "/.git/config")]
-    (try
-      (fs/delete config)
-      (shell/sh "mkfifo" config)
-      (with-redefs [git-config/timeout-ms short-deadline-ms]
-        (let [started (System/nanoTime)
-              out     (without-blocking config #(git-change/run {:execution/worktree-path dir}
-                                                                (git-change/git-argv "rev-parse" "HEAD")))
-              ms      (/ (- (System/nanoTime) started) 1e6)]
-          (when (some? out) (release-fifo! config))
-          (is (nil? out) "nil at the deadline, not ::blocked past it")
-          (is (<= short-deadline-ms ms) "it waited for the deadline")))
-      (finally (fs/delete-tree dir)))))
+(deftest ^{:stratum 1} test-a-git-held-by-a-fifo-config-ends-at-the-deadline
+  (testing "given a git held by a FIFO config → nil at the deadline, after waiting for it"
+    (let [dir    (temp-git-repo {"a.py" "x = 1\n"})
+          config (str dir "/.git/config")]
+      (try
+        (fs/delete config)
+        (shell/sh "mkfifo" config)
+        (with-redefs [git-config/timeout-ms short-deadline-ms]
+          (let [started (System/nanoTime)
+                out     (without-blocking config #(git-change/run {:execution/worktree-path dir}
+                                                                  (git-change/git-argv "rev-parse" "HEAD")))
+                ms      (/ (- (System/nanoTime) started) 1e6)]
+            (when (some? out) (release-fifo! config))
+            (is (nil? out) "nil at the deadline, not ::blocked past it")
+            (is (<= short-deadline-ms ms) "it waited for the deadline")))
+        (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 1} lint-and-stale-references-deny-on-a-fifo-config-test
+(deftest ^{:stratum 1} test-lint-and-stale-references-deny-on-a-fifo-config
   (testing "given a git held by a FIFO config → lint and stale-references deny, marked unfinished, instead of skipping"
     (let [dir    (temp-git-repo {"a.py" "x = 1\n"})
           config (str dir "/.git/config")
@@ -125,7 +126,7 @@
           (release-fifo! config)
           (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 1} an-interrupted-gate-fails-test
+(deftest ^{:stratum 1} test-an-interrupted-gate-fails
   (testing "given an interrupted thread → every git step reads as nil, so the gate fails instead of passing"
     (let [dir (temp-git-repo {"a.py" "x = 1\n"})]
       (try
@@ -136,7 +137,7 @@
           (is (true? flag)))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 1} the-scratch-index-is-removed-after-an-interrupt-test
+(deftest ^{:stratum 1} test-the-scratch-index-is-removed-after-an-interrupt
   (testing "given an interrupt as no-secrets stages its index copy, with git's lock left beside it → both are removed"
     (let [dir (temp-git-repo {"a.py" "x = 1\n"})]
       (try

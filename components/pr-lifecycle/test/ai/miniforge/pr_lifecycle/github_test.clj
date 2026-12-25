@@ -99,28 +99,31 @@
       (is (not (str/includes? (get-in result [:error :message])
                               "secret-token"))))))
 
-(deftest ^{:stratum 0} run-gh-command-returns-a-gh-that-cannot-start-as-data-test
-  (with-redefs [release/run-bounded (fn [& _] (throw (java.io.IOException. "Cannot run program \"gh\"")))]
-    (is (= :gh-exception (get-in (github/run-gh-command ["gh" "api" "x"] "/repo") [:error :code])))))
+(deftest ^{:stratum 0} test-run-gh-command-returns-a-gh-that-cannot-start-as-data
+  (testing "given a gh that cannot start → :gh-exception, returned rather than thrown"
+    (with-redefs [release/run-bounded (fn [& _] (throw (java.io.IOException. "Cannot run program \"gh\"")))]
+      (is (= :gh-exception (get-in (github/run-gh-command ["gh" "api" "x"] "/repo") [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} run-gh-command-runs-gh-bounded-in-the-worktree-test
-  (let [calls (atom [])]
-    (with-redefs [release/run-bounded (capture-run-bounded calls {:exit 0 :out " out \n" :err ""})]
-      (is (= {:output "out"} (:data (github/run-gh-command '("gh" "api" "x") "/repo")))))
-    (is (= [[["gh" "api" "x"] {:dir "/repo" :no-trace? true}]] @calls)
-        "run-bounded's default deadline, in the worktree, with git's trace variables dropped")))
+(deftest ^{:stratum 1} test-run-gh-command-runs-gh-bounded-in-the-worktree
+  (testing "given a gh call → run-bounded runs it in the worktree, and its output comes back trimmed"
+    (let [calls (atom [])]
+      (with-redefs [release/run-bounded (capture-run-bounded calls {:exit 0 :out " out \n" :err ""})]
+        (is (= {:output "out"} (:data (github/run-gh-command '("gh" "api" "x") "/repo")))))
+      (is (= [[["gh" "api" "x"] {:dir "/repo" :no-trace? true}]] @calls)
+          "run-bounded's default deadline, in the worktree, with git's trace variables dropped"))))
 
-(deftest ^{:stratum 1} run-gh-command-returns-a-deadline-or-an-interrupt-as-a-failure-test
-  (doseq [[result flag] [[{:exit deadline-exit :out "" :err "timed out" :timed-out? true} :timed-out?]
-                         [{:exit release/interrupted-exit-code :out "" :err "interrupted" :interrupted? true}
-                          :interrupted?]]]
-    (with-redefs [release/run-bounded (constantly result)]
-      (let [r (github/run-gh-command ["gh" "api" "x"] "/repo")]
-        (is (= :gh-command-failed (get-in r [:error :code])))
-        (is (= (:exit result) (get-in r [:error :data :exit-code])))
-        (is (true? (get-in r [:error :data flag])) (name flag))))))
+(deftest ^{:stratum 1} test-run-gh-command-returns-a-deadline-or-an-interrupt-as-a-failure
+  (testing "given gh stopped by the deadline or an interrupt → :gh-command-failed, with run-bounded's flag"
+    (doseq [[result flag] [[{:exit deadline-exit :out "" :err "timed out" :timed-out? true} :timed-out?]
+                           [{:exit release/interrupted-exit-code :out "" :err "interrupted" :interrupted? true}
+                            :interrupted?]]]
+      (with-redefs [release/run-bounded (constantly result)]
+        (let [r (github/run-gh-command ["gh" "api" "x"] "/repo")]
+          (is (= :gh-command-failed (get-in r [:error :code])))
+          (is (= (:exit result) (get-in r [:error :data :exit-code])))
+          (is (true? (get-in r [:error :data flag])) (name flag)))))))
 
 (deftest ^{:stratum 1} unresolved-review-threads-rejects-incomplete-readback
   (with-redefs [github/run-gh-command
