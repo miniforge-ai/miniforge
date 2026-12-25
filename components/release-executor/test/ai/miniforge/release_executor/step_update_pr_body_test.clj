@@ -16,12 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.step-update-pr-body-test
-  "Tests for core/step-update-pr-body. Moved from pr-body-test
+  "Tests for pipeline/step-update-pr-body. Moved from pr-body-test
    unchanged, so neither file is over the stratum layer budget; the mock
    executor is core-sandbox-test's, the same as pr-body-test's."
   (:require
-   [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.core-sandbox-test :refer [create-mock-executor]]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]))
@@ -29,7 +29,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; ============================================================================
-;; core/step-update-pr-body — pipeline step
+;; pipeline/step-update-pr-body — pipeline step
 ;; ============================================================================
 (defn- ^{:stratum 0} make-state
   "Build a minimal pipeline state for step-update-pr-body."
@@ -52,17 +52,17 @@
 (deftest ^{:stratum 1} step-update-pr-body-skips-on-failure-test
   (testing "step-update-pr-body passes through failed state unchanged"
     (let [state (assoc (make-state {}) :failure {:type :prior-failure})]
-      (is (= state (core/step-update-pr-body state))))))
+      (is (= state (pipeline/step-update-pr-body state))))))
 
 (deftest ^{:stratum 1} step-update-pr-body-skips-when-no-create-pr-test
   (testing "step-update-pr-body returns state when :create-pr? is false"
     (let [state (make-state {:create-pr? false})]
-      (is (= state (core/step-update-pr-body state))))))
+      (is (= state (pipeline/step-update-pr-body state))))))
 
 (deftest ^{:stratum 1} step-update-pr-body-skips-when-no-pr-number-test
   (testing "step-update-pr-body returns state when :pr-number is nil"
     (let [state (make-state {:pr-number nil})]
-      (is (= state (core/step-update-pr-body state))))))
+      (is (= state (pipeline/step-update-pr-body state))))))
 
 (defn- ^{:stratum 1} degraded-body-state
   "A pipeline state whose agent body is degraded (blank), so
@@ -81,7 +81,7 @@
       (with-redefs [sandbox/edit-pr-body!
                     (fn [& _args] (reset! called true) {:success? true})]
         ;; make-state's default release-meta carries a real pr-body
-        (core/step-update-pr-body (make-state {}))
+        (pipeline/step-update-pr-body (make-state {}))
         (is (not @called) "present agent body → step skips, body preserved")))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -98,7 +98,7 @@
                       (is (= 42 pr-number))
                       {:success? true})]
         (let [state (degraded-body-state {})
-              result (core/step-update-pr-body state)]
+              result (pipeline/step-update-pr-body state)]
           (is @called "edit-pr-body! fires only when the agent body is degraded")
           (is (clojure.string/includes? @seen-body "## Summary")
               "posts the structured fallback render, not the empty agent body")
@@ -113,7 +113,7 @@
                     (throw (ex-info "Network error" {})))]
       ;; degraded body so the step actually reaches edit-pr-body! and the catch
       (let [state (degraded-body-state {})
-            result (core/step-update-pr-body state)]
+            result (pipeline/step-update-pr-body state)]
         ;; Non-fatal — no :failure key
         (is (not (contains? result :failure)))))))
 
@@ -125,7 +125,7 @@
                       (reset! seen-opts opts)
                       {:success? true})]
         (let [state (degraded-body-state {:github-token "my-token"})]
-          (core/step-update-pr-body state)
+          (pipeline/step-update-pr-body state)
           (is (= {"GH_TOKEN" "my-token"} (:env @seen-opts))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
