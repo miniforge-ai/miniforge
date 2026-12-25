@@ -15,8 +15,9 @@ run must end by:
 1. Past the deadline it returns `:timeout`, with catalog text, and
    creates no Job.
 2. Before it, the Job's `activeDeadlineSeconds` is cut to the time
-   left, rounded up to whole seconds, so Kubernetes ends the Job by the
-   run's deadline. A sooner `:resources/timeout-seconds` is kept.
+   left, rounded up to whole seconds, so it is at least 1. A sooner
+   `:resources/timeout-seconds` is kept. This bounds the Job near the
+   run's deadline, not at it; the limits are under Changes in Detail.
 3. The Job's creation request, the wait for its pod to be ready, and
    the pod observation request each get at most the time left when that
    step starts, and at least 1 ms, since a timeout of 0 can read as no
@@ -48,9 +49,17 @@ PR #3332 reads.
 | `kubernetes_run_deadline_test.clj` (new) | Seven tests. |
 
 The Job's `activeDeadlineSeconds` is set from the time left when the
-Job is built, and counts from the Job's start, so the Job ends no later
-than the run's deadline plus the time the creation request took. A
-step that starts after the deadline gets 1 ms and fails with its own
+Job is built. Kubernetes counts it from the Job's `status.startTime`,
+which the Job controller sets when it starts the Job, and then
+terminates the Job's pods. So the Job can run past the run's deadline
+by the sum of:
+
+1. The rounding up, under 1 s: 90.5 s left becomes 91.
+2. The time from building the Job to the `status.startTime` the
+   controller sets: the creation request and the controller's delay.
+3. Pod termination, up to the pods' grace period.
+
+A step that starts after the deadline gets 1 ms and fails with its own
 timeout error.
 
 ## Testing Plan
