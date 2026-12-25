@@ -28,7 +28,8 @@
 (def ^{:stratum 0} program-files
   "Classpath paths of the gateway program's files: its sources, the shared
    message loader they use, and its message catalogs."
-  ["ai/miniforge/model_gateway/messages.clj"
+  ["ai/miniforge/model_gateway/main.clj"
+   "ai/miniforge/model_gateway/messages.clj"
    "ai/miniforge/model_gateway/redact.clj"
    "ai/miniforge/model_gateway/request.clj"
    "ai/miniforge/model_gateway/response.clj"
@@ -36,4 +37,5 @@
    "ai/miniforge/model_gateway/http/server.clj"
    "ai/miniforge/messages/interface.clj"
    "ai/miniforge/messages/core.clj"
-   "config/model-gateway/messages/en-US.edn"])
+   "config/model-gateway/messages/en-US.edn"
+   "config/model-gateway/messages/system.edn"])

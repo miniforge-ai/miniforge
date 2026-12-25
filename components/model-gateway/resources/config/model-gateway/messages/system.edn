@@ -1,0 +1,6 @@
+{:model-gateway/system
+ {:no-secret
+  "The model gateway received no credential before its wait ended, so it did not start."
+
+  :value-too-short
+  "The model gateway's credential value is shorter than {min} bytes, so it did not start."}}
