@@ -79,6 +79,30 @@
    " \"changed\"]"
    " :b \"base\"}"])
 
+(def ^{:stratum 0} ^:private repeated-lines
+  "EDN data holding `:b \"done\"` on lines 2 and 4, with an entry added on
+   line 3 between them."
+  ["{:a \"First part one\""
+   " :p {:b \"done\"}"
+   " :added 1"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private one-line-lines
+  "EDN data whose first line holds an entry and a map with `:b \"done\"`,
+   with an entry added on line 2 before the map on line 4 that holds it
+   too."
+  ["{:a \"First part one\" :p {:b \"done\"}"
+   " :added 1"
+   " :r 2"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private keyword-text-lines
+  "EDN data whose first line holds a string that ends in `:k ` and another
+   string, with an entry added on line 2."
+  ["{:a \"see :k \" :p \"x\""
+   " :added 1"
+   " :q \"y\"}"])
+
 (def ^{:stratum 0} ^:private long-lines
   "EDN data whose first entry holds an 8,000-character string."
   [(str "{:a/long \"" (apply str (repeat 8000 "x")) "\"") " :a/two \"Second\"}"])
@@ -197,6 +221,20 @@
         "a double quote in a `#!` comment opens no string, so the ellipsis is outside one")
     (is (= [[1 1]] (placement/quote-spans long-lines {:file data-file :current long-quote}))
         "a string thousands of characters long is read whole")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... :b \"done\""}))
+        "a string left open runs into the next one's opening quote: the code it ends with may be the later copy")
+    (is (= [[1 4] [2 4]] (placement/quote-spans repeated-lines {:file data-file :current "one\" ... \"done"}))
+        "a quote from inside one string to inside another leaves out the code between them")
+    (is (= [[1 3]] (placement/quote-spans keyword-text-lines {:file data-file :current ":k \" ... \""}))
+        "the same, where the first string ends in what reads as a keyword")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... done\""}))
+        "quoted as one string, but matched from one entry into another")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... :b \"done\""}))
+        "a string left open, matched inside one line that holds both entries")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":p... \"done\""}))
+        "the ellipsis follows the keyword, so it is outside the string")
+    (is (= [[1 1]] (placement/quote-spans repeated-lines {:file data-file :current "\"First ... one\""}))
+        "one string with no keyword, cut short in its middle")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
         "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"

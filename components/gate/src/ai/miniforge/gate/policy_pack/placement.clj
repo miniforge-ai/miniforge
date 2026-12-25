@@ -60,30 +60,16 @@
    whitespace on either side of it."
   #"\s*(?:\.\.\.|…)\s*")
 
-(def ^{:stratum 0} ^:private literal-token
-  "A string literal, a character literal or a line comment in a quote,
-   whichever starts first: a string runs to the next double quote no
-   backslash escapes, a backslash outside one starts a character literal,
-   so `\\\"` opens no string, and a semicolon or `#!` outside one starts a
-   comment.
-   A backslash before an ellipsis starts none: the ellipsis stays in the
-   code, where `string-elided?` finds it. The string's repetition is
-   possessive, as neither alternative can take its closing quote: a
+(def ^{:stratum 0} ^:private one-string
+  "A quote of one string literal, alone or as the value of one keyword that
+   holds no ellipsis, and nothing else but a comma after it. The character
+   after its first double quote is none that follows a string's closing
+   quote (whitespace, a comma, a comment, a closing bracket) or starts an
+   ellipsis, so a quote that starts inside one string and ends inside
+   another does not match. The string's repetition is possessive: a
    backtracking one overflows the stack on a string some thousands of
    characters long."
-  #"\"(?:[^\"\\]|\\.)*+\"|\\(?!\.\.\.|…).|(?:;|#!)[^\n]*")
-
-(def ^{:stratum 0} ^:private delimiter
-  "A bracket, brace or parenthesis. Outside a quote's strings it may open
-   or close a collection or form the judge cut short."
-  #"[\[\]{}()]")
-
-(defn- ^{:stratum 0} code-text
-  "TOKEN, a `literal-token` match, as the code outside a quote's strings
-   keeps it: a string or character literal, opened by a double quote or a
-   backslash, dropped; a comment kept."
-  [token]
-  (if (contains? #{\" \\} (first token)) "" token))
+  #"\s*(?::(?!\S*(?:\.\.\.|…))[^\s\"\\,;()\[\]{}]+\s+)?\"(?![\s,;.…)\]}])(?:[^\"\\]|\\.)*+\"\s*,?\s*")
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -151,10 +137,19 @@
     (let [spans (edited-forms/form-spans (str/join "\n" lines) true)]
       (when-not (anomaly/anomaly? spans) spans))))
 
+(defn- ^{:stratum 0} entry-widened
+  "SPAN, the [first last] lines of a quote matched with part of a string
+   left out, run on to the end of the latest-ending unit of UNITS (from
+   `entry-units`) that holds both lines. Nil when none does: the match then
+   crosses entries, so what was left out is not inside one string."
+  [units [from to]]
+  (let [ends (keep #(when (<= (:start %) from to (:end %)) (:end %)) units)]
+    (when (seq ends) [from (apply max ends)])))
+
 (defn- ^{:stratum 0} widened
   "SPAN, the [first last] lines of a quote matched with part of it left
-   out, run on to the end of the forms of FORMS (from `top-level-forms`,
-   or `entry-units`) that hold its last line, the latest end when two
+   out, run on to the end of the top-level forms of FORMS (from
+   `top-level-forms`) that hold its last line, the latest end when two
    forms share that line, or to LAST-LINE, the file's last, when FORMS is
    nil or none holds that line. The nearest place that holds the quote's
    end can close an inner form; where the forms are not known, the quote
@@ -216,17 +211,13 @@
   (boolean (re-find ellipsis-onward (str current))))
 
 (defn- ^{:stratum 1} string-elided?
-  "True when QUOTE has an ellipsis and, outside its string and character
-   literals (`literal-token`), neither an ellipsis nor a `delimiter`: what
-   the judge left out is part of a string, so it lies inside the entry of
-   EDN data that holds the string. A delimiter outside the strings may
-   close a collection the judge cut short along with the string."
+  "True when QUOTE has an ellipsis and is `one-string`: what the judge left
+   out is part of that string, so it lies inside the entry of EDN data that
+   holds the string. Any other quote may leave out code between entries,
+   and the code it ends with may stand in more than one of them."
   [quote]
-  (let [text (str quote)
-        code (str/replace text literal-token code-text)]
-    (boolean (and (re-find ellipsis-onward text)
-                  (not (re-find ellipsis-onward code))
-                  (not (re-find delimiter code))))))
+  (let [text (str quote)]
+    (boolean (and (re-find ellipsis-onward text) (re-matches one-string text)))))
 
 (defn- ^{:stratum 1} gapped?
   "True when QUOTE has a `trailing-elision` on a line before its last that
@@ -338,9 +329,9 @@
    each `ellipsis`, as a judge may cut a long form short: then each place
    holds its parts in order, across any lines between them, and runs on to
    the end of its top-level form in FILE (`widened`). In EDN data, where
-   one top-level map can hold the whole file, a quote whose every ellipsis
-   is inside a string (`string-elided?`) runs on only to the end of the
-   entry that holds its end (`entry-units`). Otherwise an ellipsis
+   one top-level map can hold the whole file, a quote of one string cut
+   short inside it (`string-elided?`) runs on only to the end of the entry
+   that holds the place (`entry-widened`), when one does. Otherwise an ellipsis
    the file holds is the code's, not one the judge wrote. Each place of a
    quote `cut-short?` at its end runs on past what it holds (`run-on`), and
    of one `cut-front?` back before it (`run-back`), so the code the judge
@@ -350,8 +341,8 @@
   (let [quoted   (quote-lines current)
         numbered (collapsed-lines lines)
         forms    (delay (top-level-forms file lines))
-        units    (delay (or (when (string-elided? current) (entry-units file lines)) @forms))
-        widen    #(widened @units (count lines) %)
+        units    (delay (when (string-elided? current) (entry-units file lines)))
+        widen    #(or (entry-widened @units %) (widened @forms (count lines) %))
         front    (if (cut-front? current) #(run-back @forms %) identity)
         end      (if (cut-short? current) #(run-on @forms (count lines) %) identity)
         held     (concat (some->> quoted (line-runs lines))
