@@ -126,6 +126,12 @@ error's code and message.
       message and as data.
 5. `ci_monitor_test`'s unparseable-output test asserted `:raw` in the error
    data. It now asserts the data is `{:bytes 25 :line 1 :column 1}`.
+6. Known limits. In `poll-prs`, a `throw+` of a value that is not a
+   Throwable reaches the catch inside slingshot's wrapper, which has no
+   fatal cause and is not an `IOException`. So it is reported as
+   `:poller/unusable-pr-reply`, not thrown on. Nothing in the reply's read
+   throws such a value today: the parse throws Jackson's `IOException`s,
+   and `schema/validate` throws `ex-info`.
 
 ## Testing Plan
 
