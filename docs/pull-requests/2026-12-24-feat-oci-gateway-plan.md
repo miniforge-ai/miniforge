@@ -44,7 +44,11 @@ before any container exists, so every refusal happens with nothing to clean up.
 2. `oci_cli/launch.clj`: a launch carrying `:model-gateway/credential-names` keeps no credential name at any
    trust level, blanks one the image's ENV sets, and sets `:model-gateway/capsule-env` last. `NO_PROXY` and
    `no_proxy` keep the value the capsule would otherwise have and gain `:model-gateway/no-proxy`, the gateway's
-   names, so a proxy variable in the capsule does not divert its gateway traffic (§5.8.3 item 5).
+   names, so a proxy variable in the capsule does not divert its gateway traffic (§5.8.3 item 5). Without a plan
+   value the base is the image's ENV value and `:model-gateway/runtime-no-proxy`, the runtime CLI's own
+   `NO_PROXY` and `no_proxy`: a local Podman passes its proxy variables into the capsule, and an env file entry
+   replaces them, so the gateway names alone would drop the operator's bypass list. An untrusted plan blanks
+   them first.
    `security-gate-check` refuses a gateway launch at any trust level when the image's ENV cannot be read, since
    a served credential the ENV sets must be blanked. It also refuses, at every trust level, a launch whose capsule
    would hold one of env-config's `:model-gateway/provider-env` variables non-blank, from the launch env, a
@@ -66,10 +70,14 @@ before any container exists, so every refusal happens with nothing to clean up.
    read back whole under `*print-level* 0` and `*print-length* 1`; a gateway launch whose image ENV cannot be
    read refused at the trusted and privileged levels; a provider selector refused from the image's ENV at each
    trust level, from a passed-through variable and from the launch env, and a blank one, or one the launch
-   blanks over the image's value, let through.
+   blanks over the image's value, let through; the runtime's `NO_PROXY` and `no_proxy` kept and merged with the
+   image's at the trusted levels and dropped under an untrusted plan.
 2. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
    `/tmp`, `/var/tmp` and `/dev/shm` are writable; with `--read-only-tmpfs=false` none is; the secret tmpfs
    with these options is mode 0700, owned by uid 1000, refuses execution, and holds no more than 1 MiB.
+3. Measured on Podman 5.8.3 in the Podman machine, as a local Podman: proxy variables in Podman's own
+   environment reach the container, and an `--env-file` or `-e` `NO_PROXY` replaces the inherited one. The
+   macOS remote client passes none of its own.
 
 ## Deployment Plan
 

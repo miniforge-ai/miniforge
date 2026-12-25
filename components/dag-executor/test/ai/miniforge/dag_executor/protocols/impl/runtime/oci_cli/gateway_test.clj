@@ -109,7 +109,17 @@
         ;; An untrusted capsule's proxy variables are blanked, so it keeps
         ;; nothing of the image's; a trusted one keeps the image's entry.
         (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
-        (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))))
+        (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))
+    (testing "what the runtime would pass from its own env is kept, except under an untrusted plan"
+      (doseq [level [:untrusted :trusted :privileged]
+              :let [runtime {"NO_PROXY" "localhost,.corp" "no_proxy" "localhost"}
+                    env     (:env (launch/build-launch-plan
+                                   "sha256:0"
+                                   (assoc launch :trust-level level :model-gateway/runtime-no-proxy runtime)
+                                   image))]]
+        (is (= (if (= :untrusted level) "sc" "localhost,.corp,sc") (get env "NO_PROXY")) (str level))
+        (is (= (if (= :untrusted level) "sc" "corp.example.test,localhost,sc") (get env "no_proxy"))
+            (str level))))))
 
 (deftest ^{:stratum 1} test-a-provider-selector-in-the-capsule-env-is-refused
   (let [providers ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_GATEWAY"]

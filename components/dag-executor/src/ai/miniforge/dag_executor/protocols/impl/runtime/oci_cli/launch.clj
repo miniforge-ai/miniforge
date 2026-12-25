@@ -69,7 +69,12 @@
    last, over any value the launch gives those names, so the capsule holds
    the token and never the value. NO_PROXY and no_proxy keep the value the
    capsule would otherwise have and gain the gateway's names, so a proxy
-   variable in the capsule does not divert its gateway traffic.
+   variable in the capsule does not divert its gateway traffic. Without a
+   plan value, which replaces what the runtime adds, that is the image's
+   ENV value and :model-gateway/runtime-no-proxy's, the {name value} of
+   both in the runtime CLI's own env: a local Podman passes its proxy
+   variables into the capsule, and an env file entry replaces them
+   (measured on Podman 5.8.3). An :untrusted plan blanks them first.
 
    This one plan is both what `check-plan-security` inspects and what
    `create-container` receives as :execution-plan, so the plan the gate
@@ -97,8 +102,10 @@
                        (#(merge %
                                 (into {} (for [n served :when (contains? image-env n)] [n ""]))
                                 (:model-gateway/capsule-env env-config)
-                                (into {} (for [n ["NO_PROXY" "no_proxy"]]
-                                           [n (merge-no-proxy (get % n (get image-env n))
+                                (into {} (for [n ["NO_PROXY" "no_proxy"]
+                                               :let [runtime   (:model-gateway/runtime-no-proxy env-config)
+                                                     inherited (remove str/blank? [(get image-env n) (get runtime n)])]]
+                                           [n (merge-no-proxy (get % n (str/join "," inherited))
                                                               (:model-gateway/no-proxy env-config))])))))]
      (cond-> {:image-digest image-digest
               :command      ["sleep" "infinity"]
