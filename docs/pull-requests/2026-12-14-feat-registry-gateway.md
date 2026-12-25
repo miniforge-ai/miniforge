@@ -39,7 +39,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 2. `forward.clj`: passes an admitted request on and the answer back.
    1. Bodies are streamed, so a layer of any size is never held in memory.
    2. Only named headers pass, in either direction. The run's credential never reaches the
-      registry.
+      registry. The names are those the OCI distribution spec defines, and what a client
+      needs to read an answer: `Content-Encoding`, as bytes pass unchanged, and
+      `Retry-After`, for the spec's 429.
    3. `Location` headers, and each address in a `Link` header, are rewritten to the
       gateway, so a page of tags or referrers leads back through it.
    4. A 401 or 403 from the registry means it refused the gateway. The client gets 502, so
@@ -106,7 +108,9 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    2. A 3 MB layer arrives whole. A HEAD request gets its length. The registry sees only
       the gateway's password.
    3. A layer sent in chunks, as image clients send them, and a manifest whose type passes
-      both ways.
+      both ways. A compressed manifest arrives as it was sent, with its encoding named. A
+      registry's 429 arrives with its wait and its warning. With any one of these headers
+      left out, a test fails.
    4. An answer that breaks off, one that stalls after its headers, a registry that is
       down, a registry that takes another password, an address in use, and a stopped
       gateway.
@@ -137,18 +141,19 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1067 of 600 reportable lines. The PR was at 599 when
-Copilot's reviews asked for twenty-one fixes: configurable timeouts (dewey 007), options
+MINIFORGE_PR_BUDGET_OVERRIDE: 1105 of 600 reportable lines. The PR was at 599 when
+Copilot's reviews asked for twenty-two fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
 URLs with a path, bodies that stall, clients that stop taking a body, options that are
 not a map, a timer and aborts that such clients can starve, logins no header carries,
 answers sent outside the timeout, request bodies that never come, uploads that stall,
-heads that never end, hosts no client can name, no limit on requests served at once, and
-two catches with plain `try`. The rules review moved the default address and port to the
-config file, and named the highest port, the tests' registry URL and their waits. That gave
-the address checks a file of their own. The HTTP tests now share one start and stop.
-The component is new, so a split would ship a gateway with these faults.
+heads that never end, hosts no client can name, no limit on requests served at once, two
+catches with plain `try`, and dropped encodings. The rules review moved the default
+address and port to the config file, and named the highest port, the tests' registry URL
+and their waits. That gave the address checks a file of their own. The HTTP tests now
+share one start and stop. The component is new, so a split would ship a gateway with
+these faults.
 
 ## Deployment Plan
 

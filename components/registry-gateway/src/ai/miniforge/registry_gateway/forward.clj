@@ -22,13 +22,14 @@
 
 (def ^{:private true :stratum 0} request-headers
   "The client's headers that reach the registry. Its credential does not."
-  ["Accept" "Content-Range" "Content-Type" "Range"])
+  ["Accept" "Content-Encoding" "Content-Range" "Content-Type" "Range"])
 
 (def ^{:private true :stratum 0} answer-headers
   "The registry's headers that reach the client as they are. `Link` and
    `Location` name addresses, which reach it as `on-gateway` gives them."
-  ["Accept-Ranges" "Content-Range" "Content-Type" "Docker-Content-Digest" "Docker-Distribution-Api-Version"
-   "Docker-Upload-UUID" "ETag" "OCI-Chunk-Min-Length" "OCI-Filters-Applied" "OCI-Subject" "Range"])
+  ["Accept-Ranges" "Content-Encoding" "Content-Range" "Content-Type" "Docker-Content-Digest"
+   "Docker-Distribution-Api-Version" "Docker-Upload-UUID" "ETag" "OCI-Chunk-Min-Length" "OCI-Filters-Applied"
+   "OCI-Subject" "Range" "Retry-After" "Warning"])
 
 (def ^{:private true :stratum 0} bodiless
   "Statuses whose answers have no body."

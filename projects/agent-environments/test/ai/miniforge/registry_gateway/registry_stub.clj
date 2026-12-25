@@ -6,7 +6,7 @@
   (:require
    [clojure.string :as str])
   (:import
-   [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+   [com.sun.net.httpserver Headers HttpExchange HttpHandler HttpServer]
    [java.net InetSocketAddress]
    [java.util.concurrent ExecutorService Executors]))
 
@@ -34,6 +34,14 @@
    registry that hangs before its headers does."
   "silent")
 
+(def ^{:stratum 0} busy
+  "The name of a manifest whose answer is that there were too many requests."
+  "busy")
+
+(def ^{:stratum 0} waiting
+  "What a `busy` answer tells the client: how long to wait, and why."
+  {"Retry-After" "7" "Warning" "299 - \"Too many pulls\""})
+
 (def ^{:private true :stratum 0} stall-ms
   "How long a stalled answer sends nothing: past any gateway's test timeout."
   60000)
@@ -50,16 +58,17 @@
       {:status 202 :headers {"Location" (str here path "?_state=s%3D")}})))
 
 (defn- ^{:stratum 0} stored!
-  [held path content content-type]
-  (swap! held assoc path content (str path " type") content-type)
+  "Keep `content` at `path`, with the `headers` that say what its bytes are."
+  [held path content ^Headers headers]
+  (let [described (into {} (for [header ["Content-Type" "Content-Encoding"], value (.get headers header)] [header value]))]
+    (swap! held assoc path content (str path " described") described))
   {:status 201})
 
 (defn- ^{:stratum 0} held-answer
-  "The answer for what is kept at `path`, typed as it was put, or as bytes."
+  "The answer for what is kept at `path`, described as it was put, or as bytes."
   [held path]
-  (let [content (get @held path)
-        content-type (or (get @held (str path " type")) "application/octet-stream")]
-    {:status 200 :content content :headers {"Content-Type" content-type}}))
+  {:status 200 :content (get @held path)
+   :headers (merge {"Content-Type" "application/octet-stream"} (get @held (str path " described")))})
 
 (defn- ^{:stratum 0} stop-serving!
   [^HttpServer server ^ExecutorService executor]
@@ -100,11 +109,12 @@
       (= "/v2/" path) {:status 200}
       (str/ends-with? path broken-off) {:status 200 :content (.getBytes "part") :cut-short 10}
       (str/ends-with? path stalled) {:status 200 :content (.getBytes "part") :cut-short 10 :stalls? true}
+      (str/ends-with? path busy) {:status 429 :headers waiting}
       (str/ends-with? path silent) (do (Thread/sleep (long stall-ms)) {:status 404})
       (str/ends-with? path "/blobs/uploads/") (upload! held here (str path (random-uuid)) nil content)
       (str/includes? path "/blobs/uploads/")
       (upload! held here path (second (re-find #"digest=(.+)$" (.getQuery uri))) content)
-      (= "PUT" (.getRequestMethod exchange)) (stored! held path content (.getFirst headers "Content-Type"))
+      (= "PUT" (.getRequestMethod exchange)) (stored! held path content headers)
       (contains? @held path) (held-answer held path)
       :else {:status 404})))
 

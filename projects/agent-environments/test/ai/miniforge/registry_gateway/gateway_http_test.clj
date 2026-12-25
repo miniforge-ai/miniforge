@@ -22,7 +22,8 @@
    [java.net InetSocketAddress Socket SocketTimeoutException URI]
    [java.time Instant]
    [java.util Arrays]
-   [java.util.concurrent Executors]))
+   [java.util.concurrent Executors]
+   [java.util.zip GZIPOutputStream]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -64,6 +65,17 @@
   [behind repository]
   (let [[host path] (str/split repository #"/" 2)]
     (image/push! stub/owner (str (behind host) "/" path))))
+
+(defn- ^{:stratum 0} manifest-uri
+  "Where the manifest `tag` of the repository `app`, which `credential` reaches, is."
+  [{:credential/keys [prefix]} tag]
+  (str (http/uri-of (str prefix "app")) "/manifests/" tag))
+
+(defn- ^{:stratum 0} gzipped ^bytes [text]
+  (let [out (ByteArrayOutputStream.)]
+    (with-open [gzip (GZIPOutputStream. out)]
+      (.write gzip (.getBytes ^String text "UTF-8")))
+    (.toByteArray out)))
 
 (def ^{:private true :stratum 0} carriers
   "How many platform threads carry virtual ones, as the JDK counts them."
@@ -195,8 +207,8 @@
   (testing "given a registry that sends its headers and then nothing → the client gets an error once the answer timeout passes"
     (with-gateway {:registry/answer-timeout-ms 500}
       (fn [gateway _]
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/stalled)
+        (let [credential (protocol/issue! gateway (scope))
+              uri (manifest-uri credential stub/stalled)
               pulled (future (try+ (http/send! credential "GET" uri) :whole (catch IOException _ :broken)))]
           (is (= :broken (deref pulled hang-ms :hung))))))))
 
@@ -246,8 +258,8 @@
   (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes, though the head's has too"
     (with-gateway {:registry/answer-timeout-ms 500 :gateway/head-timeout-ms 100}
       (fn [gateway _]
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/silent)]
+        (let [credential (protocol/issue! gateway (scope))
+              uri (manifest-uri credential stub/silent)]
           (is (= 502 (.statusCode (http/send! credential "GET" uri)))))))))
 
 (deftest ^{:stratum 2} writes-to-clients-that-read-nothing-end-at-the-timeout-test
@@ -322,19 +334,40 @@
   (testing "given a manifest's type, and the types a client takes → each reaches the other side"
     (with-gateway
       (fn [gateway registry]
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              uri (str (http/uri-of (str prefix "app")) "/manifests/latest")
+        (let [credential (protocol/issue! gateway (scope))
+              uri (manifest-uri credential "latest")
               pushed (http/send! credential "PUT" uri (.getBytes "{}") [["Content-Type" "application/a+json"]])
               pulled (http/send! credential "GET" uri nil [["Accept" "application/a+json"] ["Accept" "application/b+json"]])]
           (is (= [201 "application/a+json"] [(.statusCode pushed) (header pulled "Content-Type")]))
           (is (= ["application/a+json" "application/b+json"] (vec (get (peek @(:seen registry)) "accept")))))))))
 
+(deftest ^{:stratum 2} an-encoded-manifest-stays-encoded-and-says-so-test
+  (testing "given a compressed manifest → the client gets the same bytes, and the header that says how to read them"
+    (with-gateway
+      (fn [gateway _]
+        (let [credential (protocol/issue! gateway (scope))
+              uri (manifest-uri credential "latest")
+              compressed (gzipped "{}")
+              _ (http/send! credential "PUT" uri compressed [["Content-Type" "application/a+json"] ["Content-Encoding" "gzip"]])
+              pulled (http/send! credential "GET" uri)]
+          (is (= "gzip" (header pulled "Content-Encoding")))
+          (is (Arrays/equals ^bytes compressed ^bytes (.body pulled))))))))
+
+(deftest ^{:stratum 2} a-busy-registry-says-how-long-to-wait-test
+  (testing "given a registry that had too many requests → the client learns that, how long to wait, and the registry's warning"
+    (with-gateway
+      (fn [gateway _]
+        (let [credential (protocol/issue! gateway (scope))
+              answer (http/send! credential "GET" (manifest-uri credential stub/busy))]
+          (is (= 429 (.statusCode answer)))
+          (is (= stub/waiting (into {} (map (juxt identity (partial header answer))) (keys stub/waiting)))))))))
+
 (deftest ^{:stratum 2} an-answer-that-breaks-off-is-not-whole-test
   (testing "given a registry that stops half way → the client gets an error"
     (with-gateway
       (fn [gateway _]
-        (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              uri (str (http/uri-of (str prefix "app")) "/manifests/" stub/broken-off)]
+        (let [credential (protocol/issue! gateway (scope))
+              uri (manifest-uri credential stub/broken-off)]
           (is (thrown? IOException (http/send! credential "GET" uri))))))))
 
 (deftest ^{:stratum 2} an-address-in-use-is-an-anomaly-test
