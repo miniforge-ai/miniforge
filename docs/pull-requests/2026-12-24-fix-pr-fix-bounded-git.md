@@ -8,15 +8,14 @@
 
 ## Overview
 
-PR 4f of 25 that replace PR #2263. Stacked on PR 4e (`fix/pr-fix-push-lease`, #3300), which leases the fix's push on
-base; until PR 4e merges, this PR's base is PR 4e's branch, so its diff shows only its own part. Each local git call
-on the fix path now runs under a deadline: 60 seconds (`bounded-git/run`, through `release/run-bounded`), or 30 for
-the remote tip's `get-url` calls. A FIFO in
-place of the repository's config, a file it includes, the index or an object file then ends the step that reads it,
-instead of holding the fix loop with no end. `release-executor.shell/run-bounded` kills the process and its
-descendants when the calling thread is interrupted, and starts nothing on a thread already interrupted. The fix path
-gets an interrupt back as a failed call with the thread's flag set, so its next git call starts no git. The next PR,
-4h (`fix/pr-fix-bounded-gates`), does the same for the gates' git and pr-lifecycle's gh calls.
+PR 4f of 25 that replace PR #2263. Stacked on PR 4e (`fix/pr-fix-push-lease`, #3300, merged), which leases the fix's
+push on base; this PR's base is now main. Each local git call on the fix path now runs under a deadline: 60 seconds
+(`bounded-git/run`, through `release/run-bounded`), or 30 for the remote tip's `get-url` calls. A FIFO in place of the
+repository's config, a file it includes, the index or an object file then ends the step that reads it, instead of
+holding the fix loop with no end. `release-executor.shell/run-bounded` kills the process and its descendants when the
+calling thread is interrupted, and starts nothing on a thread already interrupted. The fix path gets an interrupt back
+as a failed call with the thread's flag set, so its next git call starts no git. The next PR, 4h
+(`fix/pr-fix-bounded-gates`), does the same for the gates' git and pr-lifecycle's gh calls.
 
 ## Motivation
 
@@ -205,8 +204,8 @@ that changes the user's global or system git config, credentials or the remote.
 ## Related Issues/PRs
 
 Part of a stack of 25 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-The code comes from PR #2263's last head, with review fixes added. This is PR 4f, stacked on PR 4e (#3300); PR 4h,
-stacked on this one, bounds the gates' git and the gh calls.
+The code comes from PR #2263's last head, with review fixes added. This is PR 4f, stacked on PR 4e (#3300, merged); PR
+4h, stacked on this one, bounds the gates' git and the gh calls.
 
 1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone (#2832,
    merged).
@@ -230,7 +229,7 @@ stacked on this one, bounds the gates' git and the gh calls.
     merged).
 12. PR 4g, `fix/pr-fix-push-checked-objects`: the fix's push sends only the objects the recheck hashed (#3298, merged).
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
-    base (#3300).
+    base (#3300, merged).
 14. PR 4f, `fix/pr-fix-bounded-git`: the fix path's local git calls run with a deadline, and an interrupt kills what
     they started (this PR).
 15. PR 4h, `fix/pr-fix-bounded-gates`: the gates' git and pr-lifecycle's gh calls run with a deadline.
