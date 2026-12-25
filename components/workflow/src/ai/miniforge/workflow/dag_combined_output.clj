@@ -101,8 +101,10 @@
 
 (def ^{:stratum 0} status-args
   "The `git status` whose output `clean-commit` reads. The last two keep
-   config from hiding a change."
-  ["status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
+   config from hiding a change. fsmonitor is off because `status` starts the
+   program `core.fsmonitor` names, and a task's worktree shares the config
+   that sets it with the host."
+  ["-c" "core.fsmonitor=false" "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
 
 (defn ^{:stratum 0} clean-commit
   "The commit a checkout is at, read from STATUS, the output of

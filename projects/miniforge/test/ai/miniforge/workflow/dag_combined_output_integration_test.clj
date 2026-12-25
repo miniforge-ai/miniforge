@@ -234,6 +234,18 @@
         (is (= [path] (:combined/files (combined/land! *repo* output))))
         (is (= "trailing  \n" (repo-file path)))))))
 
+(deftest ^{:stratum 2} a-configured-fsmonitor-is-not-started-test
+  (testing "given config that names an fsmonitor program → the landing does not run it, and marks the one task's work"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output  (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          started (fs/file *repo* ".git" "started")
+          program (fs/file *repo* ".git" "monitor.sh")]
+      (spit program (str "#!/bin/sh\ntouch '" started "'\nexit 1\n"))
+      (.setExecutable program true)
+      (run-git! *repo* "config" "core.fsmonitor" (str program))
+      (is (= {:combined/files ["src/c.txt"] :combined/one-task? true} (combined/land! *repo* output)))
+      (is (not (fs/exists? started))))))
+
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
@@ -353,7 +365,7 @@
           run-git merge-git/run-git]
       (with-redefs [merge-git/run-git (fn [dir & args]
                                         (cond-> (apply run-git dir args)
-                                          (= "status" (first args)) (assoc :exit 128)))]
+                                          (some #{"status"} args) (assoc :exit 128)))]
         (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))
       (is (= "c\n" (repo-file "src/c.txt"))))))
 

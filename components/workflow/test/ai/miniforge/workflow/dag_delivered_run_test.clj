@@ -27,6 +27,7 @@
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution :as execution]
    [ai.miniforge.workflow.execution-dag :as dag]
+   [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
    [ai.miniforge.workflow.isolation-test-support :as isolation]
    [ai.miniforge.workflow.phase-event-test-support :as journal]
    [ai.miniforge.workflow.runner-callbacks :as callbacks]
@@ -243,6 +244,24 @@
   (testing "given the same run whose task opened no PR → verify, review and release run"
     (let [[result ran] (run-phases (after-dag nil {:execution/dag-one-task? true} {}) {} 10)]
       (is (= [:verify :review :release :done] ran))
+      (is (= :completed (:execution/status result)))))
+  (testing "given a governed run, whose tasks do not get its mode → verify runs"
+    (let [[result ran] (run-phases (after-dag pr-infos {:execution/dag-one-task? true :execution/mode :governed} {})
+                                   {} 10)]
+      (is (= [:verify :done] ran))
       (is (= :completed (:execution/status result))))))
+
+(deftest ^{:stratum 2} a-phase-that-ran-ends-the-one-task-skip-test
+  (let [run-in-order (fn [before]
+                       (let [ran  (atom [])
+                             step (fn [ctx entry]
+                                    (first (lifecycle/execute-phase-lifecycle (interceptor ran {} entry) ctx)))]
+                         (reduce step (after-dag pr-infos {:execution/dag-one-task? true} {})
+                                 [before {:phase :verify :skip-after-dag? :one-task}])
+                         @ran))]
+    (testing "given a phase that ran after the landing, and so may have changed the checkout → verify runs"
+      (is (= [:format :verify] (run-in-order {:phase :format}))))
+    (testing "given a phase that was itself skipped → verify is still skipped"
+      (is (= [] (run-in-order {:phase :format :skip-after-dag? true}))))))
 
 (use-fixtures :once isolation/with-isolated-host)

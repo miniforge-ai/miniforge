@@ -189,7 +189,8 @@ implement:
   one. That task's verify already ran on the tree the run's verify would
   check. When the tasks end in two or more branches, or the run's checkout has
   uncommitted changes or a commit that the task's branch lacks, verify runs on
-  the combined changes.
+  the combined changes. It also runs in governed mode, and when another phase
+  ran between the tasks and verify.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect. Nothing the run does later
   changes what those pull requests hold.
