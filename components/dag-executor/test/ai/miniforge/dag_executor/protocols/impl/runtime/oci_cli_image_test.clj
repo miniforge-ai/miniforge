@@ -18,13 +18,15 @@
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-image-test
   "OCI-CLI task-runner image functions with the runtime CLI stubbed: digest
    reads, pulls, the Dockerfile lookup and build, and ensure. Task images
-   are never pulled."
+   are never pulled; each process builds the task images it runs, and runs
+   them by the id it built."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
@@ -354,19 +356,57 @@
         (is (= [image] (map first @built))))
       (is (= :unknown-image-key (:code (:error (oci-img/ensure-image! (docker) :no-such-key))))))))
 
-(deftest ^{:stratum 1} ensure-task-image-builds-and-never-pulls-test
-  (testing "a missing task image is built and never pulled; a present one is
-            not rebuilt; an image that is not a task image is left to
-            resolve-image-digest!"
+(deftest ^{:stratum 1} ensure-task-image-builds-once-per-process-and-never-pulls-test
+  (testing "a task image is built once per process, even when an image is
+            present under its name, and its ref is the built id; a second
+            ensure reuses that id; nothing is pulled; an image that is not a
+            task image is left to resolve-image-digest!"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)]
-      (doseq [[ref present built] [[image #{}      [image]]
-                                   [image #{image} []]
-                                   ["docker.io/library/alpine:latest" #{} []]]]
+      (doseq [present [#{} #{image}]]
         (let [calls (atom [])]
-          (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
-            (is (result/ok? (oci-img/ensure-task-image! (docker) ref)) ref)
-            (is (= built (builds @calls)) ref)
-            (is (= [] (pulls @calls)) ref)))))))
+          (with-redefs [oci-img/built-task-images (atom {})
+                        oci-run/run-runtime       (runtime-stub (atom present) calls digest true)]
+            (let [built (:data (oci-img/ensure-task-image! (docker) image))]
+              (is (:built? built))
+              (is (oci-img/image-id? (:image built)))
+              (is (not= digest (:image built)) "not the id of the image present under the name")
+              (is (= {:image (:image built)} (:data (oci-img/ensure-task-image! (docker) image)))))
+            (is (= [image] (builds @calls)) (pr-str present))
+            (is (= [] (pulls @calls)))))))
+    (let [calls (atom [])]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest true)]
+        (is (= {:image "docker.io/library/alpine:latest"}
+               (:data (oci-img/ensure-task-image! (docker) "docker.io/library/alpine:latest"))))
+        (is (= [] (builds @calls)))))))
+
+(deftest ^{:stratum 1} ensure-task-image-builds-again-when-its-key-or-image-changes-test
+  (testing "another build context, another runtime, or a built image that is
+            gone builds again"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          podman (descriptor/make-descriptor {:runtime-kind :podman})]
+      (let [calls    (atom [])
+            contexts (atom ["context-a" "context-b"])]
+        (with-redefs [oci-img/built-task-images    (atom {})
+                      oci-img/build-context-sha256 (fn [_] (ffirst (swap-vals! contexts rest)))
+                      oci-run/run-runtime          (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/ensure-task-image! (docker) image)
+          (oci-img/ensure-task-image! (docker) image)
+          (is (= [image image] (builds @calls)))))
+      (let [calls (atom [])]
+        (with-redefs [oci-img/built-task-images (atom {})
+                      oci-run/run-runtime       (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/ensure-task-image! (docker) image)
+          (oci-img/ensure-task-image! podman image)
+          (is (= [image image] (builds @calls)))))
+      (let [calls   (atom [])
+            present (atom #{})]
+        (with-redefs [oci-img/built-task-images (atom {})
+                      oci-run/run-runtime       (runtime-stub present calls digest true)]
+          (let [built (:image (:data (oci-img/ensure-task-image! (docker) image)))]
+            (swap! present disj built)
+            (is (= {:image built :built? true} (:data (oci-img/ensure-task-image! (docker) image)))))
+          (is (= [image image] (builds @calls))))))))
 
 (deftest ^{:stratum 1} ensure-task-image-failed-build-is-image-not-built-test
   (testing "a task image whose build fails is err :image-not-built, whose
@@ -374,7 +414,8 @@
             not pulled"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
           calls (atom [])]
-      (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest false)]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest false)]
         (let [r       (oci-img/ensure-task-image! (docker) image)
               message (get-in r [:error :message])]
           (is (= :image-not-built (get-in r [:error :code])))
@@ -393,12 +434,37 @@
           created  (atom 0)
           executor (oci-cli/map->OciCliExecutor
                     {:descriptor (docker) :image image :git-remotes (atom {})})]
-      (with-redefs [oci-run/run-runtime      (runtime-stub (atom #{}) calls digest false)
-                    oci-ctr/create-container (fn [& _] (swap! created inc) (result/ok {}))]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest false)
+                    oci-ctr/create-container  (fn [& _] (swap! created inc) (result/ok {}))]
         (let [r (proto/acquire-environment! executor "abcd1234efgh" {:workdir "/workspace"})]
           (is (= :image-not-built (get-in r [:error :code])))
           (is (zero? @created))
           (is (= [] (pulls @calls))))))))
+
+(deftest ^{:stratum 1} acquire-runs-the-task-image-it-built-test
+  (testing "acquire-environment! on a task image present under its name
+            builds it, gives the gate that build's id and runs the capsule
+            from it with no pull"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls    (atom [])
+          launched (atom nil)
+          built    (atom {})
+          executor (oci-cli/map->OciCliExecutor
+                    {:descriptor (docker) :image image :git-remotes (atom {})})]
+      (with-redefs [oci-img/built-task-images      built
+                    oci-run/run-runtime            (runtime-stub (atom #{image}) calls digest true)
+                    oci-img/image-env              (fn [_ _] {})
+                    oci-ctr/create-container       (fn [_d container-name run-image & _]
+                                                     (reset! launched run-image)
+                                                     (result/ok {:container-name container-name}))
+                    cap-git/bootstrap-workspace!   (fn [& _] (result/ok {}))
+                    oci-img/container-image-digest (fn [_ _] nil)]
+        (is (result/ok? (proto/acquire-environment! executor "abcd1234efgh" {:workdir "/workspace"})))
+        (is (= [@launched] (vals @built)) "the capsule runs the id this process built")
+        (is (not= digest @launched) "not the id of the image present under the name")
+        (is (= [image] (builds @calls)))
+        (is (= [] (pulls @calls)))))))
 
 (deftest ^{:stratum 1} ensure-all-images-covers-every-task-runner-image-test
   (testing "ensure-all-images! returns each task-runner image key's result,

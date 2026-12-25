@@ -26,7 +26,7 @@
     :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
             untrusted-env-blanks]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [pullable-reference? qualified-tag-reference? task-image-key task-repository-image]]
+    :refer [image-id? pullable-reference? qualified-tag-reference? task-image-key task-repository-image]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -112,7 +112,10 @@
    reference, rebuild it and check that the runtime can inspect it
    (`:oci/task-image-not-local`); for another reference to a task image's
    repository, which a rebuild does not make, use the catalog reference or
-   make this one local (`:oci/task-repository-ref-not-local`). For another
+   make this one local (`:oci/task-repository-ref-not-local`). For a local
+   image id, the ref of a task image this process built, which is never
+   pulled and is built again on the next acquire, check that the runtime can
+   inspect it (`:oci/image-id-not-local`). For another
    plain, fully qualified digest reference, whose pull or inspect failed,
    check the digest and registry access (`:oci/pinned-image-not-local`); for
    a plain, fully qualified tag reference, which is never pulled, pull it or
@@ -150,6 +153,7 @@
                     (messages/t (cond
                                   (task-image-key image)           :oci/task-image-not-local
                                   catalog                          :oci/task-repository-ref-not-local
+                                  (image-id? image)                :oci/image-id-not-local
                                   (pullable-reference? image)      :oci/pinned-image-not-local
                                   (qualified-tag-reference? image) :oci/image-not-local
                                   :else                            :oci/image-ref-not-plain)

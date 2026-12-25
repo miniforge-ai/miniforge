@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
   "Task-runner images for the OCI-CLI executor: digests, existence, pull and
-   build. Task images are built here and never pulled."
+   build. Task images are built here and never pulled: each process builds
+   each task image it runs, and runs it by the id it built."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -57,6 +58,11 @@
 ;; ============================================================================
 ;; Image Management
 ;; ============================================================================
+(defonce ^{:stratum 0} ^:private built-task-images
+  ;; [descriptor image-key build-context-sha256] -> the id of the image this
+  ;; process built for it (`ensure-task-image!`).
+  (atom {}))
+
 (defn ^{:stratum 0} build-context-sha256
   "The sha256, as hex, of the build context `build-image!` sends for
    Dockerfile resource `resource-path`: each file under the Dockerfile's
@@ -180,6 +186,12 @@
     (str/join "/" (concat [(if hub? "docker.io" host)]
                           (when (and hub? (= 1 (count path))) ["library"])
                           path))))
+
+(defn ^{:stratum 0} image-id?
+  "True when `image` is a local image id (`sha256:<64hex>`), as
+   `ensure-task-image!` gives for a task image it built."
+  [image]
+  (boolean (re-matches #"sha256:[a-f0-9]{64}" (str image))))
 
 (def ^{:stratum 0} ^:private qualified-name-pattern
   ;; host[:port]/path, as a regex source: the host has a dot or a port, or
@@ -317,24 +329,36 @@
   (image-config-digest descriptor image))
 
 (defn ^{:stratum 2} ensure-task-image!
-  "Build task image `image` from its bundled Dockerfile when it is not
-   present locally. A task image is never pulled, so a build that fails is
-   err :image-not-built, whose message says the image must be built
-   locally. A task image given by digest is refused unbuilt
-   (`build-by-digest-refusal`). ok when the image is present, or when it is
-   not a task image, which `resolve-image-digest!` resolves."
+  "The image to run for `image`, as ok {:image ref}. For a task image, ref is
+   the id of a build from its bundled Dockerfile that this process made, even
+   when an image is present under the name: that image may have been pulled.
+   Each process builds a task image once for each runtime and build context
+   (`build-context-sha256`), and again if the image it built is gone. The
+   capsule runs by that id, so neither a pulled image nor a re-tag of the
+   name can take its place. A failed build is err :image-not-built, whose
+   message says the image must be built locally; a task image given by
+   digest is refused unbuilt (`build-by-digest-refusal`). ref is `image`
+   itself when it is not a task image, which `resolve-image-digest!`
+   resolves."
   [descriptor image]
   (let [image-key (task-image-key image)]
     (cond
-      (nil? image-key)                 (result/ok {:image image})
-      (str/includes? image "@")        (build-by-digest-refusal image)
-      (image-exists? descriptor image) (result/ok {:image image :existed? true})
+      (nil? image-key)          (result/ok {:image image})
+      (str/includes? image "@") (build-by-digest-refusal image)
       :else
-      (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
-                      (fn [error]
-                        (result/err :image-not-built
-                                    (messages/t :oci/image-not-built {:image image})
-                                    {:image image :cause error}))))))
+      (let [dockerfile (get-in task-runner-images [image-key :dockerfile])
+            built-key  [descriptor image-key (build-context-sha256 dockerfile)]
+            built-id   (get @built-task-images built-key)]
+        (if (and built-id (image-exists? descriptor built-id))
+          (result/ok {:image built-id})
+          (-> (build-image! descriptor image dockerfile)
+              (result/and-then (fn [{:keys [image-id]}]
+                                 (swap! built-task-images assoc built-key image-id)
+                                 (result/ok {:image image-id :built? true})))
+              (result/or-else (fn [error]
+                                (result/err :image-not-built
+                                            (messages/t :oci/image-not-built {:image image})
+                                            {:image image :cause error})))))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.

@@ -114,17 +114,19 @@
     (with-acquisition-timeout
       (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
       (fn []
-        ;; Lazy image build: a task image missing locally is built from its
-        ;; bundled Dockerfile and never pulled, so a failed build ends the
-        ;; acquire (`ensure-task-image!`).
+        ;; A task image is built from its bundled Dockerfile, once per process,
+        ;; and never pulled; the gate checks, and the capsule runs, the id
+        ;; that build made. A failed build ends the acquire
+        ;; (`ensure-task-image!`).
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
         (let [session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
               gate-result (result/and-then (ensure-task-image! descriptor image)
-                                           (fn [_] (security-gate-check descriptor image session-config
-                                                                        resolve-image-digest! image-env)))]
+                                           (fn [{run-image :image}]
+                                             (security-gate-check descriptor run-image session-config
+                                                                  resolve-image-digest! image-env)))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
