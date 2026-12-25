@@ -425,9 +425,11 @@
                       "(defn retry-cap {:private true} [] 3)"
                       "(defn retry-cap ([] 3) {:private true})"]]
       (is (= {:passed? true} (check-removed-retry-cap def-form)) def-form)))
-  (testing "given the same removal of a def Clojure makes public → the importer is listed"
+  (testing "given the same removal of a def Clojure makes public, or whose :private is an
+            expression Clojure evaluates → the importer is listed"
     (doseq [def-form ["(def retry-cap 3)"
-                      "(defn ^:private retry-cap {:private false} [] 3)"]]
+                      "(defn ^:private retry-cap {:private false} [] 3)"
+                      "(def ^{:private (identity false)} retry-cap 3)"]]
       (is (= [["retry-cap" [family-importer]]]
              (mapv (juxt :token :files) (:errors (check-removed-retry-cap def-form))))
           def-form))))

@@ -20,17 +20,20 @@ change removed it, any importer that held the same name for its own reasons
 was listed as a stale reference.
 
 `produced/tokens` now leaves out the names a content defs only privately.
-A def is private when `:private` is true in the metadata Clojure gives the
-var. Clojure starts from the name's metadata (`^:private`), adds
+A def counts as private when its `:private`, in the metadata Clojure gives
+the var, is the literal `true`. Clojure starts from the name's metadata (`^:private`), adds
 `:private true` for a `defn-`, then merges over it the attr maps a `defn`,
 `defn-`, `defmacro` or `defmulti` writes: the one after an optional
 docstring, and for a `defn`, `defn-` or `defmacro` with a list of arities,
 one after them. So `{:private false}` in an attr map makes the var public
-again. Two new functions do the reading. `def-visibility` (layer 0) gives
+again. Clojure then evaluates the merged metadata, and the gate does not
+run the producer's code, so any other `:private` value counts as public.
+Two new functions do the reading. `def-visibility` (layer 0) gives
 one form's name and whether it is private, following that merge.
 `private-names` (layer 1) collects the private names over the content as
-each platform reads it, so a reader conditional is resolved before a def's
-metadata is read. A name the content also defs publicly is left out and
+each platform reads it, so a reader conditional in a form or an attr map
+is resolved first; one in the name's metadata is not, and counts as
+public. A name the content also defs publicly is left out and
 stays produced. `tokens` moves to layer 2. Public def names and keywords
 are produced as before.
 
@@ -49,10 +52,10 @@ lint denial, so this denial did not cost a round on its own.
 
 | File | Change |
 |------|--------|
-| `gate/stale_references/produced.clj` | New `def-visibility`: a def form's name, as a string, and whether the var's merged metadata makes it private, or nil for any other form. New `private-names`: the names each platform's read defs only privately. `tokens` reads the platform forms once, for keywords and for `private-names`, and drops those names from its def-name candidates. Docstrings and rich comment updated. |
+| `gate/stale_references/produced.clj` | New `def-visibility`: a def form's name, as a string, and whether the var's merged `:private` is the literal `true`, or nil for any other form. New `private-names`: the names each platform's read defs only privately. `tokens` reads the platform forms once, for keywords and for `private-names`, and drops those names from its def-name candidates. Docstrings and rich comment updated. |
 | `gate/stale_references/check.clj` | Namespace docstring says the gate denies a removed public name. |
-| `gate/stale_references_produced_test.clj` | `private-def-names-are-not-produced`. Not produced: `defn-`, `^:private` after other metadata, a metadata map holding `:private true`, `defn ^:private`, an attr map holding `:private true` (after a docstring or after a list of arities), an attr map whose `:private` is a reader conditional every platform reads as true, and a `defn-` inside a reader conditional. Produced: a public `defn` beside them, an attr map's `:private false` over `^:private` or over a `defn-`, a `:private` some platform reads as false, a single-arity fn whose body is a map holding `:private true`, a name another branch defs publicly, a public def beside a quoted private def form, and a `def` whose value is a map holding `:private`. In `read-keywords-are-not-produced`, the attr-map example becomes `{:no-doc true}`, since `{:private true}` now makes the fn private. |
-| `gate/stale_references_test.clj` | `check-removed-retry-cap` takes the removed def form and builds the run's shape: `family-importer`, in another component, defs its own var of the removed name. `check-passes-a-removed-private-def`: removing a def made private by name metadata, a leading attr map or a trailing one passes. Removing a public def is denied and lists the importer, and so is removing a def whose attr map overrides `^:private` with `:private false`. |
+| `gate/stale_references_produced_test.clj` | `private-def-names-are-not-produced`. Not produced: `defn-`, `^:private` after other metadata, a metadata map holding `:private true`, `defn ^:private`, an attr map holding `:private true` (after a docstring or after a list of arities), an attr map whose `:private` is a reader conditional every platform reads as true, and a `defn-` inside a reader conditional. Produced: a public `defn` beside them, an attr map's `:private false` over `^:private` or over a `defn-`, a `:private` some platform reads as false, a `:private` written as an expression (`(identity false)` or `(identity true)`) or as a reader conditional in the name's metadata, a single-arity fn whose body is a map holding `:private true`, a name another branch defs publicly, a public def beside a quoted private def form, and a `def` whose value is a map holding `:private`. In `read-keywords-are-not-produced`, the attr-map example becomes `{:no-doc true}`, since `{:private true}` now makes the fn private. |
+| `gate/stale_references_test.clj` | `check-removed-retry-cap` takes the removed def form and builds the run's shape: `family-importer`, in another component, defs its own var of the removed name. `check-passes-a-removed-private-def`: removing a def made private by name metadata, a leading attr map or a trailing one passes. Removing a public def is denied and lists the importer, and so is removing a def whose attr map overrides `^:private` with `:private false`, or whose `:private` is an expression. |
 
 Edge cases:
 
@@ -71,6 +74,11 @@ Edge cases:
   platform reads it as true. With no `:default`, a platform that names
   none of its features reads no value, so the var is public there and the
   name stays produced.
+- A `:private` written as an expression, such as `(identity true)`, or as
+  a reader conditional in the name's metadata counts as public, whatever
+  Clojure evaluates it to. The name stays produced and its removal is
+  checked, as on main. A var such a value makes private can still have its
+  removal listed.
 - A private def form that appears only in quoted data is not produced
   either. The file has no var of that name, so no other file can read one.
 - A plain `def` takes no attr map. In `(def cap {:private true})` the map
@@ -100,18 +108,28 @@ Edge cases:
   `(defn ^:private a {:private false} [] 1)`, `(defn- b {:private false} [] 1)`
   and `(defn f [] {:private true})`, and private for a trailing attr map
   on a `defn` or `defmacro` with a list of arities and for a `defmulti`
-  attr map.
+  attr map. Clojure evaluates the metadata: `(defn ^{:private (identity false)} a [] 1)`,
+  `(defn b {:private (identity false)} [] 1)`, `(def ^{:private (identity false)} c 1)`
+  and `(defn ^{:stratum 0 :private #?(:clj false :default false)} e [] 1)`,
+  read with `:read-cond :allow`, are public; `(defn d {:private (identity true)} [] 1)`
+  and `(defn ^{:private #?(:clj true :default true)} f [] 1)` are private, and
+  count as public here.
 - On the first revision of this PR's `produced.clj`, the assertions for
   attr maps, for a name another branch defs publicly, and for a quoted
   private def form fail. On the second, seven fail: the attr map's
   `:private false` override (two forms, and its removal), the trailing
   attr map (and its removal), and both `:private` reader conditionals with
-  a platform that reads false. All pass with this revision.
+  a platform that reads false. On the third, five fail: the name stays
+  produced for a `:private` reader conditional in the name's metadata, for
+  `(identity false)` in a `defn` attr map and in a `def` name's metadata, and
+  for `(identity true)`, and the removal of
+  `(def ^{:private (identity false)} retry-cap 3)` is denied. All pass with
+  this revision.
 - The removal from the dogfood run, checked against its commits: the round
   removed only the `^:private` var; the public `default-max-total-ms` in
   `stream_exec.clj` stayed. With this change, the gate would not have listed
   the agent component's file.
-- All 31 gate test namespaces: 378 tests, 1626 assertions, 0 failures.
+- All 31 gate test namespaces: 378 tests, 1631 assertions, 0 failures.
 
 ## Deployment Plan
 

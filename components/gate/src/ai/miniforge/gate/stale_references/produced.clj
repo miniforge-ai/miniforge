@@ -46,14 +46,17 @@
 
 (defn ^{:stratum 0} def-visibility
   "The name a def FORM gives, as a string, and whether the var is private,
-   as [name private?]: its `:private` as Clojure merges the var's metadata.
-   That starts from the name's metadata (`^:private`), with `:private true`
-   for a `defn-`; the attr maps a `defn`, `defn-`, `defmacro` or `defmulti`
-   writes then override it in turn: the map after an optional docstring,
-   and for a `defn`, `defn-` or `defmacro` with a list of arities, a map
-   after them. A plain `def` takes no attr map. Nil for a form that is no
-   `def`, `defn`, `defn-`, `defmacro` or `defmulti`, or whose name is no
-   symbol."
+   as [name private?]: whether its `:private`, as Clojure merges the var's
+   metadata, is the literal `true`. The merge starts from the name's
+   metadata (`^:private`), with `:private true` for a `defn-`; the attr
+   maps a `defn`, `defn-`, `defmacro` or `defmulti` writes then override
+   it in turn: the map after an optional docstring, and for a `defn`,
+   `defn-` or `defmacro` with a list of arities, a map after them. A plain
+   `def` takes no attr map. Clojure evaluates the merged metadata, so any
+   other value, such as an expression or a reader conditional left in the
+   name's metadata, may make the var public, and counts as public here.
+   Nil for a form that is no `def`, `defn`, `defn-`, `defmacro` or
+   `defmulti`, or whose name is no symbol."
   [form]
   (when (and (seq? form) (contains? '#{def defn defn- defmacro defmulti} (first form)) (symbol? (second form)))
     (let [[head def-name & decl] form
@@ -63,15 +66,16 @@
           trailing  (when (and (contains? '#{defn defn- defmacro} head) (seq? (first arities)) (map? (last arities)))
                       (last arities))
           name-meta (cond-> (or (meta def-name) {}) (= 'defn- head) (assoc :private true))]
-      [(str def-name) (boolean (:private (merge name-meta leading trailing)))])))
+      [(str def-name) (true? (:private (merge name-meta leading trailing)))])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} private-names
   "The names READS def only privately (`def-visibility`), at any depth.
    READS are a file's forms as each platform reads them
-   (`platform/platform-forms`), so a reader conditional is resolved before
-   a def or its metadata is read. A name def'd publicly anywhere in READS,
+   (`platform/platform-forms`), so a reader conditional in a form or an
+   attr map is resolved before a def is read; one in the name's metadata
+   is not, and reads as public. A name def'd publicly anywhere in READS,
    such as on another platform or in quoted data, is left out: some reader
    may still refer to it."
   [reads]

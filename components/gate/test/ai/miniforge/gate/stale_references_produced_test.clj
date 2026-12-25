@@ -177,6 +177,12 @@
     (is (contains? (produced-in "(defn helper {:private #?(:clj false :default false)} [] 1)") "helper"))
     (is (contains? (produced-in "(defn helper {:private #?(:clj true :default false)} [] 1)") "helper"))
     (is (contains? (produced-in "(defn helper [] {:private true})") "helper")))
+  (testing "given :private written as an expression Clojure evaluates, or as a reader conditional in
+            the name's metadata → the name is produced, whatever the value evaluates to"
+    (is (contains? (produced-in "(defn ^{:stratum 0 :private #?(:clj false :default false)} helper [] 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private (identity false)} [] 1)") "helper"))
+    (is (contains? (produced-in "(def ^{:private (identity false)} helper 1)") "helper"))
+    (is (contains? (produced-in "(defn helper {:private (identity true)} [] 1)") "helper")))
   (testing "given a private def inside a reader conditional → it is not produced"
     (is (= #{"run-all"} (produced-in "#?(:clj (defn- helper [] 1))\n(defn run-all [] 1)"))))
   (testing "given a name also def'd publicly, in another branch or beside quoted data, or a def whose value is a map → it is produced"
