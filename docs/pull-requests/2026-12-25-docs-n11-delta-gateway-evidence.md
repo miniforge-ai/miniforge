@@ -54,7 +54,8 @@ Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, an
    4. Forge credentials: `git-network-command?` is in `oci_cli/git_credentials.clj`, and `exec-in-pod` is in
       `protocols/impl/kubernetes_exec.clj` and reads only `:timeout-ms` from its options.
    5. Registry: §8.1 now names three capabilities, not two.
-   6. Naming and release: the launch-attempt label of #3253, which carries no ownership id.
+   6. Naming and release: the launch-attempt label of #3253. The environment record keeps `:container-id` and
+      `:container-name`, not the launch-attempt id, and `release-environment!` removes the capsule by name.
    7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false` and checks the server's Job and
       Pod (#3192). `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for
       hosted placements (#3133), and `projects/job-service` also uses it.
@@ -91,8 +92,10 @@ Docs only. markdownlint passes. Each claim was checked against the code:
        bullet. Unchanged here.
    11. Registry: `registry.edn`'s capability sets, and `descriptor/capable?`, used only for `:rootless` in
        `plan_security.clj`.
-   12. Naming and release: `container-name-for`, `attempt-label`, `remove-attempt-containers` and
-       `release-environment!`. No network code is on main (#3316 is open).
+   12. Naming and release: `container-name-for`, `attempt-label`, `remove-attempt-containers`,
+       `release-environment!`, and the environment record `acquire-environment!` returns, whose metadata holds
+       `create-container`'s `:container-id` and `:container-name` but no attempt id. No network code is on main
+       (#3316 is open).
    13. Kubernetes: `kubernetes.clj`'s Job spec, `kubernetes_task_token.clj` and its two callers, and
        `agent-environment-kubernetes`' `room.clj`, `worker_policy.clj`, `worker_guard.clj`, `manifests.clj` and
        the projects whose deps name it. No source in either component creates a proxy pod or a node-isolation
