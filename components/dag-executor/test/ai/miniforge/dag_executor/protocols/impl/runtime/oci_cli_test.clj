@@ -41,7 +41,8 @@
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -869,10 +870,10 @@
                     (reify clojure.lang.IDeref
                       (deref [_]
                         (deliver waiting true)
-                        (try @task
-                             (catch InterruptedException e
-                               (deliver taken true)
-                               (throw e))))))
+                        (try+ @task
+                              (catch InterruptedException e
+                                (deliver taken true)
+                                (throw e))))))
           run     (with-redefs [future-call #(watched (start %))]
                     (oci-acq/without-interrupt
                      (fn []
