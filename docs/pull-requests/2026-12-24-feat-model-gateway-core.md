@@ -98,12 +98,20 @@ only Clojure and the JDK.
 
 ## Deployment Plan
 
-No runtime change: nothing loads the component yet.
+No runtime change: nothing loads the component yet. Later PRs in the stack add its callers:
+
+1. #3330 adds the server entrypoint, `ai.miniforge.model-gateway.main`, which the gateway sidecar runs under
+   babashka.
+2. The executor's gateway acquire PR (`feat/oci-gateway-acquire`, opened after #3376) adds the first JVM caller.
+   dag-executor's `gateway-acquire` requires `model-gateway.interface` for the program files the sidecar mounts.
+   Until it lands, `poly check` prints warning 207, which reports model-gateway as unused in the miniforge project.
+   The project lists the component so that `poly test` runs its tests.
 
 ## Related Issues/PRs
 
 1. N11-delta-2 §5.8 spec PR (docs/n11-delta-model-gateway).
 2. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+3. #3329, the relay, and #3330, the server, stacked on this PR.
 
 ## Checklist
 
