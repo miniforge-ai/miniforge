@@ -25,6 +25,7 @@
   :network/remove-failed      "Could not remove the capsule network {network}."
   :network/unqualified        "Runtime {kind} is not qualified for isolated networks: its {fact} is {value}; the qualified values are {expected}."
   :network/too-old            "Runtime {kind} is not qualified for isolated networks: its version {value} is older than {expected}, the least qualified version."
+  :network/not-release        "Runtime {kind} is not qualified for isolated networks: its version {value} is not a release; only release versions {expected} or later are qualified."
   :network/facts-unreadable   "Could not read runtime {kind}'s facts with info, so it is not qualified for isolated networks."
 
   ;; OCI runtime adapter diagnostics

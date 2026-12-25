@@ -47,8 +47,11 @@ registry entry cannot tell a rootless or older Podman from the one measured.
 2. `runtime/registry.edn`: Podman advertises `:network-modes/isolated` and declares
    `:isolated-network-create ["--opt" "isolate=strict"]`, `:network-bridge-name ["--interface-name"]`, and
    `:isolated-network-qualified`: the `info` template, its fields, `:rootless #{"false"}`,
-   `:network-backend #{"netavark"}` and `:min-version "5.8.3"`. Docker does not advertise the capability until
-   it is checked there.
+   `:network-backend #{"netavark"}` and `:min-version "5.8.3"`. Only release versions qualify: a version with
+   a prerelease or build suffix, such as `5.8.3-dev` or `5.9.0-rc.1`, is refused with its own message, since
+   only release builds were measured. Distro packages print the plain release (Fedora CoreOS 44's
+   `podman-5.8.3-1` package prints `5.8.3`). Docker does not advertise the capability until it is checked
+   there.
 3. `runtime/messages/en-US.edn`: the messages these steps return.
 
 ## Testing Plan

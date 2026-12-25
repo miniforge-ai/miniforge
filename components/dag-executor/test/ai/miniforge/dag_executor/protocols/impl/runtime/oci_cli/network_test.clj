@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -72,9 +73,9 @@
   (is (network/at-least? "5.8.3" "5.8.3"))
   (is (network/at-least? "5.10.0" "5.8.3"))
   (is (network/at-least? "6.0" "5.8.3"))
-  (is (network/at-least? "5.8.3-dev" "5.8.3"))
-  (is (not (network/at-least? "5.8.2" "5.8.3")))
-  (is (not (network/at-least? "unknown" "5.8.3"))))
+  (is (network/at-least? "5.9.0" "5.8.3"))
+  (doseq [v ["5.8.2" "5.8.3-dev" "5.8.3-rc.1" "5.9.0-rc.1" "5.9.0-dev" "5.8.3+1" "5.8.3 " "unknown" ""]]
+    (is (not (network/at-least? v "5.8.3")) (pr-str v))))
 
 (deftest ^{:stratum 0} test-isolation-needs-the-capability
   (let [r (network/check-isolated (descriptor/make-descriptor {:runtime-kind :docker}) nil)]
@@ -153,6 +154,8 @@
   (doseq [[info fact] [[{:out "true netavark 5.8.3"} :rootless]
                        [{:out "false cni 5.8.3"} :network-backend]
                        [{:out "false netavark 5.8.2"} :version]
+                       [{:out "false netavark 5.8.3-dev"} :version]
+                       [{:out "false netavark 5.9.0-rc.1"} :version]
                        [{:out "false netavark"} :info]
                        [{:out "<no value> <no value> 5.8.3 extra"} :info]
                        [{:exit 125 :out ""} :info]]]
@@ -160,4 +163,6 @@
       (let [r (check info)]
         (is (= :egress/runtime-unqualified (get-in r [:error :code])))
         (is (= fact (get-in r [:error :data :fact])))
-        (is (string? (get-in r [:error :message])))))))
+        (is (string? (get-in r [:error :message]))))))
+  (is (str/includes? (get-in (check {:out "false netavark 5.8.3-dev"}) [:error :message]) "not a release"))
+  (is (str/includes? (get-in (check {:out "false netavark 5.8.2"}) [:error :message]) "older than")))

@@ -35,7 +35,9 @@
 ;;                                  template whose space-separated output
 ;;                                  gives :fields, the accepted values of
 ;;                                  :rootless and :network-backend, and the
-;;                                  least version, :min-version
+;;                                  least version, :min-version; a
+;;                                  version with a prerelease or build
+;;                                  suffix is never qualified
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images

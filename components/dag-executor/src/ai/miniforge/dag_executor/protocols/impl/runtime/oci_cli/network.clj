@@ -70,10 +70,14 @@
     (str "mf" role (subs hex 0 (min 10 (count hex))))))
 
 (defn- ^{:stratum 0} version-parts
-  "The numeric parts that begin version string `v`, or nil."
+  "The numeric parts of release version `v`, or nil unless `v` is only
+   dot-separated numbers. Only release builds were qualified, so a
+   prerelease or build suffix (`5.8.3-dev`, `5.9.0-rc.1`, `5.8.3+1`) gives
+   nil, whatever its numeric part. Distro packages print the plain release:
+   Fedora CoreOS 44's podman-5.8.3-1 package prints 5.8.3."
   [v]
-  (when-let [m (re-find #"^\d+(?:\.\d+)*" (str v))]
-    (mapv parse-long (str/split m #"\."))))
+  (when (re-matches #"\d+(?:\.\d+)*" (str v))
+    (mapv parse-long (str/split (str v) #"\."))))
 
 (defn- ^{:stratum 0} unqualified
   "The refusal for a runtime whose `fact` keeps it from isolated networks,
@@ -134,8 +138,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} at-least?
-  "True when version `v` is `floor` or later. False when either does not
-   begin with a number."
+  "True when release version `v` is `floor` or later. False when either is
+   not a release version (`version-parts`)."
   [v floor]
   (let [a (version-parts v) b (version-parts floor) n (max (count a) (count b))
         pad #(into % (repeat (- n (count %)) 0))]
@@ -153,7 +157,8 @@
 (defn ^{:stratum 2} check-isolated
   "Ok when the runtime advertises isolated networks and its `facts`
    (`runtime-facts`) match its registry qualification: rootless or not,
-   network backend, and least version. Else `:egress/capability-missing`,
+   network backend, a release version, and least version. Else
+   `:egress/capability-missing`,
    or `:egress/runtime-unqualified` naming the fact that failed; facts
    that could not be read fail as the fact `:info`."
   [descriptor facts]
@@ -177,6 +182,9 @@
       (not (contains? (:network-backend q) (:network-backend facts)))
       (unqualified descriptor :network/unqualified :network-backend (:network-backend facts)
                    (str/join ", " (sort (:network-backend q))))
+
+      (nil? (version-parts (:version facts)))
+      (unqualified descriptor :network/not-release :version (:version facts) (:min-version q))
 
       (not (at-least? (:version facts) (:min-version q)))
       (unqualified descriptor :network/too-old :version (:version facts) (:min-version q))
