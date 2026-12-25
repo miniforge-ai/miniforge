@@ -135,7 +135,8 @@ assertions, with 0 failures and 0 errors. Both var mutants were caught:
 numbering from 0, 2 failed assertions; the env returned unchanged, 19.
 The source mutant failed 6. The two new component tests take under
 1 ms. The project test takes 3149 ms: it makes a repository and pushes
-three times.
+three times. The image guard ran 1 test with 8 assertions and no
+failures, in 2 ms; its three mutants failed 1, 2 and 2 assertions.
 
 ## Deployment Plan
 
