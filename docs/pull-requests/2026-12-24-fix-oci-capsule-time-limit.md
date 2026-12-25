@@ -161,6 +161,25 @@ Its fourth review found two more:
 9. `dag-executor` `oci_cli/container.clj`: a time-limited plan's
    keep-alive is the container's entrypoint (`--entrypoint`), its
    arguments the command.
+10. `Dockerfile.task-runner` and `Dockerfile.task-runner-clojure`: the
+    HEALTHCHECK checks that PID 1 is the keep-alive, by reading
+    `/proc/1/comm`: `sleep` when miniforge starts the container, with or
+    without a limit, or `sh` under the image's own CMD, whose `wait`
+    exits when its sleep does. It was `pgrep -f "sleep infinity"`, which
+    a time-limited keep-alive, `sleep <seconds>`, does not match, so this
+    PR's capsules would have been reported unhealthy. `pgrep -x sleep`
+    would match any sleep an agent runs in the capsule, and the clojure
+    image's Ubuntu base may not have pgrep. Nothing in miniforge reads
+    the health status; `podman ps` and `docker ps` show it.
+
+### Existing task images
+
+On main, `ensure-task-image!` (PR #3326) builds a task image only when
+no image has its name. A host that already has
+`docker.io/miniforge/task-runner:latest` or `task-runner-clojure:latest`
+keeps the old HEALTHCHECK until that image is removed. With PR #3337,
+each process builds the task image from its bundled context, keyed by
+the context's sha256, so the change applies on the next run.
 
 ### Behaviour for callers that pass no limit
 
@@ -218,9 +237,18 @@ Run with a temporary `MINIFORGE_HOME`:
    seconds after it, and that a container without a plan gets neither
    `--entrypoint` nor `--stop-timeout`. A source mutant that passes the
    keep-alive as the command, after the image, as before, must fail it.
-7. clj-kondo reports nothing on the changed files, and
+7. `task-image-healthcheck-integration-test` (new, under
+   `projects/miniforge/test`, since it runs each command in a shell):
+   each task Dockerfile's HEALTHCHECK command, run with a stand-in file
+   for `/proc/1/comm`, passes for `sleep` and `sh` and fails for
+   `bash`. A source mutant that restores the `pgrep -f "sleep
+   infinity"` check must fail it. `dockerfile-pins-test` must still
+   pass on both Dockerfiles: its piped-install rule reads `|sh` as a
+   pipe into a shell, so the command names its two patterns with `-e`
+   rather than as `sleep|sh`.
+8. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
-8. Mutants: `deadline-passed?` always false (launch past the deadline),
+9. Mutants: `deadline-passed?` always false (launch past the deadline),
    `with-launch-time-limit` returning env-config unchanged (ignore the
    deadline), `with-launch-time-limit` dropping a given earlier limit,
    `with-launch-time-limit` treating a nil limit as a number, and
@@ -256,6 +284,12 @@ takes 0 ms, and
 `test-an-oci-capsule-that-does-not-start-leaves-no-session-directory`,
 the session-mount test given the stubs, 13 ms. The entrypoint
 source mutant fails 2 assertions in `create-container-time-limit-test`.
+
+After the HEALTHCHECK fix: `task-image-healthcheck-integration-test` and
+`dockerfile-pins-test`, 5 tests, 158 assertions, 0 failures, 0 errors.
+The HEALTHCHECK test takes 109 ms, so it is a project test. The source
+mutant that restores the `pgrep -f "sleep infinity"` check fails 3
+assertions.
 
 ### Merge with #3326
 
