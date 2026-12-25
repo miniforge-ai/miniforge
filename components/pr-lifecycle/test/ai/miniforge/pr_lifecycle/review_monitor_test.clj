@@ -49,9 +49,9 @@
     (is (= :pending (review/parse-review-decision "REVIEW_REQUIRED")))))
 
 (deftest ^{:stratum 0} parse-review-decision-empty-test
-  (testing "Empty/nil decision parses to :pending"
-    (is (= :pending (review/parse-review-decision "")))
-    (is (= :pending (review/parse-review-decision nil)))))
+  (testing "Empty/nil decision, when no review is required, parses to nil"
+    (is (nil? (review/parse-review-decision "")))
+    (is (nil? (review/parse-review-decision nil)))))
 
 (deftest ^{:stratum 0} parse-review-decision-case-insensitive-test
   (testing "Decision parsing is case-insensitive"
@@ -282,33 +282,26 @@
 (deftest ^{:stratum 0} track-comment-new-test
   (testing "New comment returns true and is tracked"
     (let [tracker (review/create-comment-tracker)
-          comment {:id 1 :body "Hello" :author "alice"}
+          comment {:comment/type :review :comment/id 1}
           result (review/track-comment! tracker comment)]
       (is (true? result))
       (is (= 1 (count (:comments @tracker))))
-      (is (contains? (:seen-ids @tracker) 1)))))
+      (is (contains? (:seen-ids @tracker) [:review 1])))))
 
 (deftest ^{:stratum 0} track-comment-duplicate-test
   (testing "Duplicate comment returns false"
     (let [tracker (review/create-comment-tracker)
-          comment {:id 1 :body "Hello" :author "alice"}]
+          comment {:comment/type :review :comment/id 1}]
       (review/track-comment! tracker comment)
       (let [result (review/track-comment! tracker comment)]
         (is (false? result))
         (is (= 1 (count (:comments @tracker)))
             "Duplicate should not be added again")))))
 
-(deftest ^{:stratum 0} track-comment-hash-fallback-test
-  (testing "Comments without :id use hash-based dedup"
-    (let [tracker (review/create-comment-tracker)
-          comment {:body "Hello" :author "alice"}]
-      (is (true? (review/track-comment! tracker comment)))
-      (is (false? (review/track-comment! tracker comment))))))
-
 (deftest ^{:stratum 0} track-multiple-unique-comments-test
   (testing "Multiple unique comments are all tracked"
     (let [tracker (review/create-comment-tracker)
-          comments (mapv (fn [i] {:id i :body (str "Comment " i) :author "alice"})
+          comments (mapv (fn [i] {:comment/type :review :comment/id i})
                          (range 1 6))]
       (doseq [c comments]
         (is (true? (review/track-comment! tracker c))))

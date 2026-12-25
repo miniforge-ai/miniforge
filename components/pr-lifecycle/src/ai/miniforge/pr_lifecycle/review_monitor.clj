@@ -42,15 +42,17 @@
 
 ;; Review status computation
 (defn ^{:stratum 0} parse-review-decision
-  "Parse GitHub review decision into our status.
+  "Parse GitHub review decision into our status, or nil when there is none.
 
-   reviewDecision can be: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or empty"
+   reviewDecision can be: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or
+   empty, which GitHub returns when the base branch requires no review."
   [review-decision]
-  (case (str/upper-case (or review-decision ""))
-    "APPROVED" :approved
-    "CHANGES_REQUESTED" :changes-requested
-    "REVIEW_REQUIRED" :pending
-    :pending))
+  (when-not (str/blank? review-decision)
+    (case (str/upper-case review-decision)
+      "APPROVED" :approved
+      "CHANGES_REQUESTED" :changes-requested
+      "REVIEW_REQUIRED" :pending
+      :pending)))
 
 (defn ^{:stratum 0} compute-review-status
   "Compute overall review status from where each reviewer stands: their
@@ -103,8 +105,7 @@
 (defn ^{:stratum 0} track-comment!
   "Track a comment, returning true if it's new."
   [tracker comment]
-  (let [comment-id (or (:id comment)
-                       (hash (str (:body comment) (:author comment) (:path comment))))
+  (let [comment-id ((juxt :comment/type :comment/id) comment)
         already-seen? (contains? (:seen-ids @tracker) comment-id)]
     (when-not already-seen?
       (swap! tracker
@@ -345,7 +346,7 @@
 
   ;; Track comments
   (def tracker (create-comment-tracker))
-  (track-comment! tracker {:id 1 :body "First comment"})  ; => true (new)
-  (track-comment! tracker {:id 1 :body "First comment"})  ; => false (seen)
+  (track-comment! tracker {:comment/type :review :comment/id 1})  ; => true (new)
+  (track-comment! tracker {:comment/type :review :comment/id 1})  ; => false (seen)
 
   :leave-this-here)
