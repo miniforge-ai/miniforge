@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns dogfood-env
   "What `bb dogfood` reads from the environment before a run: GitHub
-   auth, whether the tracked tree is clean, the configured LLM backend
-   and the command it needs, and the per-run stream-dump path."
+   auth, whether the tracked tree is clean, the LLM backend the run would
+   use and the command it needs, and the per-run stream-dump path."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
@@ -84,6 +84,19 @@
   (or (miniforge-home-override (System/getenv "MINIFORGE_HOME"))
       (str (fs/home) "/.miniforge")))
 
+(defn ^{:stratum 1} select-backend
+  "The backend a run uses, in the order `miniforge run` chooses one: the
+   spec's own `:spec/llm-backend`, then `env-backend` (the value of
+   MINIFORGE_LLM_BACKEND), then the user config's `[:llm :backend]`, then
+   the shipped default in `backend-config`. The value found is read with
+   `backend-keyword`."
+  [{:keys [spec env-backend user-config backend-config]}]
+  (backend-keyword
+   (or (:spec/llm-backend spec)
+       (some-> env-backend keyword)
+       (get-in user-config [:llm :backend])
+       (get-in backend-config [:backend/defaults :current]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} stream-dump-path
@@ -107,17 +120,16 @@
                     (java.time.LocalDateTime/now))]
     (str (miniforge-home) "/stream-dumps/dogfood-" ts ".log")))
 
-(defn ^{:stratum 2} configured-backend
-  "Resolve the active LLM backend the way a real run does: MINIFORGE_LLM_BACKEND
-   overrides everything (matches cli.config/load-merged-config, which applies
-   the env var as an override over the file), then the user config file, then
-   the shipped default in backends.edn (OpenCode). The value found is read
-   with `backend-keyword`."
-  [backend-config]
-  (backend-keyword
-   (or (some-> (System/getenv "MINIFORGE_LLM_BACKEND") keyword)
-       (get-in (read-edn-file (str (miniforge-home) "/config.edn")) [:llm :backend])
-       (get-in backend-config [:backend/defaults :current]))))
+(defn ^{:stratum 2} run-backend
+  "The backend `miniforge run <spec-path>` would use: `select-backend` over
+   the EDN spec at `spec-path`, MINIFORGE_LLM_BACKEND and the user config. A
+   workflow definition's own `:llm-backend`, which a run reads before the
+   spec's, is not read here."
+  [backend-config spec-path]
+  (select-backend {:spec (read-edn-file spec-path)
+                   :env-backend (System/getenv "MINIFORGE_LLM_BACKEND")
+                   :user-config (read-edn-file (str (miniforge-home) "/config.edn"))
+                   :backend-config backend-config}))
 
 (defn ^{:stratum 2} resolve-github-auth
   "The GitHub token a run would use and where it came from:

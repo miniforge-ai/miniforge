@@ -28,7 +28,7 @@
   (let [spec-path (dogfood-command/resolve-spec-path args)
         github-auth (dogfood-env/resolve-github-auth)
         backend-config (dogfood-env/read-edn-file dogfood-env/backends-edn-path)
-        backend (dogfood-env/configured-backend backend-config)
+        backend (dogfood-env/run-backend backend-config spec-path)
         command (dogfood-env/backend-command backend-config backend)
         backend-ok? (boolean (and command (dogfood-env/command-available? command)))
         checks {:spec-exists (fs/exists? spec-path)

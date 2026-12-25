@@ -16,9 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns dogfood-env-test
-  "What `bb dogfood` reads before a run: EDN config, the command the
-   configured backend needs, and MINIFORGE_HOME and backend values read
-   the way the CLI reads them."
+  "What `bb dogfood` reads before a run: EDN config, the backend a run
+   would use and the command it needs, and MINIFORGE_HOME and backend
+   values read the way the CLI reads them."
   (:require
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]
@@ -32,6 +32,10 @@
 
 (def ^{:stratum 0} ^:private claude-backend :claude)
 
+(def ^{:stratum 0} ^:private codex-backend :codex)
+
+(def ^{:stratum 0} ^:private opencode-backend :opencode)
+
 (def ^{:stratum 0} ^:private chosen-home "/srv/miniforge")
 
 (deftest ^{:stratum 0} ^:integration test-shipped-default-backend-names-a-command
@@ -42,7 +46,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private backend-config {:backend/specs {claude-backend {:command claude-command}}})
+(def ^{:stratum 1} ^:private backend-config {:backend/specs {claude-backend {:command claude-command}}
+                                             :backend/defaults {:current opencode-backend}})
+
+(def ^{:stratum 1} ^:private codex-spec {:spec/llm-backend codex-backend})
+
+(def ^{:stratum 1} ^:private string-user-config {:llm {:backend (name claude-backend)}})
 
 (deftest ^{:stratum 1} test-blank-miniforge-home-counts-as-unset
   (testing "given a blank value → nil, as if MINIFORGE_HOME were unset"
@@ -83,6 +92,34 @@
     (is (= claude-command (sut/backend-command backend-config claude-backend))))
   (testing "given the backend as a string in user config → its command"
     (is (= claude-command
-           (sut/backend-command backend-config (sut/backend-keyword (name claude-backend))))))
+           (sut/backend-command backend-config
+                                (sut/select-backend {:user-config string-user-config
+                                                     :backend-config backend-config})))))
   (testing "given an undeclared backend → nil"
     (is (nil? (sut/backend-command backend-config :unknown)))))
+
+(deftest ^{:stratum 2} test-backend-follows-the-cli-order
+  (testing "given a spec that names a backend → the spec's backend, over the env var and user config"
+    (is (= codex-backend
+           (sut/select-backend {:spec codex-spec
+                                :env-backend (name claude-backend)
+                                :user-config user-config
+                                :backend-config backend-config}))))
+  (testing "given no spec backend → MINIFORGE_LLM_BACKEND, over user config"
+    (is (= codex-backend
+           (sut/select-backend {:env-backend (name codex-backend)
+                                :user-config user-config
+                                :backend-config backend-config}))))
+  (testing "given only a user config holding the backend as a string → its keyword"
+    (is (= claude-backend
+           (sut/select-backend {:user-config string-user-config
+                                :backend-config backend-config}))))
+  (testing "given no backend set anywhere → the shipped default"
+    (is (= opencode-backend (sut/select-backend {:backend-config backend-config})))))
+
+(deftest ^{:stratum 2} test-run-backend-reads-the-spec-file
+  (fs/with-temp-dir [dir {:prefix "dogfood-env-"}]
+    (let [spec-file (str (fs/path dir "task.spec.edn"))]
+      (spit spec-file (pr-str codex-spec))
+      (testing "given an EDN spec that names a backend → that backend, whatever the environment holds"
+        (is (= codex-backend (sut/run-backend backend-config spec-file)))))))
