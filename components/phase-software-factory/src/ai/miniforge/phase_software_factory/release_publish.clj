@@ -35,21 +35,22 @@
 
 (defn- ^{:stratum 0} resolve-github-token
   "The GitHub token for capsule PR operations, from the first source that
-   gives one: the execution options' (passed by the task runner), the
-   context's, else `config/resolve-token`'s, the chain the capsule's git
-   credentials use: MINIFORGE_GIT_TOKEN, the profile's GitHub token,
-   GH_TOKEN, then `gh auth token` on the host, which gives up after 10 s.
+   gives a value other than nil (false included, which is then refused):
+   the execution options' (passed by the task runner), the context's,
+   else `config/resolve-token`'s, the chain the capsule's git credentials
+   use: MINIFORGE_GIT_TOKEN, the profile's GitHub token, GH_TOKEN, then
+   `gh auth token` on the host, which gives up after 10 s.
 
    Returns a non-blank string, nil when no source gives one, or an
    anomaly: the one `config/resolve-token` returned, or a
    :release/invalid-token one naming the source of a token that is not a
    non-blank string. Its text never includes the value."
   [ctx]
-  (when-let [[source token] (if-let [token (get-in ctx [:execution/opts :github-token])]
+  (when-let [[source token] (if-some [token (get-in ctx [:execution/opts :github-token])]
                               [:execution/opts token]
-                              (if-let [token (get-in ctx [:execution/github-token])]
+                              (if-some [token (get-in ctx [:execution/github-token])]
                                 [:execution/github-token token]
-                                (when-let [token (config/resolve-token :github)]
+                                (when-some [token (config/resolve-token :github)]
                                   [:config/resolve-token token])))]
     (if (or (anomaly/anomaly? token) (and (string? token) (not (str/blank? token))))
       token
@@ -57,9 +58,10 @@
                        (messages/t :release/invalid-token {:source source})
                        {:type :release/invalid-token :token/source source}))))
 
-(defn- ^{:stratum 0} token-refused
+(defn ^{:stratum 0} token-refused
   "The failure of a release whose GitHub token is ANOMALY
-   (`resolve-github-token`), logged. It carries the anomaly."
+   (`resolve-github-token`), logged. It carries the anomaly. enter-release
+   returns it before preparing, and `publish-prepared` before pushing."
   [anomaly logger]
   (let [type (get-in anomaly [:anomaly/data :type] :release/token-unresolved)]
     (log/error logger :release :release/token-refused {:data {:type type}})
@@ -187,8 +189,10 @@
                               (get-in ctx [:execution/id]))
                 :spec     (get-in ctx [:execution/input :spec/path])
                 :task     (get-in ctx [:execution/input :task/id])}
-   ;; Resolve and inject GitHub token for capsule gh CLI auth
-   :github-token (resolve-github-token ctx)})
+   ;; Resolve and inject GitHub token for capsule gh CLI auth. Only a
+   ;; release that opens a PR uses it: one with none neither pushes nor
+   ;; runs gh, so a bad credential does not fail it.
+   :github-token (when (create-pr-option ctx config) (resolve-github-token ctx))})
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -389,6 +389,20 @@
           (is (seq (get-in result [:phase :result :error :data :errors]))
               "Executor :errors must surface in :phase :result :error :data so the next dogfood run can diagnose without staring at the snapshot")))))))
 
+(deftest ^{:stratum 0} test-a-refused-github-token-stops-the-release-before-preparing
+  (testing "given a PR-enabled release whose token is refused → :release/invalid-token,
+            and prepare-release, whose `gh auth status` would be given it, is not called"
+    (with-test-worktree
+      (fn [worktree]
+        (let [prepared (atom 0)]
+          (with-redefs [release-executor/prepare-release (fn [& _] (swap! prepared inc) {:success? true})]
+            (let [result ((:enter (phase/get-phase-interceptor {:phase :release}))
+                          (assoc (create-base-context worktree)
+                                 :phase-config {:phase :release}
+                                 :execution/opts {:github-token false}))]
+              (is (= :release/invalid-token (get-in result [:phase :result :error :data :type])))
+              (is (zero? @prepared)))))))))
+
 (deftest ^{:stratum 0} release-surfaces-thrown-exception-in-result-test
   (testing "release phase preserves the exception class+message+ex-data when prepare-release throws"
     ;; Pre-2026-05-04 the (catch Exception e (response/failure e)) wrapped the
