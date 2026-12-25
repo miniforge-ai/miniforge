@@ -41,7 +41,8 @@
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +54,10 @@
   (clojure.string/includes?
    (if (string? cmd) cmd (clojure.string/join " " cmd))
    s))
+
+(def ^{:stratum 0 :private true} signal-wait-ms
+  "Longest a test waits for another thread's signal before it fails."
+  2000)
 
 ;; Default descriptor used by tests that exercise CLI argument shaping
 ;; rather than runtime selection. `make-descriptor` defaults to :docker.
@@ -850,6 +855,37 @@
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
+  (testing "given an interrupt while this thread waits for (f) → (f) finishes
+            without seeing it, its value is returned, and the interrupt is
+            set again after"
+    (let [^Thread waiter (Thread/currentThread)
+          waiting (promise)
+          taken   (promise)
+          start   future-call
+          ;; A future that signals when it is waited on, and when that wait
+          ;; ends with an interrupt.
+          watched (fn [task]
+                    (reify clojure.lang.IDeref
+                      (deref [_]
+                        (deliver waiting true)
+                        (try+ @task
+                              (catch InterruptedException e
+                                (deliver taken true)
+                                (throw e))))))
+          run     (with-redefs [future-call #(watched (start %))]
+                    (oci-acq/without-interrupt
+                     (fn []
+                       (let [waiting? (deref waiting signal-wait-ms false)]
+                         (.interrupt waiter)
+                         {:waiting? waiting?
+                          :taken?   (deref taken signal-wait-ms false)
+                          :seen?    (.isInterrupted (Thread/currentThread))}))))
+          ;; Read before `is`, which clears a pending interrupt.
+          flag    (Thread/interrupted)]
+      (is (= {:waiting? true :taken? true :seen? false} run))
+      (is (true? flag)))))
 
 (defn- ^{:stratum 1} cancel-once-started
   "A `future-cancel` that cancels only once STARTED is delivered. The
