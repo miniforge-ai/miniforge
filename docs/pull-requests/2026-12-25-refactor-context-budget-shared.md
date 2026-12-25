@@ -129,7 +129,13 @@ two inline English bail messages move to the agent catalog.
    11. The reviewer's budget given 1.0 instead of its configured cap.
 7. After the mutants were restored, each run had 0 failures. No test ran
    `gh`.
-8. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
+8. The planner's and reviewer's budget tests, which this PR changes, are
+   renamed `test-the-plan-prompt-keeps-sheds-or-overflows-the-window` and
+   `test-the-review-prompt-keeps-sheds-or-overflows-the-window`, and their
+   descriptions take the "given … → …" form (testing/standards.mdc). Only
+   names and descriptions changed; the planner and reviewer tests pass
+   after the rename: 70 tests, 376 assertions, 0 failures.
+9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
 
 ## Deployment Plan
