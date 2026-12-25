@@ -97,6 +97,13 @@
    base already had, read where the checkout is. Nil when there is none."
   git-change/base-diff)
 
+(def ^{:stratum 0} capsule-file-head
+  "(capsule-file-head ctx path max-bytes): at most MAX-BYTES plus one byte
+   of PATH in a governed CTX's capsule checkout, so a cut is detectable, or
+   nil when it is not a regular file that resolves inside the checkout or
+   cannot be read there (`git-change/capsule-file-head`)."
+  git-change/capsule-file-head)
+
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
 (def ^{:stratum 0 :malli/schema [:=> [:cat [:maybe :map]] :boolean]} passed?
