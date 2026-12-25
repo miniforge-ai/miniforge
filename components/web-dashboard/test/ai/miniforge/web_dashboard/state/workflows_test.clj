@@ -167,24 +167,29 @@
     (let [stream     (es/create-event-stream {:sinks []})
           state      (core/create-state {:event-stream stream})
           events-dir (temp-events-dir)
-          wf-id      (random-uuid)]
+          wf-id      (random-uuid)
+          dependency {:dependency/id :anthropic
+                      :dependency/vendor :anthropic
+                      :dependency/source :external-provider
+                      :dependency/kind :provider
+                      :dependency/status :unavailable
+                      :dependency/class :outage
+                      :dependency/retryability :retryable}
+          ;; The text event-stream's constructor gives the event, under its key.
+          message    (:message (es/dependency-health-updated stream dependency))]
       (es/publish! stream (wf-event :workflow/started wf-id "2026-03-28T12:00:00Z"
                                     :workflow/spec {:name "Dependency Signals"}))
-      (es/publish! stream (wf-event :dependency/health-updated wf-id "2026-03-28T12:00:01Z"
-                                    :dependency/id :anthropic
-                                    :dependency/vendor :anthropic
-                                    :dependency/source :external-provider
-                                    :dependency/kind :provider
-                                    :dependency/status :unavailable
-                                    :dependency/class :outage
-                                    :dependency/retryability :retryable
-                                    :event/message "Dependency anthropic unavailable"))
+      (es/publish! stream (merge (wf-event :dependency/health-updated wf-id "2026-03-28T12:00:01Z")
+                                 dependency
+                                 {:message message}))
       (with-redefs [sources/events-dir-path (.getPath events-dir)]
         (let [workflow (->> (sut/get-workflows state) (filter #(= wf-id (:id %))) first)
               issue (first (:dependency-issues workflow))]
           (is (= :error (:dependency-severity workflow)))
           (is (= :anthropic (:dependency/id issue)))
           (is (= :unavailable (:dependency/status issue)))
+          (is (some? message))
+          (is (= message (:dependency/message issue)) "the issue carries the event's text")
           (is (= :anthropic (:dependency/vendor (:failure-attribution workflow)))))))))
 
 (deftest ^{:stratum 2} get-workflows-summarizes-a-flooded-workflow-on-a-bounded-stream-test
