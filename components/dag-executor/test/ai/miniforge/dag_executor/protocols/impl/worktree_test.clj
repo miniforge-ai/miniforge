@@ -66,7 +66,7 @@
   (testing "successful rev-parse with absent, blank, or malformed stdout remains unresolved"
     (doseq [output [nil false :not-a-sha 42 " \n"]]
       (with-redefs [worktree/run-git (fn [& _] {:exit 0 :out output :err ""})]
-        (is (nil? (#'worktree/resolve-branch-sha "/tmp/repo" "main"))
+        (is (nil? (#'worktree/resolve-branch-sha "/tmp/repo" "main" nil))
             (str "ignored " (pr-str output)))))))
 
 (deftest ^{:stratum 0} create-worktree-succeeds-on-first-attempt-test

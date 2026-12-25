@@ -48,20 +48,47 @@
    waiting for it (`deadline/lock-by!`)."
   (ReentrantLock.))
 
-(defn- ^{:stratum 0} create-empty-worktree
+(defn- ^{:stratum 0} remove-attempt!
+  "Remove what a `git worktree add` of WORKTREE-NAME at WORKTREE-PATH may
+   have left: the directory, its entry and the task branch. An add killed
+   before git cleans up leaves the entry locked, and prune skips a locked
+   entry, so it is unlocked first. unlock and `branch -D` fail, harmlessly,
+   when there is nothing to remove. Not bounded: it runs even past the
+   deadline."
+  [repo-path worktree-path worktree-name]
+  (worktree/run-shell "rm" "-rf" worktree-path)
+  (worktree/run-git "-C" repo-path "worktree" "unlock" worktree-path)
+  (worktree/run-git "-C" repo-path "worktree" "prune")
+  (worktree/run-git "-C" repo-path "branch" "-D" worktree-name))
+
+(defn- ^{:stratum 0} add-attempts
+  "The arguments of each `git worktree add` `create-empty-worktree` tries,
+   in order: the task branch at BASE-REF, the same again after removing
+   what the first left, then a detached HEAD."
+  [worktree-name worktree-path base-ref]
+  [["-b" worktree-name worktree-path base-ref]
+   ["-b" worktree-name worktree-path base-ref]
+   ["--detach" worktree-path]])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} create-empty-worktree
   "Create a git worktree for the task. `create-worktree` holds
    worktree-lock around it, to prevent concurrent git config.lock
    conflicts when multiple sub-workflows acquire environments
    simultaneously. The legacy /tmp worktree check also runs inside the lock so
    at most one thread emits the advisory warning at a time.
-   Each `git worktree add` ends by DEADLINE-MS (`deadline/add-git`); when it has
-   passed, the error is :timeout.
 
-   Attempts in order:
+   Attempts in order (`add-attempts`):
    1. git worktree add -b <name> <path> <sha-or-ref>
-   2. Clean up stale branch/directory, unlock and prune a stale entry, and
-      retry step 1
+   2. Clean up stale branch/directory, unlock and prune a stale entry
+      (`remove-attempt!`), and retry step 1
    3. git worktree add --detach <path> — detached HEAD (last resort)
+
+   DEADLINE-MS bounds resolving the base and each `git worktree add`
+   (`deadline/add-git`). Once it has passed no attempt starts, and the error
+   is :timeout. What an attempt the deadline cut short left is removed
+   first.
 
    Detached HEAD is a real fallback path here, but downstream `archive-bundle!`
    handles it defensively by creating a real branch at HEAD before bundling.
@@ -70,62 +97,65 @@
   [base-path repo-path worktree-name branch deadline-ms]
   (paths/check-legacy-tmp-worktrees!)
   (let [worktree-path (str base-path "/" worktree-name)
-        base-sha      (worktree/resolve-branch-sha repo-path branch)
-        base-ref      (or base-sha branch)]
+        base-sha      (when-not (deadline/past? deadline-ms)
+                        (worktree/resolve-branch-sha repo-path branch (deadline/timeout-ms deadline-ms)))]
     (paths/ensure-directory base-path)
-    (let [result (deadline/add-git deadline-ms "-C" repo-path
-                          "worktree" "add" "-b" worktree-name
-                          worktree-path base-ref)]
-      (if (zero? (:exit result))
-        (result/ok {:worktree-path worktree-path
-                    :base-sha base-sha
-                    :base-ref branch})
-        ;; Failed — clean up stale branch/directory from a prior run and retry.
-        ;; An add killed before git cleans up leaves the entry locked, and
-        ;; prune skips a locked entry; unlock fails, harmlessly, when there
-        ;; is no lock.
-        (do
-          (worktree/run-shell "rm" "-rf" worktree-path)
-          (worktree/run-git "-C" repo-path "worktree" "unlock" worktree-path)
-          (worktree/run-git "-C" repo-path "worktree" "prune")
-          (worktree/run-git "-C" repo-path "branch" "-D" worktree-name)
-          (let [result2 (deadline/add-git deadline-ms "-C" repo-path
-                                 "worktree" "add" "-b" worktree-name
-                                 worktree-path base-ref)]
-            (if (zero? (:exit result2))
-              (result/ok {:worktree-path worktree-path
-                          :base-sha base-sha
-                          :base-ref branch})
-              ;; Still failing — detached HEAD as last resort
-              (let [result3 (deadline/add-git deadline-ms "-C" repo-path
-                                     "worktree" "add" "--detach"
-                                     worktree-path)]
-                (if (zero? (:exit result3))
-                  (result/ok {:worktree-path worktree-path
-                              :base-sha base-sha
-                              :base-ref branch})
-                  (result/err (if (deadline/past? deadline-ms) :timeout :worktree-create-failed)
-                              (:err result3)))))))))))
+    (loop [[attempt & more] (add-attempts worktree-name worktree-path (or base-sha branch))
+           tried            0
+           git-error        nil]
+      (cond
+        (deadline/past? deadline-ms)
+        (do (when (pos? tried) (remove-attempt! repo-path worktree-path worktree-name))
+            (deadline/passed))
 
-;------------------------------------------------------------------------------ Layer 1
+        (nil? attempt)
+        (result/err :worktree-create-failed git-error)
 
-(defn ^{:stratum 1} create-worktree
+        :else
+        (let [added (apply deadline/add-git deadline-ms "-C" repo-path "worktree" "add" attempt)]
+          (if (zero? (:exit added))
+            (result/ok {:worktree-path worktree-path
+                        :base-sha base-sha
+                        :base-ref branch})
+            (do (when (zero? tried) (remove-attempt! repo-path worktree-path worktree-name))
+                (recur more (inc tried) (:err added)))))))))
+
+(defn- ^{:stratum 1} by-deadline
+  "RESULT, a step of `create-worktree` for WORKTREE-NAME, or the :timeout
+   error once DEADLINE-MS has passed. A worktree it made is removed first
+   (`remove-attempt!`); a step that failed has removed its own, and its
+   error is the timeout's cause."
+  [result deadline-ms repo-path worktree-name]
+  (cond
+    (not (deadline/past? deadline-ms)) result
+    (result/ok? result) (do (remove-attempt! repo-path (get-in result [:data :worktree-path]) worktree-name)
+                            (deadline/passed))
+    (= :timeout (get-in result [:error :code])) result
+    :else (deadline/passed (:error result))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-worktree
   "Create the task worktree and populate its pinned recursive submodules.
    Initialization failures return an error before the executor hands it to an agent.
    DEADLINE-MS, a governed run's (N11 §2.2), or nil: every wait ends by
-   it, for the lock, `git worktree add` and the submodules, and a
-   worktree that is not ready is still cleaned up. Past it the error is
-   :timeout, or the failure of the step it cut short. An interrupt while
-   waiting for the lock is :exec-interrupted."
+   it, for the lock, resolving the base, `git worktree add` and the
+   submodules, and a worktree that is not ready is still cleaned up. The
+   deadline is checked again before the submodules start and after they
+   finish. Past it the error is :timeout, whose :cause is the error of a
+   step it ended. An interrupt while waiting for the lock is
+   :exec-interrupted, and one during the submodules is thrown."
   [base-path repo-path worktree-name branch deadline-ms]
   (if-not (deadline/lock-by! worktree-lock deadline-ms)
     (if (.isInterrupted (Thread/currentThread))
       (result/err :exec-interrupted (messages/t :worktree/lock-interrupted))
-      (result/err :timeout (messages/t :worktree/deadline-passed)))
+      (deadline/passed))
     (try
       (let [configured (settings/submodule-timeout-ms)]
         (-> (create-empty-worktree base-path repo-path worktree-name branch deadline-ms)
+            (by-deadline deadline-ms repo-path worktree-name)
             (result/and-then #(submodules/initialize! repo-path
-                                                      (deadline/submodule-timeout-ms configured deadline-ms) %))))
+                                                      (deadline/submodule-timeout-ms configured deadline-ms) %))
+            (by-deadline deadline-ms repo-path worktree-name)))
       (finally
         (.unlock ^ReentrantLock worktree-lock)))))

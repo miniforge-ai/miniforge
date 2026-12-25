@@ -102,9 +102,15 @@
    falls back to the branch name and accepts any failure that follows).
    Guards the empty-string case explicitly: `(or \"\" branch)` treats the
    empty string as truthy in Clojure and would pass an empty base-ref to
-   `git worktree add`, producing a confusing git error."
-  [repo-path branch]
-  (let [r (run-git "-C" repo-path "rev-parse" branch)]
+   `git worktree add`, producing a confusing git error.
+
+   TIMEOUT-MS, when given, bounds the rev-parse; one that times out
+   resolves nothing."
+  [repo-path branch timeout-ms]
+  (let [args ["-C" repo-path "rev-parse" branch]
+        r    (if timeout-ms
+               (apply run-git {:timeout-ms timeout-ms} args)
+               (apply run-git args))]
     (when (zero? (:exit r))
       (let [sha (str/trim (command-output r))]
         (when (seq sha) sha)))))
