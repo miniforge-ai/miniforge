@@ -168,6 +168,52 @@
           (is (result/ok? r))
           (is (= "/tmp/base/task-abc" (:worktree-path (:data r)))))))))
 
+(defn- ^{:stratum 0} add-b-failing
+  "`create-worktree` for task-abc at main, OPTS its options, with every
+   `git worktree add -b` failing with GIT-ERROR, main's rev-parse giving
+   BASE-SHA (nil: main does not resolve, here or on origin), and the
+   repository's common git dir COMMON-DIR. Returns [result git-calls]."
+  [opts git-error base-sha common-dir]
+  (let [git-calls (atom [])]
+    (with-redefs [worktree/run-git
+                  (fn [& args]
+                    (swap! git-calls conj (vec args))
+                    (cond
+                      (and (some #{"add"} args) (some #{"-b"} args)) {:exit 128 :out "" :err git-error}
+                      (some #{"--git-common-dir"} args)              {:exit 0 :out (str common-dir "\n") :err ""}
+                      (and (some #{"rev-parse"} args) (nil? base-sha)) {:exit 128 :out "" :err "fatal: bad revision"}
+                      (some #{"rev-parse"} args)                     {:exit 0 :out (str base-sha "\n") :err ""}
+                      (some #{"remote"} args)                        {:exit 0 :out "origin\n" :err ""}
+                      :else                                          {:exit 0 :out "" :err ""}))
+                  worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main" opts) @git-calls])))
+
+(def ^{:stratum 0} ^:private a-sha "0123456789012345678901234567890123456789")
+
+(defn- ^{:stratum 0} resolving
+  "`create-worktree` for task-abc at develop with `git worktree add`
+   succeeding, where REV-PARSE maps each rev-parse's last argument to its
+   sha (absent: it does not resolve) and REMOTES are the repo's remotes.
+   Returns [result git-calls]."
+  [rev-parse remotes]
+  (let [git-calls (atom [])]
+    (with-redefs [worktree/run-git
+                  (fn [& args]
+                    (swap! git-calls conj (vec args))
+                    (cond
+                      (some #{"rev-parse"} args)
+                      (if-let [sha (get rev-parse (last args))]
+                        {:exit 0 :out (str sha "\n") :err ""}
+                        {:exit 128 :out "" :err "fatal: bad revision"})
+                      (some #{"remote"} args) {:exit 0 :out (apply str (map #(str % "\n") remotes)) :err ""}
+                      :else                   {:exit 0 :out "" :err ""}))
+                  worktree/run-shell        (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "develop" {}) @git-calls])))
+
 (deftest ^{:stratum 0} create-worktree-returns-error-when-all-attempts-fail-test
   (testing "a governed placeholder returns err when -b retry and --detach all fail"
     (with-redefs [worktree/run-git
@@ -964,6 +1010,75 @@
     (let [[r _] (expiring-at #{["submodule" "update"]} {["submodule" "update"] 124} {})]
       (is (deadline-error? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :data :cause :code]))))))
+
+(deftest ^{:stratum 1} create-worktree-fails-closed-when-both-branch-attempts-fail-test
+  (testing "a base that resolves neither here nor on origin: the error
+            names it, and no `git worktree add` runs"
+    (let [[r calls] (add-b-failing {} "fatal: invalid reference: main" nil "/tmp/repo/.git")]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
+      (is (= (messages/t :worktree/base-missing {:branch "main" :repo "/tmp/repo"})
+             (get-in r [:error :message])))
+      (is (not-any? #(some #{"add"} %) calls))))
+  (testing "the task branch's ref is locked: the error names the lock file,
+            which is left in place"
+    (let [dir  (str (java.nio.file.Files/createTempDirectory "wt-lock" (make-array java.nio.file.attribute.FileAttribute 0)))
+          lock (doto (java.io.File. dir "refs/heads/task-abc.lock") (-> .getParentFile .mkdirs) (.createNewFile))]
+      (try
+        (let [[r calls] (add-b-failing {} "fatal: cannot lock ref 'refs/heads/task-abc'" a-sha dir)]
+          (is (= :worktree-branch-locked (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) (str lock)))
+          (is (.exists lock) "the lock is the operator's to remove")
+          (is (not-any? #(some #{"--detach"} %) calls)))
+        (finally
+          (run! #(.delete ^java.io.File %) (reverse (file-seq (java.io.File. dir))))))))
+  (testing "any other failure to make the task branch: the error names the
+            task branch, the base and git's error"
+    (let [[r calls] (add-b-failing {} "fatal: a branch named 'task-abc' already exists" a-sha "/nonexistent/.git")]
+      (is (= :worktree-create-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "already exists"))
+      (is (not-any? #(some #{"--detach"} %) calls)))))
+
+(deftest ^{:stratum 1} a-governed-placeholder-falls-back-and-says-so-test
+  (testing "a governed run's placeholder still falls back to a detached
+            HEAD, with :base-sha nil and a :fallback record naming the base"
+    (testing "after both task-branch attempts failed: git's error is the reason"
+      (let [[r calls] (add-b-failing {:detached-fallback? true} "fatal: cannot lock ref" a-sha "/tmp/repo/.git")]
+        (is (result/ok? r))
+        (is (nil? (get-in r [:data :base-sha])) "it is not at the base")
+        (is (= {:kind :detached-head :base-ref "main" :reason "fatal: cannot lock ref"}
+               (get-in r [:data :fallback])))
+        (is (= 2 (count (filter #(some #{"-b"} %) calls))))
+        (is (some #(some #{"--detach"} %) calls))))
+    (testing "a base that does not resolve: no task-branch attempt, and the
+              reason is the missing base"
+      (let [[r calls] (add-b-failing {:detached-fallback? true} "unused" nil "/tmp/repo/.git")]
+        (is (result/ok? r))
+        (is (= {:kind :detached-head :base-ref "main"
+                :reason (messages/t :worktree/base-missing {:branch "main" :repo "/tmp/repo"})}
+               (get-in r [:data :fallback])))
+        (is (not-any? #(some #{"-b"} %) calls) "a name, not a sha, is never passed to -b")
+        (is (= 1 (count (filter #(some #{"add"} %) calls))))))))
+
+(deftest ^{:stratum 1} a-base-only-origin-has-is-made-at-origins-sha-test
+  (testing "the base as given first"
+    (let [[r calls] (resolving {"develop" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :local} (select-keys (:data r) [:base-sha :base-source])))
+      (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
+  (testing "a name only origin has: its remote-tracking ref's sha, recorded
+            as :remote-tracking"
+    (let [[r calls] (resolving {"refs/remotes/origin/develop^{commit}" a-sha} ["origin"])]
+      (is (= {:base-sha a-sha :base-source :remote-tracking :base-ref "develop"}
+             (select-keys (:data r) [:base-sha :base-source :base-ref])))
+      (is (some #{["-C" "/tmp/repo" "worktree" "add" "-b" "task-abc" "/tmp/base/task-abc" a-sha]} calls))))
+  (testing "no origin: no other remote is guessed, and the error names the
+            remotes there are"
+    (let [[r calls] (resolving {"refs/remotes/upstream/develop^{commit}" a-sha} ["upstream" "fork"])]
+      (is (= :worktree-base-missing (get-in r [:error :code])))
+      (is (= ["upstream" "fork"] (get-in r [:error :data :remotes])))
+      (is (= (messages/t :worktree/base-missing-no-origin
+                         {:branch "develop" :repo "/tmp/repo" :remotes "upstream, fork"})
+             (get-in r [:error :message])))
+      (is (not-any? #(some #{"add"} %) calls)))))
 
 (deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
   (let [cleanup (atom nil)]
