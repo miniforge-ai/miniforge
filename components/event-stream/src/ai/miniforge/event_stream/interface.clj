@@ -715,6 +715,13 @@
    reports none)."
   events/capsule-open-egress)
 
+;; Workspace fallback events
+(def ^{:stratum 0} workspace-fallback
+  "Build and return a :workspace/fallback event envelope map naming, as
+   :workspace/environment-id, a worktree that was not made at its base,
+   with the executor's record as :workspace/fallback."
+  events/workspace-fallback)
+
 ;; Tool supervision events
 (def ^{:stratum 0} tool-use-evaluated
   "Build and return a :supervision/tool-use-evaluated event envelope map
