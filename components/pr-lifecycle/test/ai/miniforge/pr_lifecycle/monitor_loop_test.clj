@@ -109,6 +109,32 @@
   [_worktree-path _pr-number _watermarks _logger]
   (ok {:new-comments [] :watermarks {}}))
 
+;; Stubs for the poll-prs (pr-numbers) path
+(defn- ^{:stratum 1} poll-prs-no-prs
+  "poll-prs stub that always returns an empty PR list."
+  [_worktree-path _pr-numbers]
+  (ok {:prs []}))
+
+(defn- ^{:stratum 1} poll-prs-one-then-empty
+  "Returns a poll-prs stub that yields [fake-pr] for n-iters calls, then empty."
+  [n-iters]
+  (let [call-count (atom 0)]
+    (fn [_worktree-path _pr-numbers]
+      (if (< @call-count n-iters)
+        (do (swap! call-count inc)
+            (ok {:prs [fake-pr]}))
+        (ok {:prs []})))))
+
+(defn- ^{:stratum 1} poll-prs-error-then-empty
+  "Returns a poll-prs stub that fails once then returns empty on subsequent calls."
+  []
+  (let [call-count (atom 0)]
+    (fn [_worktree-path _pr-numbers]
+      (if (zero? @call-count)
+        (do (swap! call-count inc)
+            {:ok? false :error {:code :gh-command-failed :message "network error"}})
+        (ok {:prs []})))))
+
 ;; ---------------------------------------------------------------------------
 ;; (4) Manual stop reason (unit-level, no loop needed)
 (deftest ^{:stratum 1} manual-stop-reason-test
@@ -164,6 +190,40 @@
                 poller/poll-pr-for-new-comments  no-new-comments
                 poller/save-watermarks!          (constantly nil)]
     (sut/run-monitor-loop monitor "bot")))
+
+(defn- ^{:stratum 2} run-with-stubs-pr-numbers
+  "Run run-monitor-loop inside with-redefs that stub poll-prs instead of
+   poll-open-prs. poll-prs-fn controls which PRs each iteration sees.
+   poll-open-prs is stubbed to an error-throwing sentinel so a mis-routing
+   is caught immediately."
+  [monitor poll-prs-fn]
+  (with-redefs [poller/poll-prs                  poll-prs-fn
+                poller/poll-open-prs             (fn [& _]
+                                                   (throw (ex-info "poll-open-prs must not be called when :pr-numbers is set" {})))
+                poller/poll-pr-for-new-comments  no-new-comments
+                poller/save-watermarks!          (constantly nil)]
+    (sut/run-monitor-loop monitor "bot")))
+
+;; ---------------------------------------------------------------------------
+;; (9) Without pr-numbers: poll-open-prs is called (smoke test)
+(deftest ^{:stratum 2} pr-numbers-absent-uses-poll-open-prs-test
+  (testing "without :pr-numbers config, poll-open-prs is called and poll-prs is not"
+    (let [poll-open-called (atom false)
+          poll-prs-called  (atom false)
+          monitor          (make-test-monitor {})]   ; no :pr-numbers key
+      (with-redefs [poller/poll-open-prs            (fn [& _]
+                                                      (reset! poll-open-called true)
+                                                      (ok {:prs []}))
+                    poller/poll-prs                  (fn [& _]
+                                                      (reset! poll-prs-called true)
+                                                      (ok {:prs []}))
+                    poller/poll-pr-for-new-comments  no-new-comments
+                    poller/save-watermarks!          (constantly nil)]
+        (sut/run-monitor-loop monitor "bot"))
+      (is (true? @poll-open-called)
+          "poll-open-prs must be called when :pr-numbers is absent")
+      (is (false? @poll-prs-called)
+          "poll-prs must NOT be called when :pr-numbers is absent"))))
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -246,3 +306,61 @@
             "loop-started appears before the first cycle-completed")
         (is (= stopped-idx (dec (count all-types)))
             "loop-stopped is the final event in the bus")))))
+
+;; ---------------------------------------------------------------------------
+;; (6) pr-numbers dispatch: poll-prs called, poll-open-prs not called
+(deftest ^{:stratum 3} pr-numbers-present-uses-poll-prs-test
+  (testing "with :pr-numbers config, poll-prs is called instead of poll-open-prs"
+    (let [pr-numbers      #{42 99}
+          poll-prs-calls  (atom 0)
+          monitor         (make-test-monitor {:pr-numbers pr-numbers})]
+      ;; run-with-stubs-pr-numbers throws if poll-open-prs is called.
+      (run-with-stubs-pr-numbers
+       monitor
+       (fn [_worktree-path nums]
+         (swap! poll-prs-calls inc)
+         (if (zero? (dec @poll-prs-calls))
+           ;; First call: return fake-pr so at least one cycle runs.
+           (ok {:prs [fake-pr]})
+           ;; Subsequent calls: empty to let the loop stop cleanly.
+           (ok {:prs []}))))
+      (is (pos? @poll-prs-calls)
+          "poll-prs must be called at least once"))))
+
+;; ---------------------------------------------------------------------------
+;; (7) pr-numbers dispatch: empty poll stops with :no-open-prs
+(deftest ^{:stratum 3} pr-numbers-empty-result-stops-loop-test
+  (testing "with :pr-numbers and an empty poll result, loop stops with :no-open-prs"
+    (let [bus     (events/create-event-bus)
+          monitor (make-test-monitor {:pr-numbers #{101 102} :event-bus bus})]
+      (run-with-stubs-pr-numbers monitor poll-prs-no-prs)
+      (is (= :no-open-prs (:stop-reason @monitor))
+          "stop-reason must be :no-open-prs")
+      (is (false? (:running? @monitor))
+          ":running? must be false")
+      (let [stopped-events (filter #(= :pr-monitor/loop-stopped (:event/type %))
+                                   (:events @bus))]
+        (is (= 1 (count stopped-events))
+            "exactly one loop-stopped event emitted")
+        (is (= :no-open-prs (:stop/reason (first stopped-events)))
+            "loop-stopped carries :no-open-prs as stop/reason")))))
+
+;; ---------------------------------------------------------------------------
+;; (8) pr-numbers dispatch: poll error triggers retry
+(deftest ^{:stratum 3} pr-numbers-poll-error-retries-test
+  (testing "with :pr-numbers and a poll error, the loop retries before stopping"
+    (let [monitor          (make-test-monitor {:pr-numbers #{55}})
+          stub             (poll-prs-error-then-empty)
+          poll-prs-calls   (atom 0)]
+      (run-with-stubs-pr-numbers
+       monitor
+       (fn [wp nums]
+         (swap! poll-prs-calls inc)
+         (stub wp nums)))
+      ;; The stub errors on call 1 (triggering retry-after-poll-error!) and
+      ;; returns empty on call 2 (stopping the loop).  At least 2 calls are
+      ;; required to exercise the retry path.
+      (is (>= @poll-prs-calls 2)
+          "poll-prs must be called at least twice — once failing, once succeeding")
+      (is (= :no-open-prs (:stop-reason @monitor))
+          "loop stops with :no-open-prs after the empty-poll following the error"))))

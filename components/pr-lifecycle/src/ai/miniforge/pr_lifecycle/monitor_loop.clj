@@ -274,12 +274,26 @@
 ;------------------------------------------------------------------------------ Layer 5
 
 (defn- ^{:stratum 5} step-monitor-loop!
-  "Poll open PRs once and run a cycle for each. Returns true when the
-   loop should poll again."
+  "Poll PRs once and run a cycle for each. Returns true when the loop
+   should poll again.
+
+   Which PRs are watched:
+   - When :pr-numbers is present in the monitor config (a non-nil set), only
+     those specific PR numbers are fetched — closed/merged PRs are dropped
+     automatically by poller/poll-prs.
+   - Otherwise all open PRs authored by `author` are watched via
+     poller/poll-open-prs.
+
+   In both cases: a failed poll goes to retry-after-poll-error!, an empty
+   :prs result stops the loop via stop-when-no-open-prs!, and a non-empty
+   :prs result runs run-pr-cycle! for each PR then finalize-loop-iteration!
+   and continue-loop!."
   [monitor author]
-  (let [{:keys [poll-interval-ms logger worktree-path]} (:config @monitor)]
+  (let [{:keys [poll-interval-ms logger worktree-path pr-numbers]} (:config @monitor)]
     (when (:running? @monitor)
-      (let [pr-result (poller/poll-open-prs worktree-path author)]
+      (let [pr-result (if pr-numbers
+                        (poller/poll-prs worktree-path pr-numbers)
+                        (poller/poll-open-prs worktree-path author))]
         (cond
           (dag/err? pr-result)
           (retry-after-poll-error! logger poll-interval-ms pr-result)
