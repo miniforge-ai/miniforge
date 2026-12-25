@@ -46,9 +46,10 @@
    governed execution required or not. Returns {:sub-opts :registry
    :repo-url :refused}: the task's opts, the config its executor registry
    was built from (nil when none was built), the repository URL its
-   acquisition was given, and the anomaly category of a refusal."
-  [run-opts governed-required?]
-  (let [sub-opts (sut/task-sub-opts {:execution/opts run-opts})
+   acquisition was given, and the anomaly category of a refusal. The run's
+   input is `run-input`, empty when not given."
+  [run-opts governed-required? & [run-input]]
+  (let [sub-opts (sut/task-sub-opts {:execution/opts run-opts :execution/input (or run-input {})})
         seen     (atom nil)
         given    (atom nil)
         acquire! env/acquire-execution-environment!
@@ -78,7 +79,14 @@
       (testing "and the run's repository, which the capsule's workspace is cloned from"
         (is (= (:repo-url governed-run-opts) repo-url)))
       (testing "and not the run's own capsule"
-        (is (not-any? #(contains? sub-opts %) [:executor :environment-id :worktree-path]))))))
+        (is (not-any? #(contains? sub-opts %) [:executor :environment-id :worktree-path]))))
+    (testing "a run given its repository only in its input: the task's capsule
+              clones that one, as the run's did; the run's opts still win"
+      (let [url      "https://github.com/example/input-only.git"
+            in-input (acquire-task-environment (dissoc governed-run-opts :repo-url) false {:repo-url url})
+            in-both  (acquire-task-environment governed-run-opts false {:repo-url url})]
+        (is (= url (:repo-url in-input)))
+        (is (= (:repo-url governed-run-opts) (:repo-url in-both)))))))
 
 (deftest ^{:stratum 1} a-local-run-s-task-stays-local-test
   (testing "a run that is not governed gives its task a host worktree registry"

@@ -29,6 +29,10 @@ executor and runtime config, rather than the run's. With a config that requires 
       run's options a task's sub-workflow takes as its own.
    2. `task-sub-opts` starts from those keys of the run's `:execution/opts`, then adds its own as before. The
       docstring says so.
+   3. A run whose opts have no `:repo-url` key cloned from its input's `:repo-url`
+      (`runner-preparation/acquire-environment` reads `(get opts :repo-url (get input :repo-url))`). Its task's opts
+      take the input's URL, so its capsule clones the same repository. A key present in the run's opts wins, as it
+      does for the run.
 2. `runner_environment_governed_required_test.clj`: the namespace docstring's example of a run that would execute
    locally is now "a DAG task of a run that is not governed".
 3. Every key that a task's `acquire-environment` and `acquire-execution-environment!` read, and where it comes
@@ -49,7 +53,8 @@ executor and runtime config, rather than the run's. With a config that requires 
    config it is built from and stops the acquisition there. No container runtime runs.
    1. A governed run's task builds a governed registry from the run's executor and runtime config
       (`{:docker {:image … :runtime-kind :podman}}`), its acquisition is given the run's `:repo-url`, and its opts
-      carry none of the run's own environment keys.
+      carry none of the run's own environment keys. A run given its URL only in its input: its task's acquisition
+      is given that URL. A run with a URL in both: the opts' URL.
    2. A run with no mode or `:local`: its task builds the host worktree registry, `{:worktree {}}`, as before.
    3. With governed execution required, a governed run's task is not refused and goes on to build its registry.
       A local run's task is refused, `:anomalies/forbidden`, before any registry is built, as before.
@@ -59,8 +64,9 @@ executor and runtime config, rather than the run's. With a config that requires 
    2. `:executor-config`: 1 fails, the registry's image.
    3. `:runtime-config`: 1 fails, the registry's runtime kind.
    4. `:repo-url`: 1 fails, the repository URL the acquisition is given.
+   5. The input's URL not passed: 1 fails, the input-only case.
 3. With `dag_orchestrator_test`, `dag_resilience_execution_test`, `runner_preparation_test`,
-   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`: 68 tests, 211
+   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`: 68 tests, 213
    assertions, no failure. The new tests take under 2 ms each, warm.
 4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.

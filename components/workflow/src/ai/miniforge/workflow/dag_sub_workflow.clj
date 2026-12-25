@@ -243,7 +243,9 @@
    - Pre-commit hooks picking up unrelated changes from sibling tasks
    It does pass the run's `run-environment-option-keys`, so that
    environment is of the run's execution mode and runtime config, and a
-   governed task's capsule clones the run's repository."
+   governed task's capsule clones the run's repository. A run whose opts
+   carry no `:repo-url` cloned from its input's
+   (`runner-preparation/acquire-environment`), so its task takes that one."
   ([context]
    (task-sub-opts context nil))
   ([context task-def]
@@ -275,6 +277,8 @@
          ;; phase keeps its default-branch behavior (no forced override/fetch).
          pr-base-branch (when task-def (resolve-task-pr-base-branch context task-def))
          repo-path (get-in context [:execution/opts :repo-path])
+         input-repo-url (when-not (contains? (:execution/opts context) :repo-url)
+                          (get-in context [:execution/input :repo-url]))
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
          base-opts (merge (select-keys (:execution/opts context) run-environment-option-keys)
                           {:disable-dag-execution true
@@ -296,6 +300,7 @@
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
+       input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))
