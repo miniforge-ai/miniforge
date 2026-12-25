@@ -93,8 +93,14 @@ named a workflow-runner `kill-workflow` signal, which main does not have.
 
 Write-through reuses the artifact-session promotion channel (container, worktree, MCP), not a parallel pipeline.
 Release submits a release-claim artifact. The registry observes it, writes the branch and PR through the release
-executor, records the fact, and settles the claim. The PR fact lands in the same effect transaction as the creation, so
-no PR exists without an L2 fact.
+executor, records the fact, and settles the claim.
+
+The host call and the L2 fact cannot commit atomically. The effect transaction (`effect-transaction.commit`) persists a
+`:committing` record before it calls the host and records the outcome after, so a crash between the host accepting the
+PR and that record leaves the effect `:committing`, its outcome unknown. The registry therefore writes a pending
+reservation to L2 before dispatch: the claim, its branch and its intent hash. The reservation blocks conflicting claims
+until the outcome is known. Reconciliation settles a reservation left pending: it looks the branch up on the host,
+records the PR fact when a PR exists, and releases the reservation when none does. It never opens a second PR.
 
 Conflict at claim time: the first committed L2 transaction wins. The loser becomes a "wait for PR #N" task downstream
 of the winner, or is dropped when redundant. Snowflake order is informational, not the arbiter.
@@ -109,14 +115,20 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 ## Milestones
 
 1. **M1, observation only.** Component `pr-registry` with the snowflake generator, the L2 schema (mutable until the
-   first full dogfood run, then frozen), and read-only `lookup-by-intent` and `lookup-by-branch`. On an L2 miss they
-   read through to GitHub with `pr-sync`'s interface function `fetch-prs-by-state`. No consumer yields yet.
+   first full dogfood run, then frozen), and read-only `lookup-by-intent` and `lookup-by-branch`. On an L2 miss,
+   `lookup-by-branch` reads through to GitHub with `pr-sync`'s interface function `fetch-prs-by-state`.
+   `lookup-by-intent` reads L2 only: the PRs `fetch-prs-by-state` returns carry no intent metadata (its `gh pr list`
+   fields and `provider-pr->train-pr` have none), and no PR on the host records an intent hash today. No consumer
+   yields yet.
 2. **M2, claims and write-through.** A `:claim` artifact, promoted like the phase artifacts
    (`ai.miniforge.agent.artifact-session`; the promotion message templates now live in `artifact-session.parsing`).
    The claim FSM in `ai.miniforge.pr-registry.claim`, with `:claim/id`, `:claim/spec-id`, `:claim/intent-hash`,
    `:claim/state`, `:claim/workflow-id`, `:claim/task-id`, timestamps, `:claim/expires-at`, `:claim/heartbeat-source`,
    and the branch and PR number when known. The release executor's `create-pr!` (`release-executor` `sandbox.clj` and
-   `git.clj`) records the PR fact inside its effect transaction. The DAG loop's L1 atom mirrors L2 for the run.
+   `git.clj`) runs under the pending reservation above and records the PR fact once the outcome is known. It
+   also publishes the task's intent hash on the PR, as a trailer line in its body, and `fetch-prs-by-state` reads the
+   body, so `lookup-by-intent` can read through for PRs opened from M2 on. A PR without the trailer, including every
+   PR opened before M2, is matched by branch only. The DAG loop's L1 atom mirrors L2 for the run.
 3. **M3, dedup consumers.** The planner, after `parse-plan-response`, replaces a task whose intent has a winning claim
    with a "wait for PR #N" marker, or drops it when the open PR covers it. Release, in `step-create-branch`, yields
    with a typed anomaly on a duplicate branch or intent, so the DAG can re-target the task. Resume
@@ -127,8 +139,9 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
    unresolved review threads. A human triggers it until the selector is trusted. The May text had a PR shepherd raise
    candidates. Main has no PR shepherd; the nearest code is `pr-lifecycle` (its controller and PR poller) and the
    `:pr-monitor` event types.
-5. **M5, notify.** Every registry transition is an event-stream event, as above. TUI and dashboard subscribers need
-   no new wiring.
+5. **M5, notify.** Every registry transition is an event-stream event, as above, on the existing transport. The
+   subscribers need code to show them: the TUI's `tui-views.subscription/translate-event` returns nil for an event
+   type it does not know, so M5 adds translation and display for the registry events in the TUI and the dashboard.
 
 ## Constraints
 
@@ -143,14 +156,16 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
 
 ## Acceptance criteria
 
-1. M1: `lookup-by-intent` finds an open PR by read-through, and a miss fills L2 transactionally.
+1. M1: `lookup-by-branch` finds an open PR by read-through, and a miss fills L2 transactionally. `lookup-by-intent`
+   finds a claim in L2.
 2. M1: snowflake ids sort by time, decode to spec id, intent hash and counter, and stay unique across 10⁴ concurrent
    generations.
 3. M2: of two simultaneous claims on one intent, exactly one commits and the other yields.
-4. M2: no PR exists on the host without an L2 fact from the same effect transaction.
+4. M2: a run killed after the host accepts a PR and before its outcome is recorded leaves a pending reservation that
+   blocks conflicting claims. Reconciliation records the PR fact for it, and no second PR is created.
 5. M3: a duplicate-intent task becomes a marker naming the existing PR, visible in the plan artifact. Release yields on
    a duplicate with a typed anomaly. Resume marks tasks whose intent landed as superseded.
 6. M4: two matching open PRs are flagged, and the opt-in coalescer produces one PR and closes both.
-7. M5: registry transitions appear in the event stream, and the TUI and dashboard show them without code changes.
+7. M5: registry transitions appear in the event stream, and the TUI and dashboard show them.
 8. A run killed while `:working` leaves a claim that expires and can be recovered under N2-delta §11.
 9. Two concurrent dogfood runs on one intent: one opens a PR, and the other yields with telemetry.

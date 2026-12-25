@@ -51,9 +51,25 @@ the code it rested on has changed since May. The rewrite:
    and N2-delta §10 and §11. None of these spans runs or keys on intent.
 5. Ties claim recovery to N2-delta §11: a lost liveness signal clears a
    claim but authorizes nothing.
+6. Corrects three claims, after review, that main does not support:
+   1. The May text had the PR fact land in the same effect transaction
+      as the PR's creation, so no PR could exist without an L2 fact. The
+      host call and the L2 write cannot commit atomically: the effect
+      transaction persists `:committing` before the host call and the
+      outcome after it. The doc now has a pending L2 reservation written
+      before dispatch, which blocks conflicting claims, and
+      reconciliation by branch that never opens a second PR. Acceptance
+      criterion 4 tests that recovery.
+   2. M1's `lookup-by-intent` read through to GitHub, but the PRs
+      `pr-sync` returns carry no intent metadata. M1 now reads through by
+      branch only. M2 publishes the intent hash as a trailer in the PR
+      body, and a PR without it is matched by branch.
+   3. M5 promised that the TUI and dashboard show registry events with
+      no code changes. The TUI ignores event types it does not know, so
+      M5 now adds their translation and display.
 
-The design itself is unchanged: the `pr-registry` component, the L1, L2
-and L3 cache layers, the claim FSM, and intent-hash dedup.
+The rest of the design is unchanged: the `pr-registry` component, the
+L1, L2 and L3 cache layers, the claim FSM, and intent-hash dedup.
 
 ## Changes in Detail
 
@@ -84,6 +100,13 @@ Documentation only. Each code reference was checked on `github/main`:
 4. No code on main matches `kill-workflow` or a PR shepherd.
 5. Only `tui-views` requires `pr-sync` (its PR persistence calls
    `fetch-all-fleet-prs`, which lists open PRs per repo).
+6. `effect-transaction.commit`'s `execute!` advances the record to
+   `:committing` before it calls the effect and records the outcome
+   after.
+7. `fetch-github-prs` asks `gh pr list` for no body or labels, and
+   `provider-pr->train-pr` returns no intent field.
+8. `tui-views.subscription/translate-event` returns nil for an event
+   type it does not list.
 
 ## Deployment Plan
 
