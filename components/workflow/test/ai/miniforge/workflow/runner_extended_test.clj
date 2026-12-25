@@ -161,6 +161,9 @@
     (is (true? (runner/terminal-state? {:execution/status :completed})))
     (is (true? (runner/terminal-state? {:execution/status :failed}))))
 
+  (testing "completed with warnings is terminal: the run has ended"
+    (is (true? (runner/terminal-state? {:execution/status :completed-with-warnings}))))
+
   (testing "running is not terminal"
     (is (false? (runner/terminal-state? {:execution/status :running})))))
 
