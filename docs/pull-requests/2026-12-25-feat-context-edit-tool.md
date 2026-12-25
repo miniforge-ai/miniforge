@@ -1,0 +1,103 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+# feat(agent): agents can edit part of a file through the context server
+
+**Branch:** `feat/context-edit-tool`
+**Base:** `main`
+
+## Overview
+
+The context server has a new tool, `context_edit`. It replaces the one place a
+text occurs in a file and leaves the rest of the file as it is. The implementer
+is told to use it for files that exist, and to keep `context_write` for new
+files and full rewrites.
+
+## Motivation
+
+The implementer cannot use native `Read`, so native `Edit` refuses every file
+that exists. `context_write` was the one write tool that worked on them, and it
+takes the whole file. To add one line, an agent had to retype the file.
+
+In a dogfood run on 2026-12-25 the implementer added one optional key to
+`worker_model/hosted.clj` that way. The file it wrote back had a parenthesis
+moved in a function it was not asked to change:
+
+```clojure
+;; before
+(claim! current (partial permit #(and (current?) (locks-current?))
+                         (:grant/expires-at current)))
+;; after
+(claim! current (partial permit #(and (current?) (locks-current?)))
+                (:grant/expires-at current))
+```
+
+The file still parses, so the syntax and lint gates passed. Verify then failed
+with 76 test failures, after 8.8 minutes, and the implementer started again.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `mcp_context_server/context_cache.clj` | `handle-context-edit`. `with-write-target` holds the path check and the error response that `handle-context-write` had, and both use it. |
+| `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. |
+| `context_cache/text.clj` | `count-occurrences`. |
+| `tool-registry.edn`, `messages/en-US.edn`, `server.clj` | The tool's definition, its answers and its registration. |
+| `agent/tool-policy.edn` | Each role that has `context_write` has `context_edit`. The hook checks its path the same way, and OpenCode maps it to the same permission. |
+| `agent/tool_policy.clj` | Codex sessions do not get it, for the reason they do not get `context_write`. |
+| `artifact_session/cli_config.clj` | Sessions are offered it. |
+| `prompts/implementer.edn` | Says which tool to use for which file, and why. |
+
+The edit writes nothing, and says why, when:
+
+1. The text does not occur in the file, or occurs more than once. The answer
+   gives the number of places.
+2. There is no file at the path, or it is not UTF-8 text. Decoding other bytes
+   would change parts of the file nobody edited.
+3. The path leads out of the worktree.
+4. The new text is the same as the old.
+
+## Known limits
+
+1. `context_read` returns lines without carriage returns, so a multi-line text
+   copied from it does not match in a file with CRLF line ends. A single-line
+   one does.
+2. The recovery turn for an implementer that wrote no files still asks for whole
+   files. It may not read, so it cannot copy the exact text an edit needs.
+3. Under Cursor, which has no per-call hook, `context_write` can already change
+   the session's own config files (#2936). `context_edit` reaches the same
+   files and no others.
+
+## Testing Plan
+
+1. `context_edit_test`: an edit changes only its place, in a file with CRLF
+   lines, text outside ASCII and no final newline. A read after it returns the
+   new text. Each refusal above leaves the file as it was.
+2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
+   `hook_eval_test` and `codex_session_integration_test`: the reviewer and
+   Codex sessions do not get the tool, and the hook refuses a protected path.
+3. These and the context server's other tests pass under Babashka: 160 tests,
+   848 assertions. CI runs them on the JVM.
+4. Twenty-one breakages: 19 fail a test. One, accepting an empty
+   `old_string`, makes the test run loop without end. One, removing the
+   OpenCode mapping, changes nothing, because `context_write` grants the same
+   permission.
+5. Not yet checked: whether an implementer picks the tool in a real run. The
+   next dogfood run shows it.
+
+## Deployment Plan
+
+None. A session that starts after the merge has the tool.
+
+## Related Issues/PRs
+
+1. #1150 added `context_write`.
+2. #2936 is the open issue about Cursor and protected paths.
+
+## Checklist
+
+- [x] Adversarial review of the full diff
+- [x] Rules review against `standards/miniforge`
+- [x] Tests added, and each seen to fail on a breakage
