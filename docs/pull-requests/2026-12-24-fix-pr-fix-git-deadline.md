@@ -39,13 +39,10 @@ as the fix wrote it. Once the commit step has started, nothing is taken back (Kn
       bytes (default: empty); `:out :bytes`. Its docstrings now say stdin is empty by default.
    2. The interface exports `release/run-bounded` and `release/interrupted-exit-code`; the shell namespace's docstring
       names the fix path's calls.
-2. `bounded-git` (new namespace):
-   1. `run`, which runs git through `release/run-bounded` from the caller's environment, under
-      `bounded-git-config/timeout-ms`, and returns its result as it is: a timeout as exit 124 with `:timed-out?`, an
-      interrupt as exit -1 (`release/interrupted-exit-code`) with `:interrupted?` and the flag set. It catches
-      nothing; it throws only when git cannot start.
-   2. `uninterrupted` calls a function with the interrupt flag clear and sets it again afterwards, for work that must
-      finish after an interrupt.
+2. `bounded-git` (new namespace) holds `run`, which runs git through `release/run-bounded` from the caller's
+   environment, under `bounded-git-config/timeout-ms`, and returns its result as it is: a timeout as exit 124 with
+   `:timed-out?`, an interrupt as exit -1 (`release/interrupted-exit-code`) with `:interrupted?` and the flag set. It
+   catches nothing; it throws only when git cannot start.
 3. `bounded-git-config` (new namespace) reads the deadline, per `foundations/config-as-data` (dewey 007):
    `:pr-lifecycle/local-git-timeout-ms` in `config/pr-lifecycle/bounded-git.edn` (new, 60000), checked against
    `BoundedGitConfig` (a whole number of milliseconds, at least 1) when the namespace loads. A missing key falls back
@@ -59,9 +56,12 @@ as the fix wrote it. Once the commit step has started, nothing is taken back (Kn
    names the two exits git never returns, 124 and -1.
 5. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
    empty: `fix-stage`'s `process/shell` calls inherited this process's stdin.
-6. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`. With the flag left set, an
+6. `fix-loop/take-back-fix!` runs each path check through `resource-cleanup/holding-interrupt` (PR 4f0), which clears
+   the interrupt flag for the call and sets it again afterwards. With the flag left set, an
    interrupt during the apply step would make every check start no git, so each path would be refused and the files
-   the fix had written would stay.
+   the fix had written would stay. Earlier rounds of this PR had a private copy, `bounded-git/uninterrupted`, which
+   behaved the same; it is removed. event-stream's `critical/restore-interrupt!` does a different job: it sets the
+   flag again when a caught throwable has an `InterruptedException` among its causes, and clears nothing.
 
 ## Testing Plan
 
@@ -110,16 +110,17 @@ as the fix wrote it. Once the commit step has started, nothing is taken back (Kn
    `fix-loop-stage-test` and `policy-eval-responder-test`): 117 tests, 494 assertions; and through
    `-M:test:integration`, the new project namespace and the three that push or read a fix's objects: 24 tests, 106
    assertions. No failures or errors.
-6. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
-   babashka: all 72 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 17
-   are new: `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3), or taking `:env` only as a Clojure map
-   (I9); `batch-output` sending no id (I1) or reading text (I2); `uninterrupted` leaving the flag set (I3) or not
-   setting it again (I4); and `git-result` (I5), `git-exit` (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put
-   back on `process/shell`. I8 is caught by an error, not a failed assertion: the test's stand-in throws `ex-info`
-   with map data, which `try+`'s `catch Exception` does not catch. I9 is caught by an error too: the
-   ClassCastException it brings back. The other five are the config's: `configured-timeout-ms` letting the fallback
-   win over the config (C1), `run` passing the fallback instead of the loaded deadline (C2), the loaded deadline
-   ignoring the file (C4), and the schema taking 0 and negatives (C3) or anything (C5).
+6. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under babashka:
+   all 72 killed. PR 4e's 55 mutants outside `release-executor` run again (its other 8 run in PR 4f), and 17 are new:
+   `run-bounded` ignoring `:env` (R1), `:in` (R2) or `:out` (R3), or taking `:env` only as a Clojure map (I9);
+   `batch-output` sending no id (I1) or reading text (I2); `resource-cleanup/holding-interrupt` (PR 4f0's, which
+   `take-back-fix!` calls) leaving the flag set (I3) or not setting it again (I4); and `git-result` (I5), `git-exit`
+   (I6), `stage-file!` (I7) or `tracked-exactly?` (I8) put back on `process/shell`. I8 is caught by an error, not a
+   failed assertion: the test's stand-in throws `ex-info` with map data, which `try+`'s `catch Exception` does not
+   catch. I9 is caught by an error too: the ClassCastException it brings back. The other five are the config's:
+   `configured-timeout-ms` letting the fallback win over the config (C1), `run` passing the fallback instead of the
+   loaded deadline (C2), the loaded deadline ignoring the file (C4), and the schema taking 0 and negatives (C3) or
+   anything (C5).
 7. Not run: `bounded-git/run` without its deadline, and the first git call of a step put back on `process/shell`. Under
    either, the FIFO test waits the 5-minute default per call, or with no end.
 
