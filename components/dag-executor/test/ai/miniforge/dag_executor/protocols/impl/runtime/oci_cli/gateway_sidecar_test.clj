@@ -1,0 +1,235 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar-test
+  "The model gateway sidecar's start and release (N11-delta-2 §5.8.9)
+   against a fake runtime CLI: the order of the steps, the ownership label
+   on each resource, the secret on stdin only, and removal of what a
+   failed start made."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.result :as result]
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.nio.file Files LinkOption)
+   (java.nio.file.attribute PosixFilePermissions)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
+
+(def ^{:stratum 0} image-id (str "sha256:" (apply str (repeat 64 "c"))))
+
+(def ^{:stratum 0} token "FAKEtokenFAKEtokenFAKEtokenFAKEtokenFAKEtok")
+
+(def ^{:stratum 0} attempt "0123abcd-4567-89ef-0123-456789abcdef")
+
+(def ^{:stratum 0} capsule "miniforge-task-0123abcd")
+
+(def ^{:stratum 0} program-files
+  "Classpath files that stand in for the gateway program."
+  ["config/dag-executor/runtime/images.edn" "executor/docker/Dockerfile.task-gateway"])
+
+(def ^{:stratum 0} resolved
+  {:backend     :claude
+   :declaration {:credential-env "ANTHROPIC_API_KEY" :token-env "ANTHROPIC_AUTH_TOKEN"
+                 :base-url-env "ANTHROPIC_BASE_URL" :upstream "https://api.anthropic.com"}
+   :upstream    "https://api.anthropic.com"
+   :value       (constantly "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0")})
+
+(def ^{:stratum 0} evidence-line {:route "POST /v1/messages" :status 200 :reason nil :ms 12})
+
+(defn- ^{:stratum 0} mode
+  [path]
+  (PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} fake-runtime
+  "A runtime CLI that keeps the networks and the sidecar it creates, with
+   their labels, and answers as Podman does. `fail` names one step that
+   exits 1: :create, :run, :deliver or :network-rm. The gateway reports
+   ready once its secret arrives, unless `never-ready?`. Returns
+   `{:calls atom :stdin atom :timed f :process f}`."
+  [{:keys [fail never-ready?]}]
+  (let [calls    (atom [])
+        stdin    (atom [])
+        networks (atom {})
+        sidecars (atom {})
+        delivered (atom false)
+        answer   (fn [args]
+                   (let [[a b] args
+                         label (some (fn [[k v]] (when (= "--label" k) v)) (partition 2 1 args))]
+                     (cond
+                       (= ["network" "create"] [a b])
+                       (if (= fail :create)
+                         {:exit 1 :err "FAKE create error"}
+                         (do (swap! networks assoc (last args) {:id (str "net-" (count @networks)) :label label})
+                             {:exit 0}))
+
+                       (= ["network" "ls"] [a b])
+                       {:exit 0 :out (apply str (for [[n {:keys [id] l :label}] @networks
+                                                      :when (str/ends-with? (last args) (str l))]
+                                                  (str n " " id "\n")))}
+
+                       (= ["network" "rm"] [a b])
+                       (if (= fail :network-rm)
+                         {:exit 1 :err "FAKE in use"}
+                         (do (swap! networks #(into {} (remove (fn [[_ v]] (= (last args) (:id v)))) %))
+                             {:exit 0}))
+
+                       (= "run" a)
+                       (if (= fail :run)
+                         {:exit 1 :err "FAKE run error"}
+                         (do (swap! sidecars assoc (second (drop-while #(not= "--name" %) args)) label)
+                             {:exit 0 :out "sidecar-id\n"}))
+
+                       (= "logs" a)
+                       {:exit 0 :out (if (and @delivered (not never-ready?))
+                                       (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n")
+                                       "")}
+
+                       (= "ps" a)
+                       {:exit 0 :out (apply str (for [[n l] @sidecars
+                                                      :when (some #{(str "name=^" n "$")} args)
+                                                      :when (some #{(str "label=" l)} args)]
+                                                  (str n "-id\n")))}
+
+                       (= "rm" a)
+                       (do (swap! sidecars dissoc (str/replace (last args) #"-id$" "")) {:exit 0})
+
+                       :else {:exit 0})))]
+    {:calls    calls
+     :stdin    stdin
+     :networks networks
+     :sidecars sidecars
+     :timed    (fn [_ms _d & args]
+                 (swap! calls conj (vec args))
+                 (merge {:out "" :err ""} (answer (vec args))))
+     :process  (fn [_ms _d args & {:keys [stdin-bytes]}]
+                 (swap! calls conj (vec args))
+                 (when stdin-bytes (swap! stdin conj (String. ^bytes stdin-bytes "UTF-8")))
+                 (if (= fail :deliver)
+                   {:exit 1 :out "" :err "FAKE exec error"}
+                   (do (reset! delivered true)
+                       (merge {:out "" :err ""} (answer (vec args))))))}))
+
+(defn- ^{:stratum 1} launch
+  []
+  {:attempt        attempt
+   :container-name capsule
+   :topology       (result/unwrap (topology/topology :standard capsule attempt :claude))
+   :resolved       resolved
+   :token          token
+   :program-files  program-files
+   :image-wait-ms  1000})
+
+(defn- ^{:stratum 1} with-runtime
+  "Calls `f` with the fake runtime `rt` and an image build that gives
+   `image-id`."
+  [rt f]
+  (with-redefs [process/run-runtime-timed         (:timed rt)
+                process/run-runtime-process-timed (:process rt)
+                gateway-image/ensure-image!       (fn [_d _wait] (result/ok {:image image-id :built? false}))]
+    (f)))
+
+(deftest ^{:stratum 1} test-the-program-directory-holds-the-files-and-config-readable-by-all
+  (let [r   (sidecar/stage-program! program-files {:port 8790})
+        dir (get-in r [:data :dir])]
+    (try
+      (is (result/ok? r))
+      (is (= (slurp (io/resource (first program-files))) (slurp (io/file dir "src" (first program-files)))))
+      (is (= {:port 8790} (edn/read-string (slurp (io/file dir gateway/config-name)))))
+      (is (= "rwxr-xr-x" (mode dir)))
+      (is (= "rwxr-xr-x" (mode (io/file dir "src" "config"))))
+      (is (= "rw-r--r--" (mode (io/file dir gateway/config-name))))
+      (finally (some-> dir session-files/delete-tree!))))
+  (testing "a file not on the classpath is refused, naming it"
+    (let [r (sidecar/stage-program! ["no/such/gateway.clj"] {})]
+      (is (= :egress/gateway-program-missing (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "no/such/gateway.clj")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-start-creates-the-network-then-the-sidecar-delivers-on-stdin-and-waits-for-ready
+  (let [rt (fake-runtime {})
+        r  (with-runtime rt #(sidecar/start! podman (launch)))
+        {:keys [program-dir] :as record} (:data r)
+        side (gateway/sidecar-name-for capsule)
+        net  (str capsule "-net")]
+    (try
+      (is (result/ok? r))
+      (is (= {:attempt attempt :sidecar side :networks [net] :capsule-attach [net]}
+             (dissoc record :program-dir)))
+      (let [[create run deliver logs & more] @(:calls rt)]
+        (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200"] (take 6 create)))
+        (is (= ["--label" (str "ai.miniforge.launch-attempt=" attempt) net] (take-last 3 create)))
+        (is (= (gateway/sidecar-run-args podman image-id side [net] attempt program-dir) run))
+        (is (= (gateway/deliver-args side) deliver))
+        (is (= ["logs" side] logs))
+        (is (empty? more) "ready at the first read"))
+      (is (= [(String. ^bytes (gateway/secret-bytes resolved token) "UTF-8")] @(:stdin rt))
+          "the secret goes to stdin, once")
+      (is (not-any? #(some (fn [a] (or (str/includes? a token) (str/includes? a ((:value resolved))))) %) @(:calls rt))
+          "no argv holds the token or the value")
+      (testing "release reads the evidence, then removes the sidecar, the network and the directory"
+        (reset! (:calls rt) [])
+        (let [released (with-runtime rt #(sidecar/release! podman record))]
+          (is (= {:released? true :evidence/model-gateway [evidence-line]} (:data released)))
+          (is (= [["logs" side]] (take 1 @(:calls rt))))
+          (is (empty? @(:sidecars rt)))
+          (is (empty? @(:networks rt)))
+          (is (not (.exists (io/file program-dir))))))
+      (finally (some-> program-dir session-files/delete-tree!)))))
+
+(deftest ^{:stratum 2} test-a-failed-start-removes-what-it-made
+  (doseq [[fail code text] [[:create :egress/network-create-failed "FAKE create error"]
+                            [:run :egress/gateway-start-failed "FAKE run error"]
+                            [:deliver :egress/gateway-start-failed "FAKE exec error"]]]
+    (let [rt (fake-runtime {:fail fail})
+          r  (with-runtime rt #(sidecar/start! podman (launch)))]
+      (is (= code (get-in r [:error :code])) (pr-str fail))
+      (is (str/includes? (get-in r [:error :message]) text) (pr-str fail))
+      (is (empty? @(:sidecars rt)) (pr-str fail))
+      (is (empty? @(:networks rt)) (pr-str fail))))
+  (testing "a gateway that never reports ready is removed too"
+    (let [rt (fake-runtime {:never-ready? true})]
+      (with-redefs [sidecar/ready-timeout-ms 20]
+        (let [r (with-runtime rt #(sidecar/start! podman (launch)))]
+          (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
+          (is (empty? @(:sidecars rt)))
+          (is (empty? @(:networks rt))))))))
+
+(deftest ^{:stratum 2} test-a-refused-image-or-gate-creates-nothing
+  (let [rt (fake-runtime {})]
+    (with-redefs [process/run-runtime-timed         (:timed rt)
+                  process/run-runtime-process-timed (:process rt)
+                  gateway-image/ensure-image!       (fn [_d _wait] (result/err :egress/gateway-image-building "FAKE" {}))]
+      (is (= :egress/gateway-image-building (get-in (sidecar/start! podman (launch)) [:error :code]))))
+    (with-runtime rt #(is (= :security-policy-violation
+                             (get-in (sidecar/start! podman (assoc (launch) :token (subs image-id 7 50))) [:error :code]))
+                          "a token the gate finds in the argv"))
+    (is (empty? @(:calls rt)) "no runtime command ran")))
